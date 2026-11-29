@@ -154,6 +154,11 @@ impl CoreRuntime {
                 .is_some_and(|due| *due <= now_epoch_ms);
         self.tracker_runtime
             .schedule_tracker_now(routine_id, now_epoch_ms);
+        if !on_demand {
+            self.tracker_runtime
+                .scheduled_run_now
+                .insert(routine_id.to_owned());
+        }
         if on_demand {
             self.tracker_runtime.step_run_now.insert(
                 routine_id.to_owned(),

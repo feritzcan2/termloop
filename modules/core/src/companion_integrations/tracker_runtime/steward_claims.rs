@@ -20,6 +20,28 @@ impl CoreRuntime {
             .ok_or(CoreError::CapabilityDenied)
     }
 
+    /// When a scheduled Routine may next start: its due time, or, while the
+    /// Playbook's working hours are shut, the moment they open. A "Run now"
+    /// starts at its due time regardless of the hours.
+    fn scheduled_routine_start_epoch_ms(
+        &self,
+        routine: &TrackerConfiguration,
+        now_epoch_ms: u64,
+    ) -> Option<u64> {
+        let due = self
+            .tracker_runtime
+            .next_due_epoch_ms
+            .get(&routine.id)
+            .copied()?;
+        if self.tracker_runtime.scheduled_run_now.contains(&routine.id) {
+            return Some(due);
+        }
+        Some(
+            self.scheduled_routines_closed_until(&routine.project_id, due.max(now_epoch_ms))
+                .unwrap_or(due),
+        )
+    }
+
     /// Produces at most one wake per Project Steward, exactly when that
     /// Project has a due assignment. No periodic assistant ping is involved.
     pub fn admit_due_steward_wakes(&mut self, now_epoch_ms: u64) -> Vec<DueStewardWake> {
@@ -48,10 +70,8 @@ impl CoreRuntime {
                     && routine.project_id == steward.project_id
                     && routine.trigger_mode.is_scheduled()
                     && self
-                        .tracker_runtime
-                        .next_due_epoch_ms
-                        .get(&routine.id)
-                        .is_some_and(|due| *due <= now_epoch_ms)
+                        .scheduled_routine_start_epoch_ms(routine, now_epoch_ms)
+                        .is_some_and(|start| start <= now_epoch_ms)
             });
             if !has_due_assignment || self.session_turn_is_running(session_id) {
                 continue;
@@ -92,6 +112,7 @@ impl CoreRuntime {
     }
 
     fn next_steward_wake_epoch_ms(&self) -> Option<u64> {
+        let now_epoch_ms = termloop_platform::current_epoch_ms();
         let busy_projects = self.busy_project_ids();
         let stewards = self
             .store
@@ -125,10 +146,7 @@ impl CoreRuntime {
                                 && routine.trigger_mode.is_scheduled()
                         })
                         .filter_map(|routine| {
-                            self.tracker_runtime
-                                .next_due_epoch_ms
-                                .get(&routine.id)
-                                .copied()
+                            self.scheduled_routine_start_epoch_ms(routine, now_epoch_ms)
                         })
                         .min()
                 });
@@ -187,12 +205,8 @@ impl CoreRuntime {
             .filter(scheduled)
             .filter(|routine| !self.tracker_runtime.tracker_is_active(&routine.id))
             .filter_map(|routine| {
-                let due = self
-                    .tracker_runtime
-                    .next_due_epoch_ms
-                    .get(&routine.id)
-                    .copied()?;
-                (due <= now_epoch_ms).then(|| (due, routine.id.clone(), routine.clone()))
+                let start = self.scheduled_routine_start_epoch_ms(routine, now_epoch_ms)?;
+                (start <= now_epoch_ms).then(|| (start, routine.id.clone(), routine.clone()))
             })
             .min_by(|left, right| (left.0, &left.1).cmp(&(right.0, &right.1)));
         let Some((_, _, routine)) = selected else {
@@ -201,12 +215,7 @@ impl CoreRuntime {
                 .tracker_configurations()
                 .iter()
                 .filter(scheduled)
-                .filter_map(|routine| {
-                    self.tracker_runtime
-                        .next_due_epoch_ms
-                        .get(&routine.id)
-                        .copied()
-                })
+                .filter_map(|routine| self.scheduled_routine_start_epoch_ms(routine, now_epoch_ms))
                 .min();
             return Ok(StewardRoutineClaim {
                 capability: None,
@@ -230,6 +239,7 @@ impl CoreRuntime {
             steward_session_id: session_id.to_owned(),
         };
         self.hold_routine_check(&routine.id, &capability, None);
+        self.tracker_runtime.scheduled_run_now.remove(&routine.id);
         Ok(StewardRoutineClaim {
             result: assigned_routine_result(&routine, &capability, now_epoch_ms, None),
             capability: Some(capability),

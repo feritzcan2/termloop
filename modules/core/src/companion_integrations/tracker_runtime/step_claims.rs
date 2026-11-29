@@ -34,16 +34,19 @@ impl CoreRuntime {
             .milestones
             .iter()
             .find(|milestone| milestone.routine_id == routine_id)?;
-        let hours = playbook.active_hours_for(milestone)?;
-        let clock = termloop_platform::zoned_clock(at_epoch_ms, &hours.time_zone)?;
-        let weekday =
-            termloop_domain::PlaybookWeekday::from_monday_offset(u32::from(clock.days_from_monday));
-        let wait_minutes = hours.minutes_until_open(weekday, clock.minute_of_day);
-        (wait_minutes > 0).then(|| {
-            at_epoch_ms
-                .saturating_sub(clock.ms_into_minute)
-                .saturating_add(u64::from(wait_minutes) * 60_000)
-        })
+        closed_until(playbook.active_hours_for(milestone)?, at_epoch_ms)
+    }
+
+    /// When the Project's scheduled Routines are shut by the Playbook's own
+    /// working hours at `at_epoch_ms`, the moment those hours next open. Step
+    /// windows never apply to scheduled Routines.
+    pub(super) fn scheduled_routines_closed_until(
+        &self,
+        project_id: &str,
+        at_epoch_ms: u64,
+    ) -> Option<u64> {
+        let playbook = self.store.playbook_for_project(project_id)?;
+        closed_until(playbook.active_hours.as_ref()?, at_epoch_ms)
     }
 
     fn due_step_routines(&self, project_id: &str, now_epoch_ms: u64) -> Vec<TrackerConfiguration> {
@@ -278,6 +281,21 @@ impl CoreRuntime {
     }
 }
 
+/// When `hours` are shut at `at_epoch_ms`, the moment they next open; `None`
+/// while open, or for a zone the database no longer knows, which fails open
+/// rather than stopping work.
+fn closed_until(hours: &termloop_domain::PlaybookActiveHours, at_epoch_ms: u64) -> Option<u64> {
+    let clock = termloop_platform::zoned_clock(at_epoch_ms, &hours.time_zone)?;
+    let weekday =
+        termloop_domain::PlaybookWeekday::from_monday_offset(u32::from(clock.days_from_monday));
+    let wait_minutes = hours.minutes_until_open(weekday, clock.minute_of_day);
+    (wait_minutes > 0).then(|| {
+        at_epoch_ms
+            .saturating_sub(clock.ms_into_minute)
+            .saturating_add(u64::from(wait_minutes) * 60_000)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use crate::companion_integrations::playbook_runtime::tests::pipeline_runtime;
@@ -350,6 +368,79 @@ mod tests {
             Some(4 * 24 * 60 * 60_000 + NINE_UTC)
         );
         assert!(!claims(&mut runtime, &project_id, "weekend"));
+    }
+
+    #[test]
+    fn scheduled_routines_follow_the_playbook_hours_unless_run_now() {
+        let (mut runtime, _root, project_id) = pipeline_runtime();
+        let mut playbook = runtime
+            .store
+            .playbook_for_project(&project_id)
+            .unwrap()
+            .clone();
+        let step_id = playbook.milestones[0].routine_id.clone();
+        let mut scheduled = runtime
+            .store
+            .tracker_configurations()
+            .iter()
+            .find(|routine| routine.id == step_id)
+            .unwrap()
+            .clone();
+        scheduled.id = "slack-watch".into();
+        scheduled.trigger_mode = termloop_domain::RoutineTriggerMode::Schedule;
+        scheduled.schedule_interval_seconds = 900;
+        scheduled.updated_at_epoch_ms = 0;
+        let revision = runtime.state_revision();
+        runtime
+            .store
+            .set_tracker_configuration(&runtime.write_authority, scheduled, revision)
+            .unwrap();
+        // NOW is Thursday 00:16 UTC. Weekday office hours are shut until
+        // 09:00; a step's own window would never apply to the Routine.
+        playbook.active_hours = Some(PlaybookActiveHours {
+            start_minute: 9 * 60,
+            end_minute: 17 * 60,
+            time_zone: "UTC".into(),
+            weekdays: Some(PlaybookWeekday::ALL[..5].to_vec()),
+        });
+        let revision = runtime.state_revision();
+        runtime
+            .store
+            .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+            .unwrap();
+
+        let idle = runtime
+            .claim_next_steward_routine(&project_id, "steward-session", "shut".into(), NOW)
+            .unwrap();
+        assert!(idle.capability.is_none());
+        assert_eq!(idle.result["nextWakeAtEpochMs"], NINE_UTC);
+        assert!(runtime.admit_due_steward_wakes(NOW).is_empty());
+        assert!(
+            runtime
+                .next_tracker_schedule_epoch_ms()
+                .is_some_and(|next| next > NOW)
+        );
+
+        // The user's "Run now" starts it anyway, once.
+        runtime.run_routine_now("slack-watch", NOW).unwrap();
+        let claimed = runtime
+            .claim_next_steward_routine(&project_id, "steward-session", "now".into(), NOW)
+            .unwrap();
+        assert_eq!(claimed.capability.unwrap().tracker_id, "slack-watch");
+        assert!(
+            !runtime
+                .tracker_runtime
+                .scheduled_run_now
+                .contains("slack-watch")
+        );
+
+        // Inside the hours it is claimed at its due time as before.
+        let open_at = NINE_UTC + 60_000;
+        assert!(
+            runtime
+                .scheduled_routines_closed_until(&project_id, open_at)
+                .is_none()
+        );
     }
 
     #[test]

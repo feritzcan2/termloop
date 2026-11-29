@@ -1052,7 +1052,7 @@ export function AssistantRail(props: Props) {
         <div className="ar-playbook-controls">
           <span className="ar-routines-label">{playbookName ? `Playbook · ${playbookName}` : "Playbook"}</span>
           {offHours ? <span className="ar-off-hours" role="status"
-            title={`Automatic checks wait for the Playbook's working hours (${playbookActiveHoursLabel(playbookHours)}). Run now still checks immediately.`}>
+            title={`Automatic step checks and scheduled Routines wait for the Playbook's working hours (${playbookActiveHoursLabel(playbookHours)}). Run now still checks immediately.`}>
             {offHours}</span> : null}
           {props.improvement ? <span className="ar-routines-tools">
             {buildCtaVisible || playbookBuilder ? null : <button type="button" className="ar-routines-improve"

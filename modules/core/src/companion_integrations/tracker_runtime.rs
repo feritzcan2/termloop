@@ -4,7 +4,7 @@
 //! runs one independent check per Task standing at it, so one Task's check,
 //! verdict, retry, or move never waits on or invalidates another Task's.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 mod agent_step_report;
 mod pull_request_nudge;
@@ -102,6 +102,9 @@ pub(crate) struct TrackerRuntimeState {
     pending_steward_wakes: HashMap<String, PendingStewardWake>,
     /// "Run now": the user overriding a step's own delay for one run.
     step_run_now: HashMap<String, StepRunNow>,
+    /// "Run now" on a scheduled Routine: one run that may start outside the
+    /// Playbook's working hours. Cleared when the run is claimed.
+    scheduled_run_now: HashSet<String>,
     /// Earliest moment one Task's check at one step may be claimed again. A
     /// step's due time is otherwise derived entirely from stored verdicts, so
     /// without this a run that answered nothing would be due again the instant
@@ -143,6 +146,7 @@ impl TrackerRuntimeState {
         self.health.remove(routine_id);
         self.next_due_epoch_ms.remove(routine_id);
         self.step_run_now.remove(routine_id);
+        self.scheduled_run_now.remove(routine_id);
         self.step_task_not_before
             .retain(|(routine, _), _| routine != routine_id);
         self.step_task_nudge

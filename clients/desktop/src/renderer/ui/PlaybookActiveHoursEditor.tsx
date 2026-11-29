@@ -103,11 +103,11 @@ export function PlaybookActiveHoursEditor({
 function hint(scope: "playbook" | "step", draft: PlaybookActiveHoursDto | null, inherited: PlaybookActiveHoursDto | null | undefined): string {
   if (draft === null) {
     return scope === "playbook"
-      ? "Steps are checked around the clock unless a step sets its own hours."
+      ? "Steps and scheduled Routines run around the clock unless a step sets its own hours."
       : `This step follows the Playbook's hours (${playbookActiveHoursLabel(inherited)}).`;
   }
   const overnight = draft.startMinute > draft.endMinute ? " The window spans midnight." : "";
-  const replaces = scope === "step" ? " These hours replace the Playbook's for this step." : "";
+  const replaces = scope === "step" ? " These hours replace the Playbook's for this step." : " Scheduled Routines follow these hours too.";
   return `Outside these hours automatic checks wait for the window to open; Run now still checks immediately.${overnight}${replaces}`;
 }
 
