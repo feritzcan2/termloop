@@ -132,8 +132,20 @@ impl Store {
             .session_relocation_operations
             .iter()
             .any(|operation| operation.session_id == session_id);
-        if already_exited && !relocation_cleared {
+        let restart_resume_cleared = self
+            .state
+            .agent_conversation_readiness
+            .iter()
+            .any(|record| record.session_id == session_id && record.resume_after_restart);
+        if already_exited && !relocation_cleared && !restart_resume_cleared {
             return Ok(self.state.revision);
+        }
+        // Every caller is an explicit stop or retirement; only
+        // `mark_agent_exit_resumes_after_restart` re-arms the next start.
+        for record in &mut self.state.agent_conversation_readiness {
+            if record.session_id == session_id {
+                record.resume_after_restart = false;
+            }
         }
         let session = &mut self.state.sessions[session_index];
         session.lifecycle_state = "exited".into();
@@ -147,6 +159,39 @@ impl Store {
             .session_relocation_operations
             .retain(|operation| operation.session_id != session_id);
         let _ = remove_obsolete_assistant_sessions(&mut self.state);
+        self.commit_or_restore(previous)
+    }
+
+    /// Records that an exited Agent's provider process ended without an
+    /// explicit stop, so the next daemon start resumes its conversation.
+    pub fn mark_agent_exit_resumes_after_restart(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        session_id: &str,
+    ) -> Result<u64, StoreError> {
+        let exited_agent = self.state.sessions.iter().any(|session| {
+            session.id == session_id
+                && session.kind == SessionKind::Agent
+                && session.lifecycle_state == "exited"
+        });
+        if !exited_agent {
+            return Err(StoreError::ConstraintViolation);
+        }
+        let readiness_index = self
+            .state
+            .agent_conversation_readiness
+            .iter()
+            .position(|record| record.session_id == session_id)
+            .ok_or(StoreError::ConstraintViolation)?;
+        let record = &self.state.agent_conversation_readiness[readiness_index];
+        if record.readiness != AgentConversationReadiness::Resumable {
+            return Err(StoreError::ConstraintViolation);
+        }
+        if record.resume_after_restart {
+            return Ok(self.state.revision);
+        }
+        let previous = self.state.clone();
+        self.state.agent_conversation_readiness[readiness_index].resume_after_restart = true;
         self.commit_or_restore(previous)
     }
 
@@ -782,6 +827,19 @@ impl Store {
             .iter()
             .filter_map(|configuration| configuration.executor_session_id.clone())
             .collect::<std::collections::HashSet<_>>();
+        let archive_suspended_session_ids = self
+            .state
+            .task_archive_suspensions
+            .iter()
+            .map(|suspension| suspension.session_id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        let interrupted_exit_session_ids = self
+            .state
+            .agent_conversation_readiness
+            .iter()
+            .filter(|record| record.resume_after_restart)
+            .map(|record| record.session_id.clone())
+            .collect::<std::collections::HashSet<_>>();
         let mut obsolete_assistant_session_ids = Vec::new();
         let mut retired_run_session_ids = Vec::new();
         for session in &mut self.state.sessions {
@@ -789,10 +847,19 @@ impl Store {
             let retry_capability_probe = session.kind == SessionKind::Agent
                 && session.lifecycle_state == "resumeFailed"
                 && session.resume_failure == Some(ResumeFailureReason::ResumeCapabilityUnavailable);
+            // An Agent whose provider ended without an explicit stop (an OS
+            // shutdown, crash, or kill the daemon observed as an ordinary exit)
+            // returns to automatic resume like one that was still running.
+            let interrupted_exit = session.kind == SessionKind::Agent
+                && session.lifecycle_state == "exited"
+                && session.archived_at_epoch_ms.is_none()
+                && !archive_suspended_session_ids.contains(&session.id)
+                && interrupted_exit_session_ids.contains(&session.id);
             let restart_candidate =
                 matches!(session.lifecycle_state.as_str(), "running" | "resuming")
                     || configured_assistant && session.lifecycle_state == "exited"
-                    || retry_capability_probe;
+                    || retry_capability_probe
+                    || interrupted_exit;
             if !restart_candidate {
                 continue;
             }
@@ -894,6 +961,11 @@ impl Store {
             stale_configuration_session_ids.iter().map(String::as_str),
         );
         changed |= remove_obsolete_assistant_sessions(&mut self.state);
+        // The marker is consumed by this start; a resumed Agent that ends
+        // again without a stop is re-marked by its new exit.
+        for record in &mut self.state.agent_conversation_readiness {
+            changed |= std::mem::take(&mut record.resume_after_restart);
+        }
         if changed {
             self.commit_or_restore(previous)?;
         }

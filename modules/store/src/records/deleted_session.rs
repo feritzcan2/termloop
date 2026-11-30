@@ -129,6 +129,7 @@ impl Store {
             .push(AgentConversationReadinessRecord {
                 session_id: session.id.clone(),
                 readiness: deleted.conversation_readiness,
+                resume_after_restart: false,
             });
         self.state.sessions.push(session.clone());
         self.commit_or_restore(previous)?;

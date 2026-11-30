@@ -332,3 +332,44 @@ fn unconfirmed_conversation_exit_is_not_rearmed() {
     assert_eq!(fixture.core.rearm_agent_exits_interrupted_by_shutdown(), 0);
     assert_eq!(fixture.lifecycle("agent"), "exited");
 }
+
+#[test]
+fn unrequested_agent_exit_resumes_on_the_next_daemon_start() {
+    // An OS shutdown can kill the provider long before the daemon sees its own
+    // shutdown signal, so the exit is reconciled as an ordinary one.
+    let mut fixture = Fixture::new();
+    fixture.insert_resumable_claude("agent");
+    fixture
+        .core
+        .reconcile_exited_sessions(vec![exit("agent", 17)]);
+    fixture.core.recent_agent_exits.clear();
+    assert_eq!(fixture.lifecycle("agent"), "exited");
+    fixture
+        .core
+        .store
+        .reconcile_restart(&fixture.core.write_authority)
+        .unwrap();
+    assert_eq!(fixture.lifecycle("agent"), "resuming");
+}
+
+#[test]
+fn explicit_stop_and_unconfirmed_exits_stay_exited_across_daemon_start() {
+    let mut fixture = Fixture::new();
+    fixture.insert_resumable_claude("stopped");
+    fixture.insert_claude("unconfirmed");
+    fixture
+        .core
+        .store
+        .mark_session_exited(&fixture.core.write_authority, "stopped")
+        .unwrap();
+    fixture
+        .core
+        .reconcile_exited_sessions(vec![exit("stopped", 17), exit("unconfirmed", 17)]);
+    fixture
+        .core
+        .store
+        .reconcile_restart(&fixture.core.write_authority)
+        .unwrap();
+    assert_eq!(fixture.lifecycle("stopped"), "exited");
+    assert_eq!(fixture.lifecycle("unconfirmed"), "exited");
+}

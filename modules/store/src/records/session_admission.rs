@@ -79,6 +79,7 @@ impl Store {
                 .push(AgentConversationReadinessRecord {
                     session_id: session_id.clone(),
                     readiness: AgentConversationReadiness::Unconfirmed,
+                    resume_after_restart: false,
                 });
         }
         self.state.sessions.push(session);

@@ -940,6 +940,10 @@ pub enum AgentConversationReadiness {
 pub struct AgentConversationReadinessRecord {
     pub session_id: String,
     pub readiness: AgentConversationReadiness,
+    /// The provider process ended without an explicit stop, so the next
+    /// daemon start resumes this conversation. Older state has no value.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume_after_restart: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

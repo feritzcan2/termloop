@@ -565,7 +565,7 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
             validate_current_state(&state)?;
             Ok((state, true))
         }
-        57..=65 => {
+        57..=66 => {
             let mut state: CurrentState =
                 serde_json::from_value(value).map_err(|error| StoreError::Io(error.to_string()))?;
             state.schema_version = CURRENT_SCHEMA_VERSION;
@@ -1062,6 +1062,7 @@ fn migrate_v29_to_v30(state: &mut CurrentState) {
             } else {
                 AgentConversationReadiness::Unconfirmed
             },
+            resume_after_restart: false,
         })
         .collect();
     state.schema_version = 30;
@@ -1137,6 +1138,7 @@ fn migrate_v35_to_v36(state: &mut CurrentState) {
                 .get(session.id.as_str())
                 .copied()
                 .unwrap_or(AgentConversationReadiness::Unconfirmed),
+            resume_after_restart: false,
         })
         .collect();
     state.schema_version = 36;

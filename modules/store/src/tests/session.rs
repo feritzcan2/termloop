@@ -1205,3 +1205,93 @@ fn moving_an_inactive_agent_replaces_its_descriptor_in_one_durable_commit() {
     assert_eq!(ids, vec![("moved", "project-a")]);
     let _ = std::fs::remove_file(path);
 }
+
+#[test]
+fn unrequested_exit_marker_resumes_once_and_explicit_stop_clears_it() {
+    let path = std::env::temp_dir().join(format!(
+        "termloop-store-restart-resume-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    for id in ["interrupted", "stopped", "archived"] {
+        store
+            .insert_session(
+                &authority,
+                SessionRecord {
+                    launch_selection: Default::default(),
+                    id: id.into(),
+                    project_id: "project".into(),
+                    name: None,
+                    kind: SessionKind::Agent,
+                    process: ProcessDescriptor {
+                        program: "claude".into(),
+                        args: vec![],
+                        cwd: "/tmp".into(),
+                        agent_id: Some("claude".into()),
+                        template_ref: Some("builtin.agent.interactive".into()),
+                        template_version: Some(1),
+                    },
+                    lifecycle_state: "running".into(),
+                    runtime_epoch: 7,
+                    archived_at_epoch_ms: None,
+                    ask_to_source_session_id: None,
+                    fork_source_session_id: None,
+                    run_configuration_id: None,
+                    improver_target: None,
+                    ask_to_continuation: None,
+                    resume_ref: ResumeRef::for_provider(
+                        ResumeProvider::Claude,
+                        "019f1dae-3bf3-73d1-b3c7-08ddbbd1f035".into(),
+                    ),
+                    resume_launch_guard: None,
+                    resume_failure: None,
+                    hidden_in_archive: false,
+                },
+            )
+            .unwrap();
+        store
+            .mark_agent_conversation_resumable(&authority, id)
+            .unwrap();
+        store.mark_session_exited(&authority, id).unwrap();
+        store
+            .mark_agent_exit_resumes_after_restart(&authority, id)
+            .unwrap();
+    }
+    // A later explicit stop of the same exited Agent withdraws the resume.
+    store.mark_session_exited(&authority, "stopped").unwrap();
+    drop(store);
+    let mut reopened = Store::open(&path).unwrap();
+    reopened
+        .state
+        .sessions
+        .iter_mut()
+        .find(|session| session.id == "archived")
+        .unwrap()
+        .archived_at_epoch_ms = Some(1);
+    reopened.reconcile_restart(&authority).unwrap();
+    let lifecycle = |store: &Store, id: &str| {
+        store
+            .sessions()
+            .iter()
+            .find(|session| session.id == id)
+            .unwrap()
+            .lifecycle_state
+            .clone()
+    };
+    assert_eq!(lifecycle(&reopened, "interrupted"), "resuming");
+    assert_eq!(lifecycle(&reopened, "stopped"), "exited");
+    assert_eq!(lifecycle(&reopened, "archived"), "exited");
+    assert!(
+        reopened
+            .state
+            .agent_conversation_readiness
+            .iter()
+            .all(|record| !record.resume_after_restart)
+    );
+    let _ = std::fs::remove_file(path);
+}

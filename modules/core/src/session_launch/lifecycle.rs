@@ -469,6 +469,14 @@ impl CoreRuntime {
             self.store
                 .mark_session_exited(&self.write_authority, session_id)
                 .map_err(store_error)?;
+            // Nobody asked this provider to stop: an OS shutdown, crash, or
+            // kill ended it. The next daemon start resumes it unless the user
+            // stops or closes it first.
+            if was_running_agent && self.exited_agent_resumes_automatically(session_id) {
+                self.store
+                    .mark_agent_exit_resumes_after_restart(&self.write_authority, session_id)
+                    .map_err(store_error)?;
+            }
         }
         // Only consume runtime state after the durable transition commits.
         if was_running_agent && !was_resuming {
@@ -630,16 +638,7 @@ impl CoreRuntime {
             .collect::<Vec<_>>();
         let mut rearmed = 0;
         for session_id in recent {
-            let eligible = self.store.sessions().iter().any(|session| {
-                session.id == session_id
-                    && session.lifecycle_state == "exited"
-                    && session.archived_at_epoch_ms.is_none()
-                    && manual_agent_resume_available(session)
-            }) && self.store.agent_conversation_readiness(&session_id)
-                == Some(termloop_domain::AgentConversationReadiness::Resumable)
-                && !self.session_is_archive_suspended(&session_id)
-                && !self.session_is_persistent_assistant_executor(&session_id);
-            if eligible
+            if self.exited_agent_resumes_automatically(&session_id)
                 && self
                     .store
                     .mark_session_resuming(&self.write_authority, &session_id)
@@ -649,6 +648,39 @@ impl CoreRuntime {
             }
         }
         rearmed
+    }
+
+    /// Whether an exited Agent the user did not stop may return to automatic
+    /// resume: an exact confirmed provider conversation that no archive, Task
+    /// close, Playbook evaluation, or persistent assistant owns.
+    fn exited_agent_resumes_automatically(&self, session_id: &str) -> bool {
+        self.store.sessions().iter().any(|session| {
+            session.id == session_id
+                && session.lifecycle_state == "exited"
+                && session.archived_at_epoch_ms.is_none()
+                && session.process.template_ref.as_deref()
+                    != Some(crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE)
+                && manual_agent_resume_available(session)
+        }) && self.store.agent_conversation_readiness(session_id)
+            == Some(termloop_domain::AgentConversationReadiness::Resumable)
+            && !self.session_is_archive_suspended(session_id)
+            && !self
+                .store
+                .session_archive_operations()
+                .iter()
+                .any(|operation| operation.session_id == session_id)
+            && !self
+                .store
+                .task_archive_operations()
+                .iter()
+                .any(|operation| {
+                    operation
+                        .targets
+                        .iter()
+                        .any(|target| target.session_id == session_id)
+                })
+            && !self.session_is_retiring_for_task_close(session_id)
+            && !self.session_is_persistent_assistant_executor(session_id)
     }
 
     pub(crate) fn release_agent_terminal_hold_for_resume(
