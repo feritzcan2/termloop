@@ -393,6 +393,9 @@ fn playbook_milestone_snapshot(
     if let Some(hours) = &milestone.active_hours {
         snapshot["activeHours"] = json!(hours);
     }
+    if milestone.steward_delivery != termloop_domain::PlaybookStewardDelivery::default() {
+        snapshot["stewardDelivery"] = json!(milestone.steward_delivery);
+    }
     snapshot
 }
 

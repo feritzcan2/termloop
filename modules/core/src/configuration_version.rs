@@ -1345,6 +1345,7 @@ mod tests {
             "agentReport": "trusted",
             "evaluatorModels": {"codexModel": "gpt-5.5-mini", "claudeModel": null},
             "activeHours": {"startMinute": 1320, "endMinute": 360, "timeZone": "UTC", "weekdays": ["monday", "friday"]},
+            "stewardDelivery": "everyCheck",
         });
         let snapshot = json!({
             "activePipelineName": "Delivery",
@@ -1382,6 +1383,10 @@ mod tests {
             rewritten["milestones"][0]["evaluatorModels"],
             step["evaluatorModels"]
         );
+        assert_eq!(
+            rewritten["milestones"][0]["stewardDelivery"],
+            step["stewardDelivery"]
+        );
         rewritten["milestones"][0]["title"] = json!("Review approved");
         write(&mut runtime, rewritten.to_string(), 3);
 
@@ -1400,6 +1405,10 @@ mod tests {
             Some("gpt-5.5-mini")
         );
         assert_eq!(json!(milestone.active_hours), step["activeHours"]);
+        assert_eq!(
+            milestone.steward_delivery,
+            termloop_domain::PlaybookStewardDelivery::EveryCheck
+        );
         assert_eq!(json!(playbook.active_hours), hours);
         let _ = std::fs::remove_file(&state_path);
         let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
