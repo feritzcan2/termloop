@@ -24,6 +24,13 @@ const PROJECT_HEALTH_WATCH_CAP: usize = 64;
 /// Observing it again within this interval only adds another `git status`
 /// to the Project's Git lane; later triggers are folded into one deferred job.
 const HEALTH_OBSERVATION_MIN_INTERVAL: Duration = Duration::from_secs(5);
+/// The integrity sweep re-observes watched worktrees in case their watcher
+/// missed an event. A worktree observed this recently already reflects its
+/// current state, so the sweep skips it.
+const HEALTH_INTEGRITY_FRESH: Duration = Duration::from_secs(150);
+/// Sweep triggers are paced over this window. Queued at once, a large
+/// repository's worktrees would hold its Git lane for tens of seconds.
+const HEALTH_INTEGRITY_SPREAD: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone)]
 pub(super) enum HealthTrigger {
@@ -39,6 +46,8 @@ pub(super) enum HealthTrigger {
         registration_token: u64,
         git_host_change: bool,
         branch_commit_change: bool,
+        /// Raised by the integrity sweep rather than by a filesystem event.
+        integrity_sweep: bool,
     },
 }
 
@@ -329,6 +338,7 @@ impl HealthDemandRegistry {
                         registration_token,
                         git_host_change: change.git_configuration_or_ref_changed,
                         branch_commit_change: change.branch_ref_or_config_changed,
+                        integrity_sweep: false,
                     });
                 },
             ) {
@@ -382,7 +392,7 @@ pub(super) async fn trigger_health_for_projects(state: &AppState, projects: &[St
         let core = state.core.lock().await;
         core.task_worktree_health_cache_misses(projects)
     };
-    send_health_triggers(state, demands).await;
+    send_health_triggers(state, demands, false).await;
 }
 
 pub(super) async fn run_git_host_scheduler(state: AppState) {
@@ -423,18 +433,24 @@ async fn trigger_all_health_for_projects(state: &AppState, projects: &[String]) 
         .lock()
         .await
         .refused_branch_targets(projects);
-    send_health_triggers(state, health_demands).await;
     for target in branch_demands {
         let _ = state
             .health_triggers
             .try_send(HealthTrigger::BranchTarget { target });
     }
+    send_health_triggers(state, health_demands, true).await;
 }
 
 async fn send_health_triggers(
     state: &AppState,
     demands: Vec<termloop_core::task_worktree::TaskWorktreeWatchTarget>,
+    integrity_sweep: bool,
 ) {
+    let spacing = if integrity_sweep {
+        health_integrity_spacing(demands.len())
+    } else {
+        Duration::ZERO
+    };
     let registered = {
         let registry = state.health_demands.lock().await;
         demands
@@ -445,19 +461,30 @@ async fn send_health_triggers(
             })
             .collect::<Vec<_>>()
     };
-    for (demand, registration_token) in registered {
+    for (index, (demand, registration_token)) in registered.into_iter().enumerate() {
+        if index > 0 && !spacing.is_zero() {
+            tokio::time::sleep(spacing).await;
+        }
         let trigger = registration_token
             .map(|registration_token| HealthTrigger::Watch {
                 cache_key: demand.cache_key.clone(),
                 registration_token,
                 git_host_change: false,
                 branch_commit_change: false,
+                integrity_sweep,
             })
             .unwrap_or(HealthTrigger::Target {
                 target: demand,
                 unknown: false,
             });
         let _ = state.health_triggers.try_send(trigger);
+    }
+}
+
+fn health_integrity_spacing(demands: usize) -> Duration {
+    match u32::try_from(demands) {
+        Ok(count) if count > 1 => HEALTH_INTEGRITY_SPREAD / count,
+        _ => Duration::ZERO,
     }
 }
 
@@ -649,6 +676,9 @@ pub(super) async fn run_health_scheduler(
                     receiver_open = false;
                     continue;
                 };
+                if integrity_sweep_is_redundant(&trigger, &last_observed, Instant::now()) {
+                    continue;
+                }
                 ordinal = ordinal.saturating_add(1);
                 let Some(mut job) = resolve_health_trigger(trigger, ordinal, &demands).await else {
                     continue;
@@ -698,16 +728,35 @@ fn defer_recent_health_observation(
     }
 }
 
+/// A sweep trigger for a watched worktree observed within the freshness
+/// window adds no information; event-driven triggers always pass.
+fn integrity_sweep_is_redundant(
+    trigger: &HealthTrigger,
+    last_observed: &HashMap<termloop_core::task_worktree::WorktreeHealthCacheKey, Instant>,
+    now: Instant,
+) -> bool {
+    let HealthTrigger::Watch {
+        cache_key,
+        integrity_sweep: true,
+        ..
+    } = trigger
+    else {
+        return false;
+    };
+    last_observed
+        .get(cache_key)
+        .is_some_and(|observed_at| now.duration_since(*observed_at) < HEALTH_INTEGRITY_FRESH)
+}
+
 fn record_health_observation(
     last_observed: &mut HashMap<termloop_core::task_worktree::WorktreeHealthCacheKey, Instant>,
     key: termloop_core::task_worktree::WorktreeHealthCacheKey,
     now: Instant,
 ) {
-    // Entries older than the interval no longer defer anything; dropping them
-    // keeps the map bounded by the worktrees observed in the last interval.
-    last_observed.retain(|_, observed_at| {
-        now.duration_since(*observed_at) < HEALTH_OBSERVATION_MIN_INTERVAL
-    });
+    // Entries older than both windows no longer defer or skip anything;
+    // dropping them keeps the map bounded by recently observed worktrees.
+    let retention = HEALTH_OBSERVATION_MIN_INTERVAL.max(HEALTH_INTEGRITY_FRESH);
+    last_observed.retain(|_, observed_at| now.duration_since(*observed_at) < retention);
     last_observed.insert(key, now);
 }
 
@@ -750,6 +799,7 @@ async fn resolve_health_trigger(
             registration_token,
             git_host_change,
             branch_commit_change,
+            integrity_sweep: _,
         } => {
             let targets = demands
                 .lock()
@@ -1176,14 +1226,61 @@ mod tests {
         defer_recent_health_observation(&mut unknown, &last_observed);
         assert_eq!(unknown.ready_at, observed_at);
 
-        let later = observed_at + HEALTH_OBSERVATION_MIN_INTERVAL;
         let other = termloop_core::task_worktree::WorktreeHealthCacheKey {
             repository_common_dir: "/common/other".into(),
             worktree_root: "/worktree/other".into(),
         };
-        record_health_observation(&mut last_observed, other.clone(), later);
+        // Past the defer window the entry still answers the sweep, then expires.
+        record_health_observation(
+            &mut last_observed,
+            other.clone(),
+            observed_at + HEALTH_OBSERVATION_MIN_INTERVAL,
+        );
+        assert!(last_observed.contains_key(&key));
+        record_health_observation(
+            &mut last_observed,
+            other.clone(),
+            observed_at + HEALTH_INTEGRITY_FRESH,
+        );
         assert!(!last_observed.contains_key(&key));
         assert!(last_observed.contains_key(&other));
+    }
+
+    #[test]
+    fn integrity_sweep_skips_only_freshly_observed_watched_worktrees() {
+        let key = termloop_core::task_worktree::WorktreeHealthCacheKey {
+            repository_common_dir: "/common/sweep".into(),
+            worktree_root: "/worktree/sweep".into(),
+        };
+        let watch = |integrity_sweep: bool| HealthTrigger::Watch {
+            cache_key: key.clone(),
+            registration_token: 1,
+            git_host_change: false,
+            branch_commit_change: false,
+            integrity_sweep,
+        };
+        let observed_at = Instant::now();
+        let mut last_observed = HashMap::new();
+
+        // Never observed: the sweep must still look at it.
+        assert!(!integrity_sweep_is_redundant(&watch(true), &last_observed, observed_at));
+
+        record_health_observation(&mut last_observed, key.clone(), observed_at);
+        let fresh = observed_at + HEALTH_INTEGRITY_FRESH - Duration::from_secs(1);
+        assert!(integrity_sweep_is_redundant(&watch(true), &last_observed, fresh));
+        // Filesystem events are never dropped by the freshness rule.
+        assert!(!integrity_sweep_is_redundant(&watch(false), &last_observed, fresh));
+
+        let stale = observed_at + HEALTH_INTEGRITY_FRESH;
+        assert!(!integrity_sweep_is_redundant(&watch(true), &last_observed, stale));
+    }
+
+    #[test]
+    fn integrity_sweep_paces_triggers_across_the_spread_window() {
+        assert_eq!(health_integrity_spacing(0), Duration::ZERO);
+        assert_eq!(health_integrity_spacing(1), Duration::ZERO);
+        assert_eq!(health_integrity_spacing(20), HEALTH_INTEGRITY_SPREAD / 20);
+        assert!(health_integrity_spacing(20) * 19 < HEALTH_INTEGRITY_SPREAD);
     }
 
     #[test]
