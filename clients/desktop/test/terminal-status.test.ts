@@ -49,7 +49,7 @@ describe("terminal status visibility", () => {
     expect(markup).toContain("Return to live");
   });
 
-  it("shows only the actions when saved messages keep the bar open during ordinary operation", () => {
+  it("leaves no bar in an ordinary live agent terminal with saved messages", () => {
     const port: TerminalPresentationPort = {
       subscribe: () => () => {},
       snapshot: () => ({ phase: "live", input: "confirmed" }),
@@ -58,13 +58,10 @@ describe("terminal status visibility", () => {
       reconnect: vi.fn(),
       conversation: { subscribe: () => () => {}, snapshot: () => undefined, supported: () => true, open: vi.fn(), close: vi.fn() } as unknown as NonNullable<TerminalPresentationPort["conversation"]>,
     };
-    const markup = renderToStaticMarkup(createElement(TerminalStatus, { sessionId: "session-1", port }));
-    expect(markup).toContain("Earlier messages");
-    expect(markup).not.toContain("Live");
-    expect(markup).not.toContain("Input reached terminal");
+    expect(renderToStaticMarkup(createElement(TerminalStatus, { sessionId: "session-1", port }))).toBe("");
   });
 
-    it("keeps the recovery action available after a failure", () => {
+  it("keeps the recovery action available after a failure", () => {
     expect(render({ phase: "failed" })).toContain("Reopen view");
   });
 

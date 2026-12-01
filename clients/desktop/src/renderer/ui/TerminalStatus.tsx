@@ -8,7 +8,6 @@ export function TerminalStatus({ sessionId, port }: { sessionId: string; port?: 
   const state = useSyncExternalStore(port?.subscribe ?? subscribeEmpty, () => port?.snapshot(sessionId), () => port?.snapshot(sessionId));
   const conversationPort = port?.conversation;
   const conversation = useSyncExternalStore(conversationPort?.subscribe ?? subscribeEmpty, () => conversationPort?.snapshot(sessionId), () => conversationPort?.snapshot(sessionId));
-  const savedMessagesAvailable = conversationPort?.supported(sessionId) ?? false;
   const [reconnecting, setReconnecting] = useState(false);
   const [error, setError] = useState<string>();
   const pending = useRef(false);
@@ -18,7 +17,7 @@ export function TerminalStatus({ sessionId, port }: { sessionId: string; port?: 
   const reading = state.reading !== undefined;
   const unavailable = state.phase === "reconnecting" || state.phase === "failed" || state.phase === "connecting";
   const needsAttention = unavailable || state.input === "uncertain" || Boolean(state.notice);
-  if (!reading && !needsAttention && !reconnecting && !error && !savedMessagesAvailable) return null;
+  if (!reading && !needsAttention && !reconnecting && !error && !conversation) return null;
   const phase = ({ connecting: "Connecting — input unavailable", replaying: "Loading recent output", live: "Live", reconnecting: "Connection lost — you cannot type here", exited: "Process exited", failed: "Terminal unavailable — input unavailable" })[state.phase];
   // Routine progress (live, sending, confirmed) is not news; only problems speak.
   const input = state.input === "uncertain" ? "Last input delivery unconfirmed. Check the terminal before sending again." : undefined;
@@ -45,7 +44,6 @@ export function TerminalStatus({ sessionId, port }: { sessionId: string; port?: 
         {error ? <span role="alert">{error}</span> : null}
       </div>
       <div className="terminal-stream-actions">
-        {savedMessagesAvailable && !conversation ? <button type="button" onClick={() => conversationPort?.open(sessionId)} title="Read saved user and assistant messages, including messages no longer in terminal scrollback">Earlier messages</button> : null}
         {port?.reconnect && (unavailable || reconnecting || error) ? <button type="button" className="terminal-reconnect-button" disabled={reconnecting} onClick={() => { void reconnect(); }} title="Reset control and terminal connections for this computer. Running sessions are preserved.">{reconnecting ? "Reconnecting…" : "Force reconnect"}</button> : null}
         {state.phase === "failed" ? <button type="button" onClick={() => port?.recover(sessionId)}>Reopen view</button> : null}
         {!conversation ? <button type="button" onClick={() => port?.read(sessionId, !reading)} aria-pressed={reading}>{reading ? `${state.unread ? "New output · " : ""}Return to live` : "Pause to read"}</button> : null}

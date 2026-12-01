@@ -243,23 +243,6 @@ try {
   await assertVisibleStartupOutput(page, claude.id, "TERMLOOP_CLAUDE_RESUME_SCREEN");
   await assertVisibleStartupOutput(page, codex.id, "TERMLOOP_CODEX_RESUME_SCREEN");
   evidence.checks.electronReceivesInitialTuiOutput = true;
-  await page.getByRole("button", { name: "Earlier messages", exact: true }).click();
-  let savedMessageText = "";
-  await waitUntil(async () => {
-    savedMessageText = await page.locator(".terminal-conversation-messages").textContent();
-    return savedMessageText.includes("END_OF_SAVED_ANSWER");
-  }, 10_000, () => `saved messages did not show the full answer: ${savedMessageText.slice(0, 600)}`);
-  const epochBeforeReading = (await controlCall(record, "session.list")).find((session) => session.id === codex.id).runtime_epoch;
-  await page.getByRole("button", { name: "Older messages", exact: true }).click();
-  await waitUntil(async () => (await page.locator(".terminal-conversation-messages").innerText()).includes("SAVED_MESSAGE_23"), 10_000, "older saved messages did not load");
-  await page.getByRole("button", { name: "Older messages", exact: true }).click();
-  await waitUntil(async () => (await page.locator(".terminal-conversation-messages").innerText()).includes("SAVED_MESSAGE_0"), 10_000, "oldest saved messages did not load");
-  await page.screenshot({ path: path.join(path.dirname(evidencePath), `saved-conversation-${requireGhostty ? "ghostty" : "xterm"}.png`) });
-  await page.getByRole("button", { name: "Return to terminal", exact: true }).click();
-  assert.equal(await page.locator(".terminal-conversation-view").count(), 0);
-  assert.equal((await controlCall(record, "session.list")).find((session) => session.id === codex.id).runtime_epoch, epochBeforeReading);
-  await assertVisibleStartupOutput(page, codex.id, "TERMLOOP_CODEX_RESUME_SCREEN");
-  evidence.checks.savedMessagesReturnToSameLiveTerminal = true;
   const firstRestartTrace = await readFile(tracePath, "utf8");
   evidence.checks.electronRestartUsesProviderResumePermissions =
     firstRestartTrace.includes("claude-resume-bypass")
