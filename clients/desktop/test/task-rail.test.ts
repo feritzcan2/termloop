@@ -680,6 +680,56 @@ describe("Task rail row anatomy", () => {
     }
   });
 
+  it("reveals a Task whose agent stopped by opening that agent's terminal", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const selectSession = vi.fn();
+    const openTaskDetail = vi.fn();
+    const archived = { ...agentSession("archived-agent"), lifecycle_state: "exited" as const, archived_at_epoch_ms: 1 };
+    const stopped = { ...agentSession("stopped-agent"), lifecycle_state: "exited" as const };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(createElement(TaskRail, {
+        ...railProps({ openTaskDetail, sessions: [stopped, archived] }),
+        selectSession,
+        revealRequest: { taskId: "task-1", nonce: 1 },
+      })));
+      expect(selectSession).toHaveBeenCalledExactlyOnceWith(stopped.id);
+      expect(openTaskDetail).not.toHaveBeenCalled();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      await act(async () => root.unmount()); container.remove();
+    }
+  });
+
+  it("clears an active filter that hides the revealed Task", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const tasks: Task[] = ["Alpha", "Beta", "Gamma", "Delta"].map((title, index) => ({ ...launchableTask(), id: `task-${index}`, title }));
+    const selectSession = vi.fn();
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const render = (revealRequest: { taskId: string; nonce: number } | undefined) => root.render(createElement(TaskRail, {
+      ...railProps({ tasks }),
+      selectSession,
+      revealRequest,
+    }));
+    try {
+      await act(async () => render(undefined));
+      await act(async () => typeInto(container.querySelector<HTMLInputElement>('[aria-label="Filter active Tasks"]')!, "alpha"));
+      expect(container.querySelectorAll(".task-board .task-group")).toHaveLength(1);
+      await act(async () => render({ taskId: "task-2", nonce: 1 }));
+      expect(container.querySelector<HTMLInputElement>('[aria-label="Filter active Tasks"]')!.value).toBe("");
+      expect(container.querySelectorAll(".task-board .task-group")).toHaveLength(4);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      await act(async () => root.unmount()); container.remove();
+    }
+  });
+
   it("reports a handled reveal so a remounted card never replays it", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const original = HTMLElement.prototype.scrollIntoView;

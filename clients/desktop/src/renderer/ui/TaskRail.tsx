@@ -428,6 +428,15 @@ export function TaskRail(props: TaskRailProps) {
   );
   const activeSearchVisible = allOpenTasks.length >= ACTIVE_SEARCH_THRESHOLD;
   const openTasks = activeSearchVisible ? filterTasks(allOpenTasks, activeQuery) : allOpenTasks;
+  /// A reveal targets one card, so a filter that hides it gives way.
+  const revealTaskId = props.revealRequest?.taskId;
+  const revealHiddenByFilter = revealTaskId !== undefined
+    && activeQuery !== ""
+    && allOpenTasks.some((task) => task.id === revealTaskId)
+    && !openTasks.some((task) => task.id === revealTaskId);
+  useEffect(() => {
+    if (revealHiddenByFilter) setActiveQuery("");
+  }, [revealHiddenByFilter]);
   const menuTask = menu ? props.tasks.find((task) => task.id === menu.taskId) : undefined;
   const currentCloseTarget = closeTarget
     ? props.tasks.find((task) => task.id === closeTarget.id) ?? closeTarget
@@ -911,14 +920,23 @@ const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
     if (!primarySession) props.openDetail(task.id);
   };
   /// A reveal is a card click that never opens the detail page, followed by
-  /// scrolling the card into view.
+  /// scrolling the card into view. With nothing live it still lands on the
+  /// Task's last stopped agent, whose terminal offers the resume.
+  const revealCard = () => {
+    focusCard();
+    if (primarySession) return;
+    const stoppedAgent = sessions.filter((session) => session.kind === "Agent"
+      && session.archived_at_epoch_ms === null
+      && session.ask_to_source_session_id === null).at(-1);
+    if (stoppedAgent) props.selectSession(stoppedAgent.id);
+  };
   const cardRef = useRef<HTMLDivElement | null>(null);
   const setCardRef = useCallback((node: HTMLDivElement | null) => {
     cardRef.current = node;
     relocationDrop.setNodeRef(node);
   }, [relocationDrop.setNodeRef]);
-  const revealRef = useRef(focusCard);
-  revealRef.current = focusCard;
+  const revealRef = useRef(revealCard);
+  revealRef.current = revealCard;
   const revealHandledRef = useRef(props.revealHandled);
   revealHandledRef.current = props.revealHandled;
   useEffect(() => {
