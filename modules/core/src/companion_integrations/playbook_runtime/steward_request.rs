@@ -16,7 +16,11 @@ use crate::{CoreError, CoreRuntime};
 const PENDING_STEWARD_REQUESTS_MAX: usize = 256;
 
 /// Requests the Steward sent a Task's Agent before that Task's current step
-/// had an answer to carry them. The step's first answer takes them over.
+/// had an answer to carry them. Every path that writes the step's first
+/// answer takes them over and a Task that moves drops them. A closed,
+/// archived, or deleted Task's are dropped the next time one is held. They are
+/// runtime-only on purpose: a daemon restart loses a request sent before the
+/// step's first answer, and the evaluator then simply sees no request.
 #[derive(Debug, Default)]
 pub(crate) struct PendingPlaybookStewardRequests {
     by_step: HashMap<(String, String), (PlaybookStewardRequest, u32)>,
@@ -56,11 +60,24 @@ impl PendingPlaybookStewardRequests {
         self.by_step
             .remove(&(task_id.to_owned(), milestone_id.to_owned()));
     }
+
+    /// Keeps only requests held for Tasks `live` accepts.
+    fn retain_tasks(&mut self, live: impl Fn(&str) -> bool) {
+        self.by_step.retain(|(task, _), _| live(task));
+    }
+
+    /// Drops every request held for `task_id` except the one at `keep`, the
+    /// step the Task still stands at, if any.
+    pub(crate) fn release_task(&mut self, task_id: &str, keep: Option<&str>) {
+        self.by_step.retain(|(task, milestone), _| {
+            task != task_id || keep.is_some_and(|keep| keep == milestone)
+        });
+    }
 }
 
 /// The step's recorded request merged with one held before its first answer:
 /// the later request wins and the counts add up.
-pub(crate) fn merged_steward_request(
+fn merged_steward_request(
     recorded: Option<&PlaybookStewardRequest>,
     recorded_count: u32,
     held: Option<&(PlaybookStewardRequest, u32)>,
@@ -79,6 +96,24 @@ pub(crate) fn merged_steward_request(
 }
 
 impl CoreRuntime {
+    /// The request a new answer for this step carries: the step's recorded one
+    /// merged with any held before its first answer. The caller releases the
+    /// held request once that answer is committed.
+    pub(crate) fn steward_request_with_held(
+        &self,
+        task_id: &str,
+        milestone_id: &str,
+        recorded: Option<&PlaybookStewardRequest>,
+        recorded_count: u32,
+    ) -> (Option<PlaybookStewardRequest>, u32) {
+        merged_steward_request(
+            recorded,
+            recorded_count,
+            self.pending_playbook_steward_requests
+                .get(task_id, milestone_id),
+        )
+    }
+
     /// Records a request the Steward just delivered to `task_id`'s Agent on
     /// that Task's current step. Returns whether one was recorded: a Task with
     /// no Playbook or past its last step has no step to attach it to. A step
@@ -127,6 +162,18 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams("message".into()));
         }
         if !answered {
+            let open = self
+                .store
+                .tasks()
+                .iter()
+                .filter(|task| {
+                    task.status == termloop_domain::TaskStatus::Open
+                        && task.archived_at_epoch_ms.is_none()
+                })
+                .map(|task| task.id.as_str())
+                .collect::<std::collections::HashSet<_>>();
+            self.pending_playbook_steward_requests
+                .retain_tasks(|task_id| open.contains(task_id));
             self.pending_playbook_steward_requests
                 .hold(task_id, &milestone_id, request);
             return Ok(true);
@@ -192,6 +239,107 @@ mod tests {
         assert_eq!(request.kind, PlaybookStewardRequestKind::Message);
         assert_eq!(request.session_id, "implementer");
         assert_eq!(request.summary, "Please open the pull request");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    fn hold(runtime: &mut crate::CoreRuntime, project_id: &str, task_id: &str, at: u64) {
+        assert!(
+            runtime
+                .record_playbook_steward_request(
+                    project_id,
+                    task_id,
+                    PlaybookStewardRequestKind::Message,
+                    "agent-1",
+                    "Please open the pull request",
+                    at,
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_manual_move_hands_held_requests_to_the_passed_step_and_drops_the_rest() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        hold(&mut runtime, &project_id, "task-1", 1_000);
+        let revision = runtime.state_revision();
+        runtime
+            .set_task_playbook_position(&project_id, "task-1", 1, 1, revision, 2_000)
+            .unwrap();
+        let passed = runtime
+            .store
+            .playbook_step_progress()
+            .iter()
+            .find(|answer| answer.task_id == "task-1" && answer.milestone_id == "pr-open")
+            .unwrap()
+            .clone();
+        assert_eq!(passed.steward_request_count, 1);
+        assert_eq!(passed.steward_request.unwrap().sent_at_epoch_ms, 1_000);
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", "pr-open")
+                .is_none()
+        );
+
+        // A request held at the step the Task stands at survives a move that
+        // keeps it there, and is dropped by one that leaves it.
+        let current = runtime
+            .store
+            .playbook_for_project(&project_id)
+            .unwrap()
+            .milestones[1]
+            .id
+            .clone();
+        hold(&mut runtime, &project_id, "task-1", 3_000);
+        let revision = runtime.state_revision();
+        runtime
+            .set_task_playbook_position(&project_id, "task-1", 1, 1, revision, 4_000)
+            .unwrap();
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", &current)
+                .is_some()
+        );
+        let revision = runtime.state_revision();
+        runtime
+            .set_task_playbook_position(&project_id, "task-1", 0, 1, revision, 5_000)
+            .unwrap();
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", &current)
+                .is_none()
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_closed_task_s_held_request_is_dropped_when_another_is_held() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        hold(&mut runtime, &project_id, "task-1", 1_000);
+        runtime
+            .store
+            .set_task_status(
+                &runtime.write_authority,
+                "task-1",
+                termloop_domain::TaskStatus::Closed,
+                2_000,
+            )
+            .unwrap();
+        hold(&mut runtime, &project_id, "task-2", 3_000);
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", "pr-open")
+                .is_none()
+        );
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-2", "pr-open")
+                .is_some()
+        );
         std::fs::remove_dir_all(root).ok();
     }
 

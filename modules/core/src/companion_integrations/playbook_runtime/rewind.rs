@@ -125,8 +125,10 @@ impl CoreRuntime {
             rewind_count,
             pull_request_number: None,
             due_at_epoch_ms: None,
-            steward_request: previous.and_then(|answer| answer.steward_request.clone()),
-            steward_request_count: previous.map_or(0, |answer| answer.steward_request_count),
+            // The request belonged to the work just sent back; the reworked
+            // result starts this step without one.
+            steward_request: None,
+            steward_request_count: 0,
         };
         let task_title = assignment.waiting[0].title.clone();
         let message = format!(
@@ -252,6 +254,10 @@ impl CoreRuntime {
                 self.store.revision(),
             )
             .map_err(crate::store_error)?;
+        // The Task now stands at the target, which has no answer yet, so no
+        // request held for any of its steps still applies.
+        self.pending_playbook_steward_requests
+            .release_task(send.task_id, None);
         self.finish_steward_step_check(capability, completed_at_epoch_ms, &configuration);
         self.settle_agent_step_report(
             send.task_id,
@@ -496,6 +502,19 @@ mod tests {
             })
         );
         let capability = claim.capability.unwrap();
+        // A request the Steward sent for the work about to be sent back.
+        assert!(
+            runtime
+                .record_playbook_steward_request(
+                    &project_id,
+                    "task-1",
+                    termloop_domain::PlaybookStewardRequestKind::Message,
+                    "agent-1",
+                    "Deploy the fix",
+                    NOW + 1,
+                )
+                .unwrap()
+        );
         // Only the claimed Task can be sent back.
         assert!(matches!(
             runtime.report_steward_step_rewind(
@@ -535,6 +554,15 @@ mod tests {
         assert_eq!(
             deployed.evidence,
             "Sent back to “pr-open completed” (1/1): Fix PR #520 is open."
+        );
+        // The rewound step starts without the old request, and none is held.
+        assert!(deployed.steward_request.is_none());
+        assert_eq!(deployed.steward_request_count, 0);
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", "deployed")
+                .is_none()
         );
         let view = runtime
             .playbook_runtime(json!({"projectId": project_id}))

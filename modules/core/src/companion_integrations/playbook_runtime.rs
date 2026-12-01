@@ -209,21 +209,25 @@ impl CoreRuntime {
                             && answer.verdict == PlaybookStepVerdict::Passed
                     })
                     .cloned()
-                    .unwrap_or_else(|| PlaybookStepProgress {
-                        task_id: task_id.to_owned(),
-                        milestone_id: milestone.id.clone(),
-                        routine_id: milestone.routine_id.clone(),
-                        verdict: PlaybookStepVerdict::Passed,
-                        evidence: "Position set manually from Task details.".into(),
-                        decided_at_epoch_ms,
-                        next_attempt_at_epoch_ms: None,
-                        evaluator: termloop_domain::PlaybookStepEvaluator::User,
-                        deterministic_fallback: None,
-                        rewind_count: 0,
-                        pull_request_number: None,
-                        due_at_epoch_ms: None,
-                        steward_request: None,
-                        steward_request_count: 0,
+                    .unwrap_or_else(|| {
+                        let (steward_request, steward_request_count) =
+                            self.steward_request_with_held(task_id, &milestone.id, None, 0);
+                        PlaybookStepProgress {
+                            task_id: task_id.to_owned(),
+                            milestone_id: milestone.id.clone(),
+                            routine_id: milestone.routine_id.clone(),
+                            verdict: PlaybookStepVerdict::Passed,
+                            evidence: "Position set manually from Task details.".into(),
+                            decided_at_epoch_ms,
+                            next_attempt_at_epoch_ms: None,
+                            evaluator: termloop_domain::PlaybookStepEvaluator::User,
+                            deterministic_fallback: None,
+                            rewind_count: 0,
+                            pull_request_number: None,
+                            due_at_epoch_ms: None,
+                            steward_request,
+                            steward_request_count,
+                        }
                     })
             })
             .collect::<Vec<_>>();
@@ -237,6 +241,15 @@ impl CoreRuntime {
                 expected_revision,
             )
             .map_err(crate::store_error)?;
+        // The manually passed steps took their held requests over; only the
+        // step the Task now stands at may still be waiting for its first answer.
+        self.pending_playbook_steward_requests.release_task(
+            task_id,
+            playbook
+                .milestones
+                .get(passed_milestone_count)
+                .map(|milestone| milestone.id.as_str()),
+        );
 
         // A report claimed before this explicit user decision must not arrive
         // later and move the Task again. Cancelling the old standing question
@@ -640,6 +653,7 @@ impl CoreRuntime {
         // run carries any reason the deterministic read could not decide.
         let (evaluator, deterministic_fallback) = self.claimed_step_evaluation(capability);
         let mut answers = Vec::with_capacity(verdicts.len());
+        let mut reached_due = Vec::with_capacity(verdicts.len());
         for verdict in &verdicts {
             let evidence = verdict.evidence.trim();
             if evidence.is_empty()
@@ -674,11 +688,19 @@ impl CoreRuntime {
                     )
                 })
                 .flatten();
-            let (steward_request, steward_request_count) = steward_request::merged_steward_request(
+            // The due time this check reached: the one it keeps, or the one
+            // it replaces with a declaration further ahead, which was still
+            // reached first.
+            let reached = |due: Option<u64>| due.filter(|due| *due <= completed_at_epoch_ms);
+            reached_due.push(
+                reached(due_at_epoch_ms)
+                    .or_else(|| reached(previous.and_then(|answer| answer.due_at_epoch_ms))),
+            );
+            let (steward_request, steward_request_count) = self.steward_request_with_held(
+                &verdict.task_id,
+                &assignment.milestone.id,
                 previous.and_then(|answer| answer.steward_request.as_ref()),
                 previous.map_or(0, |answer| answer.steward_request_count),
-                self.pending_playbook_steward_requests
-                    .get(&verdict.task_id, &assignment.milestone.id),
             );
             answers.push(PlaybookStepProgress {
                 task_id: verdict.task_id.clone(),
@@ -732,9 +754,7 @@ impl CoreRuntime {
             }
             // Reaching a declared due time is itself new: the same evidence
             // after it is a different finding from the one before it.
-            let due_reached = answer
-                .due_at_epoch_ms
-                .filter(|due| *due <= completed_at_epoch_ms);
+            let due_reached = reached_due[index];
             let source_key = step_waiting_source_key(
                 &assignment.milestone.id,
                 &answer.task_id,
@@ -3275,6 +3295,48 @@ pub(crate) mod tests {
         assert_eq!(after["stewardReviewRequired"], false);
         assert_eq!(after["stewardWakes"][0]["reason"], "alreadyHandled");
         assert_eq!(task_1_progress(&runtime).due_at_epoch_ms, Some(due_at));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_due_time_reached_by_a_check_declaring_the_next_one_still_wakes_the_steward() {
+        const HOUR: u64 = 60 * 60 * 1_000;
+        let (mut runtime, root, project_id) = auto_handled_pipeline();
+        let evidence = "Deployed to prd. /investigate is due one hour after the deploy.";
+        report_waiting(
+            &mut runtime,
+            &project_id,
+            "check-1",
+            evidence,
+            Some(3_600),
+            NOW,
+        );
+        let due_at = task_1_progress(&runtime).due_at_epoch_ms.unwrap();
+        let finding_id =
+            runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+        runtime
+            .resolve_routine_finding(&project_id, &finding_id, "dismissed", NOW + 2_000)
+            .unwrap();
+
+        // The check at the due moment already declares the next due time an
+        // hour ahead; the one it reached is still the Steward's to handle.
+        let due = report_waiting(
+            &mut runtime,
+            &project_id,
+            "check-2",
+            evidence,
+            Some(3_600),
+            due_at,
+        );
+        assert_eq!(due["stewardReviewRequired"], true);
+        assert_eq!(due["stewardWakes"][0]["reason"], "dueReached");
+        assert_eq!(
+            task_1_progress(&runtime).due_at_epoch_ms,
+            Some(due_at + 1_000 + HOUR)
+        );
         std::fs::remove_dir_all(root).ok();
     }
 

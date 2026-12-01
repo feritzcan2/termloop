@@ -368,15 +368,17 @@ async fn tool_call_inner(
             let recorded = match (&sent, principal.role()) {
                 // The step's evaluator reads this as the Steward's latest
                 // request to the Task's Agent.
-                (Ok(_), termloop_core::session_launch::AgentMcpRole::Steward { project_id }) => {
-                    core.record_steward_step_request(
+                (
+                    Ok(result),
+                    termloop_core::session_launch::AgentMcpRole::Steward { project_id },
+                ) if agent_message_submitted(result) => core
+                    .record_steward_step_request(
                         project_id,
                         &params.session_id,
                         &params.message,
                         super::current_epoch_ms(),
                     )
-                    .is_some()
-                }
+                    .is_some(),
                 _ => false,
             };
             let state_revision = core.state_revision();
@@ -1383,6 +1385,13 @@ async fn set_steward_task_brief(
     Ok(result)
 }
 
+/// Whether `send_to_agent` submitted the message. Core also answers Ok with
+/// a `failed` status when it delivered nothing, such as to an Agent whose
+/// previous turn failed; only a submitted message is a Steward request.
+fn agent_message_submitted(result: &Value) -> bool {
+    result["status"] == "submitting"
+}
+
 /// What a Steward request to a Task's Agent changes: its chat receipt and the
 /// step request recorded on the Task's Playbook answer.
 const STEWARD_REQUEST_TOPICS: [ProjectionTopic; 3] = [
@@ -2131,6 +2140,18 @@ fn json_rpc_error(id: Value, code: i64, message: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_submitted_agent_message_counts_as_a_steward_request() {
+        assert!(super::agent_message_submitted(
+            &serde_json::json!({"sessionId": "s", "status": "submitting"})
+        ));
+        assert!(!super::agent_message_submitted(&serde_json::json!({
+            "sessionId": "s",
+            "status": "failed",
+            "reason": "targetAgentTurnFailed",
+        })));
+    }
+
     use super::*;
     use axum::body::to_bytes;
 

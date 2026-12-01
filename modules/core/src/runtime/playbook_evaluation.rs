@@ -431,15 +431,17 @@ impl CoreRuntime {
             answer.task_id == evaluation.task_id
                 && Some(answer.milestone_id.as_str()) == milestone_id
         });
-        let (steward_request, steward_request_count) =
-            crate::companion_integrations::playbook_runtime::steward_request::merged_steward_request(
-                answer.and_then(|answer| answer.steward_request.as_ref()),
-                answer.map_or(0, |answer| answer.steward_request_count),
-                milestone_id.and_then(|milestone_id| {
-                    self.pending_playbook_steward_requests
-                        .get(&evaluation.task_id, milestone_id)
-                }),
-            );
+        let recorded = answer.and_then(|answer| answer.steward_request.as_ref());
+        let recorded_count = answer.map_or(0, |answer| answer.steward_request_count);
+        let (steward_request, steward_request_count) = match milestone_id {
+            Some(milestone_id) => self.steward_request_with_held(
+                &evaluation.task_id,
+                milestone_id,
+                recorded,
+                recorded_count,
+            ),
+            None => (recorded.cloned(), recorded_count),
+        };
         json!({
             "nowEpochMs": termloop_platform::current_epoch_ms(),
             "dueAtEpochMs": answer.and_then(|answer| answer.due_at_epoch_ms),

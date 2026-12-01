@@ -271,8 +271,12 @@ impl CoreRuntime {
                 .find(|answer| answer.milestone_id == milestone.id);
             let rewind_count = previous.map_or(0, |answer| answer.rewind_count);
             let pull_request_number = previous.and_then(|answer| answer.pull_request_number);
-            let steward_request = previous.and_then(|answer| answer.steward_request.clone());
-            let steward_request_count = previous.map_or(0, |answer| answer.steward_request_count);
+            let (steward_request, steward_request_count) = self.steward_request_with_held(
+                &task_id,
+                &milestone.id,
+                previous.and_then(|answer| answer.steward_request.as_ref()),
+                previous.map_or(0, |answer| answer.steward_request_count),
+            );
             let mut answers = answers
                 .into_iter()
                 .filter(|answer| answer.milestone_id != milestone.id)
@@ -302,6 +306,8 @@ impl CoreRuntime {
                     self.store.revision(),
                 )
                 .map_err(store_error)?;
+            self.pending_playbook_steward_requests
+                .release(&task_id, &milestone.id);
             // A check claimed before this verdict must not land afterwards
             // and move the Task again.
             self.tracker_runtime
@@ -628,6 +634,20 @@ mod tests {
             &project_id,
             PlaybookAgentReportPolicy::Trusted,
         );
+        // The Steward asked before the step had an answer; the trusted pass is
+        // that first answer and takes the request over.
+        assert!(
+            runtime
+                .record_playbook_steward_request(
+                    &project_id,
+                    "task-1",
+                    termloop_domain::PlaybookStewardRequestKind::Message,
+                    "implementer",
+                    "Open the pull request",
+                    NOW - 1,
+                )
+                .unwrap()
+        );
         let receipt = report(&mut runtime, "pr-open", 2, NOW).unwrap();
         assert_eq!(receipt.result["outcome"], "passed");
         assert!(receipt.position_changed);
@@ -635,6 +655,13 @@ mod tests {
         assert_eq!(position, PlaybookPosition::At(1));
         assert_eq!(answers[0].evaluator, PlaybookStepEvaluator::Agent);
         assert_eq!(answers[0].verdict, PlaybookStepVerdict::Passed);
+        assert_eq!(answers[0].steward_request_count, 1);
+        assert!(
+            runtime
+                .pending_playbook_steward_requests
+                .get("task-1", "pr-open")
+                .is_none()
+        );
         drop(runtime);
         std::fs::remove_dir_all(root).unwrap();
     }
