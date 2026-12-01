@@ -905,23 +905,27 @@ export function AssistantRail(props: Props) {
       ? `${stepRoutineCadence(node.retryDelaySeconds)}${approver ? ` · ${approver}` : ""}`
       : keptPipeline !== undefined ? `kept · ${keptPipeline}` : "not used by any step";
     const taskDragEnabled = !props.disabled && mutatingKey === undefined;
+    // A Task already standing here is not moved by dropping it here: that
+    // is a click whose pointer wobbled, and it must not rewrite the position.
+    const acceptsDrop = step !== undefined && draggedTaskId !== undefined
+      && !tasksAtStep.some((task) => task.id === draggedTaskId);
     return <div
-      className={`ar-pl-step${draggedTaskId && step !== undefined ? " task-drag-active" : ""}${dropRoutineId === routine.id ? " task-drop-target" : ""}`}
+      className={`ar-pl-step${acceptsDrop ? " task-drag-active" : ""}${dropRoutineId === routine.id ? " task-drop-target" : ""}`}
       key={routine.id}
       data-playbook-drop-position={step}
-      onDragOver={step !== undefined && draggedTaskId ? (event) => {
+      onDragOver={acceptsDrop ? (event) => {
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
       } : undefined}
-      onDragEnter={step !== undefined && draggedTaskId ? (event) => {
+      onDragEnter={acceptsDrop ? (event) => {
         event.preventDefault();
         setDropRoutineId(routine.id);
       } : undefined}
-      onDragLeave={step !== undefined && draggedTaskId ? (event) => {
+      onDragLeave={acceptsDrop ? (event) => {
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
         setDropRoutineId((current) => current === routine.id ? undefined : current);
       } : undefined}
-      onDrop={step !== undefined ? (event) => dropTaskAtStep(routine, step, event) : undefined}
+      onDrop={acceptsDrop && step !== undefined ? (event) => dropTaskAtStep(routine, step, event) : undefined}
     >
       <div
         className={`ar-routine playbook-step${assistantSelectionMatches(props.selection, selection) ? " selected" : ""}${routine.enabled ? "" : " off"}${step === undefined ? " unasked" : ""}`}

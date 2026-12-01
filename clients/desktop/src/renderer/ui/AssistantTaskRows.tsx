@@ -93,6 +93,21 @@ function CloseCompletedTaskButton(props: { task: Task; close: CloseCompletedTask
   </>;
 }
 
+/** Pointer travel under which a drag that dropped nowhere reads as a click. */
+const PLAYBOOK_ROW_CLICK_SLOP_PX = 12;
+/** Where each row's current native drag started; the row renders no state. */
+const rowDragStarts = new WeakMap<Element, { x: number; y: number }>();
+
+export function playbookRowDragWasClick(
+  start: { x: number; y: number },
+  end: { clientX: number; clientY: number; dataTransfer: { dropEffect: string } | null },
+): boolean {
+  if (end.dataTransfer && end.dataTransfer.dropEffect !== "none") return false;
+  // A drag that ends outside the window reports no position.
+  if (end.clientX === 0 && end.clientY === 0) return false;
+  return Math.hypot(end.clientX - start.x, end.clientY - start.y) <= PLAYBOOK_ROW_CLICK_SLOP_PX;
+}
+
 export function AssistantTaskRow(props: {
   task: Task;
   /** Every Task whose own step check is running; each is checked independently. */
@@ -120,6 +135,15 @@ export function AssistantTaskRow(props: {
   const draggable = props.task.status === "open" && props.beginDrag !== undefined;
   /** The ticket key leads the title, as on the Task rail's card. */
   const title = taskCardTitle(props.task.title, props.task.jira_url ? taskJiraIssueKey(props.task.jira_url) : undefined);
+  /** A click with a few pixels of pointer travel starts a native drag and
+      never fires `click`. A drag that barely moved and dropped nowhere was
+      that click, so it still opens the Task. */
+  const endDrag = (event: DragEvent<HTMLButtonElement>) => {
+    const start = rowDragStarts.get(event.currentTarget);
+    rowDragStarts.delete(event.currentTarget);
+    props.endDrag?.();
+    if (start && playbookRowDragWasClick(start, event)) props.openTask(props.task.id);
+  };
   return <div className="assistant-task-item" role="listitem"><button
     type="button"
     className={`assistant-task-row${processing ? " processing" : ""}${props.dragging ? " dragging" : ""}${props.highlighted ? " highlighted" : ""}`}
@@ -128,8 +152,11 @@ export function AssistantTaskRow(props: {
     data-playbook-task-id={draggable ? props.task.id : undefined}
     data-playbook-processing={processing ? "true" : undefined}
     aria-label={processing ? `${props.task.title}, processing now` : props.task.title}
-    onDragStart={draggable ? (event) => props.beginDrag?.(props.task, event) : undefined}
-    onDragEnd={draggable ? props.endDrag : undefined}
+    onDragStart={draggable ? (event) => {
+      rowDragStarts.set(event.currentTarget, { x: event.clientX, y: event.clientY });
+      props.beginDrag?.(props.task, event);
+    } : undefined}
+    onDragEnd={draggable ? endDrag : undefined}
     onClick={() => props.openTask(props.task.id)}
     onMouseEnter={props.taskHovered ? () => props.taskHovered?.(props.task.id) : undefined}
     onMouseLeave={props.taskHovered ? () => props.taskHovered?.(undefined) : undefined}

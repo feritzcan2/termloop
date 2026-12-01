@@ -35,6 +35,7 @@ import {
   AssistantTaskRow,
   AssistantTaskTail,
   assistantTaskPlacement,
+  playbookRowDragWasClick,
 } from "../src/renderer/ui/AssistantTaskRows.js";
 
 function session(templateRef: string | null): Session {
@@ -659,5 +660,16 @@ describe("Focusing the Builder terminal after Build pipeline with agent", () => 
 
   it("never steals focus without a live launch intent", () => {
     expect(playbookBuilderFocusSession(false, "session-9")).toBeUndefined();
+  });
+});
+
+describe("Playbook Task row clicks", () => {
+  it("reads a drag that barely moved and dropped nowhere as the click it was", () => {
+    const start = { x: 100, y: 40 };
+    const end = (clientX: number, clientY: number, dropEffect = "none") => ({ clientX, clientY, dataTransfer: { dropEffect } });
+    expect(playbookRowDragWasClick(start, end(104, 43))).toBe(true);
+    expect(playbookRowDragWasClick(start, end(160, 40))).toBe(false);
+    expect(playbookRowDragWasClick(start, end(104, 43, "move"))).toBe(false);
+    expect(playbookRowDragWasClick(start, end(0, 0))).toBe(false);
   });
 });
