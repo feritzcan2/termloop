@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CompanionMessageDto } from "@termloop/contract/current";
-import { StewardPetHost } from "../src/renderer/ui/StewardPetHost.js";
+import { StewardPetHost, stewardPresencePollDelayMs } from "../src/renderer/ui/StewardPetHost.js";
 
 function message(
   projectId: string,
@@ -351,6 +351,61 @@ describe("StewardPetHost Project transcript baseline", () => {
     expect(getPresence).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
     expect(getPresence).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
+  });
+
+  it("backs presence polling off while reads fail and resumes the cadence after success", async () => {
+    expect([0, 1, 2, 3, 4, 5, 9].map(stewardPresencePollDelayMs))
+      .toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+
+    vi.useFakeTimers();
+    let failing = true;
+    const getPresence = vi.fn(async () => {
+      if (failing) throw new Error("request timeout");
+      return {
+        configuration: { enabled: true, executorSessionId: "session-1" },
+        presence: { lastActivityAtEpochMs: null, activeCommandLabel: null, pendingProposal: false },
+      } as never;
+    });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+
+    await act(async () => {
+      root.render(createElement(StewardPetHost, {
+        projectId: "project-a",
+        refreshToken: 0,
+        sessions: [{ id: "session-1", lifecycle_state: "running" }] as never,
+        agentStatuses: [],
+        compact: true,
+        userBusy: false,
+        getSteward: async () => ({
+          configuration: { enabled: true, executorSessionId: "session-1" },
+          presence: { lastActivityAtEpochMs: null, activeCommandLabel: null, pendingProposal: false },
+        }) as never,
+        getPresence,
+        listTranscript: async () => ({ messages: [] }) as never,
+        respondToProposal: vi.fn(),
+        acceptSuggestion: vi.fn(),
+        listRuntime: async () => ({ reports: [] }) as never,
+        openSteward: vi.fn(),
+        dismissUtterance: vi.fn(),
+        openReference: vi.fn(),
+      }));
+    });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(getPresence).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_999); });
+    expect(getPresence).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(getPresence).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+    expect(getPresence).toHaveBeenCalledTimes(2);
+
+    failing = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(getPresence).toHaveBeenCalledTimes(3);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(getPresence).toHaveBeenCalledTimes(4);
     vi.useRealTimers();
   });
 });

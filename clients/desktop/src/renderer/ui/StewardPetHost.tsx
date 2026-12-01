@@ -23,6 +23,18 @@ import {
   type StewardPetUtterance,
 } from "./StewardPet.js";
 
+const STEWARD_PRESENCE_POLL_MS = 1_000;
+const STEWARD_PRESENCE_MAX_BACKOFF_MS = 30_000;
+
+/** Healthy reads poll every second; consecutive failures back off exponentially. */
+export function stewardPresencePollDelayMs(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return STEWARD_PRESENCE_POLL_MS;
+  return Math.min(
+    STEWARD_PRESENCE_POLL_MS * 2 ** Math.min(consecutiveFailures, 5),
+    STEWARD_PRESENCE_MAX_BACKOFF_MS,
+  );
+}
+
 /**
  * Loads the projections the pet reads and holds its client-local placement.
  * The pet itself stays purely presentational; this host owns nothing durable.
@@ -117,29 +129,43 @@ export function StewardPetHost(props: Props) {
   useEffect(() => {
     let current = true;
     let inFlight = false;
+    let failures = 0;
     let handle: number | undefined;
+    const schedule = () => {
+      if (!current || document.visibilityState === "hidden" || handle !== undefined) return;
+      handle = window.setTimeout(() => {
+        handle = undefined;
+        refreshPresence();
+      }, stewardPresencePollDelayMs(failures));
+    };
+    // A stalled or restarting daemon fails every read until its timeout; back
+    // off instead of queueing another full timeout behind it every second.
     const refreshPresence = () => {
       if (inFlight) return;
       inFlight = true;
       void (props.getPresence ?? props.getSteward)()
         .then((result) => {
+          failures = 0;
           if (!current) return;
           setSteward(result.configuration);
           setPresence(result.presence);
           setNowEpochMs(Date.now());
         })
-        .catch(() => undefined)
-        .finally(() => { inFlight = false; });
+        .catch(() => { failures += 1; })
+        .finally(() => {
+          inFlight = false;
+          schedule();
+        });
     };
     const stop = () => {
       if (handle === undefined) return;
-      window.clearInterval(handle);
+      window.clearTimeout(handle);
       handle = undefined;
     };
     const start = (refreshNow: boolean) => {
       if (document.visibilityState === "hidden" || handle !== undefined) return;
       if (refreshNow) refreshPresence();
-      handle = window.setInterval(refreshPresence, 1_000);
+      else schedule();
     };
     const visibilityChanged = () => {
       if (document.visibilityState === "hidden") stop();
