@@ -24,6 +24,7 @@ import {
   truncatePlaybookLabel,
   utf8ByteLength,
   changeMilestoneAgentReportForRoutine,
+  changeMilestoneStewardDeliveryForRoutine,
   changeMilestoneCheckForRoutine,
   changeMilestoneEvaluatorModelsForRoutine,
   changeMilestoneActiveHoursForRoutine,
@@ -354,6 +355,16 @@ describe("Task Agent step reports", () => {
     expect(changeMilestoneAgentReportForRoutine(human, "routine-pr", "off")?.milestones[0]?.agentReport).toBe("off");
     expect(playbookMilestoneWithGate({ ...automatic(), agentReport: "trusted" }, "human", "ferit").agentReport).toBe("signal");
     expect(playbookMilestoneFieldIssues({ ...milestone(), agentReport: "trusted" }).gate).not.toHaveLength(0);
+  });
+
+  it("stores only an every-check Steward delivery and drops the default", () => {
+    const draft = playbookDraftFromDto(playbook({ milestones: [automatic()] }));
+    const every = changeMilestoneStewardDeliveryForRoutine(draft, "routine-merged", "everyCheck");
+    expect(every?.milestones[0]?.stewardDelivery).toBe("everyCheck");
+    expect(playbookMilestonesForWire(every!.milestones)[0]?.stewardDelivery).toBe("everyCheck");
+    const back = changeMilestoneStewardDeliveryForRoutine(every!, "routine-merged", "onChange");
+    expect(back?.milestones[0]).not.toHaveProperty("stewardDelivery");
+    expect(changeMilestoneStewardDeliveryForRoutine(draft, "missing", "everyCheck")).toBeUndefined();
   });
 
   it("drops the new-pull-request restart when a step becomes a human gate", () => {

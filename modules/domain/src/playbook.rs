@@ -33,6 +33,10 @@ pub const PLAYBOOK_EVALUATOR_MODEL_MAX_BYTES: usize = 80;
 /// An IANA time zone name an active-hours window is read in.
 pub const PLAYBOOK_TIME_ZONE_MAX_BYTES: usize = 64;
 pub const MINUTES_PER_DAY: u16 = 24 * 60;
+/// The furthest ahead an evaluator may declare a waiting step's action due.
+pub const PLAYBOOK_DUE_IN_MAX_SECONDS: u64 = 7 * 86_400;
+/// The short excerpt kept of the Steward's latest request to a Task Agent.
+pub const PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES: usize = 300;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,6 +93,23 @@ pub struct PlaybookMilestone {
     /// window for this step. `None` follows the Playbook.
     #[serde(default)]
     pub active_hours: Option<PlaybookActiveHours>,
+    /// When a waiting finding at this step is handed to the Steward.
+    /// Documents written before it hand over only changed findings.
+    #[serde(default)]
+    pub steward_delivery: PlaybookStewardDelivery,
+}
+
+/// When a step's unpassed verdict is handed to the Steward.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybookStewardDelivery {
+    /// Only a finding the Steward has not already handled: new evidence, or
+    /// an action the evaluator declared due has come due.
+    #[default]
+    OnChange,
+    /// Every unpassed check, even when its evidence repeats one the Steward
+    /// already handled.
+    EveryCheck,
 }
 
 /// A daily window of wall-clock hours in one time zone. Outside it, a step's
@@ -421,6 +442,47 @@ pub struct PlaybookStepProgress {
     /// and a newer one sends the Task back to this step.
     #[serde(default)]
     pub pull_request_number: Option<u64>,
+    /// When the action this unpassed step waits for comes due, as the
+    /// evaluator declared it. Once reached, the next check hands its finding
+    /// to the Steward even when the evidence text did not change.
+    #[serde(default)]
+    pub due_at_epoch_ms: Option<u64>,
+    /// The Steward's latest request to this Task's Agent while the Task stood
+    /// at this step, and how many it sent. Current state carried across this
+    /// row's replacements, never a log.
+    #[serde(default)]
+    pub steward_request: Option<PlaybookStewardRequest>,
+    #[serde(default)]
+    pub steward_request_count: u32,
+}
+
+/// How the Steward reached a Task's Agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybookStewardRequestKind {
+    /// A message delivered to the running Task Agent.
+    Message,
+    /// A Task Agent the Steward started with an initial request.
+    AgentStart,
+}
+
+/// The Steward's latest request to a Task's Agent at one step.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookStewardRequest {
+    pub kind: PlaybookStewardRequestKind,
+    pub session_id: String,
+    /// The request's opening words, bounded.
+    pub summary: String,
+    pub sent_at_epoch_ms: u64,
+}
+
+impl PlaybookStewardRequest {
+    pub fn is_valid(&self) -> bool {
+        !self.session_id.trim().is_empty()
+            && self.session_id.len() <= 128
+            && self.summary.len() <= PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES
+    }
 }
 
 /// Where one Task stands on a pipeline, derived from its stored answers.
@@ -466,6 +528,10 @@ impl PlaybookStepProgress {
             && valid_entry_id(&self.milestone_id)
             && valid_routine_reference(&self.routine_id)
             && valid_optional_text(&self.evidence, PLAYBOOK_EVIDENCE_MAX_BYTES)
+            && self
+                .steward_request
+                .as_ref()
+                .is_none_or(PlaybookStewardRequest::is_valid)
             // A fallback explains why the Routine answered; a deterministic
             // answer has none.
             && (self.evaluator == PlaybookStepEvaluator::Routine
@@ -680,6 +746,7 @@ mod tests {
             restart_on_new_pull_request: false,
             evaluator_models: None,
             active_hours: None,
+            steward_delivery: PlaybookStewardDelivery::OnChange,
         }
     }
 
@@ -708,6 +775,9 @@ mod tests {
             deterministic_fallback: None,
             rewind_count: 0,
             pull_request_number: None,
+            due_at_epoch_ms: None,
+            steward_request: None,
+            steward_request_count: 0,
         }
     }
 

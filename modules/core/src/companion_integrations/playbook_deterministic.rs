@@ -266,6 +266,7 @@ impl CoreRuntime {
                 task_id,
                 verdict,
                 evidence,
+                due_in_seconds: None,
             }],
             termloop_platform::generate_opaque_id(),
             now_epoch_ms,

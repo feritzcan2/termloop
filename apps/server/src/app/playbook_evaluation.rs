@@ -165,6 +165,7 @@ pub(super) async fn complete(
                 verdict,
                 params.evidence,
                 criteria,
+                params.due_in_seconds,
             ),
             None => core.complete_playbook_evaluation_rewind(
                 token,

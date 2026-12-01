@@ -6,7 +6,9 @@ use termloop_domain::{
     RunSetupPolicy, StewardAgentId, StewardConfiguration, TrackerConfiguration,
 };
 
+mod patch;
 mod run_snapshot;
+pub use patch::{JsonPatchOp, JsonPatchOperation};
 
 use crate::companion_integrations::playbook::{PlaybookMilestoneDraft, PlaybookPipelineDraft};
 use crate::{
@@ -210,6 +212,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             restart_on_new_pull_request: false,
             evaluator_models: None,
             active_hours: None,
+            steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
         })
     }
 }

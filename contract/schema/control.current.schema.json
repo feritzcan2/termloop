@@ -2912,6 +2912,7 @@
         "task_set_steward_brief",
         "configuration_version_read",
         "configuration_version_write",
+        "configuration_version_patch",
         "agent_library_read",
         "agent_profile_create",
         "playbook_evaluation_read",
@@ -3001,7 +3002,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 41,
+          "maxItems": 42,
           "uniqueItems": true
         }
       }
@@ -17150,6 +17151,9 @@
               "type": "null"
             }
           ]
+        },
+        "stewardDelivery": {
+          "$ref": "#/$defs/playbookStewardDelivery"
         }
       }
     },
@@ -17255,6 +17259,9 @@
               "type": "null"
             }
           ]
+        },
+        "stewardDelivery": {
+          "$ref": "#/$defs/playbookStewardDelivery"
         }
       }
     },
@@ -17474,7 +17481,33 @@
         "agentReport": { "$ref": "#/$defs/playbookEvaluationAgentReportDto" },
         "criteria": { "description": "The evaluator's per-criterion findings behind its verdict.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/playbookCriterionCheckDto" } },
         "pullRequestNumber": { "description": "The pull request the step passed with, when it follows one.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
-        "rewoundTo": { "$ref": "#/$defs/playbookEvaluationStepRefDto" }
+        "rewoundTo": { "$ref": "#/$defs/playbookEvaluationStepRefDto" },
+        "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" }
+      }
+    },
+    "playbookStewardDelivery": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStewardDelivery",
+      "description": "When an unpassed check at this step is handed to the Steward: onChange only for a finding it has not handled (new evidence, or a declared due time reached); everyCheck on every unpassed check. Absent means onChange.",
+      "type": "string",
+      "enum": ["onChange", "everyCheck"]
+    },
+    "playbookStewardWakeReason": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStewardWakeReason",
+      "type": "string",
+      "enum": ["stepPassed", "newFinding", "evidenceChanged", "stillPending", "dueReached", "everyCheck", "alreadyHandled", "proposalPending", "actionHandlingOff", "findingQueueFull"]
+    },
+    "playbookStewardWakeDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStewardWakeDto",
+      "description": "Whether this check's verdict asked the Steward to review it, and why.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requested", "reason"],
+      "properties": {
+        "requested": { "type": "boolean" },
+        "reason": { "$ref": "#/$defs/playbookStewardWakeReason" }
       }
     },
     "playbookEvaluationAgentReportDto": {

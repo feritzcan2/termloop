@@ -271,6 +271,8 @@ impl CoreRuntime {
                 .find(|answer| answer.milestone_id == milestone.id);
             let rewind_count = previous.map_or(0, |answer| answer.rewind_count);
             let pull_request_number = previous.and_then(|answer| answer.pull_request_number);
+            let steward_request = previous.and_then(|answer| answer.steward_request.clone());
+            let steward_request_count = previous.map_or(0, |answer| answer.steward_request_count);
             let mut answers = answers
                 .into_iter()
                 .filter(|answer| answer.milestone_id != milestone.id)
@@ -287,6 +289,9 @@ impl CoreRuntime {
                 deterministic_fallback: None,
                 rewind_count,
                 pull_request_number,
+                due_at_epoch_ms: None,
+                steward_request,
+                steward_request_count,
             });
             self.store
                 .replace_task_playbook_progress(
@@ -557,6 +562,7 @@ mod tests {
                     task_id: "task-1".into(),
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No pull request yet".into(),
+                    due_in_seconds: None,
                 }],
                 "report-first".into(),
                 NOW + 1,
@@ -600,6 +606,7 @@ mod tests {
                     task_id: "task-1".into(),
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "Pull request #42 is still a draft".into(),
+                    due_in_seconds: None,
                 }],
                 "report-nudged".into(),
                 NOW + 20_000,

@@ -98,6 +98,7 @@ impl CoreRuntime {
                     task_id,
                     verdict: PlaybookStepVerdict::Blocked,
                     evidence,
+                    due_in_seconds: None,
                 }],
                 report_id,
                 completed_at_epoch_ms,
@@ -123,6 +124,9 @@ impl CoreRuntime {
             deterministic_fallback,
             rewind_count,
             pull_request_number: None,
+            due_at_epoch_ms: None,
+            steward_request: previous.and_then(|answer| answer.steward_request.clone()),
+            steward_request_count: previous.map_or(0, |answer| answer.steward_request_count),
         };
         let task_title = assignment.waiting[0].title.clone();
         let message = format!(
@@ -567,6 +571,7 @@ mod tests {
                     task_id: "task-1".into(),
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "Fix PR #520 is open.".into(),
+                    due_in_seconds: None,
                 }],
                 "pr-pass".into(),
                 NOW + 5,

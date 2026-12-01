@@ -23,6 +23,7 @@ pub(super) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
         criteria: vec![],
         pull_request_number: None,
         rewound_to: None,
+        steward_wake: None,
     }
 }
 

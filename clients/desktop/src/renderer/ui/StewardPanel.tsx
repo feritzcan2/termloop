@@ -11,7 +11,7 @@ import type {
   RoutineRunNowResult,
   PlaybookAgentReportPolicy, PlaybookDto, PlaybookGetResult, PlaybookMilestoneDto, PlaybookRuntimeResult, PlaybookUpdateParams,
   AssistantPromptImproverTarget,
-  PlaybookEvaluatorSettingsDto, PlaybookEvaluationHistoryResult, PlaybookStepEvaluatorModelsDto, PlaybookActiveHoursDto, AutoCompactionSettingsDto,
+  PlaybookEvaluatorSettingsDto, PlaybookEvaluationHistoryResult, PlaybookStepEvaluatorModelsDto, PlaybookStewardDelivery, PlaybookActiveHoursDto, AutoCompactionSettingsDto,
 } from "@termloop/contract/current";
 import { assistantInitialView, defaultAssistantLaunchSelection, requestPlaybookBuilderSetup, routineIntervalLabel, type AssistantSelection, type AssistantView } from "./AssistantRail.js";
 import { Icon } from "./Icon.js";
@@ -25,11 +25,12 @@ import { assistantInstructionsEditableSuffix } from "../prompt-settings.js";
 import { routineDisplayStatus, statusExplanation } from "./assistant-status.js";
 import { CompanionTopicCard, currentStewardInteraction, groupCompanionTopics } from "./companion-chat.js";
 import { PlaybookAgentReportSelector } from "./PlaybookAgentReportSelector.js";
+import { PlaybookStewardDeliverySelector } from "./PlaybookStewardDeliverySelector.js";
 import { PlaybookCheckSelector } from "./PlaybookCheckSelector.js";
 import { PlaybookStepModelSelector } from "./PlaybookStepModelSelector.js";
 import { PlaybookActiveHoursEditor } from "./PlaybookActiveHoursEditor.js";
 import {
-  changeMilestoneAgentReportForRoutine, changeMilestoneCheckForRoutine, changeMilestoneEvaluatorModelsForRoutine, changeMilestoneActiveHoursForRoutine, playbookDraftFromDto, playbookRefusalMessage, resolvePlaybookSave,
+  changeMilestoneAgentReportForRoutine, changeMilestoneCheckForRoutine, changeMilestoneEvaluatorModelsForRoutine, changeMilestoneStewardDeliveryForRoutine, changeMilestoneActiveHoursForRoutine, playbookDraftFromDto, playbookRefusalMessage, resolvePlaybookSave,
   type PlaybookDraft, type PlaybookUpdateOutcome,
 } from "./playbook-policy.js";
 
@@ -486,6 +487,7 @@ export function StewardPanel(props: StewardPanelProps) {
       gate: selectedRoutineStep.gate,
       check: selectedRoutineStep.deterministicCheck ?? null,
       agentReport: selectedRoutineStep.agentReport ?? "signal",
+      stewardDelivery: selectedRoutineStep.stewardDelivery ?? "onChange",
       evaluatorModels: selectedRoutineStep.evaluatorModels ?? null,
       activeHours: selectedRoutineStep.activeHours ?? null,
     } : undefined}
@@ -496,6 +498,11 @@ export function StewardPanel(props: StewardPanelProps) {
     }) : undefined}
     saveAgentReport={updatePlaybook ? (agentReport) => run(async () => {
       setPlaybook(await saveStepAgentReport(props.projectId, selectedRoutine.id, agentReport, props.getPlaybook, updatePlaybook));
+    }) : undefined}
+    saveStewardDelivery={updatePlaybook ? (stewardDelivery) => run(async () => {
+      setPlaybook(await saveStepChange(props.projectId,
+        (draft) => changeMilestoneStewardDeliveryForRoutine(draft, selectedRoutine.id, stewardDelivery),
+        "This step is no longer in the Playbook.", props.getPlaybook, updatePlaybook));
     }) : undefined}
     saveEvaluatorModels={updatePlaybook ? (models) => run(async () => {
       setPlaybook(await saveStepChange(props.projectId,
@@ -809,6 +816,7 @@ export function RoutineContextEditor(props: {
     gate: PlaybookMilestoneDto["gate"];
     check: PlaybookMilestoneDto["deterministicCheck"];
     agentReport: PlaybookAgentReportPolicy;
+    stewardDelivery?: PlaybookStewardDelivery | undefined;
     evaluatorModels?: PlaybookStepEvaluatorModelsDto | null;
     activeHours?: PlaybookActiveHoursDto | null;
   } | undefined;
@@ -818,6 +826,7 @@ export function RoutineContextEditor(props: {
   saveEvaluatorModels?: ((models: PlaybookStepEvaluatorModelsDto | null) => Promise<void>) | undefined;
   saveCheck?: ((check: PlaybookMilestoneDto["deterministicCheck"]) => Promise<void>) | undefined;
   saveAgentReport?: ((agentReport: PlaybookAgentReportPolicy) => Promise<void>) | undefined;
+  saveStewardDelivery?: ((stewardDelivery: PlaybookStewardDelivery) => Promise<void>) | undefined;
   health: RoutineHealthDto | undefined;
   reports: readonly RoutineReportDto[];
   busy: boolean;
@@ -891,6 +900,11 @@ export function RoutineContextEditor(props: {
         agentReport={props.stepCheck.agentReport}
         busy={props.busy}
         save={props.saveAgentReport}
+      /> : null}
+      {props.stepRetryDelaySeconds !== undefined && props.stepCheck && props.saveStewardDelivery ? <PlaybookStewardDeliverySelector
+        stewardDelivery={props.stepCheck.stewardDelivery ?? "onChange"}
+        busy={props.busy}
+        save={props.saveStewardDelivery}
       /> : null}
       {props.stepRetryDelaySeconds !== undefined && props.stepCheck && props.saveEvaluatorModels ? <PlaybookStepModelSelector
         models={props.stepCheck.evaluatorModels ?? null}

@@ -33,6 +33,7 @@ test("MCP role definitions are generated and excluded from control methods", () 
     "steward_transcript_tail_read",
     "configuration_version_read",
     "configuration_version_write",
+    "configuration_version_patch",
   ]);
   assert.ok(!MCP_STEWARD_TOOLS.includes("steward_transcript_tail_read"));
   assert.deepEqual(MCP_AGENT_CREATOR_TOOLS, ["ask_to", "send_to_agent", "agent_library_read", "agent_profile_create"]);

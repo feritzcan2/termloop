@@ -28,7 +28,8 @@ fn role_profile_tools_are_generated_bounded_and_not_control_methods() {
             "companion_transcript_read",
             "steward_transcript_tail_read",
             "configuration_version_read",
-            "configuration_version_write"
+            "configuration_version_write",
+            "configuration_version_patch"
         ]
     );
     assert!(MCP_STEWARD_TOOLS.contains(&"task_create"));

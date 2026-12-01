@@ -49,6 +49,61 @@ pub struct PlaybookEvaluationRecord {
     /// The earlier step a `Rewound` check sent the Task back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rewound_to: Option<PlaybookEvaluationStepRef>,
+    /// Whether this check's verdict asked the Steward to act, and why.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steward_wake: Option<PlaybookStewardWake>,
+}
+
+/// Whether a finished check asked the Steward to act, and why. A requested
+/// review may still coalesce with one already on its way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaybookStewardWake {
+    pub requested: bool,
+    pub reason: PlaybookStewardWakeReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybookStewardWakeReason {
+    /// The Task passed the step; the Steward reviews the movement.
+    StepPassed,
+    /// A finding the Steward has not seen before.
+    NewFinding,
+    /// The pending finding's evidence changed.
+    EvidenceChanged,
+    /// The finding is still pending and is presented again.
+    StillPending,
+    /// The action the evaluator declared due has come due.
+    DueReached,
+    /// The step hands every unpassed check to the Steward.
+    EveryCheck,
+    /// The Steward already handled this exact finding.
+    AlreadyHandled,
+    /// A proposal awaiting the user owns the decision.
+    ProposalPending,
+    /// The Routine's action handling is off.
+    ActionHandlingOff,
+    /// The bounded queue of pending findings is full.
+    FindingQueueFull,
+}
+
+impl PlaybookStewardWakeReason {
+    /// Plain words for a report line.
+    pub fn describe(self) -> &'static str {
+        match self {
+            Self::StepPassed => "the Task passed this step",
+            Self::NewFinding => "new finding",
+            Self::EvidenceChanged => "the finding's evidence changed",
+            Self::StillPending => "the finding is still pending",
+            Self::DueReached => "the declared due time was reached",
+            Self::EveryCheck => "this step hands every check to the Steward",
+            Self::AlreadyHandled => "the Steward already handled this exact finding",
+            Self::ProposalPending => "a proposal is waiting for the user",
+            Self::ActionHandlingOff => "action handling is off",
+            Self::FindingQueueFull => "the pending finding queue is full",
+        }
+    }
 }
 
 pub const PLAYBOOK_CRITERIA_MAX: usize = 12;
@@ -135,6 +190,7 @@ impl PlaybookEvaluationRecord {
             criteria: finished.criteria.clone(),
             pull_request_number: finished.pull_request_number,
             rewound_to: finished.rewound_to.clone(),
+            steward_wake: finished.steward_wake,
             ..self.clone()
         }
     }
@@ -220,6 +276,7 @@ mod tests {
             criteria: vec![],
             pull_request_number: None,
             rewound_to: None,
+            steward_wake: None,
         }
     }
 

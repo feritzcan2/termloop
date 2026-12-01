@@ -10,14 +10,15 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use termloop_contract::current::{
-    self as protocol, AskToParams, AskToTarget, ConfigurationVersionWriteParams,
-    McpStewardAgentMessageParams, McpStewardBriefUpdateParams, McpStewardProjectAgentStartParams,
-    McpStewardSystemPromptUpdateParams, McpStewardTaskAgentStartParams, McpStewardTaskCreateParams,
-    McpStewardTaskIdParams, McpStewardTaskRenameParams, McpStewardTaskSetJiraUrlParams,
-    McpStewardTaskUpdateBriefParams, McpTaskAgentTranscriptTailReadParams, ProjectionTopic,
-    ReplyToRequestParams, RoutineAssignmentCompleteParams, RoutineAssignmentStatus,
-    RoutineFindingResolveParams, SendToAgentParams, StewardTaskAgentRequestParams,
-    WorkflowDelegateParams, WorkflowStepCompleteParams,
+    self as protocol, AskToParams, AskToTarget, ConfigurationVersionPatchParams,
+    ConfigurationVersionWriteParams, McpStewardAgentMessageParams, McpStewardBriefUpdateParams,
+    McpStewardProjectAgentStartParams, McpStewardSystemPromptUpdateParams,
+    McpStewardTaskAgentStartParams, McpStewardTaskCreateParams, McpStewardTaskIdParams,
+    McpStewardTaskRenameParams, McpStewardTaskSetJiraUrlParams, McpStewardTaskUpdateBriefParams,
+    McpTaskAgentTranscriptTailReadParams, ProjectionTopic, ReplyToRequestParams,
+    RoutineAssignmentCompleteParams, RoutineAssignmentStatus, RoutineFindingResolveParams,
+    SendToAgentParams, StewardTaskAgentRequestParams, WorkflowDelegateParams,
+    WorkflowStepCompleteParams,
 };
 use tokio::time::Instant;
 
@@ -314,19 +315,44 @@ async fn tool_call_inner(
                     params.content,
                     params.summary,
                 );
-            match plan {
-                Ok(plan) => super::control::apply_configuration_plan(plan, state)
-                    .await
-                    .map(|applied| {
-                        json!({
-                            "activeVersionId": applied["activeVersion"]["id"],
-                            "sequence": applied["activeVersion"]["sequence"],
-                            "summary": applied["activeVersion"]["summary"],
-                            "stateRevision": applied["stateRevision"],
-                        })
-                    }),
-                Err(error) => Err(error),
-            }
+            apply_improver_configuration(plan, state).await
+        }
+        (
+            termloop_core::session_launch::AgentMcpRole::Improver { target },
+            "configuration_version_patch",
+        ) => {
+            let params: ConfigurationVersionPatchParams = serde_json::from_value(arguments)
+                .expect("generated MCP validation precedes decoding");
+            let operations = params
+                .operations
+                .into_iter()
+                .map(|operation| {
+                    let op = match operation.op.as_str() {
+                        "add" => termloop_core::JsonPatchOp::Add,
+                        "remove" => termloop_core::JsonPatchOp::Remove,
+                        "replace" => termloop_core::JsonPatchOp::Replace,
+                        "test" => termloop_core::JsonPatchOp::Test,
+                        _ => unreachable!("generated MCP validation bounds the patch op"),
+                    };
+                    termloop_core::JsonPatchOperation {
+                        op,
+                        path: operation.path,
+                        value: operation.value,
+                    }
+                })
+                .collect();
+            let plan = state
+                .core
+                .lock()
+                .await
+                .prepare_improver_configuration_patch(
+                    principal.session_id(),
+                    target,
+                    params.expected_active_version_id,
+                    operations,
+                    params.summary,
+                );
+            apply_improver_configuration(plan, state).await
         }
         (
             termloop_core::session_launch::AgentMcpRole::Interactive
@@ -337,11 +363,32 @@ async fn tool_call_inner(
         ) => {
             let params: SendToAgentParams = serde_json::from_value(arguments)
                 .expect("generated MCP validation precedes decoding");
-            state
-                .core
-                .lock()
-                .await
-                .send_to_agent(token, &params.session_id, &params.message)
+            let mut core = state.core.lock().await;
+            let sent = core.send_to_agent(token, &params.session_id, &params.message);
+            let recorded = match (&sent, principal.role()) {
+                // The step's evaluator reads this as the Steward's latest
+                // request to the Task's Agent.
+                (Ok(_), termloop_core::session_launch::AgentMcpRole::Steward { project_id }) => {
+                    core.record_steward_step_request(
+                        project_id,
+                        &params.session_id,
+                        &params.message,
+                        super::current_epoch_ms(),
+                    )
+                    .is_some()
+                }
+                _ => false,
+            };
+            let state_revision = core.state_revision();
+            drop(core);
+            if recorded {
+                let _ = state.invalidation_requests.try_send(InvalidationRequest {
+                    topics: STEWARD_REQUEST_TOPICS.to_vec(),
+                    state_revision,
+                    observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+                });
+            }
+            sent
         }
         (
             termloop_core::session_launch::AgentMcpRole::Interactive
@@ -692,8 +739,42 @@ async fn tool_call_inner(
                 None,
             )
         }
+        Err(termloop_core::CoreError::InvalidParams(field))
+            if name == "configuration_version_patch" && field.starts_with("operations") =>
+        {
+            tool_error(
+                id,
+                "invalidArguments",
+                &format!("invalid patch: {field}"),
+                None,
+            )
+        }
+        Err(termloop_core::CoreError::InvalidParams(field))
+            if name == "configuration_version_patch" && is_content_field(&field) =>
+        {
+            tool_error(
+                id,
+                "invalidArguments",
+                &format!("invalid patched configuration content: {field}"),
+                None,
+            )
+        }
         Err(error) => core_tool_error(id, &error),
     }
+}
+
+/// Applies a prepared Improve snapshot and reports its new active version.
+async fn apply_improver_configuration(
+    plan: Result<termloop_core::ConfigurationApplicationPlan, termloop_core::CoreError>,
+    state: &AppState,
+) -> Result<Value, termloop_core::CoreError> {
+    let applied = super::control::apply_configuration_plan(plan?, state).await?;
+    Ok(json!({
+        "activeVersionId": applied["activeVersion"]["id"],
+        "sequence": applied["activeVersion"]["sequence"],
+        "summary": applied["activeVersion"]["summary"],
+        "stateRevision": applied["stateRevision"],
+    }))
 }
 
 /// Core names a rejected snapshot field as `content` or a bounded
@@ -784,7 +865,7 @@ fn role_instructions(role: &termloop_core::session_launch::AgentMcpRole) -> &'st
             "Interactive Session profile. When a visible Core-managed workflow step is active, use only workflow_delegate and workflow_step_complete as that prompt directs; Core owns its participant and transition. Otherwise use ask_to whenever the user wants another Claude or Codex involved — ask, consult, discuss, second opinion, or review — including short provider-named requests in any language such as 'ask codex' or 'discuss this with codex'; the user never has to name TermLoop, MCP, or the tool, and you compose the helper's message from the current conversation. Use send_to_agent instead whenever an exact existing TermLoop Session ID is present and the user wants something delivered there — any phrasing, any language — or to return an answer to a received TermLoop handoff using its exact Source Session ID; compose that message yourself, never guess or fuzzily resolve a Session ID, the target may be in any Project or worktree, and you must not poll for a reply. When you are the Agent working a Task whose Project walks a Playbook, read the step your Task stands at with playbook_step_read, and when your own work meets or is blocked at that step's completion criteria, report it once with playbook_step_report; a report is a claim the step's evaluator verifies unless that step trusts it. When the user or a TermLoop Quick Action instruction asks for a Jira issue or Task for some work — for example 'promote this to Jira' or 'open another task for that', in any language — propose it once with propose_jira_task after you understand that work, then wait for the user's answer; do not draft the issue in chat or ask the user to confirm it, its project, or its epic first, because the proposal is where the user reviews and edits it."
         }
         termloop_core::session_launch::AgentMcpRole::Improver { .. } => {
-            "Target-bound Improve Agent profile. Read the active snapshot through configuration_version_read. To debug how the Steward or a Routine actually behaved, read routine_report_read, companion_transcript_read, and steward_transcript_tail_read before concluding; never say the Steward's records are invisible without trying them. Discuss and prepare changes freely, but call configuration_version_write only after the user says to apply, save, use, or an equivalent confirmation. That call applies the target's normal configuration command and records a new active snapshot only when the effective content changed; preserve every field the user did not ask to change."
+            "Target-bound Improve Agent profile. Read the active snapshot through configuration_version_read. To debug how the Steward or a Routine actually behaved, read routine_report_read, companion_transcript_read, and steward_transcript_tail_read before concluding; never say the Steward's records are invisible without trying them. Discuss and prepare changes freely, but call configuration_version_write or configuration_version_patch only after the user says to apply, save, use, or an equivalent confirmation. For a JSON snapshot, prefer configuration_version_patch when the change touches one or a few fields, and configuration_version_write for wide rewrites. That call applies the target's normal configuration command and records a new active snapshot only when the effective content changed; preserve every field the user did not ask to change."
         }
         termloop_core::session_launch::AgentMcpRole::Steward { .. } => {
             "Authenticated Project Steward profile. Follow the visible versioned Steward and assignment prompts. Hold one assignment at a time, inspect its exact Task identity with task_read, apply its authorized waiting policy, verify provider truth live with the tools available in this Session, then complete the exact claim. Handle required findings and continue through steward_next_assignment until idle; never poll an idle result. You may ask or delegate to only the canonical existing Task Agent selected by task_read; never launch a duplicate."
@@ -1302,6 +1383,14 @@ async fn set_steward_task_brief(
     Ok(result)
 }
 
+/// What a Steward request to a Task's Agent changes: its chat receipt and the
+/// step request recorded on the Task's Playbook answer.
+const STEWARD_REQUEST_TOPICS: [ProjectionTopic; 3] = [
+    ProjectionTopic::Companion,
+    ProjectionTopic::Steward,
+    ProjectionTopic::Playbook,
+];
+
 async fn send_steward_agent_message(
     project_id: &str,
     steward_session_id: &str,
@@ -1325,7 +1414,7 @@ async fn send_steward_agent_message(
     let state_revision = core.state_revision();
     drop(core);
     let _ = state.invalidation_requests.try_send(InvalidationRequest {
-        topics: vec![ProjectionTopic::Companion, ProjectionTopic::Steward],
+        topics: STEWARD_REQUEST_TOPICS.to_vec(),
         state_revision,
         observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
     });
@@ -1385,7 +1474,7 @@ async fn steward_task_agent_request(
     let state_revision = core.state_revision();
     drop(core);
     let _ = state.invalidation_requests.try_send(InvalidationRequest {
-        topics: vec![ProjectionTopic::Companion, ProjectionTopic::Steward],
+        topics: STEWARD_REQUEST_TOPICS.to_vec(),
         state_revision,
         observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
     });
@@ -1685,6 +1774,7 @@ fn playbook_assignment_verdict(
             RoutineAssignmentStatus::Rewind => PlaybookStepVerdict::Waiting,
         },
         evidence: params.evidence,
+        due_in_seconds: None,
     })
 }
 
@@ -2167,7 +2257,8 @@ mod tests {
                 "companion_transcript_read",
                 "steward_transcript_tail_read",
                 "configuration_version_read",
-                "configuration_version_write"
+                "configuration_version_write",
+                "configuration_version_patch"
             ]
         );
         assert!(!tool_names(&steward).contains(&"steward_transcript_tail_read"));

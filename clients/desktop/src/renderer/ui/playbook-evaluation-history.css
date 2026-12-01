@@ -23,6 +23,8 @@
 .peh-details dd { margin: 0; overflow-wrap: anywhere; }
 .peh-claim { margin: 12px 0 0; padding: 8px 10px; border-left: 2px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.6; color: var(--text-muted); }
 .peh-claim span { font-weight: 500; }
+.peh-wake { margin: 0 0 12px; font-size: 11px; color: var(--text-muted); }
+.peh-wake.requested { color: var(--text); }
 .peh-criteria { margin: 0 0 10px; font-size: 11px; }
 .peh-criteria summary { cursor: pointer; color: var(--text-muted); }
 .peh-criteria ul { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }

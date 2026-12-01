@@ -162,6 +162,7 @@ fn evaluator(runtime: &mut CoreRuntime, claim: &StewardRoutineClaim) {
                 criteria: vec![],
                 pull_request_number: None,
                 rewound_to: None,
+                steward_wake: None,
             },
         )
         .unwrap();
@@ -305,6 +306,7 @@ fn an_unmeasured_single_agent_is_usable_and_duplicate_claim_reuses_one_fork() {
                 task_id: "task-1".into(),
                 verdict: PlaybookStepVerdict::Passed,
                 evidence: "Unrequested fallback proof".into(),
+                due_in_seconds: None,
             }],
             "fallback-report".into(),
             termloop_platform::current_epoch_ms()
@@ -441,7 +443,8 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             "evaluation-check",
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
-            vec![]
+            vec![],
+            None
         ),
         Err(CoreError::CapabilityDenied)
     ));
@@ -469,7 +472,8 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             "other-check",
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
-            vec![]
+            vec![],
+            None
         ),
         Err(CoreError::CapabilityDenied)
     ));
@@ -479,7 +483,8 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             vec![StewardStepVerdict {
                 task_id: "task-1".into(),
                 verdict: PlaybookStepVerdict::Passed,
-                evidence: "Unrequested Steward answer".into()
+                evidence: "Unrequested Steward answer".into(),
+                due_in_seconds: None,
             }],
             "steward-report".into(),
             termloop_platform::current_epoch_ms()
@@ -494,6 +499,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
         )
         .unwrap();
     assert_eq!(completed["result"]["passedCount"], 1);
@@ -504,6 +510,10 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
     assert_eq!(history["entries"][0]["outcome"], "passed");
     assert_eq!(history["entries"][0]["evidence"], "PR 42 verified");
     assert_eq!(history["entries"][0]["taskTitle"], "Task snapshot");
+    assert_eq!(
+        history["entries"][0]["stewardWake"],
+        json!({"requested": true, "reason": "stepPassed"})
+    );
 
     assert_eq!(runtime.store.playbook_step_progress().len(), 1);
     assert!(matches!(
@@ -526,7 +536,8 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             "evaluation-check",
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
-            vec![]
+            vec![],
+            None
         ),
         Err(CoreError::CapabilityDenied)
     ));
@@ -599,7 +610,8 @@ fn changing_policy_or_manually_moving_task_rejects_the_in_flight_answer() {
                 "evaluation-check",
                 PlaybookStepVerdict::Passed,
                 "Old evidence".into(),
-                vec![]
+                vec![],
+                None
             ),
             Err(CoreError::TrackerReportStale)
         ));
@@ -693,6 +705,7 @@ fn editing_another_step_advances_the_playbook_but_keeps_the_running_evaluation()
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
         )
         .unwrap();
     std::fs::remove_dir_all(root).unwrap();
@@ -879,7 +892,8 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
             "evaluation-check",
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
-            too_many
+            too_many,
+            None
         ),
         Err(CoreError::InvalidParams(_))
     ));
@@ -893,6 +907,7 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
                 criterion("A pull request is open", PlaybookCriterionStatus::Met),
                 criterion("CI is green", PlaybookCriterionStatus::Unknown),
             ],
+            None,
         )
         .unwrap();
     let history = runtime
@@ -982,4 +997,52 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
         Err(CoreError::NotFound)
     ));
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() {
+    let (mut runtime, root, project) = pipeline_runtime();
+    let claim = claim(&mut runtime, &project);
+    evaluator(&mut runtime, &claim);
+    let read = runtime.read_playbook_evaluation("reviewer-token").unwrap();
+    assert!(read["stepState"]["stewardRequest"].is_null());
+    assert_eq!(read["stepState"]["stewardRequestCount"], 0);
+    assert!(matches!(
+        runtime.complete_playbook_evaluation(
+            "reviewer-token",
+            "evaluation-check",
+            PlaybookStepVerdict::Waiting,
+            "Deployed to prd; investigation not yet due.".into(),
+            vec![],
+            Some(termloop_domain::PLAYBOOK_DUE_IN_MAX_SECONDS + 1),
+        ),
+        Err(CoreError::TrackerReportInvalid)
+    ));
+    runtime
+        .complete_playbook_evaluation(
+            "reviewer-token",
+            "evaluation-check",
+            PlaybookStepVerdict::Waiting,
+            "Deployed to prd; investigation not yet due.".into(),
+            vec![],
+            Some(60),
+        )
+        .unwrap();
+    let progress = runtime
+        .store
+        .playbook_step_progress()
+        .iter()
+        .find(|answer| answer.task_id == "task-1")
+        .unwrap();
+    let due_at = progress.due_at_epoch_ms.expect("the due time is recorded");
+    assert!(progress.next_attempt_at_epoch_ms.unwrap() <= due_at);
+    let history = runtime
+        .playbook_evaluation_history(json!({"projectId": project}))
+        .unwrap();
+    assert_eq!(
+        history["entries"][0]["stewardWake"],
+        // This step's Routine leaves findings to the user.
+        json!({"requested": false, "reason": "actionHandlingOff"})
+    );
+    std::fs::remove_dir_all(root).ok();
 }

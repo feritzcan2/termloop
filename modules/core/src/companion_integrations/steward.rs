@@ -384,7 +384,12 @@ impl CoreRuntime {
         message: &str,
         created_at_epoch_ms: u64,
     ) {
-        let task_id = self.canonical_task_of_agent_session(project_id, target_session_id);
+        let task_id = self.record_steward_step_request(
+            project_id,
+            target_session_id,
+            message,
+            created_at_epoch_ms,
+        );
         let content = format!(
             "Sent the Agent a message: “{}”",
             bounded_excerpt(message.trim(), STEWARD_RECEIPT_EXCERPT_MAX_BYTES)
@@ -397,6 +402,29 @@ impl CoreRuntime {
             Some(target_session_id.to_owned()),
             created_at_epoch_ms,
         );
+    }
+
+    /// Records a message the Steward delivered to a Task's canonical Agent as
+    /// that Task step's latest Steward request, and returns the Task. A
+    /// message to no Task's Agent records nothing; the message was already
+    /// delivered, so a recording failure never fails it.
+    pub fn record_steward_step_request(
+        &mut self,
+        project_id: &str,
+        target_session_id: &str,
+        message: &str,
+        sent_at_epoch_ms: u64,
+    ) -> Option<String> {
+        let task_id = self.canonical_task_of_agent_session(project_id, target_session_id)?;
+        let _ = self.record_playbook_steward_request(
+            project_id,
+            &task_id,
+            termloop_domain::PlaybookStewardRequestKind::Message,
+            target_session_id,
+            message,
+            sent_at_epoch_ms,
+        );
+        Some(task_id)
     }
 
     /// Records how the Steward resolved one finding, from the result of

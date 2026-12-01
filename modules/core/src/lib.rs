@@ -36,7 +36,7 @@ pub use companion_integrations::steward::{
 };
 pub use configuration_version::{
     ConfigurationApplicationCommit, ConfigurationApplicationEffects, ConfigurationApplicationPlan,
-    target_kind_wire,
+    JsonPatchOp, JsonPatchOperation, target_kind_wire,
 };
 pub use context_bank::{
     ContextBankCatalogPlan, ContextBankFilePlan, ContextBankSiblingConflictPlan,
@@ -85,6 +85,7 @@ pub use task_worktree::{
     TaskWorktreeProvisioningProgress, TaskWorktreeProvisioningStep, managed_task_checkout_names,
 };
 pub use termloop_domain::McpToolName;
+pub use termloop_domain::PlaybookStewardRequestKind;
 pub use termloop_domain::ProjectTaskAutomationConfiguration;
 pub use termloop_domain::RoutineActionHandling;
 pub use termloop_domain::RoutineTriggerMode;
@@ -239,6 +240,10 @@ pub struct CoreRuntime {
     /// Core lock. The exit reconciler must not open a continuation shell for
     /// them before the close parks them.
     pub(crate) pending_task_closes: HashMap<String, Vec<String>>,
+    /// Steward requests sent before their Task step's first answer.
+    /// Runtime-only and bounded; a daemon restart drops them.
+    pub(crate) pending_playbook_steward_requests:
+        companion_integrations::playbook_runtime::steward_request::PendingPlaybookStewardRequests,
     pub(crate) pending_agent_forks: HashSet<String>,
     /// Agent commands may exit while the user still needs the PTY as an
     /// interactive terminal. These runtime-only entries identify replacement
@@ -746,6 +751,7 @@ impl CoreRuntime {
             resume_ready: HashSet::new(),
             resume_failure_reaps: HashSet::new(),
             pending_task_closes: HashMap::new(),
+            pending_playbook_steward_requests: Default::default(),
             pending_agent_forks: HashSet::new(),
             agent_terminal_holds: HashSet::new(),
             pending_session_exits: HashMap::new(),

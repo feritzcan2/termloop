@@ -66,20 +66,23 @@ pub use playbook_evaluation::{
     PLAYBOOK_CRITERIA_MAX, PLAYBOOK_CRITERION_MAX_BYTES, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
     PlaybookAgentReportStatus, PlaybookCriterionCheck, PlaybookCriterionStatus,
     PlaybookEvaluationAgentReport, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
-    PlaybookEvaluationStepRef, playbook_criteria_are_valid,
+    PlaybookEvaluationStepRef, PlaybookStewardWake, PlaybookStewardWakeReason,
+    playbook_criteria_are_valid,
 };
 mod task_source;
 pub use playbook::{
     MINUTES_PER_DAY, PLAYBOOK_APPROVER_MAX_BYTES, PLAYBOOK_BASE_BRANCH_MAX_BYTES,
-    PLAYBOOK_ENTRY_ID_MAX_BYTES, PLAYBOOK_EVALUATOR_MODEL_MAX_BYTES, PLAYBOOK_EVIDENCE_MAX_BYTES,
-    PLAYBOOK_MILESTONES_MAX, PLAYBOOK_PIPELINE_NAME_MAX_BYTES, PLAYBOOK_RETRY_DELAY_MAX_SECONDS,
-    PLAYBOOK_RETRY_DELAY_MIN_SECONDS, PLAYBOOK_REWIND_MAX_TIMES, PLAYBOOK_REWIND_WHEN_MAX_BYTES,
-    PLAYBOOK_ROUTINE_ID_MAX_BYTES, PLAYBOOK_SAVED_PIPELINES_MAX, PLAYBOOK_TIME_ZONE_MAX_BYTES,
+    PLAYBOOK_DUE_IN_MAX_SECONDS, PLAYBOOK_ENTRY_ID_MAX_BYTES, PLAYBOOK_EVALUATOR_MODEL_MAX_BYTES,
+    PLAYBOOK_EVIDENCE_MAX_BYTES, PLAYBOOK_MILESTONES_MAX, PLAYBOOK_PIPELINE_NAME_MAX_BYTES,
+    PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS, PLAYBOOK_REWIND_MAX_TIMES,
+    PLAYBOOK_REWIND_WHEN_MAX_BYTES, PLAYBOOK_ROUTINE_ID_MAX_BYTES, PLAYBOOK_SAVED_PIPELINES_MAX,
+    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TIME_ZONE_MAX_BYTES,
     PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours, PlaybookAgentReportPolicy,
     PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookDeterministicCheckKind,
     PlaybookDeterministicFallback, PlaybookGateKind, PlaybookMilestone, PlaybookPipeline,
     PlaybookPosition, PlaybookStepEvaluator, PlaybookStepEvaluatorModels, PlaybookStepProgress,
-    PlaybookStepRewind, PlaybookStepVerdict, PlaybookWeekday, pipeline_position,
+    PlaybookStepRewind, PlaybookStepVerdict, PlaybookStewardDelivery, PlaybookStewardRequest,
+    PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
 };
 pub use task_source::{
     TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
@@ -191,6 +194,8 @@ pub enum McpToolName {
     ConfigurationVersionRead,
     #[serde(rename = "configuration_version_write")]
     ConfigurationVersionWrite,
+    #[serde(rename = "configuration_version_patch")]
+    ConfigurationVersionPatch,
     #[serde(rename = "agent_library_read")]
     AgentLibraryRead,
     #[serde(rename = "agent_profile_create")]
@@ -204,7 +209,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 42] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -241,6 +246,7 @@ impl McpToolName {
         Self::TaskSetStewardBrief,
         Self::ConfigurationVersionRead,
         Self::ConfigurationVersionWrite,
+        Self::ConfigurationVersionPatch,
         Self::AgentLibraryRead,
         Self::AgentProfileCreate,
         Self::PlaybookStepRead,
@@ -286,6 +292,7 @@ impl McpToolName {
             Self::TaskSetStewardBrief => "task_set_steward_brief",
             Self::ConfigurationVersionRead => "configuration_version_read",
             Self::ConfigurationVersionWrite => "configuration_version_write",
+            Self::ConfigurationVersionPatch => "configuration_version_patch",
             Self::AgentLibraryRead => "agent_library_read",
             Self::AgentProfileCreate => "agent_profile_create",
             Self::PlaybookStepRead => "playbook_step_read",
@@ -338,6 +345,7 @@ impl std::str::FromStr for McpToolName {
             "task_set_steward_brief" => Ok(Self::TaskSetStewardBrief),
             "configuration_version_read" => Ok(Self::ConfigurationVersionRead),
             "configuration_version_write" => Ok(Self::ConfigurationVersionWrite),
+            "configuration_version_patch" => Ok(Self::ConfigurationVersionPatch),
             "agent_library_read" => Ok(Self::AgentLibraryRead),
             "agent_profile_create" => Ok(Self::AgentProfileCreate),
             "playbook_step_read" => Ok(Self::PlaybookStepRead),
@@ -1593,6 +1601,7 @@ mod tests {
                 "task_set_steward_brief",
                 "configuration_version_read",
                 "configuration_version_write",
+                "configuration_version_patch",
                 "agent_library_read",
                 "agent_profile_create",
                 "playbook_step_read",

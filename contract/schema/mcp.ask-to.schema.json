@@ -593,6 +593,23 @@
         "openWorldHint": false
       }
     },
+    "configuration_version_patch": {
+      "description": "Apply a small change to the active snapshot of this authenticated Improve Agent Session's exact target without resending the whole snapshot. The active content must be a JSON document; operations are RFC 6902 JSON Patch (add, remove, replace, test) with RFC 6901 JSON Pointer paths, applied in order and all-or-nothing. The patched snapshot then goes through exactly the same validation, confirmation rule, and activation as configuration_version_write. Prefer it for edits to one or a few fields; use configuration_version_write for wide rewrites. Pass the exact expectedActiveVersionId returned by configuration_version_read and a short user-facing summary.",
+      "role": "improver",
+      "params": {
+        "$ref": "#/$defs/configurationVersionPatchParams"
+      },
+      "result": {
+        "$ref": "#/$defs/configurationVersionWriteResult"
+      },
+      "annotations": {
+        "title": "Patch the active configuration version",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
     "agent_library_read": {
       "description": "Read the reusable agent library, its exact revision, and supported provider model, working mode, and reasoning choices. Available only in the authenticated Agent Creator session. Read before proposing or creating an agent.",
       "role": "agentCreator",
@@ -714,6 +731,63 @@
     }
   },
   "$defs": {
+    "configurationVersionPatchParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ConfigurationVersionPatchParams",
+      "description": "An RFC 6902 JSON Patch applied to the active JSON snapshot for the exact target bound to this authenticated Improve Agent Session.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expectedActiveVersionId",
+        "operations",
+        "summary"
+      ],
+      "properties": {
+        "expectedActiveVersionId": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "operations": {
+          "description": "Applied in order. If any operation fails, including a failed test, nothing is applied.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/configurationVersionPatchOperation"
+          }
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 2048,
+          "x-utf8-max-bytes": 2048
+        }
+      }
+    },
+    "configurationVersionPatchOperation": {
+      "x-codegen": true,
+      "x-codegen-name": "ConfigurationVersionPatchOperation",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "path"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": ["add", "remove", "replace", "test"]
+        },
+        "path": {
+          "description": "RFC 6901 JSON Pointer, for example /pipelines/0/milestones/2/stewardDelivery. An empty string addresses the whole document; '-' appends to an array on add.",
+          "type": "string",
+          "maxLength": 1024
+        },
+        "value": {
+          "description": "Required for add, replace, and test; ignored for remove."
+        }
+      }
+    },
     "configurationVersionWriteParams": {
       "x-codegen": true,
       "x-codegen-name": "ConfigurationVersionWriteParams",
@@ -2518,6 +2592,12 @@
           "minLength": 1,
           "maxLength": 600,
           "x-utf8-max-bytes": 600
+        },
+        "dueInSeconds": {
+          "description": "Optional, for a pending or blocked step only: seconds from now until the action this step waits for comes due, as the step defines it (for example an investigation due one hour after a deploy). The step is checked again when it comes due, and the check that finds it due hands its finding to the Steward even if the evidence text repeats. Re-declare the same due time on each check until it is reached; omit it when nothing is time-based.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 604800
         },
         "criteria": {
           "description": "Optional: one entry per completion criterion you checked, in the step's order, with what you found for it. At most 12.",

@@ -89,6 +89,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             restart_on_new_pull_request: false,
             evaluator_models: None,
             active_hours: None,
+            steward_delivery: Default::default(),
         }],
         updated_at_epoch_ms: 1,
     }
@@ -540,6 +541,9 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         deterministic_fallback: None,
         rewind_count: 0,
         pull_request_number: None,
+        due_at_epoch_ms: None,
+        steward_request: None,
+        steward_request_count: 0,
     };
     let mut routine = store.tracker_configurations()[0].clone();
     routine.action_handling = RoutineActionHandling::Ask;
@@ -719,6 +723,9 @@ fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
         deterministic_fallback: None,
         rewind_count: 0,
         pull_request_number: None,
+        due_at_epoch_ms: None,
+        steward_request: None,
+        steward_request_count: 0,
     }
 }
 
@@ -1329,4 +1336,93 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
     let store = Store::open(&path).unwrap();
     assert!(store.playbook_step_progress().contains(&sent_back));
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_steward_request_is_the_latest_one_on_the_current_answer_never_a_log() {
+    let (path, mut store, authority) = project_with_pipeline("steward-request");
+    let request = |summary: &str, at: u64| termloop_domain::PlaybookStewardRequest {
+        kind: termloop_domain::PlaybookStewardRequestKind::Message,
+        session_id: "session-agent".into(),
+        summary: summary.into(),
+        sent_at_epoch_ms: at,
+    };
+
+    // No answer for the step yet: nothing to attach the request to.
+    let revision = store.revision();
+    assert!(matches!(
+        store.record_playbook_steward_request(
+            &authority,
+            "task-1",
+            "pr-approved",
+            request("Run /investigate", 20),
+            revision,
+        ),
+        Err(StoreError::NotFound)
+    ));
+
+    let revision = store.revision();
+    store
+        .record_playbook_step_progress(
+            &authority,
+            "project-a",
+            vec![answer("task-1", PlaybookStepVerdict::Waiting)],
+            revision,
+        )
+        .unwrap();
+    let revision = store.revision();
+    assert!(matches!(
+        store.record_playbook_steward_request(
+            &authority,
+            "task-1",
+            "pr-approved",
+            request("stale", 20),
+            revision - 1,
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    assert!(matches!(
+        store.record_playbook_steward_request(
+            &authority,
+            "task-1",
+            "pr-approved",
+            request(&"x".repeat(301), 20),
+            revision,
+        ),
+        Err(StoreError::ConstraintViolation)
+    ));
+    store
+        .record_playbook_steward_request(
+            &authority,
+            "task-1",
+            "pr-approved",
+            request("Run /investigate", 20),
+            revision,
+        )
+        .unwrap();
+    let revision = store.revision();
+    let recorded = store
+        .record_playbook_steward_request(
+            &authority,
+            "task-1",
+            "pr-approved",
+            request("Run /investigate again", 30),
+            revision,
+        )
+        .unwrap();
+    assert_eq!(recorded.steward_request_count, 2);
+    assert_eq!(
+        recorded.steward_request.as_ref().unwrap().summary,
+        "Run /investigate again"
+    );
+
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    let progress = &store.playbook_step_progress()[0];
+    assert_eq!(progress.steward_request_count, 2);
+    assert_eq!(
+        progress.steward_request.as_ref().unwrap().sent_at_epoch_ms,
+        30
+    );
+    let _ = std::fs::remove_file(&path);
 }

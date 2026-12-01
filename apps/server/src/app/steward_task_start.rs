@@ -190,10 +190,24 @@ pub(super) async fn start(
             Some(session_id.clone()),
             super::current_epoch_ms(),
         );
+        // The step's evaluator reads the assignment as the Steward's latest
+        // request to this Task's Agent.
+        let _ = core.record_playbook_steward_request(
+            project_id,
+            &params.task_id,
+            termloop_core::PlaybookStewardRequestKind::AgentStart,
+            &session_id,
+            &params.assignment,
+            super::current_epoch_ms(),
+        );
         core.state_revision()
     };
     let _ = state.invalidation_requests.try_send(InvalidationRequest {
-        topics: vec![ProjectionTopic::Companion, ProjectionTopic::Steward],
+        topics: vec![
+            ProjectionTopic::Companion,
+            ProjectionTopic::Steward,
+            ProjectionTopic::Playbook,
+        ],
         state_revision,
         observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
     });

@@ -648,6 +648,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         restart_on_new_pull_request: false,
         evaluator_models: None,
         active_hours: None,
+        steward_delivery: Default::default(),
     };
     store
         .state
@@ -676,6 +677,9 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             deterministic_fallback: None,
             rewind_count: 0,
             pull_request_number: None,
+            due_at_epoch_ms: None,
+            steward_request: None,
+            steward_request_count: 0,
         });
     store.state.companion_messages = vec![
         message("project-a", 1, "reset me"),

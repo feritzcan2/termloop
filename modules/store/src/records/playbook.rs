@@ -389,6 +389,42 @@ impl Store {
         Ok(answers)
     }
 
+    /// Records the Steward's latest request to a Task's Agent on that Task's
+    /// current answer for one step. The answer keeps only this latest request
+    /// and a count; it is never a log of requests.
+    pub fn record_playbook_steward_request(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        task_id: &str,
+        milestone_id: &str,
+        request: termloop_domain::PlaybookStewardRequest,
+        expected_revision: u64,
+    ) -> Result<PlaybookStepProgress, StoreError> {
+        if expected_revision != self.state.revision {
+            return Err(StoreError::RevisionConflict);
+        }
+        if !request.is_valid() {
+            return Err(StoreError::ConstraintViolation);
+        }
+        let Some(index) = self
+            .state
+            .playbook_step_progress
+            .iter()
+            .position(|progress| {
+                progress.task_id == task_id && progress.milestone_id == milestone_id
+            })
+        else {
+            return Err(StoreError::NotFound);
+        };
+        let previous = self.state.clone();
+        let progress = &mut self.state.playbook_step_progress[index];
+        progress.steward_request = Some(request);
+        progress.steward_request_count = progress.steward_request_count.saturating_add(1);
+        let recorded = progress.clone();
+        self.commit_or_restore(previous)?;
+        Ok(recorded)
+    }
+
     /// Replaces every current pipeline answer for exactly one Task in one
     /// commit. Core owns which answers represent the requested position; the
     /// Store only proves that the complete replacement belongs to this Task

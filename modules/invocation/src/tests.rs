@@ -394,7 +394,7 @@ fn configuration_improvers_share_the_provider_neutral_task_evidence_policy() {
             ImproverTarget::Playbook {
                 project_name: "Nucleus",
             },
-            33,
+            34,
         ),
     ];
 
@@ -463,8 +463,10 @@ fn playbook_builder_reviews_every_step_and_declares_the_new_snapshot_contract() 
     let launch = prompt_improver_launch(target);
     let delivered = launch.delivered_prompt().unwrap();
 
-    assert_eq!(template.version, 33);
-    assert_eq!(launch.provenance().template_version, 33);
+    assert_eq!(template.version, 34);
+    assert_eq!(launch.provenance().template_version, 34);
+    assert!(delivered.contains("configuration_version_patch"));
+    assert!(delivered.contains("`stewardDelivery`"));
     assert!(delivered.contains("never require the Agent to report back"));
     assert!(!delivered.contains("direct return handoff"));
     for expected in [

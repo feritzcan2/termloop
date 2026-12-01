@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PlaybookCriterionStatus, PlaybookEvaluationHistoryResult, PlaybookEvaluationRecordDto } from "@termloop/contract/current";
+import type { PlaybookCriterionStatus, PlaybookEvaluationHistoryResult, PlaybookEvaluationRecordDto, PlaybookStewardWakeDto, PlaybookStewardWakeReason } from "@termloop/contract/current";
 import { Icon } from "./Icon.js";
 import "./playbook-evaluation-history.css";
 
@@ -51,6 +51,27 @@ export function PlaybookEvaluationList({ entries }: { entries: readonly Playbook
   </li>)}</ol>;
 }
 
+const stewardWakeReasons: Record<PlaybookStewardWakeReason, string> = {
+  stepPassed: "the Task passed this step",
+  newFinding: "new finding",
+  evidenceChanged: "the finding’s evidence changed",
+  stillPending: "the finding is still pending",
+  dueReached: "the declared due time was reached",
+  everyCheck: "this step hands every check to the Steward",
+  alreadyHandled: "the Steward already handled this exact finding",
+  proposalPending: "a proposal is waiting for you",
+  actionHandlingOff: "action handling is off",
+  findingQueueFull: "the pending finding queue is full",
+};
+
+/** Why the Steward was or was not woken by this check. A reason this build
+    does not know is still shown as woken or not, without its explanation. */
+export function stewardWakeText(wake: PlaybookStewardWakeDto): string {
+  const reason = (stewardWakeReasons as Partial<Record<string, string>>)[wake.reason];
+  const decision = wake.requested ? "Steward woken" : "Steward not woken";
+  return reason ? `${decision}: ${reason}` : decision;
+}
+
 const criterionLabels: Record<PlaybookCriterionStatus, string> = { met: "Met", unmet: "Not met", unknown: "Unknown" };
 
 /** One evaluator check: its verdict, what the Task Agent had claimed, and
@@ -65,6 +86,7 @@ export function PlaybookEvaluationEntry({ entry, heading }: { entry: PlaybookEva
     <p className="peh-agent"><Icon name={entry.agentId} /><span>{entry.sourceName === null ? <>Fresh evaluator</> : <>Fork of <strong>{entry.sourceName}</strong></>} · {entry.model === "default" ? "Provider default model" : entry.model}</span></p>
     {entry.agentReport ? <p className="peh-claim"><span>Task Agent reported {entry.agentReport.status === "reached" ? "the step reached" : "it was blocked"}:</span> {entry.agentReport.evidence}</p> : null}
     <p className="peh-evidence">{entry.evidence || "Waiting for the evaluator’s result…"}</p>
+    {entry.stewardWake ? <p className={`peh-wake${entry.stewardWake.requested ? " requested" : ""}`}>{stewardWakeText(entry.stewardWake)}</p> : null}
     {criteria.length > 0 ? <details className="peh-criteria">
       <summary>{criteria.filter((item) => item.status === "met").length} of {criteria.length} criteria met</summary>
       <ul>{criteria.map((item, index) => <li key={index}>

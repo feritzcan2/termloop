@@ -422,6 +422,32 @@ impl CoreRuntime {
         Ok(())
     }
 
+    /// What the Task's current answer at this step already records: a
+    /// declared due time and the Steward's latest request to the Task Agent.
+    /// Structured facts, so the evaluator never infers them from messages.
+    fn playbook_step_state_for_evaluator(&self, evaluation: &PlaybookEvaluation) -> Value {
+        let milestone_id = evaluation.assignment["step"]["milestoneId"].as_str();
+        let answer = self.store.playbook_step_progress().iter().find(|answer| {
+            answer.task_id == evaluation.task_id
+                && Some(answer.milestone_id.as_str()) == milestone_id
+        });
+        let (steward_request, steward_request_count) =
+            crate::companion_integrations::playbook_runtime::steward_request::merged_steward_request(
+                answer.and_then(|answer| answer.steward_request.as_ref()),
+                answer.map_or(0, |answer| answer.steward_request_count),
+                milestone_id.and_then(|milestone_id| {
+                    self.pending_playbook_steward_requests
+                        .get(&evaluation.task_id, milestone_id)
+                }),
+            );
+        json!({
+            "nowEpochMs": termloop_platform::current_epoch_ms(),
+            "dueAtEpochMs": answer.and_then(|answer| answer.due_at_epoch_ms),
+            "stewardRequest": steward_request,
+            "stewardRequestCount": steward_request_count,
+        })
+    }
+
     fn authenticated_playbook_evaluation(
         &self,
         token: &str,
@@ -501,9 +527,13 @@ impl CoreRuntime {
             .get_mut(&evaluation.capability.check_id)
             .expect("authenticated evaluation")
             .read = true;
-        Ok(
-            json!({"assignment": evaluation.assignment, "task": task, "sourceSessionId": evaluation.source_session_id}),
-        )
+        let step_state = self.playbook_step_state_for_evaluator(&evaluation);
+        Ok(json!({
+            "assignment": evaluation.assignment,
+            "task": task,
+            "sourceSessionId": evaluation.source_session_id,
+            "stepState": step_state,
+        }))
     }
 
     pub fn complete_playbook_evaluation(
@@ -513,6 +543,7 @@ impl CoreRuntime {
         verdict: termloop_domain::PlaybookStepVerdict,
         evidence: String,
         criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
+        due_in_seconds: Option<u64>,
     ) -> Result<Value, CoreError> {
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
@@ -522,6 +553,7 @@ impl CoreRuntime {
                     task_id: evaluation.task_id.clone(),
                     verdict,
                     evidence,
+                    due_in_seconds,
                 }],
                 termloop_platform::generate_opaque_id(),
                 now,

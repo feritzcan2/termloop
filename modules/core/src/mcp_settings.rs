@@ -243,7 +243,8 @@ mod tests {
                                 vec![McpToolRole::Steward]
                             }
                             McpToolName::ConfigurationVersionRead
-                            | McpToolName::ConfigurationVersionWrite => vec![McpToolRole::Improver],
+                            | McpToolName::ConfigurationVersionWrite
+                            | McpToolName::ConfigurationVersionPatch => vec![McpToolRole::Improver],
                             McpToolName::ReplyToRequest => vec![McpToolRole::Helper],
                             McpToolName::AgentLibraryRead | McpToolName::AgentProfileCreate => {
                                 vec![McpToolRole::AgentCreator]

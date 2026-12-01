@@ -14,6 +14,7 @@ import type {
   PlaybookMilestoneDraftDto,
   PlaybookPipelineDraftDto,
   PlaybookStepEvaluatorModelsDto,
+  PlaybookStewardDelivery,
   PlaybookUpdateParams,
   PlaybookUpdateResult,
 } from "@termloop/contract/current";
@@ -696,6 +697,34 @@ export function playbookAgentReportDescription(policy: PlaybookAgentReportPolicy
     case "signal": return "When the Task Agent reports this step reached, its check runs early. The report is context for the check, never proof.";
     case "trusted": return "When the Task Agent reports this step reached, the step passes without a separate check.";
   }
+}
+
+export const PLAYBOOK_STEWARD_DELIVERIES: readonly PlaybookStewardDelivery[] = ["onChange", "everyCheck"];
+
+export function playbookStewardDeliveryLabel(delivery: PlaybookStewardDelivery): string {
+  switch (delivery) {
+    case "onChange": return "When the finding changes";
+    case "everyCheck": return "On every check";
+  }
+}
+
+export function playbookStewardDeliveryDescription(delivery: PlaybookStewardDelivery): string {
+  switch (delivery) {
+    case "onChange": return "The Steward is woken for a new or changed finding, or when an action the check declared due comes due. A repeated finding it already handled stays quiet.";
+    case "everyCheck": return "Every check that does not pass wakes the Steward, even when its finding repeats one it already handled.";
+  }
+}
+
+/** Sets when the stage whose completion Routine is `routineId` hands an
+    unpassed check to the Steward. The default is left implicit so documents
+    stay as they were written. */
+export function changeMilestoneStewardDeliveryForRoutine(
+  draft: PlaybookDraft,
+  routineId: string,
+  stewardDelivery: PlaybookStewardDelivery,
+): PlaybookDraft | undefined {
+  return changeMilestoneForRoutine(draft, routineId, ({ stewardDelivery: _previous, ...milestone }) =>
+    stewardDelivery === "everyCheck" ? { ...milestone, stewardDelivery } : milestone);
 }
 
 /** Sets how the stage whose completion Routine is `routineId` treats its Task

@@ -77,6 +77,13 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent for every step that follows the Playbook's hours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) active_hours: Option<PlaybookActiveHours>,
+    /// Absent for every step that hands only changed findings to the Steward.
+    #[serde(default, skip_serializing_if = "steward_delivery_is_default")]
+    pub(crate) steward_delivery: termloop_domain::PlaybookStewardDelivery,
+}
+
+fn steward_delivery_is_default(value: &termloop_domain::PlaybookStewardDelivery) -> bool {
+    *value == termloop_domain::PlaybookStewardDelivery::default()
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -421,6 +428,9 @@ impl CoreRuntime {
                         deterministic_fallback: None,
                         rewind_count: 0,
                         pull_request_number: None,
+                        due_at_epoch_ms: None,
+                        steward_request: None,
+                        steward_request_count: 0,
                     });
                 }
             }
@@ -751,6 +761,7 @@ fn materialize_pipeline(
             restart_on_new_pull_request: draft.restart_on_new_pull_request,
             evaluator_models: draft.evaluator_models.clone(),
             active_hours: draft.active_hours.clone(),
+            steward_delivery: draft.steward_delivery,
         });
     }
     Ok((milestones, changed))
@@ -867,6 +878,7 @@ fn playbook_projection(
             "restartOnNewPullRequest": value.restart_on_new_pull_request,
             "evaluatorModels": value.evaluator_models,
             "activeHours": value.active_hours,
+            "stewardDelivery": value.steward_delivery,
         }))
     };
     let milestones = configuration
@@ -1601,6 +1613,9 @@ mod tests {
                         deterministic_fallback: None,
                         rewind_count: 0,
                         pull_request_number: None,
+                        due_at_epoch_ms: None,
+                        steward_request: None,
+                        steward_request_count: 0,
                     },
                     PlaybookStepProgress {
                         task_id: "task-1".into(),
@@ -1614,6 +1629,9 @@ mod tests {
                         deterministic_fallback: None,
                         rewind_count: 0,
                         pull_request_number: None,
+                        due_at_epoch_ms: None,
+                        steward_request: None,
+                        steward_request_count: 0,
                     },
                 ],
                 revision,
@@ -1752,6 +1770,9 @@ mod tests {
             deterministic_fallback: None,
             rewind_count: 0,
             pull_request_number: None,
+            due_at_epoch_ms: None,
+            steward_request: None,
+            steward_request_count: 0,
         };
         let revision = runtime.state_revision();
         runtime

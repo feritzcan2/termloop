@@ -286,6 +286,7 @@ impl CoreRuntime {
             criteria: vec![],
             pull_request_number: None,
             rewound_to: None,
+            steward_wake: None,
         };
         self.store
             .start_playbook_evaluation(&self.write_authority, record)

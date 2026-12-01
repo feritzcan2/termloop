@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PlaybookEvaluationHistoryResult, PlaybookEvaluationRecordDto } from "@termloop/contract/current";
-import { PlaybookEvaluationHistory } from "../src/renderer/ui/PlaybookEvaluationHistory.js";
+import { PlaybookEvaluationHistory, stewardWakeText } from "../src/renderer/ui/PlaybookEvaluationHistory.js";
 
 const entry: PlaybookEvaluationRecordDto = {
   id: "check-1", projectId: "project-1", taskId: "task-1", taskTitle: "Fix SearchUsers",
@@ -68,4 +68,14 @@ it("discards an older read that resolves after a newer result", async () => {
   await act(async () => resolveOld(result([{ ...entry, outcome: "inProgress", evidence: "", finishedAtEpochMs: null }])));
   expect(host.textContent).toContain("Passed");
   expect(host.textContent).not.toContain("In progress");
+});
+
+it("says whether the check woke the Steward and why", async () => {
+  const woken = { ...entry, stewardWake: { requested: true, reason: "dueReached" as const } };
+  const quiet = { ...entry, id: "check-2", stewardWake: { requested: false, reason: "alreadyHandled" as const } };
+  await act(async () => root.render(<PlaybookEvaluationHistory load={async () => result([woken, quiet, { ...entry, id: "check-3" }])} refreshToken={0} />));
+  expect(host.textContent).toContain("Steward woken: the declared due time was reached");
+  expect(host.textContent).toContain("Steward not woken: the Steward already handled this exact finding");
+  expect(host.querySelectorAll(".peh-wake")).toHaveLength(2);
+  expect(stewardWakeText({ requested: false, reason: "laterReason" as never })).toBe("Steward not woken");
 });
