@@ -3,7 +3,7 @@ import { useOverlayLease } from "./overlay-lease.js";
 import type { TaskAgentStartView } from "../pending-task-agent-start.js";
 import { useDraggable, useDroppable, type DraggableAttributes, type DraggableSyntheticListeners } from "@dnd-kit/core";
 import type { AgentGroupLayout } from "../../layout/model.js";
-import { agentName, basename, canDismissTaskWorktreeProvisioning, isLiveSession, taskJiraIssueKey, type AgentStatus, type BranchCommitSummary, type GitHostProjection, type RunConfiguration, type RunRuntime, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview, type WorkflowConfiguration, type WorkflowExecution } from "../model.js";
+import { agentName, basename, canDismissTaskWorktreeProvisioning, isLiveSession, sessionIsPlaybookEvaluator, taskJiraIssueKey, type AgentStatus, type BranchCommitSummary, type GitHostProjection, type RunConfiguration, type RunRuntime, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview, type WorkflowConfiguration, type WorkflowExecution } from "../model.js";
 import { agentActivityIsOlder, agentActivityPriority, agentAttention, agentGroupActivityPriority, agentLastKnownActivityAtEpochMs, sessionState } from "../session-presentation.js";
 import { integrationTone, taskChangeCount, taskChangeLabel, taskChangedFileLabel, taskDivergence, taskIntegration, taskPrimaryAction, taskRowAccessibleName, taskRowTone, taskStage, type TaskDivergence, type TaskIntegration, type TaskNextStepKind, type TaskSignalTone, type TaskStage } from "../task-presentation.js";
 import { Icon, agentIconName } from "./Icon.js";
@@ -212,9 +212,6 @@ export function openTasksByActivity(
     .map((entry) => entry.task);
 }
 
-/// Core launches every Playbook evaluator, fresh or forked, from this template.
-const PLAYBOOK_EVALUATOR_TEMPLATE_REF = "builtin.agent.playbook-evaluator";
-
 /// Playbook evaluators belong to the Steward panel, so Task cards drop them.
 /// The runtime evaluation list alone lags the Session list on both ends of an
 /// evaluation, so the evaluator's own launch provenance also hides it.
@@ -224,7 +221,7 @@ export function withoutPlaybookEvaluators(
 ): ReadonlyMap<string, Session> {
   const evaluatorIds = new Set(evaluations.flatMap((evaluation) => evaluation.sessionId ? [evaluation.sessionId] : []));
   const isEvaluator = (session: Session) => evaluatorIds.has(session.id)
-    || session.process.template_ref === PLAYBOOK_EVALUATOR_TEMPLATE_REF;
+    || sessionIsPlaybookEvaluator(session);
   if (![...sessionsById.values()].some(isEvaluator)) return sessionsById;
   return new Map([...sessionsById].filter(([, session]) => !isEvaluator(session)));
 }

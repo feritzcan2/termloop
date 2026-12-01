@@ -3,7 +3,7 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { AgentGroupLayout } from "../../layout/model.js";
 import type { AgentStatus, GitHostProjection, Session } from "../model.js";
 import { pullRequestChip } from "../task-card-copy.js";
-import { basename, isLiveSession, sessionLabel } from "../model.js";
+import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
 import { agentActivityIsOlder, agentActivityPriority, agentGroupActivityPriority, agentLastKnownActivityAtEpochMs, sessionState } from "../session-presentation.js";
 import { isAssistantSession } from "./AssistantRail.js";
 import { Icon } from "./Icon.js";
@@ -356,14 +356,17 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
   }, [props.nowEpochMs]);
   const nowEpochMs = props.nowEpochMs ?? clockNowEpochMs;
   /// Workflow members live only in their run's entry, never also in a bucket.
-  /// Only folded while the source row exists to carry it; otherwise the fork
-  /// stays an ordinary row so it is never unreachable.
+  /// Only an evaluation whose source row exists folds into that row's badge.
   const foldedEvaluations = useMemo(() => (props.playbookEvaluations ?? []).filter((evaluation) =>
     props.sessions.some((session) => session.id === evaluation.sessionId)
     && props.sessions.some((session) => session.id === evaluation.sourceSessionId)), [props.playbookEvaluations, props.sessions]);
+  /// Evaluators never take a row: the runtime evaluation list lags the Session
+  /// list on both ends of an evaluation, so launch provenance hides them too.
+  /// A running one stays reachable through its source row and the Steward panel.
   const rowSessions = useMemo(() => {
     const folded = new Set(foldedEvaluations.map((evaluation) => evaluation.sessionId));
-    return folded.size ? props.sessions.filter((session) => !folded.has(session.id)) : props.sessions;
+    const hidden = (session: Session) => folded.has(session.id) || sessionIsPlaybookEvaluator(session);
+    return props.sessions.some(hidden) ? props.sessions.filter((session) => !hidden(session)) : props.sessions;
   }, [foldedEvaluations, props.sessions]);
   const workflowRuns = useMemo(() => orderWorkflowRuns(
     workflowAgentRuns(rowSessions.filter((session) => session.kind === "Agent" && !isAssistantSession(session)), props.workflowGroupsBySessionId),

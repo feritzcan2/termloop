@@ -66,6 +66,12 @@ export function sessionIsImprover(session: Session): boolean {
     || templateRef === "builtin.builder.workflow";
 }
 
+/// Core launches every Playbook evaluator, fresh or forked, from this template,
+/// so launch provenance identifies one before the runtime evaluation list does.
+export function sessionIsPlaybookEvaluator(session: Session): boolean {
+  return session.process.template_ref === "builtin.agent.playbook-evaluator";
+}
+
 /// Every current, non-archived Session keeps its terminal surface until an
 /// explicit user action closes the Session descriptor. Process exit changes
 /// lifecycle and input availability; it never dismisses the terminal itself.

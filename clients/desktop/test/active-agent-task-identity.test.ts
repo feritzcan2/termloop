@@ -140,6 +140,17 @@ describe("Active Agent rows inside a Task", () => {
     await orphan.dispose();
   });
 
+  it("never gives a Playbook evaluator a row while the evaluation list lags", async () => {
+    const lead = agentSession("lead");
+    const evaluator = agentSession("evaluator", { name: "Playbook evaluation", fork_source_session_id: "lead" } as Partial<Session>);
+    evaluator.process = { ...evaluator.process, template_ref: "builtin.agent.playbook-evaluator" };
+    for (const sessions of [[lead, evaluator], [evaluator]]) {
+      const view = await renderRail(sessions, { playbookEvaluations: [] });
+      expect(view.container.querySelector('[data-session-id="evaluator"]')).toBeNull();
+      await view.dispose();
+    }
+  });
+
   it("folds each independent Task's evaluation fork into its own source row", async () => {
     const leads = [agentSession("lead-a"), agentSession("lead-b")];
     const forks = [
