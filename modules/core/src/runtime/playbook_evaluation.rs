@@ -187,17 +187,10 @@ impl CoreRuntime {
         )
     }
 
-    /// Only authenticated structured observations contribute. No PTY text,
-    /// session age, token estimates, or invented pre-restart activity.
-    pub(crate) fn observe_task_agent_work(
-        &mut self,
-        session_id: &str,
-        previous: Option<AgentObservation>,
-        next: AgentObservation,
-    ) {
-        let Some(session) = self.store.sessions().iter().find(|s| s.id == session_id) else {
-            return;
-        };
+    /// The one Task whose exact worktree this ordinary Agent Session runs in.
+    /// Exact launch identity only: task association is not inferred from text.
+    fn task_of_task_agent(&self, session_id: &str) -> Option<(String, String)> {
+        let session = self.store.sessions().iter().find(|s| s.id == session_id)?;
         if session.ask_to_source_session_id.is_some()
             || session.improver_target.is_some()
             || session.process.template_ref.as_deref() == Some(EVALUATOR_TEMPLATE)
@@ -207,9 +200,8 @@ impl CoreRuntime {
                 .iter()
                 .any(|s| s.executor_session_id.as_deref() == Some(session_id))
         {
-            return;
+            return None;
         }
-        // Exact launch identity only: task association is not inferred from text.
         let mut tasks = self.store.tasks().iter().filter(|task| {
             task.project_id == session.project_id
                 && task.archived_at_epoch_ms.is_none()
@@ -218,12 +210,31 @@ impl CoreRuntime {
                     .as_ref()
                     .is_some_and(|w| w.path == session.process.cwd)
         });
-        let Some(task) = tasks.next() else {
+        let task = tasks.next()?;
+        if tasks.next().is_some() {
+            return None;
+        }
+        Some((task.id.clone(), task.project_id.clone()))
+    }
+
+    /// Only authenticated structured observations contribute. No PTY text,
+    /// session age, token estimates, or invented pre-restart activity.
+    pub(crate) fn observe_task_agent_work(
+        &mut self,
+        session_id: &str,
+        previous: Option<AgentObservation>,
+        next: AgentObservation,
+    ) {
+        let Some((task_id, project_id)) = self.task_of_task_agent(session_id) else {
             return;
         };
-        if tasks.next().is_some() {
+        self.retry_evaluation_waiting_for_task_agent(&project_id, &task_id);
+        let Some(session) = self.store.sessions().iter().find(|s| s.id == session_id) else {
             return;
-        }
+        };
+        let Some(task) = self.store.tasks().iter().find(|t| t.id == task_id) else {
+            return;
+        };
         let native_id = session
             .resume_ref
             .as_ref()
@@ -257,6 +268,46 @@ impl CoreRuntime {
             activity.sequence = 0;
         }
         activity.observe(next);
+    }
+
+    /// A step check deferred because its Task had no Agent to fork, such as
+    /// one claimed while that Agent was still resuming after a daemon
+    /// restart, runs again once one Agent can be selected rather than after
+    /// the step's whole retry delay. A Task whose Agents stay ambiguous keeps
+    /// its wait, so this cannot spin.
+    pub(crate) fn retry_evaluation_waiting_for_agent(&mut self, session_id: &str) {
+        if let Some((task_id, project_id)) = self.task_of_task_agent(session_id) {
+            self.retry_evaluation_waiting_for_task_agent(&project_id, &task_id);
+        }
+    }
+
+    fn retry_evaluation_waiting_for_task_agent(&mut self, project_id: &str, task_id: &str) {
+        let routines = self
+            .playbook_evaluation
+            .waiting
+            .iter()
+            .filter(|((_, waiting_task), wait)| {
+                waiting_task == task_id && wait.reason == "noUnambiguousTaskAgent"
+            })
+            .map(|((routine, _), _)| routine.clone())
+            .collect::<Vec<_>>();
+        if routines.is_empty() {
+            return;
+        }
+        let now = termloop_platform::current_epoch_ms();
+        if !matches!(
+            self.select_playbook_source(project_id, task_id, now),
+            Ok(Some(_))
+        ) {
+            return;
+        }
+        let mut released = false;
+        for routine in routines {
+            released |= self.release_step_retry_floor(&routine, task_id);
+        }
+        if released {
+            self.nudge_playbook_steps(&[task_id.to_owned()], now);
+        }
     }
 
     /// Observed working time and last contribution of one current Task Agent,

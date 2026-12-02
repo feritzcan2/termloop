@@ -328,6 +328,15 @@ impl CoreRuntime {
             .unwrap_or(0)
     }
 
+    /// Drops this Task's retry floor at this step, so a check that answered
+    /// nothing may be claimed again as soon as the step itself is due.
+    pub(crate) fn release_step_retry_floor(&mut self, routine_id: &str, task_id: &str) -> bool {
+        self.tracker_runtime
+            .step_task_not_before
+            .remove(&(routine_id.to_owned(), task_id.to_owned()))
+            .is_some()
+    }
+
     /// The exact Task this step claim was issued for.
     pub(crate) fn claimed_step_task_id(
         &self,

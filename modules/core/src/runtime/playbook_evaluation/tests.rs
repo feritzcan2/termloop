@@ -389,6 +389,40 @@ fn missing_task_agent_skips_without_verdict_wake_or_hot_retry() {
 }
 
 #[test]
+fn deferred_check_retries_soon_once_its_task_agent_comes_up() {
+    let (mut runtime, root, project) = pipeline_runtime();
+    let first = claim(&mut runtime, &project);
+    assert!(matches!(
+        runtime.plan_playbook_evaluation(&first).unwrap(),
+        PlaybookEvaluationLaunch::Skipped(_)
+    ));
+    attach_agents(&mut runtime, &root, &["resumed-agent"]);
+    let soon = termloop_platform::current_epoch_ms() + 20_000;
+    let still_waiting = runtime
+        .claim_next_playbook_step_or_idle(&project, "before-observation".into(), soon)
+        .unwrap();
+    assert!(still_waiting.result["step"]["tasks"][0]["taskId"] != "task-1");
+    if let Some(capability) = still_waiting.capability.as_ref() {
+        runtime.release_steward_routine_claim(capability);
+    }
+    // The resumed Agent's first observation brings the deferred check forward.
+    runtime.observe_task_agent_work(
+        "resumed-agent",
+        None,
+        observation(AgentState::Idle, 1, termloop_platform::current_epoch_ms()),
+    );
+    let retry = runtime
+        .claim_next_playbook_step_or_idle(&project, "after-observation".into(), soon)
+        .unwrap();
+    assert_eq!(retry.result["step"]["tasks"][0]["taskId"], "task-1");
+    assert!(matches!(
+        runtime.plan_playbook_evaluation(&retry).unwrap(),
+        PlaybookEvaluationLaunch::Fork { .. }
+    ));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn evaluation_projection_tracks_startup_executor_and_waiting_after_failure() {
     let (mut runtime, root, project) = pipeline_runtime();
     assert!(

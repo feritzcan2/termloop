@@ -1292,6 +1292,9 @@ impl CoreRuntime {
             );
         }
         self.refresh_ask_to_runtime_epoch(&plan.session_id, plan.runtime_epoch);
+        // Its readiness hook arrived while it was still resuming, so a step
+        // check deferred for want of this Agent learns of it only here.
+        self.retry_evaluation_waiting_for_agent(&plan.session_id);
         let pending_generated_input = plan
             .pending_generated_input
             .take()
