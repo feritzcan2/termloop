@@ -24,19 +24,32 @@ export function isDismissedFindingReceipt(message: CompanionMessageDto): boolean
     && (message.content.startsWith("Dismissed finding:") || message.content.startsWith("Dismissed a finding."));
 }
 
-/** Every Steward message Core tied to a Task, either by its own Task
-    reference or through the Playbook findings it answers, without dismissal
-    receipts. Newest first. */
+/** Only these ask something of the user. Updates and completed actions
+    restate movement the Playbook already shows, and a proposal or suggestion
+    has its own decision strip on the row. */
+const NEEDS_USER_KINDS: ReadonlySet<CompanionMessageDto["kind"]> = new Set(["attention", "problem"]);
+/** A later message of these kinds means the Task moved on, so the questions
+    before it are no longer open. */
+const MOVED_ON_KINDS: ReadonlySet<CompanionMessageDto["kind"]> = new Set(["update", "action"]);
+
+/** The Steward's still-open asks of the user per Task: `attention` and
+    `problem` messages newer than the Task's latest update or completed
+    action. A Task is tied by its own reference or through the Playbook
+    findings a message answers. Dismissal receipts are ignored. Newest first. */
 export function stewardMessagesByTask(
   messages: readonly CompanionMessageDto[],
   findingTasks: RoutineFindingTasks,
 ): ReadonlyMap<string, readonly TaskStewardMessage[]> {
   const byTask = new Map<string, TaskStewardMessage[]>();
+  const movedOn = new Set<string>();
   const newestFirst = messages
     .filter((message) => message.author === "steward" && !isDismissedFindingReceipt(message))
     .sort((left, right) => right.sequence - left.sequence);
   for (const message of newestFirst) {
     for (const taskId of companionMessageTaskIds(message, findingTasks)) {
+      if (movedOn.has(taskId)) continue;
+      if (MOVED_ON_KINDS.has(message.kind)) { movedOn.add(taskId); continue; }
+      if (!NEEDS_USER_KINDS.has(message.kind)) continue;
       const list = byTask.get(taskId) ?? [];
       const index = list.findIndex((entry) => entry.message.kind === message.kind && entry.message.content === message.content);
       if (index >= 0) list[index] = { message: list[index]!.message, repeats: list[index]!.repeats + 1 };
@@ -89,8 +102,8 @@ export function useStewardMessagesSeen(
   }), [byTask, floor, markSeen]);
 }
 
-/** A Task row's Steward messages. The toggle lights up while a message
-    newer than the last look is waiting, and opens the list in place. */
+/** A Task row's open Steward asks. The bell shows only while one is open,
+    lights up while one is newer than the last look, and opens them in place. */
 export function PlaybookTaskStewardMessages(props: {
   task: Task;
   messages: readonly TaskStewardMessage[];
