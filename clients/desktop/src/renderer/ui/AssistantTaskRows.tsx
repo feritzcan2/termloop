@@ -114,6 +114,48 @@ export function playbookPointerStartsDrag(
   return Math.hypot(point.clientX - start.x, point.clientY - start.y) > PLAYBOOK_ROW_DRAG_START_PX;
 }
 
+type PlaybookPressPoint = { clientX: number; clientY: number; type: string; preventDefault(): void };
+
+/** Follows one press on a Task row through window pointer events: it becomes
+    a drag only after enough travel and ends on release or cancel. Returns the
+    press's abandon, which detaches it without dropping. */
+export function trackPlaybookTaskPress(
+  events: Pick<EventTarget, "addEventListener" | "removeEventListener">,
+  start: { x: number; y: number },
+  handlers: {
+    dragStarted(): void;
+    dragMoved(point: PlaybookPressPoint): void;
+    /** A drag ended; `point` is its release, or undefined when cancelled or abandoned. */
+    dragEnded(point: PlaybookPressPoint | undefined): void;
+  },
+): () => void {
+  let dragging = false;
+  const move = (event: Event) => {
+    const point = event as unknown as PlaybookPressPoint;
+    if (!dragging) {
+      if (!playbookPointerStartsDrag(start, point)) return;
+      dragging = true;
+      handlers.dragStarted();
+    }
+    point.preventDefault();
+    handlers.dragMoved(point);
+  };
+  let attached = true;
+  const end = (point: PlaybookPressPoint | undefined) => {
+    if (!attached) return;
+    attached = false;
+    events.removeEventListener("pointermove", move);
+    events.removeEventListener("pointerup", finish);
+    events.removeEventListener("pointercancel", finish);
+    if (dragging) handlers.dragEnded(point?.type === "pointerup" ? point : undefined);
+  };
+  const finish = (event: Event) => end(event as unknown as PlaybookPressPoint);
+  events.addEventListener("pointermove", move);
+  events.addEventListener("pointerup", finish);
+  events.addEventListener("pointercancel", finish);
+  return () => end(undefined);
+}
+
 /** The step a dragged Task would land on: only a step that currently accepts
     the drop carries its routine id. */
 export function playbookDropTarget(element: Element | null): { step: number; routineId: string } | undefined {

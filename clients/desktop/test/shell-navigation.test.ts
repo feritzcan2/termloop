@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   AssistantTerminalHost,
+  assistantPageKeepsStageFor,
   assistantTerminalKeepsSurfaceMounted,
   dismissChangesBeforeNavigation,
   openImproverSession,
@@ -76,6 +77,36 @@ describe("Shell navigation from the changes editor", () => {
       "dismiss-changes",
       "select:builder-session",
     ]);
+  });
+
+  it("dismisses a Steward page for an already-selected Task agent so a Playbook Task click opens it", () => {
+    const sessionWith = (id: string, templateRef: string | null) =>
+      ({ id, kind: "Agent", process: { template_ref: templateRef } } as unknown as Session);
+    const taskAgent = sessionWith("task-agent", null);
+    const steward = sessionWith("steward-executor", "builtin.steward.executor");
+    const builder = sessionWith("builder-session", "builtin.builder.playbook");
+    const chat = { kind: "steward", initialView: "chat" } as const;
+
+    // The Task's agent was selected before the Steward chat covered the stage:
+    // opening it again must replace the page, or the click shows nothing.
+    expect(assistantPageKeepsStageFor(chat, "task-agent", taskAgent, "builder-session")).toBe(false);
+    const events: string[] = [];
+    openWorkspaceSession(
+      () => events.push("dismiss-changes"),
+      () => events.push("dismiss-assistant"),
+      (sessionId) => events.push(`select:${sessionId}`),
+      "task-agent",
+      assistantPageKeepsStageFor(chat, "task-agent", taskAgent, "builder-session"),
+    );
+    expect(events).toEqual(["dismiss-changes", "dismiss-assistant", "select:task-agent"]);
+
+    // Sessions the page shows itself keep it.
+    expect(assistantPageKeepsStageFor(chat, "steward-executor", steward, "builder-session")).toBe(true);
+    expect(assistantPageKeepsStageFor({ kind: "steward", initialView: "builder" }, "builder-session", builder, "builder-session")).toBe(true);
+    // Not selected yet, no page, or an unknown Session: nothing to keep.
+    expect(assistantPageKeepsStageFor(chat, "task-agent", steward, "builder-session")).toBe(false);
+    expect(assistantPageKeepsStageFor(undefined, "steward-executor", steward, "builder-session")).toBe(false);
+    expect(assistantPageKeepsStageFor(chat, "task-agent", undefined, "builder-session")).toBe(false);
   });
 
   it("dismisses step settings when its improver terminal is explicitly opened", () => {

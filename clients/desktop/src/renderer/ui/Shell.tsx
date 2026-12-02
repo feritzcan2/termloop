@@ -460,6 +460,21 @@ export function resumeWorkspaceSession(
   void resumeSession(sessionId);
 }
 
+/// An assistant page keeps the stage only for a Session it shows itself: the
+/// Steward's terminal or the Playbook Builder's. Any other Session, a Task's
+/// agent above all, sits behind the page, so opening it dismisses the page
+/// even when it already is the selected Session; otherwise the click opens
+/// nothing.
+export function assistantPageKeepsStageFor(
+  assistantSelection: AssistantSelection | undefined,
+  selectedSessionId: string | undefined,
+  session: Session | undefined,
+  builderSessionId: string | undefined,
+): boolean {
+  if (!assistantSelection || !session || session.id !== selectedSessionId) return false;
+  return isAssistantSession(session) || session.id === builderSessionId;
+}
+
 /// An improver chip lives inside an assistant page, but its destination is the
 /// ordinary Session terminal. Unlike selecting that same Session again from
 /// Workspace, this explicit terminal affordance must always replace the page
@@ -1070,15 +1085,18 @@ export function Shell(props: ShellProps) {
     (projectId: string) => dismissChangesBeforeNavigation(dismissChanges, props.selectProject, projectId),
     [dismissChanges, props.selectProject],
   );
+  const builderSessionId = props.selectedProject
+    ? playbookBuilderSession(props.selectedProject.id, props.projectSessions)?.id
+    : undefined;
   const selectSession = useCallback(
     (sessionId: string) => openWorkspaceSession(
       dismissChanges,
       dismissStagePages,
       props.selectSession,
       sessionId,
-      Boolean(assistantSelection && props.selectedSession?.id === sessionId),
+      assistantPageKeepsStageFor(assistantSelection, props.selectedSession?.id, sessionsById.get(sessionId), builderSessionId),
     ),
-    [assistantSelection, dismissChanges, dismissStagePages, props.selectSession, props.selectedSession?.id],
+    [assistantSelection, builderSessionId, dismissChanges, dismissStagePages, props.selectSession, props.selectedSession?.id, sessionsById],
   );
   /// Only open Tasks have a rail card to reveal. A closed Task the Playbook
   /// still shows opens its agent, else its detail page, directly, so its click
@@ -2068,7 +2086,7 @@ export function Shell(props: ShellProps) {
               selection={assistantSelection}
               refreshToken={props.assistantRefreshToken}
               agentCapabilities={props.agentCapabilities}
-              playbookBuilderSessionId={playbookBuilderSession(props.selectedProject.id, props.projectSessions)?.id}
+              playbookBuilderSessionId={builderSessionId}
               howItWorksOverlay={howItWorksOverlay}
               close={() => setAssistantSelection(undefined)}
               openTerminal={selectAssistantSession}

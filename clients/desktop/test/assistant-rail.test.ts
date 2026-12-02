@@ -37,6 +37,7 @@ import {
   assistantTaskPlacement,
   playbookDropTarget,
   playbookPointerStartsDrag,
+  trackPlaybookTaskPress,
 } from "../src/renderer/ui/AssistantTaskRows.js";
 
 function session(templateRef: string | null): Session {
@@ -677,5 +678,55 @@ describe("Playbook Task row clicks", () => {
       .toEqual({ step: 2, routineId: "routine-review" });
     expect(playbookDropTarget(at(null))).toBeUndefined();
     expect(playbookDropTarget(null)).toBeUndefined();
+  });
+
+  const pointer = (type: string, clientX: number, clientY: number) =>
+    Object.assign(new Event(type, { cancelable: true }), { clientX, clientY });
+  const pressLog = () => {
+    const log: string[] = [];
+    return {
+      log,
+      handlers: {
+        dragStarted: () => log.push("start"),
+        dragMoved: (point: { clientX: number }) => log.push(`move:${point.clientX}`),
+        dragEnded: (point: { clientX: number } | undefined) => log.push(point ? `drop:${point.clientX}` : "cancel"),
+      },
+    };
+  };
+
+  it("leaves a short press to the row's click and drops a longer one on release", () => {
+    const events = new EventTarget();
+    const short = pressLog();
+    trackPlaybookTaskPress(events, { x: 0, y: 0 }, short.handlers);
+    events.dispatchEvent(pointer("pointermove", 5, 0));
+    events.dispatchEvent(pointer("pointerup", 5, 0));
+    expect(short.log).toEqual([]);
+
+    const long = pressLog();
+    trackPlaybookTaskPress(events, { x: 0, y: 0 }, long.handlers);
+    events.dispatchEvent(pointer("pointermove", 20, 0));
+    events.dispatchEvent(pointer("pointerup", 30, 0));
+    events.dispatchEvent(pointer("pointermove", 90, 0));
+    expect(long.log).toEqual(["start", "move:20", "drop:30"]);
+  });
+
+  it("detaches an abandoned press so it cannot drag on the next press's movement", () => {
+    const events = new EventTarget();
+    const lost = pressLog();
+    // A press whose release never reached the window...
+    const abandon = trackPlaybookTaskPress(events, { x: 0, y: 0 }, lost.handlers);
+    abandon();
+    // ...must not wake on the next press far away and eat its click.
+    events.dispatchEvent(pointer("pointermove", 400, 0));
+    events.dispatchEvent(pointer("pointerup", 400, 0));
+    expect(lost.log).toEqual([]);
+
+    const dragging = pressLog();
+    const abandonDrag = trackPlaybookTaskPress(events, { x: 0, y: 0 }, dragging.handlers);
+    events.dispatchEvent(pointer("pointermove", 20, 0));
+    abandonDrag();
+    abandonDrag();
+    events.dispatchEvent(pointer("pointerup", 20, 0));
+    expect(dragging.log).toEqual(["start", "move:20", "cancel"]);
   });
 });

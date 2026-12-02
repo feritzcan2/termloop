@@ -52,7 +52,7 @@ import {
   routineBuilderSession,
   routinePromptImproverSession,
 } from "../prompt-improver-session-link.js";
-import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, playbookDropTarget, playbookPointerStartsDrag, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
+import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, playbookDropTarget, trackPlaybookTaskPress, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
 import { usePlaybookStewardFeed, type PlaybookTaskDecisionActions } from "./PlaybookTaskDecision.js";
 import { stewardMessagesByTask, useStewardMessagesSeen } from "./PlaybookTaskStewardMessages.js";
 import { Icon } from "./Icon.js";
@@ -636,37 +636,31 @@ export function AssistantRail(props: Props) {
   /** Task rows drag with pointer events, not native drag and drop: a native
       drag starts within a few pixels and eats the click, and macOS delivers
       a cancelled one only after its slide-back animation. Here a press opens
-      the Task unless it travels far enough to become a drag. */
+      the Task unless it travels far enough to become a drag. A press whose
+      release never reached this window is abandoned by the next one, or its
+      listeners would turn that press into a drag of the older Task and
+      swallow its click. */
+  const abandonTaskPressRef = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => abandonTaskPressRef.current?.(), []);
   const beginTaskDrag = (task: Task, event: PointerEvent<HTMLButtonElement>) => {
+    abandonTaskPressRef.current?.();
     if (props.disabled || mutatingKey !== undefined || task.status !== "open") return;
-    const start = { x: event.clientX, y: event.clientY };
-    let dragging = false;
-    const targetAt = (point: globalThis.PointerEvent) =>
+    const targetAt = (point: { clientX: number; clientY: number }) =>
       playbookDropTarget(document.elementFromPoint(point.clientX, point.clientY));
-    const move = (point: globalThis.PointerEvent) => {
-      if (!dragging) {
-        if (!playbookPointerStartsDrag(start, point)) return;
-        dragging = true;
+    abandonTaskPressRef.current = trackPlaybookTaskPress(window, { x: event.clientX, y: event.clientY }, {
+      dragStarted: () => {
         setDraggedTaskId(task.id);
         setActionError(undefined);
-      }
-      point.preventDefault();
-      setDropRoutineId(targetAt(point)?.routineId);
-    };
-    const finish = (point: globalThis.PointerEvent) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", finish);
-      window.removeEventListener("pointercancel", finish);
-      if (!dragging) return;
-      taskDragEndedRef.current = true;
-      window.setTimeout(() => { taskDragEndedRef.current = false; }, 0);
-      endTaskDrag();
-      const target = point.type === "pointerup" ? targetAt(point) : undefined;
-      if (target) moveTaskAndCheck(task.id, target.step, target.routineId);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", finish);
-    window.addEventListener("pointercancel", finish);
+      },
+      dragMoved: (point) => setDropRoutineId(targetAt(point)?.routineId),
+      dragEnded: (point) => {
+        taskDragEndedRef.current = true;
+        window.setTimeout(() => { taskDragEndedRef.current = false; }, 0);
+        endTaskDrag();
+        const target = point ? targetAt(point) : undefined;
+        if (target) moveTaskAndCheck(task.id, target.step, target.routineId);
+      },
+    });
   };
   const endTaskDrag = () => {
     setDraggedTaskId(undefined);
