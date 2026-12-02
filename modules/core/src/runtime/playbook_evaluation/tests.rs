@@ -480,7 +480,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             vec![],
             None
         ),
-        Err(CoreError::CapabilityDenied)
+        Err(CoreError::InvalidParams(reason)) if reason.contains("call playbook_evaluation_read first")
     ));
     assert!(matches!(
         runtime.read_playbook_evaluation("wrong-token"),
@@ -509,7 +509,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             vec![],
             None
         ),
-        Err(CoreError::CapabilityDenied)
+        Err(CoreError::InvalidParams(reason)) if reason.contains("checkId other-check is not this evaluation's check") && reason.contains("checkId evaluation-check exactly")
     ));
     assert!(matches!(
         runtime.report_steward_step_verdicts(
@@ -862,7 +862,7 @@ fn an_evaluator_send_back_moves_the_task_and_is_kept_as_sent_back_in_history() {
             "Fix PR #520 is open.".into(),
             vec![]
         ),
-        Err(CoreError::CapabilityDenied)
+        Err(CoreError::InvalidParams(reason)) if reason.contains("call playbook_evaluation_read first")
     ));
     let read = runtime.read_playbook_evaluation("reviewer-token").unwrap();
     assert_eq!(

@@ -9,8 +9,30 @@ use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
 
 pub(crate) const EVALUATOR_TEMPLATE: &str = "builtin.agent.playbook-evaluator";
+
+/// Prefix of the correctable report refusals an authenticated evaluator may
+/// read verbatim. The server surfaces these reasons instead of a bare
+/// `invalidArguments`, so the evaluator can fix the report and resubmit.
+pub const EVALUATION_REPORT_GUIDANCE_PREFIX: &str = "Playbook evaluation: ";
+
 const MAX_EVALUATIONS: usize = 64;
 const MAX_ACTIVITY_ENTRIES: usize = 4096;
+
+/// An authenticated evaluator owns exactly one check. A different submitted
+/// check ID is a correctable copy mistake (often an older ID from inherited
+/// fork context), not a missing permission, so the refusal names the right ID.
+fn submitted_check_matches(
+    evaluation: &PlaybookEvaluation,
+    check_id: &str,
+) -> Result<(), CoreError> {
+    if evaluation.capability.check_id == check_id {
+        return Ok(());
+    }
+    Err(CoreError::InvalidParams(format!(
+        "{EVALUATION_REPORT_GUIDANCE_PREFIX}checkId {check_id} is not this evaluation's check. Resubmit the same report with checkId {} exactly as playbook_evaluation_read returns it; ignore check IDs from inherited conversation.",
+        evaluation.capability.check_id
+    )))
+}
 
 #[derive(Default)]
 pub(crate) struct PlaybookEvaluationRuntime {
@@ -648,9 +670,7 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams("criteria".into()));
         }
         let evaluation = self.authenticated_playbook_evaluation(token)?;
-        if evaluation.capability.check_id != check_id {
-            return Err(CoreError::CapabilityDenied);
-        }
+        submitted_check_matches(&evaluation, check_id)?;
         if let Some(current) = self.playbook_evaluation.evaluations.get_mut(check_id) {
             current.criteria = criteria;
         }
@@ -664,8 +684,11 @@ impl CoreRuntime {
         apply: impl FnOnce(&mut Self, &PlaybookEvaluation, u64) -> Result<Value, CoreError>,
     ) -> Result<Value, CoreError> {
         let evaluation = self.authenticated_playbook_evaluation(token)?;
-        if evaluation.capability.check_id != check_id || !evaluation.read {
-            return Err(CoreError::CapabilityDenied);
+        submitted_check_matches(&evaluation, check_id)?;
+        if !evaluation.read {
+            return Err(CoreError::InvalidParams(format!(
+                "{EVALUATION_REPORT_GUIDANCE_PREFIX}call playbook_evaluation_read first, then resubmit the same report with the checkId it returns."
+            )));
         }
         let now = termloop_platform::current_epoch_ms();
         let result = self

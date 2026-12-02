@@ -731,6 +731,12 @@ async fn tool_call_inner(
             None,
         ),
         Err(error) if name == "steward_complete_assignment" => assignment_report_error(id, &error),
+        Err(termloop_core::CoreError::InvalidParams(reason))
+            if name == "playbook_evaluation_complete"
+                && reason.starts_with(termloop_core::EVALUATION_REPORT_GUIDANCE_PREFIX) =>
+        {
+            tool_error(id, "invalidArguments", &reason, None)
+        }
         Err(termloop_core::CoreError::InvalidParams(field))
             if name == "configuration_version_write" && is_content_field(&field) =>
         {

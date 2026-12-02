@@ -53,6 +53,7 @@ pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryCancelCause, GeneratedInputDeliveryDiagnostics,
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
+pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
