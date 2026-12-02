@@ -1,6 +1,6 @@
 use termloop_domain::{
     AgentConversationReadiness, AgentConversationReadinessRecord, ResumeFailureReason,
-    ResumeProvider, SessionKind, SessionRelocationTarget,
+    ResumeProvider, SessionKind, SessionRelocationTarget, TaskStatus,
 };
 
 use super::validation::validate_current_state;
@@ -571,6 +571,7 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
             state.schema_version = CURRENT_SCHEMA_VERSION;
             sanitize_resume_metadata(&mut state);
             release_stale_relocation_receipts(&mut state);
+            close_archived_open_tasks(&mut state);
             validate_current_state(&state)?;
             Ok((state, true))
         }
@@ -579,10 +580,12 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
                 serde_json::from_value(value).map_err(|error| StoreError::Io(error.to_string()))?;
             let released_targets = release_deleted_task_archive_targets(&mut state);
             let released_receipts = release_stale_relocation_receipts(&mut state);
+            let closed_archived = close_archived_open_tasks(&mut state);
             let sanitized = (removed_retired_session_topics
                 || sanitize_resume_metadata(&mut state))
                 | released_targets
                 | released_receipts
+                | closed_archived
                 | removed_inactive_configuration_versions;
             validate_current_state(&state)?;
             Ok((state, sanitized))
@@ -606,6 +609,20 @@ fn release_deleted_task_archive_targets(state: &mut CurrentState) -> bool {
                 .any(|session| session.id == target.session_id)
         });
         changed |= operation.targets.len() != before;
+    }
+    changed
+}
+
+/// Archiving used to leave a Task open, so Steward and Playbook reads kept
+/// treating put-away work as in flight. Archive now closes the Task and
+/// restore reopens it; a Task archived before that is closed the same way.
+fn close_archived_open_tasks(state: &mut CurrentState) -> bool {
+    let mut changed = false;
+    for task in &mut state.tasks {
+        if task.archived_at_epoch_ms.is_some() && task.status == TaskStatus::Open {
+            task.status = TaskStatus::Closed;
+            changed = true;
+        }
     }
     changed
 }

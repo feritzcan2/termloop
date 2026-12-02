@@ -65,6 +65,49 @@ fn archive_is_separate_from_status_and_restore_is_idempotent() {
 }
 
 #[test]
+fn archiving_an_open_task_closes_it_and_restore_then_reopen_opens_it() {
+    let mut fixture = Fixture::new();
+    let task = fixture.create_task("Archive while open", Value::Null);
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    let preview = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    let archived = fixture
+        .runtime
+        .archive_task(json!({
+            "taskId": task_id,
+            "operationId": Uuid::new_v4().to_string(),
+            "archiveTicket": preview["archive_ticket"],
+        }))
+        .unwrap();
+    assert_eq!(archived["task"]["status"], "closed");
+    let open_archived = fixture
+        .runtime
+        .list_tasks_current(json!({
+            "projectId": fixture.project_id,
+            "archiveScope": "all",
+            "status": "open",
+        }))
+        .unwrap();
+    assert!(open_archived["items"].as_array().unwrap().is_empty());
+
+    // Server restore finishes by reopening a Task the archive closed.
+    let restored = fixture
+        .runtime
+        .restore_task(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(restored["task"]["status"], "closed");
+    let (reopened, resumed) = fixture
+        .runtime
+        .reopen_task_with_resume_plan(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(reopened["status"], "open");
+    assert!(reopened["archived_at_epoch_ms"].is_null());
+    assert!(resumed.is_empty());
+}
+
+#[test]
 fn archive_keeps_multiple_project_sessions_as_sidecars_not_task_children() {
     let mut fixture = Fixture::new();
     let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);

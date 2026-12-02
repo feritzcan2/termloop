@@ -177,6 +177,7 @@ fn archive_commit_and_restore_replace_one_bounded_current_state_atomically() {
         .commit_task_archive(&authority, "task-archive", "archive-operation", 100)
         .unwrap();
     assert_eq!(store.tasks()[0].archived_at_epoch_ms, Some(100));
+    assert_eq!(store.tasks()[0].status, TaskStatus::Closed);
     assert!(store.task_archive_operations().is_empty());
     assert_eq!(store.task_archive_suspensions().len(), 2);
     assert!(
@@ -344,5 +345,54 @@ fn close_parks_retired_agents_durably_and_reopen_consumes_them() {
         store.sessions()[0].process.cwd,
         proof.registered_worktree_path
     );
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn loading_state_closes_a_task_archived_while_open() {
+    let path = std::env::temp_dir().join(format!(
+        "termloop-store-archived-open-{}-{}.json",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    store
+        .insert_project(
+            &authority,
+            ProjectRecord {
+                id: "project-cleanup".into(),
+                name: "Project".into(),
+                folder_path: "/repo".into(),
+            },
+        )
+        .unwrap();
+    insert_cleanup_task(&mut store, &authority, "task-archived-open");
+    insert_cleanup_task(&mut store, &authority, "task-active");
+    drop(store);
+    let mut written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for task in written["tasks"].as_array_mut().unwrap() {
+        if task["id"] == "task-archived-open" {
+            task["archived_at_epoch_ms"] = serde_json::json!(100);
+        }
+        assert_eq!(task["status"], "open");
+    }
+    std::fs::write(&path, serde_json::to_vec(&written).unwrap()).unwrap();
+
+    let reopened = Store::open(&path).unwrap();
+    let status = |id: &str| {
+        reopened
+            .tasks()
+            .iter()
+            .find(|task| task.id == id)
+            .unwrap()
+            .status
+    };
+    assert_eq!(status("task-archived-open"), TaskStatus::Closed);
+    assert_eq!(status("task-active"), TaskStatus::Open);
     let _ = std::fs::remove_file(path);
 }

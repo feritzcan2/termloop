@@ -461,11 +461,21 @@ async fn restore_task(params: Value, state: &AppState) -> Result<Value, termloop
             "resume_session_ids": session_ids,
         }));
     }
-    let (result, previous_revision, state_revision) = {
+    let (result, was_archived, previous_revision, state_revision) = {
         let mut core = state.core.lock().await;
         let previous_revision = core.state_revision();
-        let result = core.handle("task.restore", params);
-        (result, previous_revision, core.state_revision())
+        let was_archived = params
+            .get("taskId")
+            .and_then(Value::as_str)
+            .and_then(|task_id| core.task_current_projection(task_id).ok())
+            .is_some_and(|task| !task["archived_at_epoch_ms"].is_null());
+        let result = core.handle("task.restore", params.clone());
+        (
+            result,
+            was_archived,
+            previous_revision,
+            core.state_revision(),
+        )
     };
     queue_changed_commit_invalidation(
         state,
@@ -474,8 +484,8 @@ async fn restore_task(params: Value, state: &AppState) -> Result<Value, termloop
         state_revision,
     )
     .await;
-    let result = result?;
-    let session_ids = result
+    let mut result = result?;
+    let mut session_ids = result
         .get("resume_session_ids")
         .and_then(Value::as_array)
         .into_iter()
@@ -484,6 +494,15 @@ async fn restore_task(params: Value, state: &AppState) -> Result<Value, termloop
         .map(str::to_owned)
         .collect::<Vec<_>>();
     resume_task_sessions(&session_ids, state).await;
+    // Archive closes the Task, so restore always brings it back open. Reopen
+    // also takes back any Agents an earlier close parked.
+    if was_archived && result["task"]["status"].as_str() == Some("closed") {
+        let (task, reopened_session_ids) = reopen_task_and_resume(params, state).await?;
+        session_ids.extend(reopened_session_ids);
+        result["task"] = task;
+        result["restored_session_count"] = json!(session_ids.len());
+        result["resume_session_ids"] = json!(session_ids);
+    }
     Ok(result)
 }
 

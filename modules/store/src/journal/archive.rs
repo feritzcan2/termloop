@@ -269,6 +269,10 @@ impl Store {
                 });
         }
         let task = &mut self.state.tasks[task_index];
+        // Archiving puts the Task away for good: it is closed, so nothing that
+        // acts on open Tasks (the Steward's pipeline completion among them)
+        // still treats it as work in flight. Restore reopens it.
+        task.status = TaskStatus::Closed;
         task.archived_at_epoch_ms = Some(archived_at_epoch_ms);
         task.updated_at_epoch_ms = archived_at_epoch_ms;
         for routine in &mut self.state.tracker_configurations {
