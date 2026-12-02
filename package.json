@@ -64,7 +64,7 @@
   "devDependencies": {
     "playwright": "1.55.0",
     "typescript": "7.0.2",
-    "ws": "8.21.2"
+    "ws": "8.23.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

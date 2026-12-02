@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@termloop/contract": "workspace:*",
-    "ws": "8.21.2"
+    "ws": "8.23.0"
   },
   "devDependencies": {
     "@types/node": "26.1.2",
