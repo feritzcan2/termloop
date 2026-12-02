@@ -1263,16 +1263,32 @@ mod tests {
         let mut last_observed = HashMap::new();
 
         // Never observed: the sweep must still look at it.
-        assert!(!integrity_sweep_is_redundant(&watch(true), &last_observed, observed_at));
+        assert!(!integrity_sweep_is_redundant(
+            &watch(true),
+            &last_observed,
+            observed_at
+        ));
 
         record_health_observation(&mut last_observed, key.clone(), observed_at);
         let fresh = observed_at + HEALTH_INTEGRITY_FRESH - Duration::from_secs(1);
-        assert!(integrity_sweep_is_redundant(&watch(true), &last_observed, fresh));
+        assert!(integrity_sweep_is_redundant(
+            &watch(true),
+            &last_observed,
+            fresh
+        ));
         // Filesystem events are never dropped by the freshness rule.
-        assert!(!integrity_sweep_is_redundant(&watch(false), &last_observed, fresh));
+        assert!(!integrity_sweep_is_redundant(
+            &watch(false),
+            &last_observed,
+            fresh
+        ));
 
         let stale = observed_at + HEALTH_INTEGRITY_FRESH;
-        assert!(!integrity_sweep_is_redundant(&watch(true), &last_observed, stale));
+        assert!(!integrity_sweep_is_redundant(
+            &watch(true),
+            &last_observed,
+            stale
+        ));
     }
 
     #[test]
