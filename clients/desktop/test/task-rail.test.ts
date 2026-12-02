@@ -715,6 +715,30 @@ describe("Task rail row anatomy", () => {
     }
   });
 
+  it("reveals and marks a Task when only the Playbook's request changes, with every other prop unchanged", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    const selectSession = vi.fn();
+    const agent = agentSession("live-agent");
+    /// One props object: the card's own facts keep their identity, as they do
+    /// in the app while no agent status or Session changes.
+    const base = { ...railProps({ sessions: [agent], statuses: [agentStatus(agent.id, "idle")] }), selectSession };
+    const container = document.createElement("div"); document.body.append(container);
+    const root = createRoot(container);
+    const render = (extra: Partial<TaskRailProps>) => root.render(createElement(TaskRail, { ...base, ...extra }));
+    try {
+      await act(async () => render({}));
+      await act(async () => render({ hoveredElsewhereTaskId: "task-1" }));
+      expect(container.querySelector(".task-group")?.classList.contains("hovered-elsewhere")).toBe(true);
+      await act(async () => render({ revealRequest: { taskId: "task-1", nonce: 1 } }));
+      expect(selectSession).toHaveBeenCalledExactlyOnceWith(agent.id);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+      await act(async () => root.unmount()); container.remove();
+    }
+  });
+
   it("reveals a Task whose agent stopped by opening that agent's terminal", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const original = HTMLElement.prototype.scrollIntoView;

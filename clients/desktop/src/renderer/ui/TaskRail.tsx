@@ -837,6 +837,45 @@ type TaskGroupProps = {
   disabled: boolean;
 };
 
+/// Only value props are compared. The callbacks are re-created per render, and a
+/// scoped Task patch must re-render exactly the one Task it changed — every
+/// value listed here keeps its identity while its own Task is untouched. A
+/// Playbook reveal and hover reach a card only through `revealNonce` and
+/// `hoveredElsewhere`, so a card that skipped them would open its agent late,
+/// on some unrelated later change, or not at all.
+export function taskGroupPropsEqual(left: TaskGroupProps, right: TaskGroupProps): boolean {
+  return left.task === right.task
+    && left.gitHostProjection === right.gitHostProjection
+    && left.branchCommitSummary === right.branchCommitSummary
+    && left.runConfigurations === right.runConfigurations
+    && left.workflowConfigurations === right.workflowConfigurations
+    && left.workflowExecutions === right.workflowExecutions
+    && left.runRuntimes === right.runRuntimes
+    && left.runStateRevision === right.runStateRevision
+    && left.sessionsById === right.sessionsById
+    && left.agentGroups === right.agentGroups
+    && left.renameAgentGroup === right.renameAgentGroup
+    && left.ungroupAgentGroup === right.ungroupAgentGroup
+    && left.statusesById === right.statusesById
+    && left.reviewReadySessionIds === right.reviewReadySessionIds
+    && left.selectedSessionId === right.selectedSessionId
+    && left.visibleSessionIds === right.visibleSessionIds
+    && left.menuSessionId === right.menuSessionId
+    && left.deleting === right.deleting
+    && left.agentStart === right.agentStart
+    && left.nowEpochMs === right.nowEpochMs
+    && left.agentCapabilities === right.agentCapabilities
+    && left.setupRunImprovement === right.setupRunImprovement
+    && left.focused === right.focused
+    && left.detailOpen === right.detailOpen
+    && left.favorite === right.favorite
+    && left.parked === right.parked
+    && left.renaming === right.renaming
+    && left.disabled === right.disabled
+    && left.revealNonce === right.revealNonce
+    && left.hoveredElsewhere === right.hoveredElsewhere;
+}
+
 /// One Task rendered as the legacy worktree group: a quiet header line, then the
 /// Sessions running inside its checkout and the launchers for that checkout.
 const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
@@ -1424,37 +1463,7 @@ const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
       )}
     </div>
   );
-/// Only value props are compared. The callbacks are re-created per render, and a
-/// scoped Task patch must re-render exactly the one Task it changed — every
-/// value listed here keeps its identity while its own Task is untouched.
-}, (left, right) => left.task === right.task
-  && left.gitHostProjection === right.gitHostProjection
-  && left.branchCommitSummary === right.branchCommitSummary
-  && left.runConfigurations === right.runConfigurations
-  && left.workflowConfigurations === right.workflowConfigurations
-  && left.workflowExecutions === right.workflowExecutions
-  && left.runRuntimes === right.runRuntimes
-  && left.runStateRevision === right.runStateRevision
-  && left.sessionsById === right.sessionsById
-  && left.agentGroups === right.agentGroups
-  && left.renameAgentGroup === right.renameAgentGroup
-  && left.ungroupAgentGroup === right.ungroupAgentGroup
-  && left.statusesById === right.statusesById
-  && left.reviewReadySessionIds === right.reviewReadySessionIds
-  && left.selectedSessionId === right.selectedSessionId
-  && left.visibleSessionIds === right.visibleSessionIds
-  && left.menuSessionId === right.menuSessionId
-  && left.deleting === right.deleting
-  && left.agentStart === right.agentStart
-  && left.nowEpochMs === right.nowEpochMs
-  && left.agentCapabilities === right.agentCapabilities
-  && left.setupRunImprovement === right.setupRunImprovement
-  && left.focused === right.focused
-  && left.detailOpen === right.detailOpen
-  && left.favorite === right.favorite
-  && left.parked === right.parked
-  && left.renaming === right.renaming
-  && left.disabled === right.disabled);
+}, taskGroupPropsEqual);
 
 /// A Jira Task's first Agent while it waits for the worktree, launches, or
 /// failed. A failure stays here with Retry rather than vanishing as a message.
