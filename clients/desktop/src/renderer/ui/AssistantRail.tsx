@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { assistantRefusalMessage, isRevisionConflict } from "./StewardPanel.js";
 import type { SavePlaybookTaskNotes } from "./PlaybookTaskNotes.js";
 import type { LoadPlaybookTaskTimeline } from "./PlaybookTaskHistory.js";
@@ -52,7 +52,7 @@ import {
   routineBuilderSession,
   routinePromptImproverSession,
 } from "../prompt-improver-session-link.js";
-import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
+import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, playbookDropTarget, playbookPointerStartsDrag, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
 import { usePlaybookStewardFeed, type PlaybookTaskDecisionActions } from "./PlaybookTaskDecision.js";
 import { stewardMessagesByTask, useStewardMessagesSeen } from "./PlaybookTaskStewardMessages.js";
 import { Icon } from "./Icon.js";
@@ -627,17 +627,46 @@ export function AssistantRail(props: Props) {
     }
   };
 
-  const beginTaskDrag = (task: Task, event: DragEvent<HTMLButtonElement>) => {
-    if (props.disabled || mutatingKey !== undefined || task.status !== "open") {
-      event.preventDefault();
-      return;
-    }
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("application/x-termloop-task-id", task.id);
-    event.dataTransfer.setData("text/plain", task.id);
-    setDraggedTaskId(task.id);
-    setDropRoutineId(undefined);
-    setActionError(undefined);
+  /** A press that ends in a drag must not also open the Task: the click the
+      browser fires after that release is swallowed. */
+  const taskDragEndedRef = useRef(false);
+  const openTask = (taskId: string) => {
+    if (!taskDragEndedRef.current) props.openTask(taskId);
+  };
+  /** Task rows drag with pointer events, not native drag and drop: a native
+      drag starts within a few pixels and eats the click, and macOS delivers
+      a cancelled one only after its slide-back animation. Here a press opens
+      the Task unless it travels far enough to become a drag. */
+  const beginTaskDrag = (task: Task, event: PointerEvent<HTMLButtonElement>) => {
+    if (props.disabled || mutatingKey !== undefined || task.status !== "open") return;
+    const start = { x: event.clientX, y: event.clientY };
+    let dragging = false;
+    const targetAt = (point: globalThis.PointerEvent) =>
+      playbookDropTarget(document.elementFromPoint(point.clientX, point.clientY));
+    const move = (point: globalThis.PointerEvent) => {
+      if (!dragging) {
+        if (!playbookPointerStartsDrag(start, point)) return;
+        dragging = true;
+        setDraggedTaskId(task.id);
+        setActionError(undefined);
+      }
+      point.preventDefault();
+      setDropRoutineId(targetAt(point)?.routineId);
+    };
+    const finish = (point: globalThis.PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", finish);
+      if (!dragging) return;
+      taskDragEndedRef.current = true;
+      window.setTimeout(() => { taskDragEndedRef.current = false; }, 0);
+      endTaskDrag();
+      const target = point.type === "pointerup" ? targetAt(point) : undefined;
+      if (target) moveTaskAndCheck(task.id, target.step, target.routineId);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", finish);
   };
   const endTaskDrag = () => {
     setDraggedTaskId(undefined);
@@ -661,19 +690,6 @@ export function AssistantRail(props: Props) {
       if (warning) setActionError(warning);
       await refreshSnapshots();
     });
-  const dropTaskAtStep = (
-    routine: RoutineConfigurationDto,
-    passedMilestoneCount: number,
-    event: DragEvent<HTMLDivElement>,
-  ) => {
-    event.preventDefault();
-    const taskId = event.dataTransfer.getData("application/x-termloop-task-id") || draggedTaskId;
-    endTaskDrag();
-    if (!taskId || props.disabled || mutatingKey !== undefined) return;
-    const task = props.tasks.find((candidate) => candidate.id === taskId);
-    if (!task || task.status !== "open") return;
-    moveTaskAndCheck(taskId, passedMilestoneCount, routine.id);
-  };
   /** Passing a human gate is the approver's own position write. A next step
       that is another human gate waits on its person, so nothing is checked. */
   const approveTaskAtGate = (task: Task, step: number) => {
@@ -914,27 +930,15 @@ export function AssistantRail(props: Props) {
       ? `${stepRoutineCadence(node.retryDelaySeconds)}${approver ? ` · ${approver}` : ""}`
       : keptPipeline !== undefined ? `kept · ${keptPipeline}` : "not used by any step";
     const taskDragEnabled = !props.disabled && mutatingKey === undefined;
-    // A Task already standing here is not moved by dropping it here: that
-    // is a click whose pointer wobbled, and it must not rewrite the position.
+    // Dropping a Task back on the step it stands at must not rewrite its
+    // position or start a check.
     const acceptsDrop = step !== undefined && draggedTaskId !== undefined
       && !tasksAtStep.some((task) => task.id === draggedTaskId);
     return <div
       className={`ar-pl-step${acceptsDrop ? " task-drag-active" : ""}${dropRoutineId === routine.id ? " task-drop-target" : ""}`}
       key={routine.id}
       data-playbook-drop-position={step}
-      onDragOver={acceptsDrop ? (event) => {
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      } : undefined}
-      onDragEnter={acceptsDrop ? (event) => {
-        event.preventDefault();
-        setDropRoutineId(routine.id);
-      } : undefined}
-      onDragLeave={acceptsDrop ? (event) => {
-        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-        setDropRoutineId((current) => current === routine.id ? undefined : current);
-      } : undefined}
-      onDrop={acceptsDrop && step !== undefined ? (event) => dropTaskAtStep(routine, step, event) : undefined}
+      data-playbook-drop-routine={acceptsDrop ? routine.id : undefined}
     >
       <div
         className={`ar-routine playbook-step${assistantSelectionMatches(props.selection, selection) ? " selected" : ""}${routine.enabled ? "" : " off"}${step === undefined ? " unasked" : ""}`}
@@ -1003,7 +1007,7 @@ export function AssistantRail(props: Props) {
           key={task.id}
           task={task}
           processingTaskIds={props.playbookRuntime?.processingTaskIds ?? []}
-          openTask={props.openTask}
+          openTask={openTask}
           saveTaskNotes={props.saveTaskNotes}
           loadTaskTimeline={props.loadTaskTimeline}
           notesDisabled={props.disabled}
@@ -1011,7 +1015,6 @@ export function AssistantRail(props: Props) {
           highlighted={props.highlightedTaskId === task.id}
           taskHovered={props.taskHovered}
           beginDrag={taskDragEnabled ? beginTaskDrag : undefined}
-          endDrag={endTaskDrag}
           decision={taskDecision}
           stewardFeed={taskStewardFeed}
           openSteward={openStewardChat}
@@ -1157,7 +1160,7 @@ export function AssistantRail(props: Props) {
         <AssistantTaskTail
           placement={taskPlacement}
           processingTaskIds={props.playbookRuntime?.processingTaskIds ?? []}
-          openTask={props.openTask}
+          openTask={openTask}
           saveTaskNotes={props.saveTaskNotes}
           loadTaskTimeline={props.loadTaskTimeline}
           notesDisabled={props.disabled}
@@ -1165,7 +1168,6 @@ export function AssistantRail(props: Props) {
           highlightedTaskId={props.highlightedTaskId}
           taskHovered={props.taskHovered}
           beginDrag={!props.disabled && mutatingKey === undefined ? beginTaskDrag : undefined}
-          endDrag={endTaskDrag}
           decision={taskDecision}
           stewardFeed={taskStewardFeed}
           openSteward={openStewardChat}

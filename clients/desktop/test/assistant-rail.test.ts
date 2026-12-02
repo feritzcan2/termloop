@@ -35,7 +35,8 @@ import {
   AssistantTaskRow,
   AssistantTaskTail,
   assistantTaskPlacement,
-  playbookRowDragWasClick,
+  playbookDropTarget,
+  playbookPointerStartsDrag,
 } from "../src/renderer/ui/AssistantTaskRows.js";
 
 function session(templateRef: string | null): Session {
@@ -257,7 +258,6 @@ describe("Assistant rail Session classification", () => {
         processingTaskIds: runtime.processingTaskIds,
         openTask: () => undefined,
         beginDrag: () => undefined,
-        endDrag: () => undefined,
       })))
       .join("");
     const tailMarkup = renderToStaticMarkup(AssistantTaskTail({
@@ -265,7 +265,6 @@ describe("Assistant rail Session classification", () => {
       processingTaskIds: runtime.processingTaskIds,
       openTask: () => undefined,
       beginDrag: () => undefined,
-      endDrag: () => undefined,
     }));
     const markup = `${stepMarkup}${tailMarkup}`;
     // Closed Tasks leave the Playbook entirely; they stay reachable from History.
@@ -273,7 +272,8 @@ describe("Assistant rail Session classification", () => {
     expect(markup).not.toContain("Closed Tasks");
     expect(markup).not.toContain("Closed Task<");
     expect(markup.match(/data-playbook-processing="true"/g)).toHaveLength(2);
-    expect(markup.match(/draggable="true"/g)).toHaveLength(5);
+    // Rows drag with pointer events: a native draggable row eats short clicks.
+    expect(markup).not.toContain("draggable");
     expect(markup.match(/data-playbook-task-id=/g)).toHaveLength(5);
     expect(markup).toContain("assistant-task-row processing");
   });
@@ -664,12 +664,18 @@ describe("Focusing the Builder terminal after Build pipeline with agent", () => 
 });
 
 describe("Playbook Task row clicks", () => {
-  it("reads a drag that barely moved and dropped nowhere as the click it was", () => {
+  it("keeps a press that travels a few pixels a click and only a longer one a drag", () => {
     const start = { x: 100, y: 40 };
-    const end = (clientX: number, clientY: number, dropEffect = "none") => ({ clientX, clientY, dataTransfer: { dropEffect } });
-    expect(playbookRowDragWasClick(start, end(104, 43))).toBe(true);
-    expect(playbookRowDragWasClick(start, end(160, 40))).toBe(false);
-    expect(playbookRowDragWasClick(start, end(104, 43, "move"))).toBe(false);
-    expect(playbookRowDragWasClick(start, end(0, 0))).toBe(false);
+    expect(playbookPointerStartsDrag(start, { clientX: 104, clientY: 45 })).toBe(false);
+    expect(playbookPointerStartsDrag(start, { clientX: 100, clientY: 48 })).toBe(false);
+    expect(playbookPointerStartsDrag(start, { clientX: 100, clientY: 49 })).toBe(true);
+  });
+
+  it("drops only on a step that accepts the dragged Task", () => {
+    const at = (dataset: Record<string, string> | null) => ({ closest: () => dataset ? { dataset } : null }) as unknown as Element;
+    expect(playbookDropTarget(at({ playbookDropRoutine: "routine-review", playbookDropPosition: "2" })))
+      .toEqual({ step: 2, routineId: "routine-review" });
+    expect(playbookDropTarget(at(null))).toBeUndefined();
+    expect(playbookDropTarget(null)).toBeUndefined();
   });
 });

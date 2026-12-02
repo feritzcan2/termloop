@@ -1,5 +1,5 @@
 import type { PlaybookRuntimeResult, TaskWorktreeCleanupPreviewDto } from "@termloop/contract/current";
-import { useState, type DragEvent } from "react";
+import { useState, type PointerEvent } from "react";
 import { taskJiraIssueKey, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
 import { taskCardTitle } from "../task-card-copy.js";
 import { OverlayPortal } from "./OverlayPortal.js";
@@ -103,18 +103,24 @@ function CloseCompletedTaskButton(props: { task: Task; close: CloseCompletedTask
 }
 
 /** Pointer travel under which a drag that dropped nowhere reads as a click. */
-const PLAYBOOK_ROW_CLICK_SLOP_PX = 12;
-/** Where each row's current native drag started; the row renders no state. */
-const rowDragStarts = new WeakMap<Element, { x: number; y: number }>();
+/** Pointer travel before a press on a Task row becomes a drag. Anything
+    shorter stays a click, so the row opens on every ordinary press. */
+const PLAYBOOK_ROW_DRAG_START_PX = 8;
 
-export function playbookRowDragWasClick(
+export function playbookPointerStartsDrag(
   start: { x: number; y: number },
-  end: { clientX: number; clientY: number; dataTransfer: { dropEffect: string } | null },
+  point: { clientX: number; clientY: number },
 ): boolean {
-  if (end.dataTransfer && end.dataTransfer.dropEffect !== "none") return false;
-  // A drag that ends outside the window reports no position.
-  if (end.clientX === 0 && end.clientY === 0) return false;
-  return Math.hypot(end.clientX - start.x, end.clientY - start.y) <= PLAYBOOK_ROW_CLICK_SLOP_PX;
+  return Math.hypot(point.clientX - start.x, point.clientY - start.y) > PLAYBOOK_ROW_DRAG_START_PX;
+}
+
+/** The step a dragged Task would land on: only a step that currently accepts
+    the drop carries its routine id. */
+export function playbookDropTarget(element: Element | null): { step: number; routineId: string } | undefined {
+  const node = element?.closest<HTMLElement>("[data-playbook-drop-routine]");
+  const routineId = node?.dataset.playbookDropRoutine;
+  const step = Number(node?.dataset.playbookDropPosition);
+  return routineId && Number.isInteger(step) ? { step, routineId } : undefined;
 }
 
 export function AssistantTaskRow(props: {
@@ -131,8 +137,9 @@ export function AssistantTaskRow(props: {
   highlighted?: boolean | undefined;
   /** Pointing at the row lets the Shell mark the same Task in the Task rail. */
   taskHovered?: ((taskId: string | undefined) => void) | undefined;
-  beginDrag?: ((task: Task, event: DragEvent<HTMLButtonElement>) => void) | undefined;
-  endDrag?: (() => void) | undefined;
+  /** A press on an open Task's row; the rail turns it into a pointer drag
+      once it travels, and leaves a press that does not as the row's click. */
+  beginDrag?: ((task: Task, event: PointerEvent<HTMLButtonElement>) => void) | undefined;
   decision?: PlaybookTaskDecisionHandle | null | undefined;
   stewardFeed?: PlaybookTaskStewardFeed | undefined;
   openSteward?: (() => void) | undefined;
@@ -145,28 +152,16 @@ export function AssistantTaskRow(props: {
   const draggable = props.task.status === "open" && props.beginDrag !== undefined;
   /** The ticket key leads the title, as on the Task rail's card. */
   const title = taskCardTitle(props.task.title, props.task.jira_url ? taskJiraIssueKey(props.task.jira_url) : undefined);
-  /** A click with a few pixels of pointer travel starts a native drag and
-      never fires `click`. A drag that barely moved and dropped nowhere was
-      that click, so it still opens the Task. */
-  const endDrag = (event: DragEvent<HTMLButtonElement>) => {
-    const start = rowDragStarts.get(event.currentTarget);
-    rowDragStarts.delete(event.currentTarget);
-    props.endDrag?.();
-    if (start && playbookRowDragWasClick(start, event)) props.openTask(props.task.id);
-  };
   return <div className="assistant-task-item" role="listitem"><button
     type="button"
     className={`assistant-task-row${processing ? " processing" : ""}${props.dragging ? " dragging" : ""}${props.highlighted ? " highlighted" : ""}`}
     data-highlighted={props.highlighted ? "true" : undefined}
-    draggable={draggable}
     data-playbook-task-id={draggable ? props.task.id : undefined}
     data-playbook-processing={processing ? "true" : undefined}
     aria-label={processing ? `${props.task.title}, processing now` : props.task.title}
-    onDragStart={draggable ? (event) => {
-      rowDragStarts.set(event.currentTarget, { x: event.clientX, y: event.clientY });
-      props.beginDrag?.(props.task, event);
+    onPointerDown={draggable ? (event) => {
+      if (event.button === 0) props.beginDrag?.(props.task, event);
     } : undefined}
-    onDragEnd={draggable ? endDrag : undefined}
     onClick={() => props.openTask(props.task.id)}
     onMouseEnter={props.taskHovered ? () => props.taskHovered?.(props.task.id) : undefined}
     onMouseLeave={props.taskHovered ? () => props.taskHovered?.(undefined) : undefined}
@@ -214,8 +209,7 @@ export function AssistantTaskTail(props: {
   draggingTaskId?: string | undefined;
   highlightedTaskId?: string | undefined;
   taskHovered?: ((taskId: string | undefined) => void) | undefined;
-  beginDrag?: ((task: Task, event: DragEvent<HTMLButtonElement>) => void) | undefined;
-  endDrag?: (() => void) | undefined;
+  beginDrag?: ((task: Task, event: PointerEvent<HTMLButtonElement>) => void) | undefined;
   decision?: PlaybookTaskDecisionHandle | null | undefined;
   stewardFeed?: PlaybookTaskStewardFeed | undefined;
   openSteward?: (() => void) | undefined;
@@ -244,7 +238,6 @@ export function AssistantTaskTail(props: {
       highlighted={props.highlightedTaskId === task.id}
       taskHovered={props.taskHovered}
       beginDrag={props.beginDrag}
-      endDrag={props.endDrag}
       decision={props.decision}
       stewardFeed={props.stewardFeed}
       openSteward={props.openSteward}
