@@ -641,7 +641,7 @@ describe("Task rail row anatomy", () => {
     } finally { await act(async () => root.unmount()); container.remove(); }
   });
 
-  it("reveals a Task asked for by the Playbook: grows it, scrolls to it, and opens its agent without the detail", async () => {
+  it("reveals a Task asked for by the Playbook: grows it, scrolls to it, and opens its agent, or its detail when it has none", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     writeTaskCollapsed("project-1", "task-1", true);
     const scrollIntoView = vi.fn();
@@ -666,6 +666,8 @@ describe("Task rail row anatomy", () => {
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(taskClicked).toHaveBeenCalledExactlyOnceWith("task-1");
       expect(selectSession).not.toHaveBeenCalled();
+      /// No agent left to open, so the click still lands somewhere.
+      expect(openTaskDetail).toHaveBeenCalledExactlyOnceWith("task-1");
 
       const agent = agentSession("live-agent");
       await act(async () => render({ taskId: "task-1", nonce: 2 }, [agent]));
@@ -673,7 +675,7 @@ describe("Task rail row anatomy", () => {
       /// Re-rendering the same request does not repeat it.
       await act(async () => render({ taskId: "task-1", nonce: 2 }, [agent]));
       expect(selectSession).toHaveBeenCalledTimes(1);
-      expect(openTaskDetail).not.toHaveBeenCalled();
+      expect(openTaskDetail).toHaveBeenCalledTimes(1);
     } finally {
       HTMLElement.prototype.scrollIntoView = original;
       await act(async () => root.unmount()); container.remove();

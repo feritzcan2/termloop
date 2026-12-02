@@ -916,9 +916,10 @@ const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
     focusCard();
     if (!primarySession) props.openDetail(task.id);
   };
-  /// A reveal is a card click that never opens the detail page, followed by
-  /// scrolling the card into view. With nothing live it still lands on the
-  /// Task's last stopped agent, whose terminal offers the resume.
+  /// A reveal is a card click followed by scrolling the card into view. With
+  /// nothing live it lands on the Task's last stopped agent, whose terminal
+  /// offers the resume, and a Task with no agent left opens its detail page,
+  /// so a reveal always opens something.
   const revealCard = () => {
     focusCard();
     if (primarySession) return;
@@ -926,6 +927,7 @@ const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
       && session.archived_at_epoch_ms === null
       && session.ask_to_source_session_id === null).at(-1);
     if (stoppedAgent) props.selectSession(stoppedAgent.id);
+    else props.openDetail(task.id);
   };
   const cardRef = useRef<HTMLDivElement | null>(null);
   const setCardRef = useCallback((node: HTMLDivElement | null) => {
