@@ -16,14 +16,24 @@ export type TaskStewardMessage = Readonly<{ message: CompanionMessageDto; repeat
     in the Steward chat. */
 const TASK_STEWARD_MESSAGE_LIMIT = 20;
 
+/** Core's receipt for a finding the Steward set aside. It records that the
+    Steward chose to do nothing, so it is not news about the Task. Core writes
+    it as an `action` with this fixed lead (`record_steward_finding_resolution`). */
+export function isDismissedFindingReceipt(message: CompanionMessageDto): boolean {
+  return message.kind === "action"
+    && (message.content.startsWith("Dismissed finding:") || message.content.startsWith("Dismissed a finding."));
+}
+
 /** Every Steward message Core tied to a Task, either by its own Task
-    reference or through the Playbook findings it answers. Newest first. */
+    reference or through the Playbook findings it answers, without dismissal
+    receipts. Newest first. */
 export function stewardMessagesByTask(
   messages: readonly CompanionMessageDto[],
   findingTasks: RoutineFindingTasks,
 ): ReadonlyMap<string, readonly TaskStewardMessage[]> {
   const byTask = new Map<string, TaskStewardMessage[]>();
-  const newestFirst = messages.filter((message) => message.author === "steward")
+  const newestFirst = messages
+    .filter((message) => message.author === "steward" && !isDismissedFindingReceipt(message))
     .sort((left, right) => right.sequence - left.sequence);
   for (const message of newestFirst) {
     for (const taskId of companionMessageTaskIds(message, findingTasks)) {

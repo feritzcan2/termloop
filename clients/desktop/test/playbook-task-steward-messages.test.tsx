@@ -24,6 +24,8 @@ it("groups Steward messages by Task reference and finding, newest first, folding
     message(3, "problem", "Jira estimate missing.", { routineFindingIds: ["f1"] }),
     message(4, "reply", "Thanks", { taskId: "t1" }, "user"),
     message(5, "update", "Unrelated project note."),
+    message(6, "action", "Dismissed finding: DLQ is waiting at “Live in production”.", { taskId: "t1" }),
+    message(7, "action", "Dismissed a finding.", { taskId: "t3" }),
   ], (findingId) => findingId === "f1" ? ["t1", "t2"] : []);
   expect(byTask.get("t1")!.map((entry) => [entry.message.id, entry.repeats])).toEqual([["m3", 1], ["m2", 2]]);
   expect(byTask.get("t2")!.map((entry) => entry.message.id)).toEqual(["m3"]);
