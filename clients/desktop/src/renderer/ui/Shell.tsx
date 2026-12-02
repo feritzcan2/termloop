@@ -34,7 +34,7 @@ import { ProjectCheckoutHeader } from "./ProjectCheckoutHeader.js";
 import { ProjectSourceRefreshButton } from "./ProjectSourceRefreshButton.js";
 import { SessionRail } from "./SessionRail.js";
 import { ForkingSessionsContext, SessionContextMenu, type SessionAgentActions, type SessionMenuState, type SessionRunDevServer } from "./SessionRow.js";
-import { TaskRail, askToHelpersForSources, taskAttachedSessionIds, taskSessions, withoutPlaybookEvaluators } from "./TaskRail.js";
+import { TaskRail, askToHelpersForSources, taskAgentToOpen, taskAttachedSessionIds, taskSessions, withoutPlaybookEvaluators } from "./TaskRail.js";
 import { TaskDetailPanel } from "./TaskDetailPanel.js";
 import { OverlayPortal } from "./OverlayPortal.js";
 import { DEV_SERVER_SEED, RunEditorDialog } from "./TaskRuns.js";
@@ -1050,10 +1050,6 @@ export function Shell(props: ShellProps) {
     },
     [dismissChanges, terminalShowing],
   );
-  const revealTaskInRail = useCallback((taskId: string) => {
-    setWorkspaceView("overview");
-    setRailRevealRequest((previous) => ({ taskId, nonce: (previous?.nonce ?? 0) + 1 }));
-  }, [setWorkspaceView]);
   const railRevealHandled = useCallback((nonce: number) => {
     setRailRevealRequest((previous) => (previous?.nonce === nonce ? undefined : previous));
   }, []);
@@ -1084,6 +1080,21 @@ export function Shell(props: ShellProps) {
     ),
     [assistantSelection, dismissChanges, dismissStagePages, props.selectSession, props.selectedSession?.id],
   );
+  /// Only open Tasks have a rail card to reveal. A closed Task the Playbook
+  /// still shows opens its agent, else its detail page, directly, so its click
+  /// never waits on a card that will not render.
+  const revealTaskInRail = useCallback((taskId: string) => {
+    const task = props.projectTasks.find((candidate) => candidate.id === taskId);
+    if (task?.status === "open") {
+      setWorkspaceView("overview");
+      setRailRevealRequest((previous) => ({ taskId, nonce: (previous?.nonce ?? 0) + 1 }));
+      return;
+    }
+    const sessions = task ? taskSessions(task, taskRailSessionsById, attachedSessionIds) : [];
+    const agent = taskAgentToOpen(sessions);
+    if (agent) selectSession(agent.id);
+    else openTaskDetail(taskId);
+  }, [attachedSessionIds, openTaskDetail, props.projectTasks, selectSession, setWorkspaceView, taskRailSessionsById]);
   /// Only an Agent inside a Task worktree offers a dev server from its own
   /// menu, and it runs in that worktree. An Agent in the Project checkout has
   /// the rail's own Run button for exactly that checkout, so repeating the

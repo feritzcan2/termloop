@@ -119,6 +119,16 @@ export function taskSessions(
   });
 }
 
+/// The agent a Task click opens: a live agent, else the Task's last own agent
+/// that is neither archived nor an ask_to helper, whose terminal offers the
+/// resume.
+export function taskAgentToOpen(sessions: readonly Session[]): Session | undefined {
+  return sessions.find((session) => session.kind === "Agent" && isLiveSession(session))
+    ?? sessions.filter((session) => session.kind === "Agent"
+      && session.archived_at_epoch_ms === null
+      && session.ask_to_source_session_id === null).at(-1);
+}
+
 function liveAgentMembers(group: AgentSessionCluster): Session[] {
   return agentSessionClusterMembers(group).filter(
     (session) => session.kind === "Agent" && isLiveSession(session),
@@ -923,9 +933,7 @@ const TaskGroup = memo(function TaskGroup(props: TaskGroupProps) {
   const revealCard = () => {
     focusCard();
     if (primarySession) return;
-    const stoppedAgent = sessions.filter((session) => session.kind === "Agent"
-      && session.archived_at_epoch_ms === null
-      && session.ask_to_source_session_id === null).at(-1);
+    const stoppedAgent = taskAgentToOpen(sessions);
     if (stoppedAgent) props.selectSession(stoppedAgent.id);
     else props.openDetail(task.id);
   };

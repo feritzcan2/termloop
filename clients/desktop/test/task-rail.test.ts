@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatus, BranchCommitSummary, GitHostProjection, RunConfiguration, RunRuntime, Session, Task, WorkflowExecution } from "../src/renderer/model.js";
-import { TaskMetaLine, TaskRail, askToHelpersForSources, taskAttachedSessionIds, taskRelocationDropEnabled, taskSessions, withoutPlaybookEvaluators, type TaskRailProps } from "../src/renderer/ui/TaskRail.js";
+import { TaskMetaLine, TaskRail, askToHelpersForSources, taskAttachedSessionIds, taskAgentToOpen, taskRelocationDropEnabled, taskSessions, withoutPlaybookEvaluators, type TaskRailProps } from "../src/renderer/ui/TaskRail.js";
 import { readTaskCollapsed, writeTaskCollapsed } from "../src/renderer/task-collapse-memory.js";
 import type { TaskProvisionWorktreeParams } from "@termloop/contract/current";
 import { fullAgentCapability, launchOnlyGeminiCapability, resumableOpenCodeCapability } from "./agent-capability-fixture.js";
@@ -293,6 +293,39 @@ function railProps(options: RailOptions = {}): TaskRailProps {
 function renderRail(options: RailOptions = {}): string {
   return renderToStaticMarkup(createElement(TaskRail, railProps(options)));
 }
+
+describe("Task agent to open", () => {
+  const agent = (id: string, overrides: Partial<Session> = {}): Session => ({
+    id,
+    project_id: "project-1",
+    name: id,
+    kind: "Agent",
+    lifecycle_state: "exited",
+    runtime_epoch: 1,
+    archived_at_epoch_ms: null,
+    resume_failure_reason: null,
+    retryable: false,
+    closable: false,
+    forkable: false,
+    ask_to_source_session_id: null,
+    run_configuration_id: null,
+    process: { program: "codex", args: [], cwd: "/repository/.worktrees/done", agent_id: "codex", template_ref: null, template_version: null },
+    ...overrides,
+  } as Session);
+
+  it("opens a live agent before any stopped one", () => {
+    const live = agent("live", { lifecycle_state: "running" });
+    expect(taskAgentToOpen([live, agent("stopped")])?.id).toBe("live");
+  });
+
+  it("reopens a closed Task's last own stopped agent, never an archived one or a helper", () => {
+    const own = agent("own");
+    const helper = agent("helper", { ask_to_source_session_id: "own" });
+    const archived = agent("archived", { archived_at_epoch_ms: 1 });
+    expect(taskAgentToOpen([own, helper, archived])?.id).toBe("own");
+    expect(taskAgentToOpen([helper, archived])).toBeUndefined();
+  });
+});
 
 describe("Task rail native overlay", () => {
   it("keeps a tall Task menu inside the viewport", async () => {
