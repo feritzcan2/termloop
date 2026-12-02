@@ -52,8 +52,9 @@ import {
   routineBuilderSession,
   routinePromptImproverSession,
 } from "../prompt-improver-session-link.js";
-import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, type CloseCompletedTask } from "./AssistantTaskRows.js";
-import { usePlaybookTaskDecision, type PlaybookTaskDecisionActions } from "./PlaybookTaskDecision.js";
+import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
+import { usePlaybookStewardFeed, type PlaybookTaskDecisionActions } from "./PlaybookTaskDecision.js";
+import { stewardMessagesByTask, useStewardMessagesSeen } from "./PlaybookTaskStewardMessages.js";
 import { Icon } from "./Icon.js";
 import { StewardHowItWorksButton, type StewardHowItWorksOverlay } from "./StewardHowItWorks.js";
 import {
@@ -560,7 +561,15 @@ export function AssistantRail(props: Props) {
       .catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [applySnapshot, props.projectId, props.refreshToken]);
-  const taskDecision = usePlaybookTaskDecision(props.projectId, props.refreshToken, props.taskDecisionActions, routines);
+  const stewardFeed = usePlaybookStewardFeed(props.projectId, props.refreshToken, props.taskDecisionActions, routines);
+  const taskDecision = stewardFeed.decision;
+  const stewardSeen = useStewardMessagesSeen(props.projectId, stewardFeed.messages);
+  const stewardMessages = useMemo(() => stewardMessagesByTask(stewardFeed.messages, stewardFeed.findingTasks),
+    // findingTasks is rebuilt from routines on every render; key on them instead.
+    [stewardFeed.messages, routines]);
+  const taskStewardFeed: PlaybookTaskStewardFeed | undefined = props.taskDecisionActions
+    ? { byTask: stewardMessages, transcript: stewardFeed.messages, seen: stewardSeen }
+    : undefined;
   const openStewardChat = () => props.openDetails({ kind: "steward", initialView: "chat" });
   const sessions = useMemo(() => new Map(props.sessions.map((session) => [session.id, session])), [props.sessions]);
   const healthByRoutine = useMemo(() => new Map(health.map((value) => [value.routineId, value])), [health]);
@@ -1004,6 +1013,7 @@ export function AssistantRail(props: Props) {
           beginDrag={taskDragEnabled ? beginTaskDrag : undefined}
           endDrag={endTaskDrag}
           decision={taskDecision}
+          stewardFeed={taskStewardFeed}
           openSteward={openStewardChat}
           approve={milestone?.gate === "human" && step !== undefined ? {
             approver: milestone.approver,
@@ -1157,6 +1167,7 @@ export function AssistantRail(props: Props) {
           beginDrag={!props.disabled && mutatingKey === undefined ? beginTaskDrag : undefined}
           endDrag={endTaskDrag}
           decision={taskDecision}
+          stewardFeed={taskStewardFeed}
           openSteward={openStewardChat}
           closeTask={props.closeTask}
         />

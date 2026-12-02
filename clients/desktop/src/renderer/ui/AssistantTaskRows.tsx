@@ -9,6 +9,15 @@ import { PlaybookTaskNotes, type SavePlaybookTaskNotes } from "./PlaybookTaskNot
 import { Icon } from "./Icon.js";
 import { PlaybookTaskHistory, type LoadPlaybookTaskTimeline } from "./PlaybookTaskHistory.js";
 import { PlaybookTaskDecisionStrip, type PlaybookTaskDecisionHandle } from "./PlaybookTaskDecision.js";
+import type { CompanionMessageDto } from "@termloop/contract/current";
+import { PlaybookTaskStewardMessages, type StewardMessagesSeen, type TaskStewardMessage } from "./PlaybookTaskStewardMessages.js";
+
+/** What the Steward said about each Task, read once by the rail. */
+export type PlaybookTaskStewardFeed = Readonly<{
+  byTask: ReadonlyMap<string, readonly TaskStewardMessage[]>;
+  transcript: readonly CompanionMessageDto[];
+  seen: StewardMessagesSeen;
+}>;
 
 export type AssistantTaskPlacement = Readonly<{
   byRoutineId: ReadonlyMap<string, readonly Task[]>;
@@ -125,6 +134,7 @@ export function AssistantTaskRow(props: {
   beginDrag?: ((task: Task, event: DragEvent<HTMLButtonElement>) => void) | undefined;
   endDrag?: (() => void) | undefined;
   decision?: PlaybookTaskDecisionHandle | null | undefined;
+  stewardFeed?: PlaybookTaskStewardFeed | undefined;
   openSteward?: (() => void) | undefined;
   closeTask?: CloseCompletedTask | undefined;
   /** Offered only at a human gate: the approver passes the Task through it. */
@@ -178,7 +188,13 @@ export function AssistantTaskRow(props: {
     ><Icon name="check" /></button>
     : null}{props.closeTask && props.task.status === "open"
     ? <CloseCompletedTaskButton task={props.task} close={props.closeTask} disabled={props.notesDisabled} />
-    : null}{props.loadTaskTimeline ? <PlaybookTaskHistory task={props.task} load={props.loadTaskTimeline} />
+    : null}{props.stewardFeed ? <PlaybookTaskStewardMessages
+      task={props.task}
+      messages={props.stewardFeed.byTask.get(props.task.id) ?? []}
+      transcript={props.stewardFeed.transcript}
+      seen={props.stewardFeed.seen}
+      openSteward={props.openSteward}
+    /> : null}{props.loadTaskTimeline ? <PlaybookTaskHistory task={props.task} load={props.loadTaskTimeline} />
     : null}{props.saveTaskNotes ? <PlaybookTaskNotes task={props.task} save={props.saveTaskNotes} disabled={props.notesDisabled} /> : null}
   {decision ? <PlaybookTaskDecisionStrip
     taskTitle={props.task.title}
@@ -201,6 +217,7 @@ export function AssistantTaskTail(props: {
   beginDrag?: ((task: Task, event: DragEvent<HTMLButtonElement>) => void) | undefined;
   endDrag?: (() => void) | undefined;
   decision?: PlaybookTaskDecisionHandle | null | undefined;
+  stewardFeed?: PlaybookTaskStewardFeed | undefined;
   openSteward?: (() => void) | undefined;
   /** Offered only on Completed Tasks: they finished the Playbook and are ready to close. */
   closeTask?: CloseCompletedTask | undefined;
@@ -229,6 +246,7 @@ export function AssistantTaskTail(props: {
       beginDrag={props.beginDrag}
       endDrag={props.endDrag}
       decision={props.decision}
+      stewardFeed={props.stewardFeed}
       openSteward={props.openSteward}
       closeTask={group.key === "completed" ? props.closeTask : undefined}
     />)}</div>

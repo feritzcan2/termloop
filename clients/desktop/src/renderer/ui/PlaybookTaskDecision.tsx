@@ -26,18 +26,21 @@ export function routineFindingTasks(routines: readonly RoutineConfigurationDto[]
   return (findingId) => byFinding.get(findingId) ?? [];
 }
 
+/** Every Task a Steward message is about: its own Task reference plus the
+    Tasks Core recorded for the Playbook findings it answers. */
+export function companionMessageTaskIds(message: CompanionMessageDto, findingTasks: RoutineFindingTasks): string[] {
+  const refs = message.refs;
+  const findingIds = [...(refs?.routineFindingId ? [refs.routineFindingId] : []), ...(refs?.routineFindingIds ?? [])];
+  return [...new Set([...(refs?.taskId ? [refs.taskId] : []), ...findingIds.flatMap(findingTasks)])];
+}
+
 export function pendingPlaybookTaskDecision(
   messages: readonly CompanionMessageDto[],
   findingTasks: RoutineFindingTasks = () => [],
 ): PlaybookTaskDecision | null {
   const interaction = currentStewardInteraction(messages);
   if (!interaction || (interaction.kind !== "proposal" && interaction.kind !== "suggestion")) return null;
-  const refs = interaction.refs;
-  const findingIds = [...(refs?.routineFindingId ? [refs.routineFindingId] : []), ...(refs?.routineFindingIds ?? [])];
-  const taskIds = [...new Set([
-    ...(refs?.taskId ? [refs.taskId] : []),
-    ...findingIds.flatMap(findingTasks),
-  ])];
+  const taskIds = companionMessageTaskIds(interaction, findingTasks);
   if (taskIds.length === 0) return null;
   return { taskIds, kind: interaction.kind, message: interaction };
 }
@@ -54,15 +57,26 @@ export type PlaybookTaskDecisionHandle = Readonly<{
   accept(): Promise<void>;
 }>;
 
+/** The rail's one Steward transcript read: the open decision plus every
+    Steward message Core tied to a Task, so the Playbook can show both without
+    a second transcript fetch. */
+const NO_MESSAGES: readonly CompanionMessageDto[] = [];
+
+export type PlaybookStewardFeed = Readonly<{
+  decision: PlaybookTaskDecisionHandle | null;
+  messages: readonly CompanionMessageDto[];
+  findingTasks: RoutineFindingTasks;
+}>;
+
 /** Reads the Steward transcript on the same coalesced projection token the
     rail already follows, and settles locally after an answer so the rows do
     not keep offering a decision Core has already recorded. */
-export function usePlaybookTaskDecision(
+export function usePlaybookStewardFeed(
   projectId: string,
   refreshToken: number,
   actions: PlaybookTaskDecisionActions | undefined,
   routines: readonly RoutineConfigurationDto[] = [],
-): PlaybookTaskDecisionHandle | null {
+): PlaybookStewardFeed {
   // A refresh keeps the current decision on screen until its replacement
   // arrives. Clearing it first made every coalesced refresh remove and redraw
   // the strip, shifting the whole rail below it. Only another Project's
@@ -71,6 +85,9 @@ export function usePlaybookTaskDecision(
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
   const enabled = actions !== undefined;
+  // An answered decision stays hidden even before the next projection token
+  // rereads the transcript; the Task messages themselves stay on screen.
+  const [answeredId, setAnsweredId] = useState<string | null>(null);
   useEffect(() => {
     const loader = actionsRef.current;
     if (!loader) return;
@@ -80,20 +97,42 @@ export function usePlaybookTaskDecision(
       .catch(() => undefined);
     return () => { current = false; };
   }, [enabled, projectId, refreshToken]);
-  const messages = loaded?.projectId === projectId ? loaded.messages : null;
-  const decision = messages ? pendingPlaybookTaskDecision(messages, routineFindingTasks(routines)) : null;
-  if (!actions || !decision) return null;
+  const messages = actions && loaded?.projectId === projectId ? loaded.messages : NO_MESSAGES;
+  const findingTasks = routineFindingTasks(routines);
+  const decision = answerableDecision(messages, findingTasks, actions, answeredId, setAnsweredId);
+  return { decision, messages, findingTasks };
+}
+
+/** The row stops offering a decision as soon as Core records its answer. */
+function answerableDecision(
+  messages: readonly CompanionMessageDto[],
+  findingTasks: RoutineFindingTasks,
+  actions: PlaybookTaskDecisionActions | undefined,
+  answeredId: string | null,
+  answered: (messageId: string) => void,
+): PlaybookTaskDecisionHandle | null {
+  const decision = pendingPlaybookTaskDecision(messages, findingTasks);
+  if (!actions || !decision || decision.message.id === answeredId) return null;
   return {
     decision,
     respond: async (answer) => {
       await actions.respondToProposal(decision.message.id, answer);
-      setLoaded(null);
+      answered(decision.message.id);
     },
     accept: async () => {
       await actions.acceptSuggestion(decision.message.id);
-      setLoaded(null);
+      answered(decision.message.id);
     },
   };
+}
+
+export function usePlaybookTaskDecision(
+  projectId: string,
+  refreshToken: number,
+  actions: PlaybookTaskDecisionActions | undefined,
+  routines: readonly RoutineConfigurationDto[] = [],
+): PlaybookTaskDecisionHandle | null {
+  return usePlaybookStewardFeed(projectId, refreshToken, actions, routines).decision;
 }
 
 function summaryLine(content: string): string {

@@ -1,10 +1,10 @@
-.assistant-task-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: 0 3px; min-width: 0; }
-.assistant-task-close, .assistant-task-approve { grid-row: 1; grid-column: 4; display: flex; align-items: center; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); }
+.assistant-task-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 0 3px; min-width: 0; }
+.assistant-task-close, .assistant-task-approve { grid-row: 1; grid-column: 5; display: flex; align-items: center; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); }
 .assistant-task-close:hover:not(:disabled) { color: var(--danger); background: var(--hover); }
 .assistant-task-approve:hover:not(:disabled) { color: var(--success); background: var(--hover); }
 :is(.assistant-task-close, .assistant-task-approve):disabled { opacity: .45; }
 :is(.assistant-task-close, .assistant-task-approve) svg { width: 12px; height: 12px; }
-.playbook-note-toggle { grid-row: 1; grid-column: 3; display: flex; align-items: center; gap: 2px; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); font-size: 9px; }
+.playbook-note-toggle { grid-row: 1; grid-column: 4; display: flex; align-items: center; gap: 2px; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); font-size: 9px; }
 .playbook-note-toggle:hover, .playbook-note-toggle[aria-expanded="true"] { color: var(--accent); background: var(--hover); }
 .playbook-note-toggle svg { width: 12px; height: 12px; }
 .playbook-task-notes { grid-column: 1 / -1; display: grid; gap: 7px; margin: 2px 0 7px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--sidebar-text); font-size: 11px; }
@@ -17,7 +17,7 @@
 .playbook-task-notes footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-secondary); font-size: 10px; }
 .playbook-task-notes footer button { border: 1px solid var(--border); border-radius: 4px; padding: 4px 7px; background: var(--hover); color: var(--text); font: inherit; }
 
-.playbook-history-toggle { grid-row: 1; grid-column: 2; display: flex; align-items: center; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); }
+.playbook-history-toggle { grid-row: 1; grid-column: 3; display: flex; align-items: center; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); }
 .playbook-history-toggle:hover, .playbook-history-toggle[aria-expanded="true"] { color: var(--accent); background: var(--hover); }
 .playbook-history-toggle svg { width: 12px; height: 12px; }
 .playbook-task-history { grid-column: 1 / -1; display: grid; gap: 7px; margin: 2px 0 7px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--sidebar-text); font-size: 11px; max-height: 420px; overflow: auto; }
@@ -30,3 +30,20 @@
 .playbook-task-history .peh-entry { padding: 9px; }
 .playbook-task-history .peh-entry h3 { font-size: 11px; }
 .playbook-task-history .peh-evidence { margin: 8px 0; font-size: 11px; }
+
+.playbook-steward-toggle { grid-row: 1; grid-column: 2; position: relative; display: flex; align-items: center; gap: 2px; border: 0; border-radius: 4px; padding: 5px 3px; background: transparent; color: var(--sidebar-dimmer); font-size: 9px; }
+.playbook-steward-toggle:hover, .playbook-steward-toggle[aria-expanded="true"] { color: var(--accent); background: var(--hover); }
+.playbook-steward-toggle svg { width: 12px; height: 12px; }
+.playbook-steward-toggle.unread { color: light-dark(#4f738b, #83bee5); }
+.playbook-steward-toggle.unread svg { animation: playbook-steward-pulse 1.6s ease-in-out 3; }
+.playbook-steward-count { min-width: 12px; padding: 1px 3px; border-radius: 6px; background: light-dark(#4f738b, #83bee5); color: var(--bg-app); font: 700 8px/1.2 var(--font-mono); text-align: center; }
+@keyframes playbook-steward-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .playbook-steward-toggle.unread svg { animation: none; } }
+.playbook-task-steward { grid-column: 1 / -1; display: grid; gap: 7px; margin: 2px 0 7px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-raised); color: var(--sidebar-text); font-size: 11px; max-height: 420px; overflow: auto; }
+.playbook-task-steward header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.playbook-task-steward header button { border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; background: transparent; color: inherit; font: inherit; font-size: 10px; }
+.playbook-task-steward ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.playbook-task-steward li { padding: 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-app); }
+.playbook-task-steward-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.playbook-task-steward-meta time, .playbook-task-steward li small { color: var(--text-secondary); font-size: 9px; }
+.playbook-task-steward li p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
