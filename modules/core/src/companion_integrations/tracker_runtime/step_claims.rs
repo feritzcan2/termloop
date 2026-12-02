@@ -173,8 +173,7 @@ impl CoreRuntime {
     /// The earliest moment a step check could be claimed. A Project whose
     /// evaluation slots are full contributes nothing: a finishing check
     /// wakes the supervisor itself.
-    pub(super) fn next_playbook_step_epoch_ms(&self) -> Option<u64> {
-        let now_epoch_ms = termloop_platform::current_epoch_ms();
+    pub(super) fn next_playbook_step_epoch_ms(&self, now_epoch_ms: u64) -> Option<u64> {
         self.store
             .tracker_configurations()
             .iter()
@@ -417,7 +416,7 @@ mod tests {
         assert!(runtime.admit_due_steward_wakes(NOW).is_empty());
         assert!(
             runtime
-                .next_tracker_schedule_epoch_ms()
+                .next_tracker_schedule_epoch_ms_at(NOW)
                 .is_some_and(|next| next > NOW)
         );
 

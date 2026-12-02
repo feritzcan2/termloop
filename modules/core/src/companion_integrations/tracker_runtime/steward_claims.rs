@@ -102,17 +102,22 @@ impl CoreRuntime {
     }
 
     pub fn next_tracker_schedule_epoch_ms(&mut self) -> Option<u64> {
+        self.next_tracker_schedule_epoch_ms_at(termloop_platform::current_epoch_ms())
+    }
+
+    /// The next schedule wake as seen at `now_epoch_ms`, so working-hours
+    /// windows are judged against one explicit clock.
+    pub(crate) fn next_tracker_schedule_epoch_ms_at(&mut self, now_epoch_ms: u64) -> Option<u64> {
         self.initialize_routine_schedules();
-        let steps = self.next_playbook_step_epoch_ms();
-        let stewards = self.next_steward_wake_epoch_ms();
+        let steps = self.next_playbook_step_epoch_ms(now_epoch_ms);
+        let stewards = self.next_steward_wake_epoch_ms(now_epoch_ms);
         match (steps, stewards) {
             (Some(left), Some(right)) => Some(left.min(right)),
             (left, right) => left.or(right),
         }
     }
 
-    fn next_steward_wake_epoch_ms(&self) -> Option<u64> {
-        let now_epoch_ms = termloop_platform::current_epoch_ms();
+    fn next_steward_wake_epoch_ms(&self, now_epoch_ms: u64) -> Option<u64> {
         let busy_projects = self.busy_project_ids();
         let stewards = self
             .store
