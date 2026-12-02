@@ -924,10 +924,10 @@ export function AssistantRail(props: Props) {
       ? `${stepRoutineCadence(node.retryDelaySeconds)}${approver ? ` · ${approver}` : ""}`
       : keptPipeline !== undefined ? `kept · ${keptPipeline}` : "not used by any step";
     const taskDragEnabled = !props.disabled && mutatingKey === undefined;
-    // Dropping a Task back on the step it stands at must not rewrite its
-    // position or start a check.
-    const acceptsDrop = step !== undefined && draggedTaskId !== undefined
-      && !tasksAtStep.some((task) => task.id === draggedTaskId);
+    // Every step takes a drop, the dragged Task's own step included: dropping
+    // a Task back where it stands checks it again. A press only becomes a
+    // drag after real travel, so a wobbling click never lands here.
+    const acceptsDrop = step !== undefined && draggedTaskId !== undefined;
     return <div
       className={`ar-pl-step${acceptsDrop ? " task-drag-active" : ""}${dropRoutineId === routine.id ? " task-drop-target" : ""}`}
       key={routine.id}

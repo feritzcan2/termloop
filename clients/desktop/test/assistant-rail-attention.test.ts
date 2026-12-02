@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoutineConfigurationDto, RoutineConfigurationListResult, RoutineHealthDto } from "@termloop/contract/current";
 import { AssistantRail } from "../src/renderer/ui/AssistantRail.js";
-import type { Session } from "../src/renderer/model.js";
+import type { Session, Task } from "../src/renderer/model.js";
 
 const routine: RoutineConfigurationDto = {
   id: "routine-review", projectId: "project-1",
@@ -115,6 +115,35 @@ describe("Assistant rail Playbook Routine status", () => {
     properties.playbookRuntime!.evaluations[0]!.routineId = "another-routine";
     await act(async () => root.render(createElement(AssistantRail, { ...properties })));
     expect(host.querySelector('[data-evaluation-mode]')).toBeNull();
+  });
+
+  it("checks a Task again when it is dragged and dropped back on its own step", async () => {
+    const properties = props();
+    properties.tasks = [{ id: "task-1", project_id: "project-1", title: "Waiting Task", status: "open", branch: null, worktree: null } as unknown as Task];
+    properties.playbookRuntime = {
+      activePipelineName: "Delivery", processingTaskId: null, processingTaskIds: [], evaluation: null, evaluations: [], doneTaskIds: [], stateRevision: 1,
+      steps: [{ milestoneId: "review", routineId: routine.id, waitingTaskIds: ["task-1"], agentReports: [], progress: [], nextAttemptAtEpochMs: null }],
+    } as unknown as NonNullable<typeof properties.playbookRuntime>;
+    properties.setPlaybookTaskPosition = vi.fn(async () => ({ ok: true }) as never);
+    properties.runRoutineNow = vi.fn(async () => ({}) as never);
+    await act(async () => { root.render(createElement(AssistantRail, properties)); await Promise.resolve(); await Promise.resolve(); });
+    const row = host.querySelector<HTMLButtonElement>('[data-playbook-task-id="task-1"]');
+    expect(row).not.toBeNull();
+    const pointer = (type: string, clientX: number) =>
+      Object.assign(new Event(type, { bubbles: true, cancelable: true }), { clientX, clientY: 10, button: 0, pointerId: 1 });
+    const original = document.elementFromPoint;
+    document.elementFromPoint = () => row;
+    try {
+      await act(async () => { row!.dispatchEvent(pointer("pointerdown", 10)); });
+      await act(async () => { window.dispatchEvent(pointer("pointermove", 30)); });
+      await act(async () => { window.dispatchEvent(pointer("pointerup", 30)); });
+      await act(async () => { for (let turn = 0; turn < 5; turn += 1) await Promise.resolve(); });
+    } finally {
+      document.elementFromPoint = original;
+    }
+    expect(properties.setPlaybookTaskPosition).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "task-1", passedMilestoneCount: 0 }));
+    expect(properties.runRoutineNow).toHaveBeenCalledExactlyOnceWith(routine.id, "task-1");
+    expect(properties.openTask).not.toHaveBeenCalled();
   });
 
   it("restores each Project immediately while its silent refresh is pending", async () => {
