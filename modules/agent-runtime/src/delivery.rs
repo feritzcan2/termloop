@@ -27,6 +27,9 @@ const PROVIDER_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 const PROVIDER_ACK_AFTER_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const PERSISTENT_WAKE_SUBMIT_WINDOW: Duration = Duration::from_secs(120);
 const PERSISTENT_WAKE_TEMPLATE: &str = "builtin.assistant.wake";
+/// How long an unconfirmed persistent assistant wake may hold its Session
+/// before the next wake is allowed to replace it.
+const STALLED_WAKE_GRACE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GeneratedInputDeliveryState {
@@ -134,6 +137,10 @@ pub struct GeneratedInputDeliveryRuntime {
     order: VecDeque<String>,
     events: Option<Receiver<GeneratedInputRuntimeEvent>>,
     event_sender: Sender<GeneratedInputRuntimeEvent>,
+    /// Stall deadlines of persistent assistant wakes, keyed by Session and
+    /// checked against the delivery id so a replaced delivery never matches.
+    stalled_wakes: HashMap<String, (u64, termloop_platform::MonotonicDeadline)>,
+    stalled_wake_grace: Duration,
 }
 
 impl Default for GeneratedInputDeliveryRuntime {
@@ -145,6 +152,8 @@ impl Default for GeneratedInputDeliveryRuntime {
             order: VecDeque::new(),
             events: Some(events),
             event_sender,
+            stalled_wakes: HashMap::new(),
+            stalled_wake_grace: STALLED_WAKE_GRACE,
         }
     }
 }
@@ -159,6 +168,37 @@ impl GeneratedInputDeliveryRuntime {
             delivery.cancel_submit.store(true, Ordering::Release);
         }
         self.order.retain(|candidate| candidate != session_id);
+        self.stalled_wakes.remove(session_id);
+    }
+
+    /// Retires a persistent assistant wake whose provider confirmation never
+    /// arrived once it has stayed stalled for the grace period. The wake is
+    /// low-risk to resend, so it must not hold the Session's delivery slot
+    /// until the user notices and intervenes. A late provider ack after
+    /// retirement simply finds no delivery to confirm. Returns the retired
+    /// submission so the caller can release its own pending copy.
+    pub fn retire_stalled_persistent_wake(
+        &mut self,
+        session_id: &str,
+        runtime_epoch: u64,
+    ) -> Option<GeneratedTerminalSubmission> {
+        let delivery = self.deliveries.get(session_id)?;
+        let stalled_wake = delivery.runtime_epoch == runtime_epoch
+            && delivery.state == GeneratedInputDeliveryState::Stalled
+            && delivery.failure == Some(GeneratedInputDeliveryFailure::ProviderAckMissing)
+            && submission_is_persistent_wake(&delivery.submission);
+        let grace_elapsed =
+            self.stalled_wakes
+                .get(session_id)
+                .is_some_and(|(delivery_id, deadline)| {
+                    *delivery_id == delivery.id && deadline.remaining().is_none()
+                });
+        if !stalled_wake || !grace_elapsed {
+            return None;
+        }
+        let submission = delivery.submission.clone();
+        self.remove_session(session_id);
+        Some(submission)
     }
 
     pub fn state(
@@ -709,6 +749,13 @@ impl GeneratedInputDeliveryRuntime {
                     delivery,
                     GeneratedInputDeliveryFailure::ProviderAckMissing,
                 );
+                if submission_is_persistent_wake(&delivery.submission)
+                    && let Ok(deadline) =
+                        termloop_platform::MonotonicDeadline::after(self.stalled_wake_grace)
+                {
+                    self.stalled_wakes
+                        .insert(session_id.clone(), (delivery.id, deadline));
+                }
             }
             GeneratedInputTransportOutcome::Blocked(failure) => {
                 if delivery.state != GeneratedInputDeliveryState::WritingPaste {
@@ -925,6 +972,7 @@ impl GeneratedInputDeliveryRuntime {
         };
         if let Some(session_id) = self.order.remove(index) {
             self.deliveries.remove(&session_id);
+            self.stalled_wakes.remove(&session_id);
         }
     }
 }

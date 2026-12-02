@@ -652,6 +652,7 @@ impl CoreRuntime {
             .find(|session| session.id == session_id)
             .map(|session| session.runtime_epoch)
             .ok_or(CoreError::NotFound)?;
+        self.retire_stalled_assistant_wake(&session_id, runtime_epoch)?;
         self.prune_stale_pending_assistant_wake_deliveries();
         if let Some(pending) = self.pending_assistant_wake_deliveries.get(&session_id) {
             return pending
@@ -708,6 +709,7 @@ impl CoreRuntime {
             .find(|session| session.id == session_id)
             .map(|session| session.runtime_epoch)
             .ok_or(CoreError::NotFound)?;
+        self.retire_stalled_assistant_wake(&session_id, runtime_epoch)?;
         self.prune_stale_pending_assistant_wake_deliveries();
         if let Some(pending) = self.pending_assistant_wake_deliveries.get(&session_id) {
             return pending
@@ -737,6 +739,39 @@ impl CoreRuntime {
         );
         self.acknowledge_steward_assignment_delivery(wake);
         Ok(session_id)
+    }
+
+    /// A wake the provider never confirmed must not refuse every later wake
+    /// until the user intervenes. Once its grace period has passed, drop it
+    /// so this wake, or the same one retried, is pasted again.
+    fn retire_stalled_assistant_wake(
+        &mut self,
+        session_id: &str,
+        runtime_epoch: u64,
+    ) -> Result<(), CoreError> {
+        let Some(retired) = self
+            .generated_input_deliveries
+            .retire_stalled_persistent_wake(session_id, runtime_epoch)
+        else {
+            return Ok(());
+        };
+        self.pending_assistant_wake_deliveries.remove(session_id);
+        if let Some(capability) = self.agent_observations.get_mut(session_id)
+            && capability.runtime_epoch == runtime_epoch
+            && capability
+                .pending_generated_input
+                .as_ref()
+                .is_some_and(|candidate| {
+                    crate::same_generated_terminal_submission(candidate, &retired)
+                })
+        {
+            capability.pending_generated_input = None;
+            capability.defer_generated_input_until_hook_response = false;
+        }
+        if self.promote_queued_generated_terminal_input(session_id, runtime_epoch) {
+            self.deliver_pending_agent_generated_input(session_id)?;
+        }
+        Ok(())
     }
 
     fn deliver_assistant_wake(

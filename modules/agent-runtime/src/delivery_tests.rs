@@ -1081,3 +1081,141 @@ fn provider_progress_leaves_an_awaiting_provider_queue_delivery_to_queue_confirm
         Some(GeneratedInputDeliveryState::Confirmed)
     );
 }
+
+fn awaiting_ack_delivery(submission: GeneratedTerminalSubmission) -> GeneratedInputDelivery {
+    GeneratedInputDelivery {
+        id: 1,
+        runtime_epoch: 7,
+        provider_sequence_baseline: 10,
+        settlement: GeneratedInputSettlement::ComposerRender,
+        submission,
+        state: GeneratedInputDeliveryState::AwaitingProviderAck,
+        failure: None,
+        original_failure: None,
+        cancel_cause: None,
+        cancel_notification_type: None,
+        paste_started: Arc::new(AtomicBool::new(true)),
+        paste_receipted: true,
+        settlement_evidence: Some(OutputSettlementEvidence::ComposerRenderQuiescence),
+        submit_receipted_signal: Arc::new(AtomicBool::new(true)),
+        submit_receipted: true,
+        submit_attempts: 1,
+        protocol_reply_waits: 0,
+        user_input_mutated: None,
+        output_activity: OutputActivityDiagnostics::default(),
+        user_input_sequence_baseline: 4,
+        user_input_mutation_sequence_baseline: 3,
+        provider_confirmation: None,
+        cancel_submit: Arc::new(AtomicBool::new(false)),
+        provider_ack_signal: None,
+    }
+}
+
+fn stall(runtime: &mut GeneratedInputDeliveryRuntime) {
+    assert!(runtime.apply_transport_event(GeneratedInputRuntimeEvent {
+        session_id: "session".into(),
+        runtime_epoch: 7,
+        delivery_id: 1,
+        outcome: GeneratedInputTransportOutcome::ProviderAckTimedOut,
+        diagnostics: GeneratedInputTransportDiagnostics::default(),
+    }));
+    assert_eq!(
+        runtime.state("session", 7),
+        Some(GeneratedInputDeliveryState::Stalled)
+    );
+}
+
+#[test]
+fn stalled_wake_frees_the_session_after_its_grace_period() {
+    let mut runtime = GeneratedInputDeliveryRuntime {
+        stalled_wake_grace: Duration::ZERO,
+        ..GeneratedInputDeliveryRuntime::default()
+    };
+    runtime
+        .deliveries
+        .insert("session".into(), awaiting_ack_delivery(wake_submission()));
+    runtime.order.push_back("session".into());
+    let cancel_submit = Arc::clone(&runtime.deliveries["session"].cancel_submit);
+    stall(&mut runtime);
+    assert!(!runtime.accepts_new_submission("session", 7));
+
+    assert!(
+        runtime
+            .retire_stalled_persistent_wake("session", 8)
+            .is_none()
+    );
+    assert_eq!(
+        runtime.retire_stalled_persistent_wake("session", 7),
+        Some(wake_submission())
+    );
+    assert!(cancel_submit.load(Ordering::Acquire));
+    assert!(runtime.state("session", 7).is_none());
+    assert!(runtime.accepts_new_submission("session", 7));
+    assert!(runtime.stalled_wakes.is_empty());
+    assert!(
+        runtime
+            .retire_stalled_persistent_wake("session", 7)
+            .is_none()
+    );
+}
+
+#[test]
+fn stalled_wake_holds_the_session_during_its_grace_period() {
+    let mut runtime = GeneratedInputDeliveryRuntime::default();
+    runtime
+        .deliveries
+        .insert("session".into(), awaiting_ack_delivery(wake_submission()));
+    stall(&mut runtime);
+    assert!(
+        runtime
+            .retire_stalled_persistent_wake("session", 7)
+            .is_none()
+    );
+    assert_eq!(
+        runtime.state("session", 7),
+        Some(GeneratedInputDeliveryState::Stalled)
+    );
+}
+
+#[test]
+fn stalled_non_wake_submission_is_never_retired() {
+    let mut runtime = GeneratedInputDeliveryRuntime {
+        stalled_wake_grace: Duration::ZERO,
+        ..GeneratedInputDeliveryRuntime::default()
+    };
+    runtime
+        .deliveries
+        .insert("session".into(), awaiting_ack_delivery(test_submission()));
+    stall(&mut runtime);
+    assert!(
+        runtime
+            .retire_stalled_persistent_wake("session", 7)
+            .is_none()
+    );
+    assert_eq!(
+        runtime.state("session", 7),
+        Some(GeneratedInputDeliveryState::Stalled)
+    );
+}
+
+#[test]
+fn replaced_wake_delivery_does_not_inherit_an_old_stall_deadline() {
+    let mut runtime = GeneratedInputDeliveryRuntime {
+        stalled_wake_grace: Duration::ZERO,
+        ..GeneratedInputDeliveryRuntime::default()
+    };
+    runtime
+        .deliveries
+        .insert("session".into(), awaiting_ack_delivery(wake_submission()));
+    stall(&mut runtime);
+    let mut replacement = awaiting_ack_delivery(wake_submission());
+    replacement.id = 2;
+    replacement.state = GeneratedInputDeliveryState::Stalled;
+    replacement.failure = Some(GeneratedInputDeliveryFailure::ProviderAckMissing);
+    runtime.deliveries.insert("session".into(), replacement);
+    assert!(
+        runtime
+            .retire_stalled_persistent_wake("session", 7)
+            .is_none()
+    );
+}
