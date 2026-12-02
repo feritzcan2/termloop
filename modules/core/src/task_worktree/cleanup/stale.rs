@@ -190,7 +190,7 @@ impl TaskWorktreeStaleDisposalStep {
                                 .map(|branch| Path::new(&branch.repository_root))
                                 .expect("registered stale checkout has a branch binding");
                             let removal = runner
-                                .with_absolute_timeout(
+                                .with_single_command_deadline(
                                     termloop_gitio::CLEANUP_GIT_WORKTREE_REMOVAL_DEADLINE,
                                 )
                                 .map_err(map_git_observation_error)

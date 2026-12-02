@@ -425,6 +425,19 @@ async fn archive_session(
 }
 
 async fn restore_task(params: Value, state: &AppState) -> Result<Value, termloop_core::CoreError> {
+    // An archive cleanup killed mid-removal leaves a half-deleted checkout.
+    // Finish that journaled removal first, so the settle below sees a removed
+    // checkout and restore recreates it instead of reviving the broken folder.
+    let interrupted_cleanup = state
+        .core
+        .lock()
+        .await
+        .plan_restore_interrupted_cleanup(&params);
+    if let Some(cleanup) = interrupted_cleanup
+        && let Err(error) = cleanup_task_worktree(cleanup, state).await
+    {
+        tracing::warn!(%error, "Interrupted archive cleanup could not be finished before restore");
+    }
     let (settled, previous_revision, state_revision) = {
         let mut core = state.core.lock().await;
         let previous_revision = core.state_revision();

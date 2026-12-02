@@ -3,7 +3,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 use termloop_domain::{
     SessionKind, TaskArchiveOperation, TaskArchiveOperationState, TaskArchiveTarget,
-    TaskSuspensionReason, WorktreeCleanupOutcome, WorktreeStaleResolutionMode,
+    TaskSuspensionReason, WorktreeCleanupOutcome, WorktreeCleanupStage,
+    WorktreeStaleResolutionMode,
 };
 
 use super::health::comparison_key;
@@ -812,6 +813,33 @@ impl CoreRuntime {
         }
         self.finalize_closed_worktree_removal(json!({ "taskId": task_id }))?;
         Ok(true)
+    }
+
+    /// An archive cleanup that failed after Git started removing the checkout
+    /// leaves a half-deleted folder: no `.git` link, no sources, only ignored
+    /// build output. Restoring the binding as-is brings the Task back into
+    /// that broken folder. Returns the cleanup request that resumes the exact
+    /// journaled removal with its original intent, so restore can finish it
+    /// and then recreate the checkout like any other removed one.
+    pub fn plan_restore_interrupted_cleanup(&self, params: &Value) -> Option<Value> {
+        let task_id = params.get("taskId").and_then(Value::as_str)?;
+        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
+        task.archived_at_epoch_ms?;
+        task.worktree.as_ref()?;
+        let operation = self.store.cleanup_operations().iter().find(|operation| {
+            operation.task_id == task_id
+                && operation.failure.is_some()
+                && operation.stage == WorktreeCleanupStage::RemovePrepared
+                && operation.worktree_generation == task.worktree_generation
+        })?;
+        Some(json!({
+            "operationId": operation.operation_id,
+            "taskId": task_id,
+            "expectedManagedWorktreeOperationId": operation.managed_worktree_operation_id,
+            "expectedWorktreeGeneration": operation.worktree_generation,
+            "cleanupMode": operation.cleanup_mode,
+            "acknowledgedContentBlockers": operation.acknowledged_content_blockers,
+        }))
     }
 
     /// Refuses while the Task's checkout is being removed, so restore never

@@ -155,7 +155,7 @@ impl TaskWorktreeCleanupRemovalStep {
         let bounded_runner = self
             .runner
             .clone()
-            .with_absolute_timeout(termloop_gitio::CLEANUP_GIT_WORKTREE_REMOVAL_DEADLINE);
+            .with_single_command_deadline(termloop_gitio::CLEANUP_GIT_WORKTREE_REMOVAL_DEADLINE);
         let result = match bounded_runner {
             // The interrupted checkout's content was already authorized for
             // removal and is partly deleted; finishing it must not require a

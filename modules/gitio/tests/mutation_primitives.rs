@@ -23,6 +23,33 @@ fn explicit_cleanup_mutation_has_a_larger_bound_than_observation() {
     assert!(CLEANUP_GIT_MUTATION_DEADLINE > CLEANUP_GIT_SUBPROCESS_DEADLINE);
 }
 
+#[test]
+fn single_command_deadline_replaces_the_short_per_command_timeout() {
+    let fixture = Fixture::new();
+    // A per-command timeout far below any Git spawn stands in for the
+    // discovery default that used to kill a long worktree removal.
+    let short = GitRunner::discover()
+        .unwrap()
+        .with_limits(std::time::Duration::from_millis(1), 1024 * 1024);
+    assert!(matches!(
+        short.list_worktrees(&fixture.repository),
+        Err(GitError::Timeout { .. })
+    ));
+    // An absolute deadline alone still keeps the short per-command cap.
+    assert!(matches!(
+        short
+            .clone()
+            .with_absolute_timeout(std::time::Duration::from_secs(60))
+            .unwrap()
+            .list_worktrees(&fixture.repository),
+        Err(GitError::Timeout { .. })
+    ));
+    let long = short
+        .with_single_command_deadline(std::time::Duration::from_secs(60))
+        .unwrap();
+    assert_eq!(long.list_worktrees(&fixture.repository).unwrap().len(), 1);
+}
+
 impl Fixture {
     fn new() -> Self {
         let root = std::env::temp_dir().join(format!(

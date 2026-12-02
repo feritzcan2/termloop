@@ -192,6 +192,15 @@ impl GitRunner {
         Ok(self)
     }
 
+    /// Bounds a single long-running mutation (such as `git worktree remove`)
+    /// by `timeout` alone: both the per-command timeout and the absolute
+    /// deadline become `timeout`, so the discovery runner's shorter
+    /// per-command default cannot kill it first.
+    pub fn with_single_command_deadline(mut self, timeout: Duration) -> Result<Self, GitError> {
+        self.timeout = timeout;
+        self.with_absolute_timeout(timeout)
+    }
+
     pub(crate) fn with_shared_observation_budget(
         mut self,
         timeout: Duration,

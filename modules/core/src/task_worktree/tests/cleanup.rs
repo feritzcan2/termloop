@@ -723,3 +723,73 @@ fn unjournaled_missing_link_stays_unknown() {
     assert_eq!(preview["destructive_cleanup"]["status"], "unavailable");
     assert!(destination.exists());
 }
+
+#[test]
+fn restore_finishes_an_archive_cleanup_killed_mid_removal_then_settles() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    std::fs::create_dir(destination.join("bin")).unwrap();
+    std::fs::write(destination.join("bin/artifact"), "build output\n").unwrap();
+    let preview = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    fixture
+        .runtime
+        .archive_task(json!({
+            "taskId": task_id,
+            "operationId": Uuid::new_v4().to_string(),
+            "archiveTicket": preview["archive_ticket"],
+        }))
+        .unwrap();
+    let restore = json!({ "taskId": task_id });
+    // A cleanup that never reached removal leaves an intact checkout.
+    assert!(
+        fixture
+            .runtime
+            .plan_restore_interrupted_cleanup(&restore)
+            .is_none()
+    );
+    let operation_id = Uuid::new_v4().to_string();
+    let _removal = prepare_cleanup_removal(
+        &mut fixture,
+        json!({
+            "operationId": operation_id,
+            "taskId": task_id,
+            "expectedManagedWorktreeOperationId": proof_id,
+            "expectedWorktreeGeneration": generation,
+            "cleanupMode": "discardCheckoutContent",
+            "acknowledgedContentBlockers": ["untrackedContent"],
+        }),
+    );
+    interrupt_removal(&mut fixture, &task_id, &operation_id, &destination);
+
+    let resume = fixture
+        .runtime
+        .plan_restore_interrupted_cleanup(&restore)
+        .expect("a removal killed midway must be finished before restore");
+    assert_eq!(resume["operationId"], operation_id);
+    assert_eq!(resume["cleanupMode"], "discardCheckoutContent");
+    assert_eq!(
+        resume["acknowledgedContentBlockers"],
+        json!(["untrackedContent"])
+    );
+
+    let result = fixture.runtime.cleanup_task_worktree(resume).unwrap();
+    assert_eq!(result["outcome"], "removed");
+    assert!(!destination.exists());
+    assert!(
+        fixture
+            .runtime
+            .plan_restore_interrupted_cleanup(&restore)
+            .is_none()
+    );
+    // With the removal proven, restore continues as reopen and recreates the
+    // checkout instead of reviving the half-deleted folder.
+    assert!(
+        fixture
+            .runtime
+            .settle_archived_task_without_worktree(&restore)
+            .unwrap()
+    );
+}
