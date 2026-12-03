@@ -353,7 +353,7 @@ fn unrequested_agent_exit_resumes_on_the_next_daemon_start() {
 }
 
 #[test]
-fn explicit_stop_and_unconfirmed_exits_stay_exited_across_daemon_start() {
+fn explicit_stop_and_unconfirmed_exits_resume_on_the_next_daemon_start() {
     let mut fixture = Fixture::new();
     fixture.insert_resumable_claude("stopped");
     fixture.insert_claude("unconfirmed");
@@ -370,6 +370,6 @@ fn explicit_stop_and_unconfirmed_exits_stay_exited_across_daemon_start() {
         .store
         .reconcile_restart(&fixture.core.write_authority)
         .unwrap();
-    assert_eq!(fixture.lifecycle("stopped"), "exited");
-    assert_eq!(fixture.lifecycle("unconfirmed"), "exited");
+    assert_eq!(fixture.lifecycle("stopped"), "resuming");
+    assert_eq!(fixture.lifecycle("unconfirmed"), "resuming");
 }

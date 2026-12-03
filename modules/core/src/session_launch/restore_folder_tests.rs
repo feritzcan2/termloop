@@ -86,6 +86,11 @@ fn fixture(archived: bool) -> Fixture {
         .unwrap();
     let terminal = TerminalService::default();
     let mut runtime = CoreRuntime::new(store, authority, terminal.clone(), 4).unwrap();
+    // Startup resumes every visible stopped Agent; this one stops again.
+    runtime
+        .store
+        .mark_session_exited(&runtime.write_authority, "agent")
+        .unwrap();
     if !archived {
         runtime
             .close_session(json!({ "sessionId": "agent" }))

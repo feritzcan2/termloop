@@ -8,6 +8,24 @@ use termloop_domain::{IssueLink, IssueLinkProvider, IssueLinkSyncAuthority, Resu
 use termloop_store::Store;
 use termloop_terminal::TerminalService;
 
+/// Startup resumes every visible stopped Agent, so a fixture about a stopped
+/// Agent stops it again after the runtime opens.
+fn restore_stopped_agent(
+    runtime: &mut CoreRuntime,
+    session_id: &str,
+    failure: Option<ResumeFailureReason>,
+) {
+    match failure {
+        Some(failure) => runtime
+            .store
+            .mark_session_resume_failed(&runtime.write_authority, session_id, failure),
+        None => runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, session_id),
+    }
+    .unwrap();
+}
+
 fn append_headless_output_and_answer_cursor_queries(
     terminal: &TerminalService,
     session_id: &str,
@@ -726,6 +744,11 @@ async fn late_terminal_exit_preserves_the_visible_resume_failure() {
         .unwrap();
     let mut output = terminal.subscribe("timed-out-resume", 9).unwrap();
     let mut runtime = CoreRuntime::new(store, authority, terminal.clone(), 10).unwrap();
+    restore_stopped_agent(
+        &mut runtime,
+        "timed-out-resume",
+        Some(ResumeFailureReason::StartupTimedOut),
+    );
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     let mut bytes = Vec::new();
@@ -988,6 +1011,7 @@ fn daemon_restart_restores_stopped_agent_as_an_interactive_terminal() {
         .unwrap();
     let terminal = TerminalService::default();
     let mut runtime = CoreRuntime::new(store, authority, terminal.clone(), 10).unwrap();
+    restore_stopped_agent(&mut runtime, "restored-terminal-hold", None);
 
     assert_eq!(runtime.restore_agent_terminal_holds(), 1);
     assert!(terminal.contains_session("restored-terminal-hold").unwrap());
@@ -1258,6 +1282,11 @@ fn close_moves_an_agent_to_deleted_and_restore_recreates_its_terminal_hold() {
         .unwrap();
     let terminal = TerminalService::default();
     let mut runtime = CoreRuntime::new(store, authority, terminal.clone(), 10).unwrap();
+    restore_stopped_agent(
+        &mut runtime,
+        "stale-terminal-hold",
+        Some(ResumeFailureReason::ResumeRejected),
+    );
     runtime
         .agent_terminal_holds
         .insert("stale-terminal-hold".into());
@@ -1337,6 +1366,7 @@ fn deleted_agent_restore_stays_blocked_after_its_source_directory_is_removed() {
         .unwrap();
     let terminal = TerminalService::default();
     let mut runtime = CoreRuntime::new(store, authority, terminal.clone(), 4).unwrap();
+    restore_stopped_agent(&mut runtime, "missing-source-agent", None);
     runtime
         .close_session(json!({ "sessionId": "missing-source-agent" }))
         .unwrap();
@@ -3333,7 +3363,7 @@ fn runtime_with_session() -> (CoreRuntime, std::path::PathBuf) {
 }
 
 #[test]
-fn startup_ownership_uncertainty_does_not_revive_explicitly_exited_agents() {
+fn startup_ownership_uncertainty_holds_every_resuming_agent_including_stopped_ones() {
     let path = std::env::temp_dir().join(format!(
         "termloop-core-ownership-scope-{}-{}.json",
         std::process::id(),
@@ -3402,8 +3432,10 @@ fn startup_ownership_uncertainty_does_not_revive_explicitly_exited_agents() {
         recovering["resume_failure_reason"],
         "runtimeOwnershipUncertain"
     );
-    assert_eq!(stopped["lifecycle_state"], "exited");
-    assert!(stopped["resume_failure_reason"].is_null());
+    // A stopped Agent returns to automatic resume, but no automatic resume
+    // starts while an earlier provider process may still own it.
+    assert_eq!(stopped["lifecycle_state"], "resumeFailed");
+    assert_eq!(stopped["resume_failure_reason"], "runtimeOwnershipUncertain");
     let _ = std::fs::remove_file(path);
 }
 
@@ -4925,6 +4957,11 @@ fn retryable_ownership_failure_can_be_reserved_then_terminated_after_recovery() 
         )
         .unwrap();
     let mut runtime = CoreRuntime::new(store, authority, TerminalService::default(), 2).unwrap();
+    restore_stopped_agent(
+        &mut runtime,
+        "agent-close",
+        Some(ResumeFailureReason::RuntimeOwnershipUncertain),
+    );
 
     assert!(
         runtime
@@ -5114,6 +5151,12 @@ fn ticketed_manual_resume_reopens_exited_and_retries_a_prior_terminal_failure() 
         )
         .unwrap();
     let mut runtime = CoreRuntime::new(store, authority, TerminalService::default(), 3).unwrap();
+    restore_stopped_agent(&mut runtime, "stopped-agent", None);
+    restore_stopped_agent(
+        &mut runtime,
+        "previously-unavailable-agent",
+        Some(ResumeFailureReason::ProviderSessionUnavailable),
+    );
     let mut transport = crate::test_agent_observation_transport(std::env::temp_dir());
     transport.agents.remove("codex");
     transport

@@ -140,8 +140,8 @@ impl Store {
         if already_exited && !relocation_cleared && !restart_resume_cleared {
             return Ok(self.state.revision);
         }
-        // Every caller is an explicit stop or retirement; only
-        // `mark_agent_exit_resumes_after_restart` re-arms the next start.
+        // Every caller is an explicit stop or retirement. The next daemon start
+        // still resumes the Agent while the sidebar shows it.
         for record in &mut self.state.agent_conversation_readiness {
             if record.session_id == session_id {
                 record.resume_after_restart = false;
@@ -833,13 +833,6 @@ impl Store {
             .iter()
             .map(|suspension| suspension.session_id.clone())
             .collect::<std::collections::HashSet<_>>();
-        let interrupted_exit_session_ids = self
-            .state
-            .agent_conversation_readiness
-            .iter()
-            .filter(|record| record.resume_after_restart)
-            .map(|record| record.session_id.clone())
-            .collect::<std::collections::HashSet<_>>();
         let mut obsolete_assistant_session_ids = Vec::new();
         let mut retired_run_session_ids = Vec::new();
         for session in &mut self.state.sessions {
@@ -847,19 +840,25 @@ impl Store {
             let retry_capability_probe = session.kind == SessionKind::Agent
                 && session.lifecycle_state == "resumeFailed"
                 && session.resume_failure == Some(ResumeFailureReason::ResumeCapabilityUnavailable);
-            // An Agent whose provider ended without an explicit stop (an OS
-            // shutdown, crash, or kill the daemon observed as an ordinary exit)
-            // returns to automatic resume like one that was still running.
-            let interrupted_exit = session.kind == SessionKind::Agent
-                && session.lifecycle_state == "exited"
+            // Every stopped Agent the sidebar still shows returns to automatic
+            // resume, whether it was stopped explicitly, failed to resume, or
+            // ended with an OS shutdown the daemon observed as an ordinary
+            // exit. Only an exact provider conversation can be resumed, a
+            // Playbook evaluator is never resumed, and a persistent assistant
+            // keeps its own startup fallback.
+            let visible_stopped_agent = session.kind == SessionKind::Agent
+                && !configured_assistant
+                && matches!(session.lifecycle_state.as_str(), "exited" | "resumeFailed")
                 && session.archived_at_epoch_ms.is_none()
                 && !archive_suspended_session_ids.contains(&session.id)
-                && interrupted_exit_session_ids.contains(&session.id);
+                && session.process.template_ref.as_deref()
+                    != Some("builtin.agent.playbook-evaluator")
+                && session.resume_ref.as_ref().is_some_and(ResumeRef::validate);
             let restart_candidate =
                 matches!(session.lifecycle_state.as_str(), "running" | "resuming")
                     || configured_assistant && session.lifecycle_state == "exited"
                     || retry_capability_probe
-                    || interrupted_exit;
+                    || visible_stopped_agent;
             if !restart_candidate {
                 continue;
             }
@@ -892,10 +891,11 @@ impl Store {
             if conversation_readiness.get(&session.id)
                 == Some(&AgentConversationReadiness::Unconfirmed)
                 && !configured_assistant
+                && !session.resume_ref.as_ref().is_some_and(ResumeRef::validate)
             {
                 // Observation loss is not proof that the provider conversation
-                // is absent. Avoid an automatic doomed resume while preserving
-                // the exact ResumeRef for explicit Retry and Fork attempts.
+                // is absent. Without an exact ResumeRef an automatic resume is
+                // doomed, so leave the Agent for explicit Retry and Fork.
                 session.lifecycle_state = "exited".into();
                 session.resume_failure = None;
                 continue;
