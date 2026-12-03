@@ -307,6 +307,7 @@ fn an_unmeasured_single_agent_is_usable_and_duplicate_claim_reuses_one_fork() {
                 verdict: PlaybookStepVerdict::Passed,
                 evidence: "Unrequested fallback proof".into(),
                 due_in_seconds: None,
+                waiting_on: None,
             }],
             "fallback-report".into(),
             termloop_platform::current_epoch_ms()
@@ -478,7 +479,9 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
-            None
+            None,
+            None,
+            None,
         ),
         Err(CoreError::InvalidParams(reason)) if reason.contains("call playbook_evaluation_read first")
     ));
@@ -507,7 +510,9 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
-            None
+            None,
+            None,
+            None,
         ),
         Err(CoreError::InvalidParams(reason)) if reason.contains("checkId other-check is not this evaluation's check") && reason.contains("checkId evaluation-check exactly")
     ));
@@ -519,6 +524,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
                 verdict: PlaybookStepVerdict::Passed,
                 evidence: "Unrequested Steward answer".into(),
                 due_in_seconds: None,
+                waiting_on: None,
             }],
             "steward-report".into(),
             termloop_platform::current_epoch_ms()
@@ -533,6 +539,8 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
+            None,
             None,
         )
         .unwrap();
@@ -571,7 +579,9 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
-            None
+            None,
+            None,
+            None,
         ),
         Err(CoreError::CapabilityDenied)
     ));
@@ -645,7 +655,9 @@ fn changing_policy_or_manually_moving_task_rejects_the_in_flight_answer() {
                 PlaybookStepVerdict::Passed,
                 "Old evidence".into(),
                 vec![],
-                None
+                None,
+                None,
+                None,
             ),
             Err(CoreError::TrackerReportStale)
         ));
@@ -739,6 +751,8 @@ fn editing_another_step_advances_the_playbook_but_keeps_the_running_evaluation()
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
+            None,
             None,
         )
         .unwrap();
@@ -927,7 +941,9 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             too_many,
-            None
+            None,
+            None,
+            None,
         ),
         Err(CoreError::InvalidParams(_))
     ));
@@ -941,6 +957,8 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
                 criterion("A pull request is open", PlaybookCriterionStatus::Met),
                 criterion("CI is green", PlaybookCriterionStatus::Unknown),
             ],
+            None,
+            None,
             None,
         )
         .unwrap();
@@ -1049,6 +1067,8 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
             "Deployed to prd; investigation not yet due.".into(),
             vec![],
             Some(termloop_domain::PLAYBOOK_DUE_IN_MAX_SECONDS + 1),
+            None,
+            None,
         ),
         Err(CoreError::TrackerReportInvalid)
     ));
@@ -1059,7 +1079,9 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
             PlaybookStepVerdict::Waiting,
             "Deployed to prd; investigation not yet due.".into(),
             vec![],
-            Some(60),
+            Some(600),
+            None,
+            None,
         )
         .unwrap();
     let progress = runtime
@@ -1075,8 +1097,8 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
         .unwrap();
     assert_eq!(
         history["entries"][0]["stewardWake"],
-        // This step's Routine leaves findings to the user.
-        json!({"requested": false, "reason": "actionHandlingOff"})
+        // A plain wait with its due time still ahead is only recorded.
+        json!({"requested": false, "reason": "unchanged"})
     );
     std::fs::remove_dir_all(root).ok();
 }

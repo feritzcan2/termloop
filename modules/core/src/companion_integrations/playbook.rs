@@ -28,6 +28,10 @@ struct PlaybookUpdateDraft {
     /// clears one; `null` clears it.
     #[serde(default, deserialize_with = "present_value")]
     active_hours: Option<Option<PlaybookActiveHours>>,
+    /// Absent keeps the current watches, so a client that predates them
+    /// never clears them.
+    #[serde(default)]
+    watches: Option<Vec<termloop_domain::PlaybookWatch>>,
     expected_playbook_revision: u64,
     expected_revision: u64,
 }
@@ -80,6 +84,9 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent for every step that hands only changed findings to the Steward.
     #[serde(default, skip_serializing_if = "steward_delivery_is_default")]
     pub(crate) steward_delivery: termloop_domain::PlaybookStewardDelivery,
+    /// Absent for every step that sends its Task Agent nothing on arrival.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) on_enter: Option<termloop_domain::PlaybookStepOnEnter>,
 }
 
 fn steward_delivery_is_default(value: &termloop_domain::PlaybookStewardDelivery) -> bool {
@@ -252,8 +259,16 @@ impl CoreRuntime {
                 .as_ref()
                 .and_then(|value| value.active_hours.clone()),
         };
+        let watches = match draft.watches {
+            Some(watches) => watches,
+            None => current
+                .as_ref()
+                .map(|value| value.watches.clone())
+                .unwrap_or_default(),
+        };
         let document_changed = current.as_ref().is_none_or(|value| {
             value.active_hours != active_hours
+                || value.watches != watches
                 || value.active_pipeline_name != draft.active_pipeline_name
                 || value.milestones != milestones
                 || value.saved_pipelines != saved_pipelines
@@ -283,6 +298,7 @@ impl CoreRuntime {
             saved_pipelines,
             active_hours,
             updated_at_epoch_ms,
+            watches,
         };
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
@@ -431,6 +447,10 @@ impl CoreRuntime {
                         due_at_epoch_ms: None,
                         steward_request: None,
                         steward_request_count: 0,
+                        on_enter_sent_at_epoch_ms: None,
+                        backoff_delay_ms: None,
+                        waiting_on: None,
+                        waiting_since_epoch_ms: None,
                     });
                 }
             }
@@ -762,6 +782,7 @@ fn materialize_pipeline(
             evaluator_models: draft.evaluator_models.clone(),
             active_hours: draft.active_hours.clone(),
             steward_delivery: draft.steward_delivery,
+            on_enter: draft.on_enter.clone(),
         });
     }
     Ok((milestones, changed))
@@ -860,7 +881,7 @@ fn playbook_projection(
                 routine.id == value.routine_id && routine.project_id == configuration.project_id
             })
             .ok_or_else(|| CoreError::Store("Playbook Routine is missing".into()))?;
-        Ok(json!({
+        let mut projected = json!({
             "id": value.id,
             "title": value.title,
             "gate": value.gate,
@@ -879,7 +900,12 @@ fn playbook_projection(
             "evaluatorModels": value.evaluator_models,
             "activeHours": value.active_hours,
             "stewardDelivery": value.steward_delivery,
-        }))
+        });
+        // The schema has no null for `onEnter`: a step without one omits it.
+        if let Some(on_enter) = &value.on_enter {
+            projected["onEnter"] = json!(on_enter);
+        }
+        Ok(projected)
     };
     let milestones = configuration
         .milestones
@@ -907,6 +933,7 @@ fn playbook_projection(
         "milestones": milestones,
         "savedPipelines": saved_pipelines,
         "activeHours": configuration.active_hours,
+        "watches": configuration.watches,
         "updatedAtEpochMs": configuration.updated_at_epoch_ms,
     }))
 }
@@ -1046,6 +1073,7 @@ mod tests {
                     executor_session_id: None,
                     generation: 1,
                     updated_at_epoch_ms: 0,
+                    always_approved_actions: Vec::new(),
                 },
                 revision,
             )
@@ -1616,6 +1644,10 @@ mod tests {
                         due_at_epoch_ms: None,
                         steward_request: None,
                         steward_request_count: 0,
+                        on_enter_sent_at_epoch_ms: None,
+                        backoff_delay_ms: None,
+                        waiting_on: None,
+                        waiting_since_epoch_ms: None,
                     },
                     PlaybookStepProgress {
                         task_id: "task-1".into(),
@@ -1632,6 +1664,10 @@ mod tests {
                         due_at_epoch_ms: None,
                         steward_request: None,
                         steward_request_count: 0,
+                        on_enter_sent_at_epoch_ms: None,
+                        backoff_delay_ms: None,
+                        waiting_on: None,
+                        waiting_since_epoch_ms: None,
                     },
                 ],
                 revision,
@@ -1773,6 +1809,10 @@ mod tests {
             due_at_epoch_ms: None,
             steward_request: None,
             steward_request_count: 0,
+            on_enter_sent_at_epoch_ms: None,
+            backoff_delay_ms: None,
+            waiting_on: None,
+            waiting_since_epoch_ms: None,
         };
         let revision = runtime.state_revision();
         runtime

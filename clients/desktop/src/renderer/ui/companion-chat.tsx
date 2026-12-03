@@ -1,7 +1,7 @@
 import type {
   CompanionMessageDto, CompanionProposalDecision, PlaybookDto, PlaybookRuntimeResult,
 } from "@termloop/contract/current";
-import { ProposedActionSummary } from "./proposed-action.js";
+import { ProposedActionSummary, proposalMayBeAlwaysApproved } from "./proposed-action.js";
 
 /* The Steward chat's presentation model. The transcript is an append-only list
    of typed messages; this module derives what each message means *now* — which
@@ -241,6 +241,9 @@ export function CompanionTopicCard(props: {
   const controls = (item: CompanionTopicItem) => <>
     {item.message.id === props.pendingProposalId ? <div className="ap-msg-actions" aria-label="Proposal actions">
       <button type="button" className="ap-btn primary" disabled={props.busy} onClick={() => props.respond(item.message.id, "approve")}>Approve</button>
+      {proposalMayBeAlwaysApproved(item.message.action) ? <button type="button" className="ap-btn" disabled={props.busy}
+        title="Approve this and every later proposal of this kind in this Project"
+        onClick={() => props.respond(item.message.id, "approveAlways")}>Always approve</button> : null}
       <button type="button" className="ap-btn" disabled={props.busy} onClick={() => props.respond(item.message.id, "decline")}>Not now</button>
     </div> : null}
     {item.message.id === props.actionableSuggestionId ? <div className="ap-msg-actions" aria-label="Suggestion actions">

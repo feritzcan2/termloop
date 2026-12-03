@@ -27,6 +27,7 @@ use super::AppState;
 use super::health::{replace_health_demand, trigger_health_for_projects};
 pub(in crate::app) use dispatch::apply_configuration_plan;
 pub(in crate::app) use dispatch::reopen_task;
+pub(in crate::app) use dispatch::resume_agent_for_delivery;
 use dispatch::{DispatchOutcome, PostResponseAction, dispatch};
 use errors::error_response;
 pub(super) use handlers::git_host_pull_request_list_background;

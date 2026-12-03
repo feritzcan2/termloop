@@ -179,6 +179,7 @@ fn running_persistent_assistant_restart_preserves_closed_mcp_role() {
                 executor_session_id: None,
                 generation: 1,
                 updated_at_epoch_ms: 1,
+                always_approved_actions: Vec::new(),
             },
             revision,
         )
@@ -1904,6 +1905,7 @@ async fn steward_activation_waits_for_post_hook_and_confirms_once() {
                 executor_session_id: None,
                 generation: 1,
                 updated_at_epoch_ms: 1,
+                always_approved_actions: Vec::new(),
             },
             runtime.store.revision(),
         )

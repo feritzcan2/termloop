@@ -72,7 +72,7 @@ export function createAssistantActions({
       api.companionTranscriptAppend({ projectId, content })),
     respondToProposal: coordinator.wrapMutation(identity, (
       proposalMessageId: string,
-      decision: "approve" | "decline",
+      decision: "approve" | "approveAlways" | "decline",
     ) => api.companionProposalRespond({ projectId, proposalMessageId, decision })),
     acceptSuggestion: coordinator.wrapMutation(identity, (suggestionMessageId: string) =>
       api.companionSuggestionAccept({ projectId, suggestionMessageId })),

@@ -99,6 +99,7 @@ impl CoreRuntime {
                     verdict: PlaybookStepVerdict::Blocked,
                     evidence,
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 report_id,
                 completed_at_epoch_ms,
@@ -129,6 +130,10 @@ impl CoreRuntime {
             // result starts this step without one.
             steward_request: None,
             steward_request_count: 0,
+            on_enter_sent_at_epoch_ms: None,
+            backoff_delay_ms: None,
+            waiting_on: None,
+            waiting_since_epoch_ms: None,
         };
         let task_title = assignment.waiting[0].title.clone();
         let message = format!(
@@ -600,6 +605,7 @@ mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "Fix PR #520 is open.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "pr-pass".into(),
                 NOW + 5,

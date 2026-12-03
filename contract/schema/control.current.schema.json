@@ -2903,6 +2903,7 @@
         "task_reopen",
         "task_delete",
         "agent_message_send",
+        "playbook_watch_add",
         "steward_suggest",
         "routine_finding_read",
         "routine_finding_resolve",
@@ -3002,7 +3003,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 42,
+          "maxItems": 43,
           "uniqueItems": true
         }
       }
@@ -13223,6 +13224,7 @@
         "taskAgentStart",
         "agentMessageSend",
         "stewardSystemPromptUpdate",
+        "playbookWatchAdd",
         "other"
       ]
     },
@@ -13248,6 +13250,10 @@
             "pattern": "\\S",
             "x-utf8-max-bytes": 160
           }
+        },
+        "watch": {
+          "description": "The exact watch a playbookWatchAdd proposal asks the user to approve; present for that kind only.",
+          "$ref": "#/$defs/playbookWatchDto"
         }
       }
     },
@@ -13444,9 +13450,11 @@
     "companionProposalDecision": {
       "x-codegen": true,
       "x-codegen-name": "CompanionProposalDecision",
+      "description": "approveAlways approves this proposal and every later proposal of the same action kind in this Project. It is refused for other, stewardSystemPromptUpdate, playbookWatchAdd, and taskDelete, which the user decides each time.",
       "type": "string",
       "enum": [
         "approve",
+        "approveAlways",
         "decline"
       ]
     },
@@ -13868,6 +13876,15 @@
           "description": "Optional Project-specific instructions appended to TermLoop's protected Steward runtime and delivered through the selected provider's native instruction channel.",
           "maxLength": 16384,
           "x-utf8-max-bytes": 16384
+        },
+        "alwaysApprovedActions": {
+          "description": "Action kinds the user approved once for every later proposal; a proposal of one of these kinds is approved as it is posted. Absent means none.",
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/companionProposedActionKind"
+          }
         }
       }
     },
@@ -17152,6 +17169,10 @@
             }
           ]
         },
+        "onEnter": {
+          "description": "What TermLoop asks the Task's Agent to do once the Task has stood at this step for delaySeconds. Sent once per arrival. Absent sends nothing.",
+          "$ref": "#/$defs/playbookStepOnEnterDto"
+        },
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
         }
@@ -17260,6 +17281,10 @@
             }
           ]
         },
+        "onEnter": {
+          "description": "What TermLoop asks the Task's Agent to do once the Task has stood at this step for delaySeconds. Sent once per arrival. Absent sends nothing.",
+          "$ref": "#/$defs/playbookStepOnEnterDto"
+        },
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
         }
@@ -17366,6 +17391,14 @@
             }
           ]
         },
+        "watches": {
+          "description": "The Project's own read-only watches a waiting step may name. Each command runs without a shell; {ref} is replaced by the waited-for reference.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/playbookWatchDto"
+          }
+        },
         "updatedAtEpochMs": {
           "type": "integer",
           "minimum": 0,
@@ -17427,6 +17460,16 @@
           "minimum": 1,
           "x-rust-type": "u64"
         },
+        "waitingOn": {
+          "description": "The one thing this unpassed step waits for, as its evaluator named it.",
+          "$ref": "#/$defs/playbookWaitingOnDto"
+        },
+        "waitingSinceEpochMs": {
+          "description": "When the Task's current unbroken wait at this step began.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
         "taskId": {
           "type": "string",
           "minLength": 1,
@@ -17485,6 +17528,66 @@
         "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" }
       }
     },
+    "playbookWaitingOnKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWaitingOnKind",
+      "description": "What an unpassed step waits for: a GitHub Actions run ID, a pull request number, an issue key, the Task Agent's own work, an unavailable connector (the step cannot be evaluated until it is restored), one of the Project's watches, or anything else.",
+      "type": "string",
+      "enum": ["githubRun", "pullRequest", "jiraIssue", "agentWork", "connector", "watch", "other"]
+    },
+    "playbookWaitingOnDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWaitingOnDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/playbookWaitingOnKind" },
+        "reference": {
+          "description": "The run ID, pull request number, issue key, connector name, or watch argument. Absent only for agentWork and other.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "x-utf8-max-bytes": 200
+        },
+        "watchId": {
+          "description": "The Project watch a watch wait names.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      }
+    },
+    "playbookWatchDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWatchDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "command"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[A-Za-z0-9_-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120, "x-utf8-max-bytes": 120 },
+        "command": {
+          "description": "Whitespace-separated arguments, the first an executable on PATH that is not a shell or interpreter. {ref} is replaced by the waited-for reference. No shell runs it.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "x-utf8-max-bytes": 500
+        }
+      }
+    },
+    "playbookStepOnEnterDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepOnEnterDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["delaySeconds", "instruction"],
+      "properties": {
+        "delaySeconds": { "type": "integer", "minimum": 0, "maximum": 604800, "x-rust-type": "u64" },
+        "instruction": { "type": "string", "minLength": 1, "maxLength": 2000, "x-utf8-max-bytes": 2000 }
+      }
+    },
     "playbookStewardDelivery": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStewardDelivery",
@@ -17496,7 +17599,7 @@
       "x-codegen": true,
       "x-codegen-name": "PlaybookStewardWakeReason",
       "type": "string",
-      "enum": ["stepPassed", "newFinding", "evidenceChanged", "stillPending", "dueReached", "everyCheck", "alreadyHandled", "proposalPending", "actionHandlingOff", "findingQueueFull"]
+      "enum": ["stepPassed", "newFinding", "evidenceChanged", "stillPending", "dueReached", "everyCheck", "alreadyHandled", "proposalPending", "actionHandlingOff", "findingQueueFull", "waitingOnChanged", "verdictChanged", "stalled", "unchanged"]
     },
     "playbookStewardWakeDto": {
       "x-codegen": true,
@@ -17944,6 +18047,14 @@
               "type": "null"
             }
           ]
+        },
+        "watches": {
+          "description": "The Project's own read-only watches a waiting step may name. Absent keeps the current watches. Each command runs without a shell; {ref} is replaced by the waited-for reference.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/playbookWatchDto"
+          }
         },
         "expectedPlaybookRevision": {
           "type": "integer",

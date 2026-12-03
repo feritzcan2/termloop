@@ -140,6 +140,15 @@ impl AssistantAvailability {
     }
 }
 
+/// How a message to a Project Agent proceeds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentMessageDelivery {
+    /// The live Agent is receiving it.
+    Submitting,
+    /// The Agent is stopped but resumable: resume it, then send again.
+    ResumeFirst,
+}
+
 impl CoreRuntime {
     pub fn project_count(&self) -> usize {
         self.store.projects().len()
@@ -201,7 +210,7 @@ impl CoreRuntime {
         if kind == "proposal" && action.is_none() {
             return Err(CoreError::InvalidParams("action".into()));
         }
-        self.append_steward_message(
+        let mut appended = self.append_steward_message(
             session_id,
             project_id,
             kind,
@@ -209,7 +218,83 @@ impl CoreRuntime {
             action,
             content,
             created_at_epoch_ms,
-        )
+        )?;
+        if kind == "proposal"
+            && let Some(proposal_id) = appended["message"]["id"].as_str().map(str::to_owned)
+            && self.proposal_is_always_approved(project_id, &proposal_id)
+        {
+            self.respond_to_companion_proposal(
+                project_id,
+                &proposal_id,
+                "approveAutomatically",
+                created_at_epoch_ms,
+            )?;
+            appended["autoApproved"] = Value::Bool(true);
+            appended["stateRevision"] = json!(self.store.revision());
+        }
+        Ok(appended)
+    }
+
+    /// Whether the user approved this pending proposal's action kind once for
+    /// every later proposal of the Project.
+    pub(crate) fn proposal_is_always_approved(&self, project_id: &str, proposal_id: &str) -> bool {
+        let Some(kind) = self
+            .current_pending_companion_proposal(project_id)
+            .filter(|message| message.id == proposal_id)
+            .and_then(|message| message.action.as_ref())
+            .map(|action| action.kind)
+        else {
+            return false;
+        };
+        kind.may_be_always_approved()
+            && self
+                .store
+                .steward_configurations()
+                .iter()
+                .find(|configuration| configuration.project_id == project_id)
+                .is_some_and(|configuration| configuration.always_approved_actions.contains(&kind))
+    }
+
+    /// Adds or removes one action kind from the Project's always-approved
+    /// list. Only kinds the user may approve once for all are accepted.
+    pub fn set_steward_always_approved_action(
+        &mut self,
+        project_id: &str,
+        kind: termloop_domain::CompanionProposedActionKind,
+        approved: bool,
+        updated_at_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        if !kind.may_be_always_approved() {
+            return Err(CoreError::InvalidParams("actionKind".into()));
+        }
+        let mut configuration = self
+            .store
+            .steward_configurations()
+            .iter()
+            .find(|configuration| configuration.project_id == project_id)
+            .cloned()
+            .ok_or(CoreError::NotFound)?;
+        let present = configuration.always_approved_actions.contains(&kind);
+        if present != approved {
+            if approved {
+                configuration.always_approved_actions.push(kind);
+            } else {
+                configuration
+                    .always_approved_actions
+                    .retain(|current| *current != kind);
+            }
+            configuration.updated_at_epoch_ms = updated_at_epoch_ms;
+            let expected_revision = self.store.revision();
+            self.store
+                .set_steward_configuration(&self.write_authority, configuration, expected_revision)
+                .map_err(store_error)?;
+        }
+        let configuration = self
+            .store
+            .steward_configurations()
+            .iter()
+            .find(|configuration| configuration.project_id == project_id);
+        Ok(json!({"configuration": configuration, "stateRevision": self.store.revision()}))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -597,6 +682,7 @@ impl CoreRuntime {
                     executor_session_id: None,
                     generation,
                     updated_at_epoch_ms,
+                    always_approved_actions: Vec::new(),
                 },
                 self.store.revision(),
             )
@@ -604,16 +690,37 @@ impl CoreRuntime {
         Ok(Some(self.committed_steward_change(before)))
     }
 
+    /// Sends the Steward's message to an Agent of this Project. A live Agent
+    /// receives it now; a stopped one that can resume asks the caller to
+    /// resume it first and send again. Nothing is refused for being idle or
+    /// interrupted.
     pub fn send_steward_agent_message(
         &mut self,
         steward_session_id: &str,
         project_id: &str,
         target_session_id: &str,
         message: &str,
-    ) -> Result<(), CoreError> {
+    ) -> Result<AgentMessageDelivery, CoreError> {
         if !self.is_current_steward_session(project_id, steward_session_id) {
             return Err(CoreError::CapabilityDenied);
         }
+        let prompt = termloop_invocation::steward_agent_message_prompt(message)
+            .map_err(|_| CoreError::InvalidParams("message".into()))?;
+        self.deliver_project_agent_input(
+            project_id,
+            target_session_id,
+            prompt.terminal_submission(),
+        )
+    }
+
+    /// Delivers Core-generated input to one ordinary Agent of this Project,
+    /// live or resumable.
+    pub(crate) fn deliver_project_agent_input(
+        &mut self,
+        project_id: &str,
+        target_session_id: &str,
+        submission: termloop_invocation::GeneratedTerminalSubmission,
+    ) -> Result<AgentMessageDelivery, CoreError> {
         let target = self
             .store
             .sessions()
@@ -622,7 +729,6 @@ impl CoreRuntime {
             .ok_or(CoreError::NotFound)?;
         if target.project_id != project_id
             || target.kind != SessionKind::Agent
-            || !self.agent_session_runtime_is_current(target)
             || self
                 .store
                 .steward_configurations()
@@ -633,9 +739,21 @@ impl CoreRuntime {
         {
             return Err(CoreError::CapabilityDenied);
         }
-        let prompt = termloop_invocation::steward_agent_message_prompt(message)
-            .map_err(|_| CoreError::InvalidParams("message".into()))?;
-        self.submit_generated_terminal_input(target_session_id, prompt.terminal_submission())
+        if self.agent_session_runtime_is_current(target) {
+            self.submit_generated_terminal_input(target_session_id, submission)?;
+            return Ok(AgentMessageDelivery::Submitting);
+        }
+        if target.lifecycle_state == "resuming" {
+            return Err(CoreError::ConversationBusy);
+        }
+        if target
+            .resume_ref
+            .as_ref()
+            .is_some_and(termloop_domain::ResumeRef::validate)
+        {
+            return Ok(AgentMessageDelivery::ResumeFirst);
+        }
+        Err(CoreError::CapabilityDenied)
     }
 
     pub fn execute_steward_task_command(
@@ -1183,6 +1301,9 @@ impl CoreRuntime {
                 .and_then(|current| current.executor_session_id.clone()),
             generation,
             updated_at_epoch_ms,
+            always_approved_actions: current
+                .map(|current| current.always_approved_actions.clone())
+                .unwrap_or_default(),
         };
         let configuration = self
             .store

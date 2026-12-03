@@ -5,7 +5,7 @@ import type {
 } from "@termloop/contract/current";
 import { currentStewardInteraction } from "./companion-chat.js";
 import "./playbook-task-decision.css";
-import { ProposedActionSummary, proposedActionLine, proposedActionTitle } from "./proposed-action.js";
+import { ProposedActionSummary, proposalMayBeAlwaysApproved, proposedActionLine, proposedActionTitle } from "./proposed-action.js";
 
 /** The one Steward question Core still accepts an answer for, with every Task
     it covers. Core keeps a single open interaction per Project, so a Steward
@@ -189,6 +189,9 @@ export function PlaybookTaskDecisionStrip(props: {
               onClick={() => void run(() => props.handle.respond("decline"))}>Decline</button>
             <button type="button" className="primary" disabled={busy || props.disabled}
               onClick={() => void run(() => props.handle.respond("approve"))}>Approve</button>
+            {proposalMayBeAlwaysApproved(decision.message.action) ? <button type="button" disabled={busy || props.disabled}
+              title="Approve this and every later proposal of this kind in this Project"
+              onClick={() => void run(() => props.handle.respond("approveAlways"))}>Always approve</button> : null}
           </> : <button type="button" className="primary" disabled={busy || props.disabled}
             onClick={() => void run(() => props.handle.accept())}>Accept suggestion</button>}
         </span>

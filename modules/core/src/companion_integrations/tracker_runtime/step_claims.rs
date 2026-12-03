@@ -15,7 +15,7 @@ impl CoreRuntime {
 
     /// Whether this Project's Playbook automation is on. A step check stays
     /// valid across Steward relaunches, model changes, and busy turns.
-    pub(super) fn playbook_automation_enabled(&self, project_id: &str) -> bool {
+    pub(crate) fn playbook_automation_enabled(&self, project_id: &str) -> bool {
         self.playbook_steward(project_id).is_some()
     }
 

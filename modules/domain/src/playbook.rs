@@ -97,6 +97,10 @@ pub struct PlaybookMilestone {
     /// Documents written before it hand over only changed findings.
     #[serde(default)]
     pub steward_delivery: PlaybookStewardDelivery,
+    /// What TermLoop asks the Task Agent to do once the Task has stood at
+    /// this step for a while. `None` for every step that only observes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_enter: Option<crate::PlaybookStepOnEnter>,
 }
 
 /// When a step's unpassed verdict is handed to the Steward.
@@ -378,6 +382,9 @@ pub struct PlaybookConfiguration {
     /// `None` checks around the clock.
     #[serde(default)]
     pub active_hours: Option<PlaybookActiveHours>,
+    /// The Project's own read-only watches a waiting step may name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watches: Vec<crate::PlaybookWatch>,
     pub updated_at_epoch_ms: u64,
 }
 
@@ -454,6 +461,23 @@ pub struct PlaybookStepProgress {
     pub steward_request: Option<PlaybookStewardRequest>,
     #[serde(default)]
     pub steward_request_count: u32,
+    /// The one thing this unpassed step waits for, as its evaluator named it.
+    /// A waiting finding's identity follows it, never the evidence wording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<crate::PlaybookWaitingOn>,
+    /// When the Task's current unbroken wait at this step began. Carried
+    /// across this row's unpassed replacements; cleared by a pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_since_epoch_ms: Option<u64>,
+    /// When TermLoop sent this step's `on_enter` request during the current
+    /// wait. Carried like `waiting_since_epoch_ms`, so it is sent once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_enter_sent_at_epoch_ms: Option<u64>,
+    /// The repeated-answer backoff this answer chose, kept apart from its
+    /// next attempt so a nearer due time or a nudge never shortens the next
+    /// backoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backoff_delay_ms: Option<u64>,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -597,6 +621,10 @@ impl PlaybookMilestone {
                 .active_hours
                 .as_ref()
                 .is_none_or(PlaybookActiveHours::is_valid)
+            && self
+                .on_enter
+                .as_ref()
+                .is_none_or(crate::PlaybookStepOnEnter::is_valid)
     }
 }
 
@@ -658,6 +686,7 @@ impl PlaybookConfiguration {
                 .active_hours
                 .as_ref()
                 .is_none_or(PlaybookActiveHours::is_valid)
+            && crate::playbook_watches_are_valid(&self.watches)
     }
 
     /// The window `milestone` is checked in: its own, else the Playbook's.
@@ -747,6 +776,7 @@ mod tests {
             evaluator_models: None,
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
+            on_enter: None,
         }
     }
 
@@ -759,6 +789,7 @@ mod tests {
             saved_pipelines: Vec::new(),
             active_hours: None,
             updated_at_epoch_ms: 1,
+            watches: Vec::new(),
         }
     }
 
@@ -778,6 +809,10 @@ mod tests {
             due_at_epoch_ms: None,
             steward_request: None,
             steward_request_count: 0,
+            on_enter_sent_at_epoch_ms: None,
+            backoff_delay_ms: None,
+            waiting_on: None,
+            waiting_since_epoch_ms: None,
         }
     }
 

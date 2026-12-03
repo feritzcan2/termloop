@@ -2450,6 +2450,8 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .assistant-task-copy strong { font: 600 9.5px/1.25 var(--font-ui); }
 .assistant-task-key { margin-right: 4px; color: var(--warning); font: 700 9.5px/1.25 var(--font-mono); letter-spacing: .01em; }
 .assistant-task-copy small { color: var(--sidebar-dimmer); font: 500 7.5px/1.25 var(--font-mono); }
+.assistant-task-copy small.assistant-task-waiting { font-family: var(--font-ui); }
+.assistant-task-copy small.assistant-task-waiting.unavailable { color: var(--warning); }
 .assistant-task-row > em { color: var(--state-running); font: 700 7px/1 var(--font-mono); font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
 .assistant-task-row.processing { border-color: rgba(230,122,20,.38); background: linear-gradient(90deg, rgba(230,122,20,.15), rgba(102,179,255,.055)); box-shadow: 0 0 0 1px rgba(230,122,20,.06); }
 .assistant-task-row.processing::after { content: ""; position: absolute; inset: 0 auto 0 -45%; width: 38%; background: linear-gradient(90deg, transparent, light-dark(rgba(15,23,42,.09), rgba(255,255,255,.09)), transparent); animation: assistant-task-scan 1.6s ease-in-out infinite; pointer-events: none; }

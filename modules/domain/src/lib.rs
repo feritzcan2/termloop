@@ -62,12 +62,21 @@ pub use project_task_automation::{
 
 mod playbook;
 mod playbook_evaluation;
+mod playbook_waiting;
 pub use playbook_evaluation::{
     PLAYBOOK_CRITERIA_MAX, PLAYBOOK_CRITERION_MAX_BYTES, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
     PlaybookAgentReportStatus, PlaybookCriterionCheck, PlaybookCriterionStatus,
     PlaybookEvaluationAgentReport, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
     PlaybookEvaluationStepRef, PlaybookStewardWake, PlaybookStewardWakeReason,
     playbook_criteria_are_valid,
+};
+pub use playbook_waiting::{
+    PLAYBOOK_ON_ENTER_DELAY_MAX_SECONDS, PLAYBOOK_ON_ENTER_INSTRUCTION_MAX_BYTES,
+    PLAYBOOK_WAITING_ON_REFERENCE_MAX_BYTES, PLAYBOOK_WATCH_ARGUMENTS_MAX,
+    PLAYBOOK_WATCH_COMMAND_MAX_BYTES, PLAYBOOK_WATCH_ID_MAX_BYTES,
+    PLAYBOOK_WATCH_REFERENCE_PLACEHOLDER, PLAYBOOK_WATCH_TITLE_MAX_BYTES, PLAYBOOK_WATCHES_MAX,
+    PlaybookStepOnEnter, PlaybookWaitingOn, PlaybookWaitingOnKind, PlaybookWatch,
+    builtin_watch_command, playbook_watches_are_valid, watch_command_arguments,
 };
 mod task_source;
 pub use playbook::{
@@ -176,6 +185,8 @@ pub enum McpToolName {
     TaskDelete,
     #[serde(rename = "agent_message_send")]
     AgentMessageSend,
+    #[serde(rename = "playbook_watch_add")]
+    PlaybookWatchAdd,
     #[serde(rename = "steward_suggest")]
     StewardSuggest,
     #[serde(rename = "routine_finding_read", alias = "action_candidate_read")]
@@ -209,7 +220,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -237,6 +248,7 @@ impl McpToolName {
         Self::TaskReopen,
         Self::TaskDelete,
         Self::AgentMessageSend,
+        Self::PlaybookWatchAdd,
         Self::StewardSuggest,
         Self::RoutineFindingRead,
         Self::RoutineFindingResolve,
@@ -283,6 +295,7 @@ impl McpToolName {
             Self::TaskReopen => "task_reopen",
             Self::TaskDelete => "task_delete",
             Self::AgentMessageSend => "agent_message_send",
+            Self::PlaybookWatchAdd => "playbook_watch_add",
             Self::StewardSuggest => "steward_suggest",
             Self::RoutineFindingRead => "routine_finding_read",
             Self::RoutineFindingResolve => "routine_finding_resolve",
@@ -334,6 +347,7 @@ impl std::str::FromStr for McpToolName {
             "task_reopen" => Ok(Self::TaskReopen),
             "task_delete" => Ok(Self::TaskDelete),
             "agent_message_send" => Ok(Self::AgentMessageSend),
+            "playbook_watch_add" => Ok(Self::PlaybookWatchAdd),
             "steward_suggest" => Ok(Self::StewardSuggest),
             "routine_finding_read" | "action_candidate_read" => Ok(Self::RoutineFindingRead),
             "routine_finding_resolve" | "action_candidate_resolve" => {
@@ -1592,6 +1606,7 @@ mod tests {
                 "task_reopen",
                 "task_delete",
                 "agent_message_send",
+                "playbook_watch_add",
                 "steward_suggest",
                 "routine_finding_read",
                 "routine_finding_resolve",

@@ -1463,6 +1463,7 @@ mod tests {
                     executor_session_id: Some("steward".into()),
                     generation: 1,
                     updated_at_epoch_ms: 1,
+                    always_approved_actions: Vec::new(),
                 },
                 revision,
             )

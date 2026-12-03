@@ -38,6 +38,7 @@ mod mcp;
 mod playbook_agent_report;
 mod playbook_deterministic;
 mod playbook_evaluation;
+mod playbook_watch;
 mod runtime_health;
 mod shell_history;
 mod steward_change;
@@ -580,6 +581,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(reconcile_claude_interrupts(state.clone()));
     tokio::spawn(keep_awake::supervise(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
+    tokio::spawn(playbook_watch::run(state.clone()));
     tokio::spawn(control::run_task_source_deadlines(state.clone()));
     tokio::spawn(control::load_azure_devops_credential(state.clone()));
     tokio::spawn(reconcile_agent_runtime_signals(

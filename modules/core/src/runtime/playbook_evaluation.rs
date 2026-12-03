@@ -520,6 +520,14 @@ impl CoreRuntime {
             "dueAtEpochMs": answer.and_then(|answer| answer.due_at_epoch_ms),
             "stewardRequest": steward_request,
             "stewardRequestCount": steward_request_count,
+            "waitingOn": answer
+                .filter(|answer| answer.verdict != termloop_domain::PlaybookStepVerdict::Passed)
+                .and_then(|answer| answer.waiting_on.as_ref()),
+            "watches": self
+                .store
+                .playbook_for_project(&evaluation.capability.project_id)
+                .map(|playbook| playbook.watches.clone())
+                .unwrap_or_default(),
         })
     }
 
@@ -611,6 +619,7 @@ impl CoreRuntime {
         }))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn complete_playbook_evaluation(
         &mut self,
         token: &str,
@@ -619,20 +628,60 @@ impl CoreRuntime {
         evidence: String,
         criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
         due_in_seconds: Option<u64>,
+        waiting_on: Option<Value>,
+        proposed_watch: Option<Value>,
     ) -> Result<Value, CoreError> {
+        let waiting_on = waiting_on
+            .map(serde_json::from_value::<termloop_domain::PlaybookWaitingOn>)
+            .transpose()
+            .map_err(|_| {
+                CoreError::InvalidParams(format!(
+                    "{EVALUATION_REPORT_GUIDANCE_PREFIX}waitingOn takes kind (githubRun, pullRequest, jiraIssue, agentWork, connector, watch, or other), reference, and watchId only."
+                ))
+            })?
+            .map_or(Ok(None), |waiting_on| {
+                if waiting_on.is_valid() {
+                    Ok(Some(waiting_on))
+                } else {
+                    Err(CoreError::InvalidParams(format!(
+                        "{EVALUATION_REPORT_GUIDANCE_PREFIX}waitingOn needs a plain reference without spaces for every kind except agentWork and other, and a watchId for kind watch."
+                    )))
+                }
+            })?;
+        let proposed_watch = proposed_watch
+            .map(serde_json::from_value::<termloop_domain::PlaybookWatch>)
+            .transpose()
+            .map_err(|_| CoreError::InvalidParams("proposedWatch".into()))?;
+        if proposed_watch
+            .as_ref()
+            .is_some_and(|watch| !watch.is_valid())
+        {
+            return Err(CoreError::InvalidParams(format!(
+                "{EVALUATION_REPORT_GUIDANCE_PREFIX}proposedWatch.command must start with a plain executable that is not a shell or interpreter, and may use {{ref}} once per argument."
+            )));
+        }
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
-            runtime.apply_playbook_step_verdicts(
+            let mut result = runtime.apply_playbook_step_verdicts(
                 &evaluation.capability,
                 vec![StewardStepVerdict {
                     task_id: evaluation.task_id.clone(),
                     verdict,
                     evidence,
                     due_in_seconds,
+                    waiting_on,
                 }],
                 termloop_platform::generate_opaque_id(),
                 now,
-            )
+            )?;
+            // A refused proposal never refuses the verdict it came with.
+            if let Some(watch) = proposed_watch
+                && let Ok(Some(proposal)) =
+                    runtime.propose_playbook_watch(&evaluation.task_id, watch, now)
+            {
+                result["watchProposal"] = proposal;
+            }
+            Ok(result)
         })
     }
 

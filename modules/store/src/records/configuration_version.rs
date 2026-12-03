@@ -328,6 +328,9 @@ pub(crate) fn record_playbook_version(
     if let Some(hours) = &configuration.active_hours {
         snapshot["activeHours"] = json!(hours);
     }
+    if !configuration.watches.is_empty() {
+        snapshot["watches"] = json!(configuration.watches);
+    }
     let content =
         serde_json::to_string(&snapshot).expect("Playbook configuration snapshot serializes");
     record_version(
@@ -395,6 +398,9 @@ fn playbook_milestone_snapshot(
     }
     if milestone.steward_delivery != termloop_domain::PlaybookStewardDelivery::default() {
         snapshot["stewardDelivery"] = json!(milestone.steward_delivery);
+    }
+    if let Some(on_enter) = &milestone.on_enter {
+        snapshot["onEnter"] = json!(on_enter);
     }
     snapshot
 }

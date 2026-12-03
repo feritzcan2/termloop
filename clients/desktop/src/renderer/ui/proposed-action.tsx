@@ -12,7 +12,23 @@ const ACTION_TITLES: Readonly<Record<string, string>> = {
   taskAgentStart: "Start task agent",
   agentMessageSend: "Message agent",
   stewardSystemPromptUpdate: "Update Steward instructions",
+  playbookWatchAdd: "Add Playbook watch",
 };
+
+/** Whether the user may approve every later proposal of this action kind.
+    Mirrors the daemon, which refuses `approveAlways` for any other kind. */
+export function proposalMayBeAlwaysApproved(action: CompanionProposedActionDto | undefined): boolean {
+  return action !== undefined && !DECIDED_EACH_TIME.has(action.kind);
+}
+
+/** A watch runs a command and a deletion cannot be undone, so the user
+    decides those each time; an unnamed action and a Steward prompt change too. */
+const DECIDED_EACH_TIME: ReadonlySet<CompanionProposedActionDto["kind"]> = new Set([
+  "other",
+  "stewardSystemPromptUpdate",
+  "playbookWatchAdd",
+  "taskDelete",
+]);
 
 /** The fixed title for a Steward proposal or suggestion's typed action. Null
     for `other`, a missing action, or a kind this build does not know, so the
@@ -40,5 +56,6 @@ export function ProposedActionSummary(props: { action: CompanionProposedActionDt
     {evidence.length > 0 ? <ul className="proposed-action-evidence" aria-label="Evidence">
       {evidence.map((item, index) => <li key={index}>{item}</li>)}
     </ul> : null}
+    {props.action?.watch ? <code className="proposed-action-command" aria-label="Watch command">{props.action.watch.command}</code> : null}
   </div>;
 }

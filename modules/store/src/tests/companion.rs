@@ -280,6 +280,7 @@ fn steward_configuration_is_one_current_revision_checked_row() {
         executor_session_id: None,
         generation: 1,
         updated_at_epoch_ms: 1,
+        always_approved_actions: Vec::new(),
     };
     store
         .set_steward_configuration(&authority, first, revision)
@@ -300,6 +301,7 @@ fn steward_configuration_is_one_current_revision_checked_row() {
                 executor_session_id: None,
                 generation: 2,
                 updated_at_epoch_ms: 2,
+                always_approved_actions: Vec::new(),
             },
             revision,
         ),
@@ -354,6 +356,7 @@ fn steward_session_attach_is_one_atomic_generation_checked_write() {
         executor_session_id: None,
         generation: 1,
         updated_at_epoch_ms: 1,
+        always_approved_actions: Vec::new(),
     };
     let revision = store.revision();
     store
@@ -558,6 +561,7 @@ fn steward_configuration(project_id: &str, generation: u64, enabled: bool) -> St
         executor_session_id: None,
         generation,
         updated_at_epoch_ms: generation,
+        always_approved_actions: Vec::new(),
     }
 }
 
@@ -649,6 +653,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         evaluator_models: None,
         active_hours: None,
         steward_delivery: Default::default(),
+        on_enter: None,
     };
     store
         .state
@@ -661,6 +666,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             saved_pipelines: vec![],
             active_hours: None,
             updated_at_epoch_ms: 1,
+            watches: Vec::new(),
         });
     store
         .state
@@ -680,6 +686,10 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             due_at_epoch_ms: None,
             steward_request: None,
             steward_request_count: 0,
+            on_enter_sent_at_epoch_ms: None,
+            backoff_delay_ms: None,
+            waiting_on: None,
+            waiting_since_epoch_ms: None,
         });
     store.state.companion_messages = vec![
         message("project-a", 1, "reset me"),

@@ -36,6 +36,9 @@ pub struct CompanionMessageAppendInput {
 pub struct CompanionProposedActionInput {
     pub kind: String,
     pub evidence: Vec<String>,
+    /// Set only by core for its own watch proposals; MCP callers never
+    /// supply one, so a Steward cannot author a watch proposal.
+    pub watch: Option<termloop_domain::PlaybookWatch>,
 }
 
 impl CompanionProposedActionInput {
@@ -51,6 +54,7 @@ impl CompanionProposedActionInput {
             "taskAgentStart" => CompanionProposedActionKind::TaskAgentStart,
             "agentMessageSend" => CompanionProposedActionKind::AgentMessageSend,
             "stewardSystemPromptUpdate" => CompanionProposedActionKind::StewardSystemPromptUpdate,
+            "playbookWatchAdd" => CompanionProposedActionKind::PlaybookWatchAdd,
             "other" => CompanionProposedActionKind::Other,
             _ => return Err(CoreError::InvalidParams("action.kind".into())),
         };
@@ -61,6 +65,7 @@ impl CompanionProposedActionInput {
                 .into_iter()
                 .map(|item| item.trim().to_owned())
                 .collect(),
+            watch: self.watch,
         };
         if !action.is_valid() {
             return Err(CoreError::InvalidParams("action.evidence".into()));
@@ -140,16 +145,36 @@ impl CoreRuntime {
                     routine_finding_ids: refs.routine_finding_ids.clone(),
                 }
             });
-        let approved_tool = pending
+        let action_kind = pending
             .and_then(|message| message.action.as_ref())
-            .and_then(|action| action.kind.tool_name());
+            .map(|action| action.kind);
+        let approved_tool = action_kind.and_then(|kind| kind.tool_name());
+        let approval = |prefix: &str| {
+            approved_tool.map_or_else(
+                || format!("{prefix} Proceed with the proposed action."),
+                |tool| format!("{prefix} Proceed with the proposed {tool} action."),
+            )
+        };
         let (kind, content) = match decision {
-            "approve" => (
+            "approve" => ("approval", approval("Approved.")),
+            "approveAlways" => {
+                let action_kind = action_kind
+                    .filter(|kind| kind.may_be_always_approved())
+                    .ok_or_else(|| CoreError::InvalidParams("decision".into()))?;
+                self.set_steward_always_approved_action(
+                    project_id,
+                    action_kind,
+                    true,
+                    created_at_epoch_ms,
+                )?;
+                (
+                    "approval",
+                    approval("Approved, and approved for every later proposal of this kind."),
+                )
+            }
+            "approveAutomatically" => (
                 "approval",
-                approved_tool.map_or_else(
-                    || "Approved. Proceed with the proposed action.".to_owned(),
-                    |tool| format!("Approved. Proceed with the proposed {tool} action."),
-                ),
+                approval("Approved automatically: the user always approves this kind."),
             ),
             "decline" => ("decline", "Not now.".to_owned()),
             _ => return Err(CoreError::InvalidParams("decision".into())),
@@ -677,6 +702,7 @@ mod tests {
         let close = |evidence: Vec<&str>| CompanionProposedActionInput {
             kind: "taskClose".into(),
             evidence: evidence.into_iter().map(str::to_owned).collect(),
+            watch: None,
         };
         for (kind, action, field) in [
             ("update", Some(close(vec![])), "action"),
@@ -685,6 +711,7 @@ mod tests {
                 Some(CompanionProposedActionInput {
                     kind: "merge".into(),
                     evidence: vec![],
+                    watch: None,
                 }),
                 "action.kind",
             ),

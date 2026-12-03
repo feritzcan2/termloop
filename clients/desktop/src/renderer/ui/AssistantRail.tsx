@@ -52,7 +52,7 @@ import {
   routineBuilderSession,
   routinePromptImproverSession,
 } from "../prompt-improver-session-link.js";
-import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, playbookDropTarget, trackPlaybookTaskPress, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
+import { AssistantTaskRow, AssistantTaskTail, assistantTaskPlacement, playbookDropTarget, playbookWaitingOnCaption, trackPlaybookTaskPress, type CloseCompletedTask, type PlaybookTaskStewardFeed } from "./AssistantTaskRows.js";
 import { usePlaybookStewardFeed, type PlaybookTaskDecisionActions } from "./PlaybookTaskDecision.js";
 import { stewardMessagesByTask, useStewardMessagesSeen } from "./PlaybookTaskStewardMessages.js";
 import { Icon } from "./Icon.js";
@@ -917,11 +917,12 @@ export function AssistantRail(props: Props) {
       : improver?.process.agent_id === "codex" ? "codex" : "agent";
     const status = routineDisplayStatus(routine, current);
     const tasksAtStep = taskPlacement.byRoutineId.get(routine.id) ?? [];
+    const runtimeStep = props.playbookRuntime?.steps.find((value) => value.routineId === routine.id);
     const milestone = step === undefined ? undefined : playbookDoc?.milestones[step];
     const approver = milestone ? playbookStationApproverCaption(milestone) : undefined;
     const check = milestone?.gate === "automatic" ? playbookCheckCaption(milestone.deterministicCheck) : undefined;
     const meta = step !== undefined
-      ? `${stepRoutineCadence(node.retryDelaySeconds)}${approver ? ` · ${approver}` : ""}`
+      ? `${stepRoutineCadence(node.retryDelaySeconds)}${approver ? ` · ${approver}` : ""}${milestone?.onEnter ? " · runs on arrival" : ""}`
       : keptPipeline !== undefined ? `kept · ${keptPipeline}` : "not used by any step";
     const taskDragEnabled = !props.disabled && mutatingKey === undefined;
     // Every step takes a drop, the dragged Task's own step included: dropping
@@ -1012,6 +1013,10 @@ export function AssistantRail(props: Props) {
           decision={taskDecision}
           stewardFeed={taskStewardFeed}
           openSteward={openStewardChat}
+          waitingCaption={playbookWaitingOnCaption(
+            runtimeStep?.progress.find((progress) => progress.taskId === task.id)?.waitingOn,
+            playbookDoc?.watches,
+          )}
           approve={milestone?.gate === "human" && step !== undefined ? {
             approver: milestone.approver,
             busy: mutatingKey !== undefined,

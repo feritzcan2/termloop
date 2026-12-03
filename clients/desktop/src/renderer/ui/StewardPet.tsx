@@ -5,7 +5,7 @@ import {
   currentStewardInteraction,
   type CompanionBadgeTone,
 } from "./companion-chat.js";
-import { proposedActionLine } from "./proposed-action.js";
+import { proposalMayBeAlwaysApproved, proposedActionLine } from "./proposed-action.js";
 
 /**
  * Ambient Steward presence. Every face is derived from an observed signal, so a
@@ -152,6 +152,8 @@ export type StewardPetInteraction = {
   text: string;
   badgeLabel: string;
   badgeTone: CompanionBadgeTone;
+  /** A proposal whose action kind the user may approve for good. */
+  alwaysApprovable?: boolean;
 };
 
 export type StewardPetUtterance = {
@@ -201,6 +203,7 @@ export function stewardPetUtteranceFromMessages(
       text: proposedActionLine(currentInteraction),
       badgeLabel: interactionBadge.label,
       badgeTone: interactionBadge.tone,
+      alwaysApprovable: currentInteraction.kind === "proposal" && proposalMayBeAlwaysApproved(currentInteraction.action),
     } satisfies StewardPetInteraction;
   })() : null;
   return {
@@ -525,6 +528,9 @@ export function StewardPet(props: Props) {
           </button>
           <button type="button" className="steward-pet-secondary-action" disabled={acting}
             onClick={() => void runNotificationAction(() => props.respondToProposal(interaction.id, "decline"))}>Not now</button>
+          {interaction.alwaysApprovable ? <button type="button" className="steward-pet-secondary-action" disabled={acting}
+            title="Approve this and every later proposal of this kind in this Project"
+            onClick={() => void runNotificationAction(() => props.respondToProposal(interaction.id, "approveAlways"))}>Always</button> : null}
         </> : null}
         <button type="button" className="steward-pet-dismiss" onClick={() => {
           props.setInlineOpen(false);

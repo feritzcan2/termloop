@@ -197,6 +197,7 @@ pub struct CoreRuntime {
     pub(crate) runtime_epoch: u64,
     pub(crate) observation_transport: Option<AgentObservationTransport>,
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
+    pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
         runtime::provider_observation_ingress::ProviderObservationIngress,
@@ -722,6 +723,7 @@ impl CoreRuntime {
             runtime_epoch,
             observation_transport: None,
             playbook_evaluation: Default::default(),
+            playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:
                 runtime::provider_observation_ingress::ProviderObservationIngress::default(),
@@ -3968,6 +3970,7 @@ mod tests {
                     executor_session_id: Some("claude-steward".into()),
                     generation: 1,
                     updated_at_epoch_ms: 1,
+                    always_approved_actions: Vec::new(),
                 },
                 revision,
             )

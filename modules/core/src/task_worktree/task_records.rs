@@ -35,12 +35,14 @@ enum CoordinationAgentSelection<'a> {
     },
 }
 
-/// One current Task Agent with its observed activity: working milliseconds,
-/// last contribution, and last structured observation time.
+/// One Task Agent with its observed activity: working milliseconds, last
+/// contribution, and last structured observation time. A stopped Agent that
+/// can be resumed is still a candidate; a live one is preferred over it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CoordinationCandidate {
     session_id: String,
     steward_started: bool,
+    live: bool,
     activity: (u64, u64, u64),
 }
 
@@ -69,8 +71,8 @@ fn select_coordination_agent(
     };
     pool.into_iter()
         .max_by(|left, right| {
-            left.activity
-                .cmp(&right.activity)
+            (left.live, left.activity)
+                .cmp(&(right.live, right.activity))
                 .then_with(|| right.session_id.cmp(&left.session_id))
         })
         .map_or(CoordinationAgentSelection::None, |candidate| {
@@ -389,6 +391,18 @@ impl CoreRuntime {
         .ok_or(CoreError::CapabilityDenied)
     }
 
+    /// The one Agent anything sent to this Task goes to: its most active
+    /// Agent, live or resumable. `None` when the Task has no Agent at all.
+    pub(crate) fn task_delivery_agent(&self, project_id: &str, task_id: &str) -> Option<String> {
+        let candidates = self
+            .current_task_coordination_agent_candidates(project_id, task_id)
+            .ok()?;
+        match select_coordination_agent(&candidates) {
+            CoordinationAgentSelection::Selected { session_id, .. } => Some(session_id.to_owned()),
+            CoordinationAgentSelection::None => None,
+        }
+    }
+
     fn current_task_coordination_agent_candidates(
         &self,
         project_id: &str,
@@ -407,7 +421,11 @@ impl CoreRuntime {
             .iter()
             .filter(|session| {
                 task_session_ids.contains(&session.id)
-                    && matches!(session.lifecycle_state.as_str(), "running" | "resuming")
+                    && (matches!(session.lifecycle_state.as_str(), "running" | "resuming")
+                        || session
+                            .resume_ref
+                            .as_ref()
+                            .is_some_and(termloop_domain::ResumeRef::validate))
             })
             .map(|session| {
                 let (working_ms, last_contribution_at) = task.map_or((0, 0), |task| {
@@ -422,6 +440,7 @@ impl CoreRuntime {
                     session_id: session.id.clone(),
                     steward_started: session.process.template_ref.as_deref()
                         == Some("builtin.steward.task-assignment"),
+                    live: matches!(session.lifecycle_state.as_str(), "running" | "resuming"),
                     activity: (working_ms, last_contribution_at, last_observed_at),
                 }
             })
@@ -898,6 +917,7 @@ mod coordination_tests {
         CoordinationCandidate {
             session_id: id.to_owned(),
             steward_started,
+            live: true,
             activity,
         }
     }
@@ -953,6 +973,29 @@ mod coordination_tests {
             select_coordination_agent(&unobserved),
             CoordinationAgentSelection::Selected {
                 session_id: "agent-a",
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn coordination_prefers_a_live_agent_over_a_more_active_stopped_one() {
+        let mut stopped = candidate("stopped-agent", false, (9_000, 9_000, 9_000));
+        stopped.live = false;
+        let candidates = vec![stopped, candidate("live-agent", false, (1, 1, 1))];
+        assert!(matches!(
+            select_coordination_agent(&candidates),
+            CoordinationAgentSelection::Selected {
+                session_id: "live-agent",
+                ..
+            }
+        ));
+        let mut only_stopped = candidate("stopped-agent", false, (0, 0, 0));
+        only_stopped.live = false;
+        assert!(matches!(
+            select_coordination_agent(&[only_stopped]),
+            CoordinationAgentSelection::Selected {
+                session_id: "stopped-agent",
                 ..
             }
         ));

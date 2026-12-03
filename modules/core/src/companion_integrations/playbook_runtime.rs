@@ -86,6 +86,10 @@ pub struct StewardStepVerdict {
     /// Seconds from this report until the action the unpassed step waits for
     /// comes due, when the evaluator declared one.
     pub due_in_seconds: Option<u64>,
+    /// What the unpassed step waits for, when the evaluator named it. Core
+    /// watches a watchable wait itself and wakes the Steward only when it
+    /// changes.
+    pub waiting_on: Option<termloop_domain::PlaybookWaitingOn>,
 }
 
 /// One open Task, where it stands on its Project's pipeline, and the answers
@@ -227,6 +231,10 @@ impl CoreRuntime {
                             due_at_epoch_ms: None,
                             steward_request,
                             steward_request_count,
+                            on_enter_sent_at_epoch_ms: None,
+                            backoff_delay_ms: None,
+                            waiting_on: None,
+                            waiting_since_epoch_ms: None,
                         }
                     })
             })
@@ -654,6 +662,12 @@ impl CoreRuntime {
         let (evaluator, deterministic_fallback) = self.claimed_step_evaluation(capability);
         let mut answers = Vec::with_capacity(verdicts.len());
         let mut reached_due = Vec::with_capacity(verdicts.len());
+        let mut previous_waits = Vec::with_capacity(verdicts.len());
+        let watches = self
+            .store
+            .playbook_for_project(&assignment.project_id)
+            .map(|playbook| playbook.watches.clone())
+            .unwrap_or_default();
         for verdict in &verdicts {
             let evidence = verdict.evidence.trim();
             if evidence.is_empty()
@@ -671,12 +685,42 @@ impl CoreRuntime {
             if verdict
                 .due_in_seconds
                 .is_some_and(|seconds| seconds > termloop_domain::PLAYBOOK_DUE_IN_MAX_SECONDS)
+                || verdict
+                    .waiting_on
+                    .as_ref()
+                    .is_some_and(|waiting_on| !waiting_on.is_valid())
             {
                 return Err(CoreError::TrackerReportInvalid);
             }
             let previous = self.store.playbook_step_progress().iter().find(|answer| {
                 answer.task_id == verdict.task_id && answer.milestone_id == assignment.milestone.id
             });
+            let unpassed = verdict.verdict != PlaybookStepVerdict::Passed;
+            // The wait this answer continues: an earlier unpassed answer at
+            // the same step for the same Routine. A pass ends it.
+            let previous_wait = previous.filter(|answer| {
+                answer.verdict != PlaybookStepVerdict::Passed
+                    && answer.routine_id == assignment.milestone.routine_id
+            });
+            let waiting_on = verdict.waiting_on.clone().filter(|_| unpassed);
+            let waiting_since_epoch_ms = unpassed.then(|| {
+                previous_wait.map_or(completed_at_epoch_ms, |answer| {
+                    answer
+                        .waiting_since_epoch_ms
+                        .unwrap_or(answer.decided_at_epoch_ms)
+                })
+            });
+            let backoff_delay_ms = repeated_answer_delay_ms(
+                &assignment.milestone,
+                previous,
+                verdict.verdict,
+                evaluator,
+            );
+            // A wait Core can watch itself needs the evaluator again only as a
+            // slow fallback: the watch brings the check forward on a change.
+            let watchable = waiting_on
+                .as_ref()
+                .is_some_and(|waiting_on| waiting_on.watch_arguments(&watches).is_some());
             let due_at_epoch_ms = (verdict.verdict != PlaybookStepVerdict::Passed)
                 .then(|| {
                     stable_due_at_epoch_ms(
@@ -709,22 +753,24 @@ impl CoreRuntime {
                 verdict: verdict.verdict,
                 evidence: evidence.to_owned(),
                 decided_at_epoch_ms: completed_at_epoch_ms,
-                next_attempt_at_epoch_ms: (verdict.verdict != PlaybookStepVerdict::Passed).then(
-                    || {
-                        let delayed =
-                            completed_at_epoch_ms.saturating_add(repeated_answer_delay_ms(
-                                &assignment.milestone,
-                                previous,
-                                verdict.verdict,
-                                evaluator,
-                            ));
-                        // A declared due time still ahead is checked exactly
-                        // then, however far the step's own delay has backed off.
-                        due_at_epoch_ms
-                            .filter(|due| *due > completed_at_epoch_ms)
-                            .map_or(delayed, |due| delayed.min(due))
-                    },
-                ),
+                next_attempt_at_epoch_ms: unpassed.then(|| {
+                    let delayed = completed_at_epoch_ms.saturating_add(if watchable {
+                        backoff_delay_ms.max(WATCHED_WAIT_FALLBACK_DELAY_MS)
+                    } else {
+                        backoff_delay_ms
+                    });
+                    // A declared due time still ahead is checked then, however
+                    // far the step's own delay has backed off, but never sooner
+                    // than the minimum spacing: an evaluator re-declaring
+                    // "due in a minute" must not turn the step into a poll.
+                    due_at_epoch_ms
+                        .filter(|due| *due > completed_at_epoch_ms)
+                        .map_or(delayed, |due| {
+                            delayed.min(
+                                due.max(completed_at_epoch_ms.saturating_add(DUE_MIN_SPACING_MS)),
+                            )
+                        })
+                }),
                 evaluator,
                 deterministic_fallback,
                 // The send-back limit counts across this step's answers, so
@@ -734,7 +780,14 @@ impl CoreRuntime {
                 due_at_epoch_ms,
                 steward_request,
                 steward_request_count,
+                on_enter_sent_at_epoch_ms: previous_wait
+                    .filter(|_| unpassed)
+                    .and_then(|answer| answer.on_enter_sent_at_epoch_ms),
+                backoff_delay_ms: unpassed.then_some(backoff_delay_ms),
+                waiting_on,
+                waiting_since_epoch_ms,
             });
+            previous_waits.push(previous_wait.cloned());
         }
         let mut new_pending_findings = Vec::new();
         let mut steward_review_required = false;
@@ -752,36 +805,47 @@ impl CoreRuntime {
                 wakes.push(steward_wake(true, PlaybookStewardWakeReason::StepPassed));
                 continue;
             }
-            // Reaching a declared due time is itself new: the same evidence
-            // after it is a different finding from the one before it.
+            // A finding is the wait's state, never its prose: the verdict,
+            // what it waits for, the due time it reached, and whether it has
+            // stalled. The same state checked again wakes nobody.
             let due_reached = reached_due[index];
-            let source_key = step_waiting_source_key(
-                &assignment.milestone.id,
-                &answer.task_id,
-                &answer.evidence,
-                due_reached,
-            );
-            let same_pending_exists = configuration
+            let previous_wait = previous_waits[index].as_ref();
+            let stalled = is_stalled(answer.waiting_since_epoch_ms, answer.decided_at_epoch_ms);
+            let source_key =
+                step_waiting_source_key(&assignment.milestone.id, answer, due_reached, stalled);
+            let change = wait_change(previous_wait, answer, due_reached, stalled);
+            let existing_index = configuration
                 .pending_routine_findings
                 .iter()
-                .any(|finding| finding.source_key == source_key);
-            if same_pending_exists {
+                .position(|finding| finding.related_task_ids.contains(&answer.task_id));
+            let title = assignment
+                .waiting
+                .iter()
+                .find(|task| task.task_id == answer.task_id)
+                .map(|task| task.title.as_str())
+                .unwrap_or(answer.task_id.as_str());
+            let summary = waiting_summary(title, &assignment.milestone.title, answer, stalled);
+            if change == PlaybookStewardWakeReason::Unchanged && !every_check {
+                // Nothing the Steward decides on moved. A finding it is
+                // already holding keeps its current observation, silently.
+                if let Some(existing_index) = existing_index {
+                    let existing = &mut configuration.pending_routine_findings[existing_index];
+                    existing.source_key = source_key.clone();
+                    existing.summary = summary;
+                    existing.evidence = answer.evidence.clone();
+                }
                 if !configuration.recent_source_keys.contains(&source_key) {
                     configuration.recent_source_keys.push(source_key);
                 }
-                // A waiting finding is current work until the Steward resolves
-                // it. Re-present it on a later Steward cadence when the prior
-                // Steward wake produced no action.
-                steward_review_required |= !proposal_pending;
-                wakes.push(if proposal_pending {
-                    steward_wake(false, PlaybookStewardWakeReason::ProposalPending)
-                } else if every_check {
-                    steward_wake(true, PlaybookStewardWakeReason::EveryCheck)
-                } else {
-                    steward_wake(true, PlaybookStewardWakeReason::StillPending)
-                });
+                wakes.push(steward_wake(false, PlaybookStewardWakeReason::Unchanged));
                 continue;
             }
+            // A step delivering every check hands even an unchanged wait over.
+            let change = if change == PlaybookStewardWakeReason::Unchanged {
+                PlaybookStewardWakeReason::EveryCheck
+            } else {
+                change
+            };
             if configuration.action_handling == RoutineActionHandling::Off {
                 configuration.recent_source_keys.push(source_key);
                 wakes.push(steward_wake(
@@ -790,22 +854,9 @@ impl CoreRuntime {
                 ));
                 continue;
             }
-            let title = assignment
-                .waiting
-                .iter()
-                .find(|task| task.task_id == answer.task_id)
-                .map(|task| task.title.as_str())
-                .unwrap_or(answer.task_id.as_str());
-            let summary = format!("{title} is waiting at “{}”.", assignment.milestone.title);
-            if let Some(existing_index) = configuration
-                .pending_routine_findings
-                .iter()
-                .position(|finding| finding.related_task_ids.contains(&answer.task_id))
-            {
-                // New evidence may refine the same pending Steward decision,
-                // but it must not manufacture another proposal opportunity.
-                // Preserve the finding identity and refresh only its current
-                // factual observation.
+            if let Some(existing_index) = existing_index {
+                // The change refines the decision the Steward already holds:
+                // it keeps its identity and carries the new state.
                 let existing = &mut configuration.pending_routine_findings[existing_index];
                 existing.source_key = source_key.clone();
                 existing.summary = summary;
@@ -818,14 +869,16 @@ impl CoreRuntime {
                 steward_review_required |= !proposal_pending;
                 wakes.push(if proposal_pending {
                     steward_wake(false, PlaybookStewardWakeReason::ProposalPending)
-                } else if due_reached.is_some() {
-                    steward_wake(true, PlaybookStewardWakeReason::DueReached)
                 } else {
-                    steward_wake(true, PlaybookStewardWakeReason::EvidenceChanged)
+                    steward_wake(true, change)
                 });
                 continue;
             }
-            let already_handled = configuration.recent_source_keys.contains(&source_key);
+            // A change measured against this step's own previous answer
+            // always wakes, even back to a state seen before (A → B → A). Only
+            // a first answer is matched against what the Steward already handled.
+            let source_seen = configuration.recent_source_keys.contains(&source_key);
+            let already_handled = previous_wait.is_none() && source_seen;
             if already_handled && !every_check {
                 wakes.push(steward_wake(
                     false,
@@ -844,20 +897,17 @@ impl CoreRuntime {
                 ));
                 continue;
             }
-            if !already_handled {
+            if !source_seen {
                 configuration.recent_source_keys.push(source_key.clone());
             }
-            steward_review_required = true;
-            wakes.push(steward_wake(
-                true,
-                if already_handled {
-                    PlaybookStewardWakeReason::EveryCheck
-                } else if due_reached.is_some() {
-                    PlaybookStewardWakeReason::DueReached
-                } else {
-                    PlaybookStewardWakeReason::NewFinding
-                },
-            ));
+            steward_review_required |= !proposal_pending;
+            wakes.push(if proposal_pending {
+                steward_wake(false, PlaybookStewardWakeReason::ProposalPending)
+            } else if already_handled {
+                steward_wake(true, PlaybookStewardWakeReason::EveryCheck)
+            } else {
+                steward_wake(true, change)
+            });
             new_pending_findings.push(PendingRoutineFinding {
                 id: format!("{report_id}-{index}"),
                 source_key,
@@ -1033,7 +1083,7 @@ impl CoreRuntime {
                             && project_task_ids.contains(entry.task_id.as_str())
                     })
                     .map(|entry| {
-                        json!({
+                        let mut row = json!({
                             "taskId": entry.task_id,
                             "verdict": entry.verdict,
                             "evidence": entry.evidence,
@@ -1043,7 +1093,16 @@ impl CoreRuntime {
                             "deterministicFallback": entry.deterministic_fallback,
                             "rewindCount": entry.rewind_count,
                             "pullRequestNumber": entry.pull_request_number,
-                        })
+                        });
+                        // The schema has no null for either: a row without a
+                        // wait omits both.
+                        if let Some(waiting_on) = &entry.waiting_on {
+                            row["waitingOn"] = json!(waiting_on);
+                        }
+                        if let Some(since) = entry.waiting_since_epoch_ms {
+                            row["waitingSinceEpochMs"] = json!(since);
+                        }
+                        row
                     })
                     .collect::<Vec<_>>();
                 json!({
@@ -1119,9 +1178,11 @@ fn repeated_answer_delay_ms(
                 && answer.evaluator == PlaybookStepEvaluator::Routine
         })
         .and_then(|answer| {
-            answer
-                .next_attempt_at_epoch_ms
-                .map(|next| next.saturating_sub(answer.decided_at_epoch_ms))
+            answer.backoff_delay_ms.or_else(|| {
+                answer
+                    .next_attempt_at_epoch_ms
+                    .map(|next| next.saturating_sub(answer.decided_at_epoch_ms))
+            })
         })
         .map_or(base, |previous_delay| {
             previous_delay
@@ -1166,22 +1227,132 @@ fn steward_wake(requested: bool, reason: PlaybookStewardWakeReason) -> PlaybookS
     PlaybookStewardWake { requested, reason }
 }
 
-/// One waiting finding's identity. A reached due time joins it, so the same
-/// evidence once due is a finding the Steward has not handled yet.
+/// How long a Task may wait at one step before the Steward hears that it has
+/// stalled. It hears that once per wait.
+const STALLED_AFTER_MS: u64 = 4 * 60 * 60 * 1_000;
+
+/// How long a wait Core watches itself goes before the evaluator is asked
+/// again anyway, in case the watch misses what the step needs.
+pub(crate) const WATCHED_WAIT_FALLBACK_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
+
+/// The nearest a declared due time can bring the next check.
+const DUE_MIN_SPACING_MS: u64 = 5 * 60 * 1_000;
+
+fn is_stalled(waiting_since_epoch_ms: Option<u64>, checked_at_epoch_ms: u64) -> bool {
+    waiting_since_epoch_ms
+        .is_some_and(|since| checked_at_epoch_ms.saturating_sub(since) >= STALLED_AFTER_MS)
+}
+
+/// What changed in this wait since the previous answer at the same step, in
+/// the order the Steward most needs to hear it. A first answer is new only
+/// when it already says something the Steward acts on.
+fn wait_change(
+    previous: Option<&PlaybookStepProgress>,
+    answer: &PlaybookStepProgress,
+    due_reached: Option<u64>,
+    stalled: bool,
+) -> PlaybookStewardWakeReason {
+    let waiting_on = |progress: &PlaybookStepProgress| {
+        progress
+            .waiting_on
+            .as_ref()
+            .map(termloop_domain::PlaybookWaitingOn::identity)
+    };
+    let Some(previous) = previous else {
+        return if answer.verdict == PlaybookStepVerdict::Blocked {
+            PlaybookStewardWakeReason::NewFinding
+        } else if due_reached.is_some() {
+            PlaybookStewardWakeReason::DueReached
+        } else if answer.waiting_on.is_some() {
+            PlaybookStewardWakeReason::WaitingOnChanged
+        } else if stalled {
+            PlaybookStewardWakeReason::Stalled
+        } else {
+            PlaybookStewardWakeReason::Unchanged
+        };
+    };
+    let previous_due_reached = previous
+        .due_at_epoch_ms
+        .filter(|due| *due <= previous.decided_at_epoch_ms);
+    if previous.verdict != answer.verdict {
+        PlaybookStewardWakeReason::VerdictChanged
+    } else if waiting_on(previous) != waiting_on(answer) {
+        PlaybookStewardWakeReason::WaitingOnChanged
+    } else if due_reached.is_some() && due_reached != previous_due_reached {
+        PlaybookStewardWakeReason::DueReached
+    } else if stalled
+        && !is_stalled(
+            previous.waiting_since_epoch_ms,
+            previous.decided_at_epoch_ms,
+        )
+    {
+        PlaybookStewardWakeReason::Stalled
+    } else {
+        PlaybookStewardWakeReason::Unchanged
+    }
+}
+
+fn waiting_summary(
+    title: &str,
+    milestone_title: &str,
+    answer: &PlaybookStepProgress,
+    stalled: bool,
+) -> String {
+    let state = match (&answer.waiting_on, answer.verdict) {
+        (Some(waiting_on), _)
+            if waiting_on.kind == termloop_domain::PlaybookWaitingOnKind::Connector =>
+        {
+            format!(
+                "cannot be evaluated: {} is unavailable",
+                waiting_on.reference.as_deref().unwrap_or("a connector")
+            )
+        }
+        (Some(waiting_on), _) => format!(
+            "waits for {}{}",
+            waiting_on.kind.label(),
+            waiting_on
+                .reference
+                .as_deref()
+                .map(|reference| format!(" {reference}"))
+                .unwrap_or_default()
+        ),
+        (None, PlaybookStepVerdict::Blocked) => "is blocked".to_owned(),
+        (None, _) => "is waiting".to_owned(),
+    };
+    format!(
+        "{title} {state} at “{milestone_title}”{}.",
+        if stalled { " and has stalled" } else { "" }
+    )
+}
+
+/// One waiting finding's identity: the wait's state, never the evaluator's
+/// wording, so rephrased evidence is the same finding.
 fn step_waiting_source_key(
     milestone_id: &str,
-    task_id: &str,
-    evidence: &str,
+    answer: &PlaybookStepProgress,
     due_reached_at_epoch_ms: Option<u64>,
+    stalled: bool,
 ) -> String {
+    let verdict = match answer.verdict {
+        PlaybookStepVerdict::Passed => "passed",
+        PlaybookStepVerdict::Waiting => "waiting",
+        PlaybookStepVerdict::Blocked => "blocked",
+    };
+    let waiting_on = answer.waiting_on.as_ref().map_or_else(
+        || "none".to_owned(),
+        termloop_domain::PlaybookWaitingOn::identity,
+    );
+    let due = due_reached_at_epoch_ms.map_or_else(|| "none".to_owned(), |due| due.to_string());
     let mut digest = Sha256::new();
-    for part in [milestone_id, task_id, evidence] {
+    for part in [
+        milestone_id,
+        answer.task_id.as_str(),
+        verdict,
+        waiting_on.as_str(),
+        due.as_str(),
+        if stalled { "stalled" } else { "current" },
+    ] {
         digest.update(part.as_bytes());
-        digest.update([0]);
-    }
-    if let Some(due) = due_reached_at_epoch_ms {
-        digest.update(b"due:");
-        digest.update(due.to_string().as_bytes());
         digest.update([0]);
     }
     let digest = digest.finalize();
@@ -1222,6 +1393,7 @@ pub(crate) mod tests {
             evaluator_models: None,
             active_hours: None,
             steward_delivery: Default::default(),
+            on_enter: None,
         }
     }
 
@@ -1270,6 +1442,7 @@ pub(crate) mod tests {
                     executor_session_id: None,
                     generation: 1,
                     updated_at_epoch_ms: 100,
+                    always_approved_actions: Vec::new(),
                 },
                 revision,
             )
@@ -1383,6 +1556,7 @@ pub(crate) mod tests {
                     saved_pipelines: Vec::new(),
                     active_hours: None,
                     updated_at_epoch_ms: 100,
+                    watches: Vec::new(),
                 },
                 revision,
             )
@@ -1538,6 +1712,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "This answer was claimed before the reset.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "stale-position-report".into(),
                 NOW + 4,
@@ -1582,6 +1757,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No PR yet.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "first-report".into(),
                 NOW + 1,
@@ -1611,6 +1787,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "PR 7 is open.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "second-report".into(),
                 NOW + 4,
@@ -1668,6 +1845,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "This answer belongs to the replaced step.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "stale-old-step-report".into(),
                 NOW + 3,
@@ -1745,6 +1923,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "This answer belongs to the former focused Task.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "stale-task-1-report".into(),
                 NOW + 3,
@@ -1876,6 +2055,7 @@ pub(crate) mod tests {
                         verdict,
                         evidence: format!("Verified outcome for {task_id} at {routine_id}"),
                         due_in_seconds: None,
+                        waiting_on: None,
                     }],
                     format!("report-{index}"),
                     now + 1,
@@ -1953,6 +2133,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "PR #12 is open against main.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -1982,6 +2163,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "PR #13 is open against main.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-2".into(),
                 NOW + 3_000,
@@ -2112,6 +2294,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "Deployed commit matches the branch head.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-2".into(),
                 NOW + 3_000,
@@ -2129,6 +2312,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "Deployed commit matches the branch head.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-3".into(),
                 NOW + 5_000,
@@ -2167,6 +2351,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No branch pushed yet.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2187,6 +2372,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No branch pushed yet.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-2".into(),
                 NOW + 3_000,
@@ -2218,6 +2404,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "Still nothing pushed.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-3".into(),
                 NOW + 6_000,
@@ -2277,6 +2464,7 @@ pub(crate) mod tests {
                         verdict,
                         evidence: format!("{check}: no pull request yet"),
                         due_in_seconds: None,
+                        waiting_on: None,
                     }],
                     format!("report-{check}"),
                     at,
@@ -2327,6 +2515,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No pull request yet".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-first".into(),
                 NOW + 1,
@@ -2416,6 +2605,7 @@ pub(crate) mod tests {
                         verdict: PlaybookStepVerdict::Waiting,
                         evidence: "No branch pushed yet.".into(),
                         due_in_seconds: None,
+                        waiting_on: None,
                     }],
                     format!("report-{index}"),
                     NOW + 1_000,
@@ -2456,6 +2646,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "Still nothing pushed.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-run".into(),
                 NOW + 3_000,
@@ -2492,6 +2683,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "Invented.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2508,6 +2700,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "   ".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2583,9 +2776,10 @@ pub(crate) mod tests {
                 &claim.capability.unwrap(),
                 vec![StewardStepVerdict {
                     task_id: "task-1".into(),
-                    verdict: PlaybookStepVerdict::Waiting,
+                    verdict: PlaybookStepVerdict::Blocked,
                     evidence: "No deployment after the merge.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2606,7 +2800,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn materially_new_waiting_evidence_refreshes_the_pending_steward_decision() {
+    fn a_changed_wait_refreshes_the_pending_steward_decision_but_reworded_evidence_does_not() {
         let (mut runtime, root, project_id) = pipeline_runtime();
         let revision = runtime.state_revision();
         runtime
@@ -2641,6 +2835,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No matching pull-request approval is visible.".into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait("12")),
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2673,13 +2868,17 @@ pub(crate) mod tests {
                     evidence: "The PR exists, but its required reviewer has not approved it."
                         .into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait("12")),
                 }],
                 "report-2".into(),
                 NOW + 3_000,
             )
             .unwrap();
+        // Reworded evidence for the same wait is the same finding: it is
+        // refreshed in place and wakes nobody.
         assert_eq!(changed["newPendingFindingCount"], 0);
-        assert_eq!(changed["stewardReviewRequired"], true);
+        assert_eq!(changed["stewardReviewRequired"], false);
+        assert_eq!(changed["stewardWakes"][0]["reason"], "unchanged");
         let findings = runtime.read_routine_findings(&project_id).unwrap();
         assert_eq!(
             findings["routines"][0]["findings"]
@@ -2710,13 +2909,17 @@ pub(crate) mod tests {
                     evidence: "The PR exists, but its required reviewer has not approved it."
                         .into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait("13")),
                 }],
                 "report-3".into(),
                 NOW + 5_000,
             )
             .unwrap();
+        // Waiting for something else refreshes the same decision and wakes
+        // the Steward once.
         assert_eq!(duplicate["newPendingFindingCount"], 0);
         assert_eq!(duplicate["stewardReviewRequired"], true);
+        assert_eq!(duplicate["stewardWakes"][0]["reason"], "waitingOnChanged");
         assert_eq!(
             runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"]
                 .as_array()
@@ -2751,6 +2954,7 @@ pub(crate) mod tests {
                     evidence: "The PR exists, but its required reviewer has not approved it."
                         .into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait("13")),
                 }],
                 "report-4".into(),
                 NOW + 7_000,
@@ -2770,6 +2974,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Passed,
                     evidence: "The required approval is now visible.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-5".into(),
                 NOW + 9_000,
@@ -2814,6 +3019,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Blocked,
                     evidence: "The required provider connector is unavailable.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "blocked-report".into(),
                 NOW + 1_000,
@@ -2934,6 +3140,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "Approval is absent.".into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait("12")),
                 }],
                 "report-1".into(),
                 NOW + 1_000,
@@ -2971,8 +3178,17 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
-    /// Reports `evidence` as task-1's waiting answer at the PR step under an
-    /// automatic Routine and returns that finding's ID.
+    fn pull_request_wait(number: &str) -> termloop_domain::PlaybookWaitingOn {
+        termloop_domain::PlaybookWaitingOn {
+            kind: termloop_domain::PlaybookWaitingOnKind::PullRequest,
+            reference: Some(number.into()),
+            watch_id: None,
+        }
+    }
+
+    /// Reports `evidence` as task-1's blocked answer at the PR step under an
+    /// automatic Routine and returns that finding's ID. Each check waits on
+    /// its own pull request, so every call is a state the Steward has not seen.
     fn waiting_finding(
         runtime: &mut CoreRuntime,
         project_id: &str,
@@ -2988,9 +3204,10 @@ pub(crate) mod tests {
                 &claim.capability.unwrap(),
                 vec![StewardStepVerdict {
                     task_id: "task-1".into(),
-                    verdict: PlaybookStepVerdict::Waiting,
+                    verdict: PlaybookStepVerdict::Blocked,
                     evidence: evidence.into(),
                     due_in_seconds: None,
+                    waiting_on: Some(pull_request_wait(check_id)),
                 }],
                 format!("report-{check_id}"),
                 at + 1_000,
@@ -3169,6 +3386,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "INVESTIGATION REQUEST DUE: deploy finished an hour ago.".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-check-2".into(),
                 NOW + DAY + 1_000,
@@ -3190,6 +3408,26 @@ pub(crate) mod tests {
         due_in_seconds: Option<u64>,
         at: u64,
     ) -> Value {
+        report_wait_on(
+            runtime,
+            project_id,
+            check_id,
+            evidence,
+            due_in_seconds,
+            None,
+            at,
+        )
+    }
+
+    pub(crate) fn report_wait_on(
+        runtime: &mut CoreRuntime,
+        project_id: &str,
+        check_id: &str,
+        evidence: &str,
+        due_in_seconds: Option<u64>,
+        waiting_on: Option<termloop_domain::PlaybookWaitingOn>,
+        at: u64,
+    ) -> Value {
         let claim = runtime
             .claim_next_playbook_step_or_idle(project_id, check_id.into(), at)
             .unwrap();
@@ -3201,6 +3439,7 @@ pub(crate) mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: evidence.into(),
                     due_in_seconds,
+                    waiting_on,
                 }],
                 format!("report-{check_id}"),
                 at + 1_000,
@@ -3221,7 +3460,96 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_reached_due_time_hands_a_repeated_finding_back_to_the_steward() {
+    fn rephrased_evidence_never_wakes_the_steward_but_a_stall_does_once() {
+        const HOUR: u64 = 60 * 60 * 1_000;
+        let (mut runtime, root, project_id) = auto_handled_pipeline();
+        let first = report_waiting(
+            &mut runtime,
+            &project_id,
+            "check-1",
+            "No review.",
+            None,
+            NOW,
+        );
+        assert_eq!(first["stewardReviewRequired"], false);
+        let mut at = task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap();
+        let reworded = report_waiting(
+            &mut runtime,
+            &project_id,
+            "check-2",
+            "Still no review on the pull request.",
+            None,
+            at,
+        );
+        assert_eq!(reworded["stewardReviewRequired"], false);
+        assert_eq!(reworded["stewardWakes"][0]["reason"], "unchanged");
+        assert_eq!(
+            task_1_progress(&runtime).waiting_since_epoch_ms,
+            Some(NOW + 1_000)
+        );
+
+        // Past the stall window the Steward hears it once, then not again.
+        at = at.max(NOW + 4 * HOUR + 1_000);
+        let stalled = report_waiting(&mut runtime, &project_id, "check-3", "No review.", None, at);
+        assert_eq!(stalled["stewardReviewRequired"], true);
+        assert_eq!(stalled["stewardWakes"][0]["reason"], "stalled");
+        let at = task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap();
+        let later = report_waiting(&mut runtime, &project_id, "check-4", "Reworded.", None, at);
+        assert_eq!(later["stewardReviewRequired"], false);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_due_time_never_collapses_the_backoff_and_a_watched_wait_falls_back_slowly() {
+        let (mut runtime, root, project_id) = auto_handled_pipeline();
+        report_waiting(&mut runtime, &project_id, "check-1", "Waiting.", None, NOW);
+        let base = task_1_progress(&runtime).backoff_delay_ms.unwrap();
+        let at = task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap();
+        // A near due time brings this check forward, but not closer than the
+        // minimum spacing, and the backoff it records still doubles.
+        report_waiting(
+            &mut runtime,
+            &project_id,
+            "check-2",
+            "Waiting.",
+            Some(10),
+            at,
+        );
+        let progress = task_1_progress(&runtime);
+        assert_eq!(
+            progress.next_attempt_at_epoch_ms,
+            Some(at + 1_000 + DUE_MIN_SPACING_MS)
+        );
+        let doubled = progress.backoff_delay_ms.unwrap();
+        assert!(
+            doubled
+                >= base
+                    .saturating_mul(2)
+                    .min(REPEATED_ANSWER_DELAY_MAX_MS.max(base))
+        );
+
+        // A wait Core watches is asked again only on the slow fallback.
+        let at = progress.next_attempt_at_epoch_ms.unwrap();
+        let watched = report_wait_on(
+            &mut runtime,
+            &project_id,
+            "check-3",
+            "Waiting for review.",
+            None,
+            Some(pull_request_wait("12")),
+            at,
+        );
+        assert_eq!(watched["stewardWakes"][0]["reason"], "waitingOnChanged");
+        let progress = task_1_progress(&runtime);
+        assert!(
+            progress.next_attempt_at_epoch_ms.unwrap()
+                >= at + 1_000 + WATCHED_WAIT_FALLBACK_DELAY_MS
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_reached_due_time_wakes_the_steward_once_and_a_plain_wait_wakes_nobody() {
         const HOUR: u64 = 60 * 60 * 1_000;
         let (mut runtime, root, project_id) = auto_handled_pipeline();
         let evidence = "Deployed to prd. /investigate is due one hour after the deploy.";
@@ -3233,21 +3561,15 @@ pub(crate) mod tests {
             Some(3_600),
             NOW,
         );
-        assert_eq!(first["stewardWakes"][0]["reason"], "newFinding");
+        // A plain wait with its due time ahead is only recorded.
+        assert_eq!(first["stewardReviewRequired"], false);
+        assert_eq!(first["stewardWakes"][0]["reason"], "unchanged");
         let due_at = task_1_progress(&runtime).due_at_epoch_ms.unwrap();
         assert_eq!(due_at, NOW + 1_000 + HOUR);
         assert!(task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap() <= due_at);
-        let finding_id =
-            runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"][0]["id"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-        runtime
-            .resolve_routine_finding(&project_id, &finding_id, "dismissed", NOW + 2_000)
-            .unwrap();
 
-        // Before the due time the same evidence stays handled, and an
-        // evaluator re-declaring a slightly later due time keeps the first.
+        // Before the due time the same wait stays quiet, and an evaluator
+        // re-declaring a slightly later due time keeps the first.
         let retry_at = task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap();
         assert!(retry_at < due_at);
         let early = report_waiting(
@@ -3259,7 +3581,7 @@ pub(crate) mod tests {
             retry_at,
         );
         assert_eq!(early["stewardReviewRequired"], false);
-        assert_eq!(early["stewardWakes"][0]["reason"], "alreadyHandled");
+        assert_eq!(early["stewardWakes"][0]["reason"], "unchanged");
         assert_eq!(task_1_progress(&runtime).due_at_epoch_ms, Some(due_at));
         assert!(
             runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"]
@@ -3282,7 +3604,7 @@ pub(crate) mod tests {
             .unwrap();
 
         // After the due time, re-declaring "due now" on each check names the
-        // same reached moment, so the handled finding stays quiet.
+        // same reached moment, so the handled wait stays quiet.
         let after_at = task_1_progress(&runtime).next_attempt_at_epoch_ms.unwrap();
         let after = report_waiting(
             &mut runtime,
@@ -3293,7 +3615,7 @@ pub(crate) mod tests {
             after_at,
         );
         assert_eq!(after["stewardReviewRequired"], false);
-        assert_eq!(after["stewardWakes"][0]["reason"], "alreadyHandled");
+        assert_eq!(after["stewardWakes"][0]["reason"], "unchanged");
         assert_eq!(task_1_progress(&runtime).due_at_epoch_ms, Some(due_at));
         std::fs::remove_dir_all(root).ok();
     }
@@ -3312,14 +3634,6 @@ pub(crate) mod tests {
             NOW,
         );
         let due_at = task_1_progress(&runtime).due_at_epoch_ms.unwrap();
-        let finding_id =
-            runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"][0]["id"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-        runtime
-            .resolve_routine_finding(&project_id, &finding_id, "dismissed", NOW + 2_000)
-            .unwrap();
 
         // The check at the due moment already declares the next due time an
         // hour ahead; the one it reached is still the Steward's to handle.
@@ -3342,7 +3656,8 @@ pub(crate) mod tests {
 
     #[test]
     fn an_every_check_step_hands_even_a_handled_finding_to_the_steward() {
-        const DAY: u64 = 24 * 60 * 60 * 1_000;
+        // Inside the wait's stall window, so only the every-check delivery speaks.
+        const LATER: u64 = 3 * 60 * 60 * 1_000;
         let (mut runtime, root, project_id) = auto_handled_pipeline();
         let mut playbook = runtime
             .store
@@ -3358,7 +3673,13 @@ pub(crate) mod tests {
             .store
             .set_playbook_configuration(&runtime.write_authority, playbook, revision)
             .unwrap();
-        let finding_id = waiting_finding(&mut runtime, &project_id, "check-1", "Open.", NOW);
+        let first = report_waiting(&mut runtime, &project_id, "check-1", "Open.", None, NOW);
+        assert_eq!(first["stewardWakes"][0]["reason"], "everyCheck");
+        let finding_id =
+            runtime.read_routine_findings(&project_id).unwrap()["routines"][0]["findings"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
         runtime
             .resolve_routine_finding(&project_id, &finding_id, "dismissed", NOW + 2_000)
             .unwrap();
@@ -3369,7 +3690,7 @@ pub(crate) mod tests {
             "check-2",
             "Open.",
             None,
-            NOW + DAY,
+            NOW + LATER,
         );
         assert_eq!(again["stewardReviewRequired"], true);
         assert_eq!(again["stewardWakes"][0]["reason"], "everyCheck");
@@ -3377,6 +3698,42 @@ pub(crate) mod tests {
         assert_eq!(
             report["routines"][0]["findings"].as_array().unwrap().len(),
             1
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_wait_that_returns_to_an_earlier_target_still_wakes_the_steward() {
+        let (mut runtime, root, project_id) = auto_handled_pipeline();
+        let run = |id: &str| termloop_domain::PlaybookWaitingOn {
+            kind: termloop_domain::PlaybookWaitingOnKind::GithubRun,
+            reference: Some(id.into()),
+            watch_id: None,
+        };
+        let mut reasons = Vec::new();
+        for (index, target) in ["101", "202", "101"].into_iter().enumerate() {
+            let check = format!("check-{index}");
+            // Past the slow fallback a watched wait checks again after.
+            let at = NOW + index as u64 * (2 * 60 * 60 * 1_000 + 60_000);
+            let report = report_wait_on(
+                &mut runtime,
+                &project_id,
+                &check,
+                "CI is running.",
+                None,
+                Some(run(target)),
+                at,
+            );
+            reasons.push(
+                report["stewardWakes"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+        assert_eq!(
+            reasons,
+            ["waitingOnChanged", "waitingOnChanged", "waitingOnChanged"]
         );
         std::fs::remove_dir_all(root).ok();
     }

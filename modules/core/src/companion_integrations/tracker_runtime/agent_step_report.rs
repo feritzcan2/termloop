@@ -296,6 +296,10 @@ impl CoreRuntime {
                 due_at_epoch_ms: None,
                 steward_request,
                 steward_request_count,
+                on_enter_sent_at_epoch_ms: None,
+                backoff_delay_ms: None,
+                waiting_on: None,
+                waiting_since_epoch_ms: None,
             });
             self.store
                 .replace_task_playbook_progress(
@@ -569,6 +573,7 @@ mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "No pull request yet".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-first".into(),
                 NOW + 1,
@@ -613,6 +618,7 @@ mod tests {
                     verdict: PlaybookStepVerdict::Waiting,
                     evidence: "Pull request #42 is still a draft".into(),
                     due_in_seconds: None,
+                    waiting_on: None,
                 }],
                 "report-nudged".into(),
                 NOW + 20_000,

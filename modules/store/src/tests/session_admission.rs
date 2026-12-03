@@ -122,6 +122,7 @@ impl Fixture {
                         executor_session_id: None,
                         generation: 1,
                         updated_at_epoch_ms: 1,
+                        always_approved_actions: Vec::new(),
                     },
                     store.revision(),
                 )

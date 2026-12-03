@@ -62,6 +62,10 @@ const stewardWakeReasons: Record<PlaybookStewardWakeReason, string> = {
   proposalPending: "a proposal is waiting for you",
   actionHandlingOff: "action handling is off",
   findingQueueFull: "the pending finding queue is full",
+  verdictChanged: "the step’s verdict changed",
+  waitingOnChanged: "what the step waits on changed",
+  stalled: "the step has not moved for hours",
+  unchanged: "nothing changed since the Steward last saw it",
 };
 
 /** Why the Steward was or was not woken by this check. A reason this build

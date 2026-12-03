@@ -588,6 +588,10 @@ async fn tool_call_inner(
         }
         (
             termloop_core::session_launch::AgentMcpRole::Steward { project_id },
+            "playbook_watch_add",
+        ) => add_playbook_watch(project_id, principal.session_id(), arguments, state).await,
+        (
+            termloop_core::session_launch::AgentMcpRole::Steward { project_id },
             "project_agent_start",
         ) => {
             let params: McpStewardProjectAgentStartParams = serde_json::from_value(arguments)
@@ -983,7 +987,24 @@ async fn read_tasks(
     )))
 }
 
-fn task_read_projection(task: Value, agent_statuses: Value, coordination_agent: Value) -> Value {
+/// A Task shows its readers one Agent: the one anything sent to the Task
+/// reaches. Other candidates stay out of view so nobody picks between them.
+fn task_read_projection(
+    task: Value,
+    agent_statuses: Value,
+    mut coordination_agent: Value,
+) -> Value {
+    let selected = coordination_agent["sessionId"].as_str().map(str::to_owned);
+    let agent_statuses = agent_statuses
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|status| selected.is_some() && status["sessionId"].as_str() == selected.as_deref())
+        .cloned()
+        .collect::<Vec<_>>();
+    if let Some(agent) = coordination_agent.as_object_mut() {
+        agent.remove("candidateSessionIds");
+    }
     json!({
         "task": task,
         "agentStatuses": agent_statuses,
@@ -1114,6 +1135,7 @@ async fn steward_suggest(
                         .collect()
                 })
                 .unwrap_or_default(),
+            watch: None,
         }
     });
     let dismisses_findings = matches!(kind, "update" | "attention" | "problem")
@@ -1152,6 +1174,30 @@ async fn steward_suggest(
             "delivered"
         }
     }))
+}
+
+async fn add_playbook_watch(
+    project_id: &str,
+    session_id: &str,
+    arguments: Value,
+    state: &AppState,
+) -> Result<Value, termloop_core::CoreError> {
+    let (result, state_revision) = {
+        let mut core = state.core.lock().await;
+        let result = core.add_playbook_watch_for_steward_json(
+            session_id,
+            project_id,
+            arguments,
+            super::current_epoch_ms(),
+        )?;
+        (result, core.state_revision())
+    };
+    let _ = state.invalidation_requests.try_send(InvalidationRequest {
+        topics: vec![ProjectionTopic::Playbook],
+        state_revision,
+        observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+    });
+    Ok(json!({ "status": result["status"] }))
 }
 
 /// A Steward disposal that brought a Task's step forward needs the step
@@ -1412,18 +1458,108 @@ async fn send_steward_agent_message(
     params: McpStewardAgentMessageParams,
     state: &AppState,
 ) -> Result<Value, termloop_core::CoreError> {
-    let mut core = state.core.lock().await;
-    core.send_steward_agent_message(
-        steward_session_id,
+    let status = deliver_steward_agent_message(
         project_id,
+        steward_session_id,
         &params.session_id,
         &params.message,
-    )?;
+        state,
+    )
+    .await?;
+    Ok(json!({ "sessionId": params.session_id, "status": status }))
+}
+
+/// Delivers a Steward message to any Agent of the Project. A stopped Agent is
+/// resumed first and the message follows once it is ready; the Steward is
+/// told it is resuming rather than refused.
+pub(super) async fn deliver_steward_agent_message(
+    project_id: &str,
+    steward_session_id: &str,
+    target_session_id: &str,
+    message: &str,
+    state: &AppState,
+) -> Result<&'static str, termloop_core::CoreError> {
+    let delivery = state.core.lock().await.send_steward_agent_message(
+        steward_session_id,
+        project_id,
+        target_session_id,
+        message,
+    );
+    let delivery = match delivery {
+        // A Session that is still starting receives the message once ready.
+        Err(termloop_core::CoreError::ConversationBusy) => {
+            termloop_core::companion_integrations::steward::AgentMessageDelivery::ResumeFirst
+        }
+        delivery => delivery?,
+    };
+    if delivery == termloop_core::companion_integrations::steward::AgentMessageDelivery::Submitting
+    {
+        record_steward_agent_message(
+            project_id,
+            steward_session_id,
+            target_session_id,
+            message,
+            state,
+        )
+        .await;
+        return Ok("submitting");
+    }
+    let state = state.clone();
+    let project_id = project_id.to_owned();
+    let steward_session_id = steward_session_id.to_owned();
+    let target_session_id = target_session_id.to_owned();
+    let message = message.to_owned();
+    tokio::spawn(async move {
+        super::control::resume_agent_for_delivery(&target_session_id, &state).await;
+        for _ in 0..AGENT_RESUME_DELIVERY_ATTEMPTS {
+            tokio::time::sleep(AGENT_RESUME_DELIVERY_INTERVAL).await;
+            let delivery = state.core.lock().await.send_steward_agent_message(
+                &steward_session_id,
+                &project_id,
+                &target_session_id,
+                &message,
+            );
+            match delivery {
+                Ok(termloop_core::companion_integrations::steward::AgentMessageDelivery::Submitting) => {
+                    record_steward_agent_message(
+                        &project_id,
+                        &steward_session_id,
+                        &target_session_id,
+                        &message,
+                        &state,
+                    )
+                    .await;
+                    return;
+                }
+                Ok(_) | Err(termloop_core::CoreError::ConversationBusy) => continue,
+                Err(error) => {
+                    tracing::warn!(%error, "Steward message to a resumed Agent was not delivered");
+                    return;
+                }
+            }
+        }
+        tracing::warn!("Steward message to a resuming Agent timed out");
+    });
+    Ok("resuming")
+}
+
+/// How long a message waits for a resumed Agent to become ready.
+const AGENT_RESUME_DELIVERY_ATTEMPTS: u32 = 90;
+const AGENT_RESUME_DELIVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+async fn record_steward_agent_message(
+    project_id: &str,
+    steward_session_id: &str,
+    target_session_id: &str,
+    message: &str,
+    state: &AppState,
+) {
+    let mut core = state.core.lock().await;
     core.record_steward_agent_message(
         steward_session_id,
         project_id,
-        &params.session_id,
-        &params.message,
+        target_session_id,
+        message,
         super::current_epoch_ms(),
     );
     let state_revision = core.state_revision();
@@ -1433,7 +1569,6 @@ async fn send_steward_agent_message(
         state_revision,
         observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
     });
-    Ok(json!({ "sessionId": params.session_id, "status": "submitting" }))
 }
 
 async fn steward_task_agent_request(
@@ -1464,7 +1599,7 @@ async fn steward_task_agent_request(
         return Err(termloop_core::CoreError::TrackerReportInvalid);
     }
 
-    let mut core = state.core.lock().await;
+    let core = state.core.lock().await;
     if core.tracker_check_task_id(&capability)?.as_deref() != Some(params.task_id.as_str()) {
         return Err(termloop_core::CoreError::TrackerReportStale);
     }
@@ -1473,27 +1608,16 @@ async fn steward_task_agent_request(
         &params.task_id,
         &params.session_id,
     )?;
-    core.send_steward_agent_message(
-        steward_session_id,
-        project_id,
-        &params.session_id,
-        &params.message,
-    )?;
-    core.record_steward_agent_message(
-        steward_session_id,
-        project_id,
-        &params.session_id,
-        &params.message,
-        super::current_epoch_ms(),
-    );
-    let state_revision = core.state_revision();
     drop(core);
-    let _ = state.invalidation_requests.try_send(InvalidationRequest {
-        topics: STEWARD_REQUEST_TOPICS.to_vec(),
-        state_revision,
-        observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
-    });
-    Ok(json!({ "sessionId": params.session_id, "status": "submitting" }))
+    let status = deliver_steward_agent_message(
+        project_id,
+        steward_session_id,
+        &params.session_id,
+        &params.message,
+        state,
+    )
+    .await?;
+    Ok(json!({ "sessionId": params.session_id, "status": status }))
 }
 
 async fn steward_next_assignment(
@@ -1790,6 +1914,7 @@ fn playbook_assignment_verdict(
         },
         evidence: params.evidence,
         due_in_seconds: None,
+        waiting_on: None,
     })
 }
 
@@ -2744,15 +2869,24 @@ mod tests {
                 "branch": { "name": "termloop/exact" },
                 "worktree_health": { "checked_out_branch": "termloop/current" }
             }),
-            json!([{ "sessionId": "agent-1", "status": "idle" }]),
+            json!([
+                { "sessionId": "agent-1", "status": "idle" },
+                { "sessionId": "agent-2", "status": "interrupted" }
+            ]),
             json!({
                 "state": "selected",
                 "sessionId": "agent-1",
-                "reason": "soleCurrentTaskAgent",
-                "candidateSessionIds": ["agent-1"]
+                "reason": "mostActiveTaskAgent",
+                "candidateSessionIds": ["agent-1", "agent-2"]
             }),
         );
         assert_eq!(projection["task"]["id"], "task-1");
+        assert_eq!(projection["agentStatuses"].as_array().unwrap().len(), 1);
+        assert!(
+            projection["coordinationAgent"]
+                .get("candidateSessionIds")
+                .is_none()
+        );
         assert_eq!(projection["task"]["branch"]["name"], "termloop/exact");
         assert_eq!(projection["agentStatuses"][0]["sessionId"], "agent-1");
         assert_eq!(projection["coordinationAgent"]["sessionId"], "agent-1");

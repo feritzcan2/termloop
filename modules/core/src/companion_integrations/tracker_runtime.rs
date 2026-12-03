@@ -857,6 +857,7 @@ mod tests {
                     executor_session_id: None,
                     generation: 1,
                     updated_at_epoch_ms: 100,
+                    always_approved_actions: Vec::new(),
                 },
                 runtime.store.revision(),
             )

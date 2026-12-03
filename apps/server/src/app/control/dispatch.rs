@@ -538,6 +538,24 @@ async fn reopen_task_and_resume(
     Ok((result, session_ids))
 }
 
+/// Resumes one stopped Agent so a message can reach it. Returns whether the
+/// resume was started.
+pub(in crate::app) async fn resume_agent_for_delivery(session_id: &str, state: &AppState) -> bool {
+    let Ok(preview) = preview_resume_agent_session(json!({ "sessionId": session_id }), state).await
+    else {
+        return false;
+    };
+    let Some(launch_ticket) = preview.get("launch_ticket").and_then(Value::as_str) else {
+        return false;
+    };
+    resume_agent_session(
+        json!({ "sessionId": session_id, "launchTicket": launch_ticket }),
+        state,
+    )
+    .await
+    .is_ok()
+}
+
 async fn resume_task_sessions(session_ids: &[String], state: &AppState) {
     for session_id in session_ids {
         let preview =
@@ -1559,6 +1577,7 @@ async fn dispatch_inner(
                 .expect("validated Companion proposal response params");
                 let decision = match params.decision {
                     protocol::CompanionProposalDecision::Approve => "approve",
+                    protocol::CompanionProposalDecision::ApproveAlways => "approveAlways",
                     protocol::CompanionProposalDecision::Decline => "decline",
                 };
                 let mut core = state.core.lock().await;

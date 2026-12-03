@@ -394,7 +394,7 @@ fn configuration_improvers_share_the_provider_neutral_task_evidence_policy() {
             ImproverTarget::Playbook {
                 project_name: "Nucleus",
             },
-            34,
+            35,
         ),
     ];
 
@@ -463,10 +463,11 @@ fn playbook_builder_reviews_every_step_and_declares_the_new_snapshot_contract() 
     let launch = prompt_improver_launch(target);
     let delivered = launch.delivered_prompt().unwrap();
 
-    assert_eq!(template.version, 34);
-    assert_eq!(launch.provenance().template_version, 34);
+    assert_eq!(template.version, 35);
+    assert_eq!(launch.provenance().template_version, 35);
     assert!(delivered.contains("configuration_version_patch"));
     assert!(delivered.contains("`stewardDelivery`"));
+    assert!(delivered.contains("## Watches and on-enter work"));
     assert!(delivered.contains("never require the Agent to report back"));
     assert!(!delivered.contains("direct return handoff"));
     for expected in [
@@ -2689,7 +2690,7 @@ fn ask_to_reply_is_one_visible_terminal_safe_delivery() {
 #[test]
 fn steward_prompt_completes_explicit_task_worktree_and_agent_requests() {
     let prompt = executor_prompt(ExecutorRole::Steward).unwrap();
-    assert_eq!(prompt.provenance().template_version, 47);
+    assert_eq!(prompt.provenance().template_version, 48);
     assert!(prompt.authored_preview().contains("routine_finding_read"));
     assert!(
         prompt
@@ -2787,7 +2788,7 @@ fn steward_prompt_completes_explicit_task_worktree_and_agent_requests() {
     assert!(
         prompt
             .authored_preview()
-            .contains("call `agent_message_send` to the same running Agent Session")
+            .contains("call `agent_message_send` to the Task's Agent Session")
     );
     assert!(
         prompt
@@ -2962,7 +2963,7 @@ fn steward_prompt_completes_explicit_task_worktree_and_agent_requests() {
         default_steward_system_prompt()
     );
     let latest_retired =
-        include_str!("../../../resources/prompts/retired/builtin.steward.executor.v46.md")
+        include_str!("../../../resources/prompts/retired/builtin.steward.executor.v47.md")
             .splitn(3, "\n\n")
             .nth(2)
             .unwrap()
@@ -3004,7 +3005,7 @@ fn steward_prompt_completes_explicit_task_worktree_and_agent_requests() {
 #[test]
 fn pipeline_prompts_use_live_provider_neutral_evidence_and_one_outcome_contract() {
     let steward = executor_prompt(ExecutorRole::Steward).unwrap();
-    assert_eq!(steward.provenance().template_version, 47);
+    assert_eq!(steward.provenance().template_version, 48);
     let steward = steward.authored_preview();
     assert!(steward.contains("stage title is only a label"));
     assert!(steward.contains("steward_complete_assignment"));

@@ -424,7 +424,7 @@
       }
     },
     "agent_message_send": {
-      "description": "Submit one visible message to an ordinary running Agent Session in this authenticated Project. TermLoop delivers it verbatim as a plain user request, without a Steward label, so write it in the user's own voice and never ask the Agent to report back or call send_to_agent. A successful result means verified delivery is in progress, not that provider submission has already been confirmed.",
+      "description": "Submit one visible message to an ordinary Agent Session in this authenticated Project, whether it is running, idle, interrupted, or stopped with a resumable conversation. TermLoop delivers it verbatim as a plain user request, without a Steward label, so write it in the user's own voice and never ask the Agent to report back or call send_to_agent. submitting means verified delivery to the running Agent is in progress; resuming means TermLoop is resuming the stopped Agent and delivers the message once it is ready. Neither confirms provider submission yet.",
       "role": "steward",
       "params": {
         "$ref": "#/$defs/mcpStewardAgentMessageParams"
@@ -433,10 +433,27 @@
         "$ref": "#/$defs/mcpStewardAgentMessageResult"
       },
       "annotations": {
-        "title": "Message a running Project Agent",
+        "title": "Message a Project Agent",
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    "playbook_watch_add": {
+      "description": "Add one read-only watch to this Project's Playbook, or replace the watch with the same id, only after the user approved a playbookWatchAdd proposal or has always approved that kind. Copy id, title, and command exactly from the approved proposal. TermLoop runs the command itself, without a shell, whenever a waiting step names this watch, and asks the evaluator again only when its output changes.",
+      "role": "steward",
+      "params": {
+        "$ref": "#/$defs/playbookWatchAddParams"
+      },
+      "result": {
+        "$ref": "#/$defs/assistantAckResult"
+      },
+      "annotations": {
+        "title": "Add a Playbook watch",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
         "openWorldHint": false
       }
     },
@@ -1516,7 +1533,7 @@
       ]
     },
     "stewardProposedActionKind": {
-      "description": "The Steward tool the proposed action will call: taskClose=task_close, taskReopen=task_reopen, taskDelete=task_delete, taskCreate=task_create, taskRename=task_rename, taskUpdateBrief=task_update_brief, taskSetJiraUrl=task_set_jira_url, taskAgentStart=task_agent_start, agentMessageSend=agent_message_send, stewardSystemPromptUpdate=steward_system_prompt_update. Use other only when none fits.",
+      "description": "The Steward tool the proposed action will call: taskClose=task_close, taskReopen=task_reopen, taskDelete=task_delete, taskCreate=task_create, taskRename=task_rename, taskUpdateBrief=task_update_brief, taskSetJiraUrl=task_set_jira_url, taskAgentStart=task_agent_start, agentMessageSend=agent_message_send, stewardSystemPromptUpdate=steward_system_prompt_update, playbookWatchAdd=playbook_watch_add. Use other only when none fits.",
       "x-codegen": true,
       "x-codegen-name": "StewardProposedActionKind",
       "type": "string",
@@ -1531,6 +1548,7 @@
         "taskAgentStart",
         "agentMessageSend",
         "stewardSystemPromptUpdate",
+        "playbookWatchAdd",
         "other"
       ]
     },
@@ -2505,7 +2523,8 @@
         "status": {
           "enum": [
             "delivered",
-            "submitting"
+            "submitting",
+            "resuming"
           ]
         }
       }
@@ -2567,6 +2586,91 @@
         }
       }
     },
+    "playbookWatchAddParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWatchAddParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "command"],
+      "properties": {
+        "id": {
+          "description": "Short stable identifier: letters, digits, - and _.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "x-utf8-max-bytes": 120
+        },
+        "command": {
+          "description": "One read-only command as whitespace-separated arguments, the first an executable on PATH that is not a shell or interpreter, with {ref} where the waited-for reference goes, for example: gh run view {ref} --json status,conclusion. No shell runs it, so pipes and quotes are plain text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "x-utf8-max-bytes": 500
+        }
+      }
+    },
+    "playbookEvaluationWaitingOn": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookEvaluationWaitingOn",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "description": "githubRun (reference: run ID), pullRequest (reference: number), jiraIssue (reference: issue key), agentWork (the Task's own Agent must do or report work), connector (reference: the tool or connector that is unavailable, so the step cannot be evaluated), watch (watchId: one of the step context's watches; reference: its argument), or other (anything TermLoop cannot read).",
+          "type": "string",
+          "enum": ["githubRun", "pullRequest", "jiraIssue", "agentWork", "connector", "watch", "other"]
+        },
+        "reference": {
+          "description": "One plain token without spaces, not starting with -. Required except for agentWork and other.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "x-utf8-max-bytes": 200
+        },
+        "watchId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        }
+      }
+    },
+    "playbookEvaluationProposedWatch": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookEvaluationProposedWatch",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "command"],
+      "properties": {
+        "id": {
+          "description": "Short stable identifier: letters, digits, - and _.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "x-utf8-max-bytes": 120
+        },
+        "command": {
+          "description": "One read-only command as whitespace-separated arguments, the first an executable on PATH that is not a shell or interpreter, with {ref} where the waited-for reference goes, for example: gh run view {ref} --json status,conclusion. No shell runs it, so pipes and quotes are plain text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "x-utf8-max-bytes": 500
+        }
+      }
+    },
     "playbookEvaluationCompleteParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookEvaluationCompleteParams",
@@ -2598,6 +2702,14 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 604800
+        },
+        "waitingOn": {
+          "description": "Optional, for a pending or blocked step only: the one thing the step waits for. TermLoop reads githubRun, pullRequest, and watch waits itself and asks for a new evaluation only when they change, and tells the Steward only when the wait itself changes, never because the evidence is worded differently. Report connector, with blocked, when a tool you need is unavailable.",
+          "$ref": "#/$defs/playbookEvaluationWaitingOn"
+        },
+        "proposedWatch": {
+          "description": "Optional: when the step waits on something TermLoop cannot read yet (kind other) but one read-only command could, propose that command as a Project watch. The user approves it once; later waits name it with kind watch.",
+          "$ref": "#/$defs/playbookEvaluationProposedWatch"
         },
         "criteria": {
           "description": "Optional: one entry per completion criterion you checked, in the step's order, with what you found for it. At most 12.",

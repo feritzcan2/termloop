@@ -150,10 +150,26 @@ pub enum CompanionProposedActionKind {
     TaskAgentStart,
     AgentMessageSend,
     StewardSystemPromptUpdate,
+    /// Adds a read-only watch to the Project's Playbook.
+    PlaybookWatchAdd,
     Other,
 }
 
 impl CompanionProposedActionKind {
+    /// Whether the user may approve this kind once for every later proposal.
+    /// Rewriting the Steward's own prompt and unnamed actions always ask.
+    pub fn may_be_always_approved(self) -> bool {
+        // A watch runs a command and a deletion cannot be undone: each of
+        // those stays a decision the user makes every time.
+        !matches!(
+            self,
+            Self::StewardSystemPromptUpdate
+                | Self::PlaybookWatchAdd
+                | Self::TaskDelete
+                | Self::Other
+        )
+    }
+
     /// The Steward tool this action stands for; `Other` names none.
     pub fn tool_name(self) -> Option<&'static str> {
         Some(match self {
@@ -167,6 +183,7 @@ impl CompanionProposedActionKind {
             Self::TaskAgentStart => "task_agent_start",
             Self::AgentMessageSend => "agent_message_send",
             Self::StewardSystemPromptUpdate => "steward_system_prompt_update",
+            Self::PlaybookWatchAdd => "playbook_watch_add",
             Self::Other => return None,
         })
     }
@@ -181,6 +198,10 @@ pub struct CompanionProposedAction {
     pub kind: CompanionProposedActionKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<String>,
+    /// The exact watch a `PlaybookWatchAdd` proposal asks the user to approve.
+    /// Present for that kind only; the Steward may add only this watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch: Option<crate::PlaybookWatch>,
 }
 
 impl CompanionProposedAction {
@@ -188,7 +209,14 @@ impl CompanionProposedAction {
     pub const EVIDENCE_MAX_BYTES: usize = 160;
 
     pub fn is_valid(&self) -> bool {
-        self.evidence.len() <= Self::EVIDENCE_MAX_ITEMS
+        let watch_matches_kind = match &self.watch {
+            Some(watch) => {
+                self.kind == CompanionProposedActionKind::PlaybookWatchAdd && watch.is_valid()
+            }
+            None => self.kind != CompanionProposedActionKind::PlaybookWatchAdd,
+        };
+        watch_matches_kind
+            && self.evidence.len() <= Self::EVIDENCE_MAX_ITEMS
             && self.evidence.iter().all(|item| {
                 !item.trim().is_empty()
                     && item.len() <= Self::EVIDENCE_MAX_BYTES
@@ -226,6 +254,10 @@ pub struct StewardConfiguration {
     #[serde(default)]
     pub system_prompt: String,
     pub executor_session_id: Option<String>,
+    /// Action kinds the user approved once for every later proposal. A
+    /// proposal of one of these kinds is approved as it is posted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub always_approved_actions: Vec<CompanionProposedActionKind>,
     pub generation: u64,
     pub updated_at_epoch_ms: u64,
 }
@@ -547,6 +579,14 @@ impl StewardConfiguration {
             && self.auto_compaction.is_valid()
             && self.system_prompt.len() <= STEWARD_SYSTEM_PROMPT_MAX_BYTES
             && (self.system_prompt.is_empty() || !self.system_prompt.trim().is_empty())
+            && self
+                .always_approved_actions
+                .iter()
+                .enumerate()
+                .all(|(index, kind)| {
+                    kind.may_be_always_approved()
+                        && !self.always_approved_actions[..index].contains(kind)
+                })
     }
 }
 
@@ -621,6 +661,7 @@ mod tests {
         let action = CompanionProposedAction {
             kind: CompanionProposedActionKind::TaskClose,
             evidence: vec!["Jira: Done".into(), "prd deployed".into()],
+            watch: None,
         };
         let mut message = CompanionMessage {
             id: "p:1".into(),

@@ -54,6 +54,10 @@ struct PlaybookSnapshot {
     /// Absent in versions saved before Playbook hours, which had none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     active_hours: Option<termloop_domain::PlaybookActiveHours>,
+    /// Absent in versions saved before Playbook watches, and when there are
+    /// none; an absent value keeps the current watches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watches: Option<Vec<termloop_domain::PlaybookWatch>>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -213,6 +217,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             evaluator_models: None,
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
+            on_enter: None,
         })
     }
 }
@@ -254,6 +259,7 @@ impl TryFrom<LegacyPlaybookSnapshot> for PlaybookSnapshot {
                 })
                 .collect::<Result<_, CoreError>>()?,
             active_hours: None,
+            watches: None,
         })
     }
 }
@@ -626,6 +632,7 @@ impl CoreRuntime {
                         "milestones": snapshot.milestones,
                         "savedPipelines": snapshot.saved_pipelines,
                         "activeHours": snapshot.active_hours,
+                        "watches": snapshot.watches,
                         "expectedPlaybookRevision": current.map_or(0, |value| value.revision),
                         "expectedRevision": self.store.revision(),
                     }),
@@ -819,6 +826,7 @@ impl CoreRuntime {
                     executor_session_id: current.executor_session_id.clone(),
                     generation: current.generation,
                     updated_at_epoch_ms: current.updated_at_epoch_ms,
+                    always_approved_actions: Vec::new(),
                 };
                 if !candidate.is_valid() {
                     return Err(invalid());

@@ -1,4 +1,4 @@
-import type { PlaybookRuntimeResult, TaskWorktreeCleanupPreviewDto } from "@termloop/contract/current";
+import type { PlaybookRuntimeResult, PlaybookWaitingOnDto, PlaybookWatchDto, TaskWorktreeCleanupPreviewDto } from "@termloop/contract/current";
 import { useState, type PointerEvent } from "react";
 import { taskJiraIssueKey, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
 import { taskCardTitle } from "../task-card-copy.js";
@@ -25,6 +25,35 @@ export type AssistantTaskPlacement = Readonly<{
   unplaced: readonly Task[];
   closed: readonly Task[];
 }>;
+
+/** One line naming what a Task's step waits on, as its evaluator reported it.
+    A connector wait reads as an evaluation that cannot run, not as progress. */
+export function playbookWaitingOnCaption(
+  waitingOn: PlaybookWaitingOnDto | undefined,
+  watches: readonly PlaybookWatchDto[] = [],
+): string | undefined {
+  if (!waitingOn) return undefined;
+  const reference = waitingOn.reference?.trim();
+  const suffix = reference ? ` ${reference}` : "";
+  switch (waitingOn.kind) {
+    case "connector":
+      return `Can't evaluate: ${reference || "a connector"} unavailable`;
+    case "githubRun":
+      return `Waiting on GitHub run${suffix}`;
+    case "pullRequest":
+      return `Waiting on pull request${suffix}`;
+    case "jiraIssue":
+      return `Waiting on Jira${suffix}`;
+    case "agentWork":
+      return "Waiting on the Task Agent";
+    case "watch": {
+      const watch = watches.find((value) => value.id === waitingOn.watchId);
+      return `Waiting on ${watch?.title ?? waitingOn.watchId ?? "a watch"}${suffix}`;
+    }
+    default:
+      return reference ? `Waiting on ${reference}` : undefined;
+  }
+}
 
 /** The runtime is the authority for a Task's current pipeline position. Closed
     Tasks stay in their own archive group even if a just-refreshed runtime still
@@ -186,6 +215,8 @@ export function AssistantTaskRow(props: {
   stewardFeed?: PlaybookTaskStewardFeed | undefined;
   openSteward?: (() => void) | undefined;
   closeTask?: CloseCompletedTask | undefined;
+  /** What the Task's step waits on, from its newest unpassed evaluation. */
+  waitingCaption?: string | undefined;
   /** Offered only at a human gate: the approver passes the Task through it. */
   approve?: { approver: string | null; busy: boolean; run(): void } | undefined;
 }) {
@@ -212,6 +243,7 @@ export function AssistantTaskRow(props: {
     <span className="assistant-task-copy">
       <strong>{title.key ? <span className="assistant-task-key">{title.key}</span> : null}{title.scope ? `[${title.scope}] ` : ""}{title.title}</strong>
       <small>{props.task.branch?.name ?? (props.task.worktree ? "Worktree ready" : "No worktree")}</small>
+      {props.waitingCaption ? <small className={`assistant-task-waiting${props.waitingCaption.startsWith("Can't") ? " unavailable" : ""}`}>{props.waitingCaption}</small> : null}
     </span>
     {processing ? <em>Active</em> : null}
   </button>{props.approve && props.task.status === "open"

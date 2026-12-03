@@ -40,6 +40,7 @@ fn disabled_steward(project_id: &str) -> StewardConfiguration {
         executor_session_id: None,
         generation: 1,
         updated_at_epoch_ms: 1,
+        always_approved_actions: Vec::new(),
     }
 }
 
@@ -90,8 +91,10 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             evaluator_models: None,
             active_hours: None,
             steward_delivery: Default::default(),
+            on_enter: None,
         }],
         updated_at_epoch_ms: 1,
+        watches: Vec::new(),
     }
 }
 
@@ -544,6 +547,10 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         due_at_epoch_ms: None,
         steward_request: None,
         steward_request_count: 0,
+        on_enter_sent_at_epoch_ms: None,
+        backoff_delay_ms: None,
+        waiting_on: None,
+        waiting_since_epoch_ms: None,
     };
     let mut routine = store.tracker_configurations()[0].clone();
     routine.action_handling = RoutineActionHandling::Ask;
@@ -726,6 +733,10 @@ fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
         due_at_epoch_ms: None,
         steward_request: None,
         steward_request_count: 0,
+        on_enter_sent_at_epoch_ms: None,
+        backoff_delay_ms: None,
+        waiting_on: None,
+        waiting_since_epoch_ms: None,
     }
 }
 

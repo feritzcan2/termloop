@@ -166,6 +166,12 @@ pub(super) async fn complete(
                 params.evidence,
                 criteria,
                 params.due_in_seconds,
+                params
+                    .waiting_on
+                    .map(|waiting_on| serde_json::to_value(waiting_on).unwrap_or(Value::Null)),
+                params
+                    .proposed_watch
+                    .map(|watch| serde_json::to_value(watch).unwrap_or(Value::Null)),
             ),
             None => core.complete_playbook_evaluation_rewind(
                 token,
@@ -193,6 +199,28 @@ pub(super) async fn complete(
         .as_str()
         .expect("Core completion project");
     let result = &completion["result"];
+    if result.get("watchProposal").is_some() {
+        let state_revision = state.core.lock().await.state_revision();
+        super::invalidation::queue_invalidation(
+            &state.invalidation_requests,
+            super::invalidation::InvalidationRequest {
+                topics: vec![ProjectionTopic::Companion],
+                state_revision,
+                observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+            },
+        )
+        .await;
+        // An approval the user gave once for every watch needs the Steward
+        // to add this one now.
+        if result["watchProposal"]["autoApproved"] == true {
+            super::companion_supervisor::enqueue_current_steward_wake(
+                state,
+                project_id,
+                termloop_contract::current::CompanionWakeReason::UserMessage,
+            )
+            .await;
+        }
+    }
     super::mcp::finish_routine_report_for(
         project_id,
         state,

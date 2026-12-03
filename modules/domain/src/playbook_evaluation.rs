@@ -86,6 +86,14 @@ pub enum PlaybookStewardWakeReason {
     ActionHandlingOff,
     /// The bounded queue of pending findings is full.
     FindingQueueFull,
+    /// The step now waits for something other than it did before.
+    WaitingOnChanged,
+    /// The step's verdict changed between waiting and blocked.
+    VerdictChanged,
+    /// The Task has waited at the step long enough to need attention.
+    Stalled,
+    /// The same wait continues; the check is recorded without waking.
+    Unchanged,
 }
 
 impl PlaybookStewardWakeReason {
@@ -102,6 +110,10 @@ impl PlaybookStewardWakeReason {
             Self::ProposalPending => "a proposal is waiting for the user",
             Self::ActionHandlingOff => "action handling is off",
             Self::FindingQueueFull => "the pending finding queue is full",
+            Self::WaitingOnChanged => "the step now waits for something else",
+            Self::VerdictChanged => "the step's verdict changed",
+            Self::Stalled => "the Task has waited at this step for a long time",
+            Self::Unchanged => "the same wait continues",
         }
     }
 }

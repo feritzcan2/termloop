@@ -169,6 +169,7 @@ mod tests {
             executor_session_id: Some(session_id.into()),
             generation: 1,
             updated_at_epoch_ms: 1,
+            always_approved_actions: Vec::new(),
         }
     }
 
