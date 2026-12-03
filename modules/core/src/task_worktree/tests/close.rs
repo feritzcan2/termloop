@@ -9,6 +9,16 @@ fn canonical(path: &Path) -> String {
 }
 
 fn insert_live_session(fixture: &mut Fixture, id: &str, kind: SessionKind, cwd: &str) {
+    insert_live_session_from(fixture, id, kind, cwd, "builtin.agent.interactive");
+}
+
+fn insert_live_session_from(
+    fixture: &mut Fixture,
+    id: &str,
+    kind: SessionKind,
+    cwd: &str,
+    agent_template: &str,
+) {
     let agent = kind == SessionKind::Agent;
     fixture
         .runtime
@@ -26,7 +36,7 @@ fn insert_live_session(fixture: &mut Fixture, id: &str, kind: SessionKind, cwd: 
                     args: vec![],
                     cwd: cwd.into(),
                     agent_id: agent.then(|| "codex".into()),
-                    template_ref: agent.then(|| "builtin.agent.interactive".into()),
+                    template_ref: agent.then(|| agent_template.into()),
                     template_version: agent.then_some(1),
                 },
                 lifecycle_state: "running".into(),
@@ -284,6 +294,61 @@ fn closed_task_archives_restores_and_deletes_with_its_parked_agents() {
     assert!(fixture.runtime.store.tasks().is_empty());
     assert!(fixture.runtime.store.sessions().is_empty());
     assert!(fixture.runtime.store.task_archive_suspensions().is_empty());
+}
+
+#[test]
+fn archive_stops_a_live_ask_to_helper_and_restore_does_not_resume_it() {
+    let mut fixture = Fixture::new();
+    let (task_id, _, _, _) = provision_cleanup_fixture(&mut fixture);
+    let worktree_cwd = fixture
+        .runtime
+        .store
+        .tasks()
+        .iter()
+        .find(|task| task.id == task_id)
+        .and_then(|task| task.worktree.as_ref())
+        .map(|binding| canonical(Path::new(&binding.path)))
+        .unwrap();
+    insert_live_session_from(
+        &mut fixture,
+        "helper",
+        SessionKind::Agent,
+        &worktree_cwd,
+        "builtin.agent.ask-to-helper",
+    );
+
+    let preview = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(preview["can_archive"], true, "{preview}");
+    assert_eq!(preview["sessions"][0]["session_id"], "helper");
+    assert_eq!(
+        preview["sessions"][0]["disposition"],
+        "willPreservePlaceholder"
+    );
+    fixture
+        .runtime
+        .archive_task(json!({
+            "taskId": task_id,
+            "operationId": Uuid::new_v4().to_string(),
+            "archiveTicket": preview["archive_ticket"],
+        }))
+        .unwrap();
+    assert!(!live(&fixture, "helper"));
+    assert_eq!(session(&fixture, "helper").lifecycle_state, "exited");
+
+    let restored = fixture
+        .runtime
+        .restore_task(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(restored["restored_session_count"], 1);
+    assert!(
+        restored["resume_session_ids"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

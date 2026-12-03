@@ -386,7 +386,7 @@ export function taskWorktreeInlineAction(task: Task): TaskWorktreeInlineAction {
 }
 
 const taskArchiveBlockerMessages: Record<string, string> = {
-  protectedAssistantRole: "it is an Ask-To helper or Steward Session",
+  protectedAssistantRole: "it is a Steward Session",
   lifecycleInProgress: "a resume or lifecycle operation is still in progress",
   runningGenericTerminal: "it is a running terminal; close it first",
   agentNotResumable: "it is running without a resumable conversation; stop or close it first",

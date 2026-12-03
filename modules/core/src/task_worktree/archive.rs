@@ -289,15 +289,17 @@ impl CoreRuntime {
                 blocker_session_ids.push(session.id.clone());
                 continue;
             }
-            let protected_role = session.process.template_ref.as_deref()
-                == Some("builtin.agent.ask-to-helper")
-                || self
-                    .store
-                    .steward_configurations()
-                    .iter()
-                    .any(|configuration| {
-                        configuration.executor_session_id.as_deref() == Some(&session.id)
-                    });
+            // A Steward executor is Project-scoped and outlives any one Task.
+            // An Ask-To helper only answers its asker, so it stops with the
+            // Task it works in and is never resumed.
+            let protected_role = self
+                .store
+                .steward_configurations()
+                .iter()
+                .any(|configuration| {
+                    configuration.executor_session_id.as_deref() == Some(&session.id)
+                });
+            let ask_to_helper = is_ask_to_helper(session);
             let live = self
                 .terminal
                 .contains_session(&session.id)
@@ -312,6 +314,8 @@ impl CoreRuntime {
                     .contains(&session.id)
             {
                 blocker = Some("lifecycleInProgress");
+            } else if ask_to_helper && live {
+                disposition = "willPreservePlaceholder";
             } else if live && session.kind == SessionKind::Terminal {
                 blocker = Some("runningGenericTerminal");
             } else if live
@@ -746,6 +750,7 @@ impl CoreRuntime {
                 termloop_platform::current_epoch_ms(),
             )
             .map_err(store_error)?;
+        let resume_session_ids = self.without_ask_to_helpers(resume_session_ids);
         let task = self
             .store
             .tasks()
@@ -953,10 +958,30 @@ impl CoreRuntime {
         Ok(json!({ "taskId": task_id, "deleted": true }))
     }
 
+    /// A parked Ask-To helper lost its conversation when it stopped, so
+    /// restoring or reopening its Task never brings it back.
+    pub(super) fn without_ask_to_helpers(&self, session_ids: Vec<String>) -> Vec<String> {
+        session_ids
+            .into_iter()
+            .filter(|session_id| {
+                !self
+                    .store
+                    .sessions()
+                    .iter()
+                    .any(|session| session.id == *session_id && is_ask_to_helper(session))
+            })
+            .collect()
+    }
+
     pub(crate) fn session_is_archive_suspended(&self, session_id: &str) -> bool {
         self.store
             .task_archive_suspensions()
             .iter()
             .any(|suspension| suspension.session_id == session_id)
     }
+}
+
+fn is_ask_to_helper(session: &termloop_domain::SessionRecord) -> bool {
+    session.kind == SessionKind::Agent
+        && session.process.template_ref.as_deref() == Some("builtin.agent.ask-to-helper")
 }

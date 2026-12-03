@@ -574,6 +574,7 @@ impl CoreRuntime {
                     termloop_platform::current_epoch_ms(),
                 )
                 .map_err(store_error)?;
+            let resume_session_ids = self.without_ask_to_helpers(resume_session_ids);
             return Ok((self.task_projection(&task)?, resume_session_ids));
         }
         let task = self
