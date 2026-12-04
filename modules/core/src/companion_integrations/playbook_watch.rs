@@ -41,6 +41,9 @@ const WATCH_FINGERPRINTS_MAX: usize = 256;
 pub struct PlaybookWatchRuntime {
     fingerprints: HashMap<WatchKey, String>,
     next_poll_at: HashMap<WatchKey, u64>,
+    /// The Projects whose latest watch read with a program failed, by
+    /// program: there a built-in watch cannot be relied on.
+    unreadable: HashSet<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -167,6 +170,7 @@ impl CoreRuntime {
             .collect::<HashSet<_>>();
         let mut changed = Vec::new();
         for observation in observations {
+            self.record_watch_readability(&observation);
             // A failed read says nothing about the wait; the evaluator's slow
             // fallback still covers it.
             let Some(fingerprint) = observation.fingerprint else {
@@ -189,6 +193,51 @@ impl CoreRuntime {
             self.playbook_watches.fingerprints.clear();
         }
         !changed.is_empty() && self.nudge_playbook_steps(&changed, now_epoch_ms)
+    }
+
+    fn record_watch_readability(&mut self, observation: &PlaybookWatchObservation) {
+        let Some(program) = observation.key.arguments.first() else {
+            return;
+        };
+        let Some(project_id) = observation.task_ids.first().and_then(|task_id| {
+            self.store
+                .tasks()
+                .iter()
+                .find(|task| &task.id == task_id)
+                .map(|task| task.project_id.clone())
+        }) else {
+            return;
+        };
+        let key = (project_id, program.clone());
+        let unreadable = &mut self.playbook_watches.unreadable;
+        if observation.fingerprint.is_some() {
+            unreadable.remove(&key);
+        } else {
+            if unreadable.len() >= WATCH_FINGERPRINTS_MAX {
+                unreadable.clear();
+            }
+            unreadable.insert(key);
+        }
+    }
+
+    /// Whether Core already reads this kind of wait itself in the Project:
+    /// the kind has a built-in watch, and the Project's latest read with its
+    /// program did not fail. Unknown counts as readable; a failed read makes
+    /// a proposed watch for the kind worth offering again.
+    pub(crate) fn reads_wait_kind_itself(
+        &self,
+        project_id: &str,
+        kind: termloop_domain::PlaybookWaitingOnKind,
+    ) -> bool {
+        let Some(program) = termloop_domain::builtin_watch_command(kind)
+            .and_then(|command| command.split_whitespace().next())
+        else {
+            return false;
+        };
+        !self
+            .playbook_watches
+            .unreadable
+            .contains(&(project_id.to_owned(), program.to_owned()))
     }
 
     /// Every open Task standing at a step whose latest answer waits on
@@ -638,6 +687,31 @@ mod tests {
         }
         .observe();
         assert!(observation.fingerprint.is_none());
+    }
+
+    #[test]
+    fn a_built_in_wait_stops_counting_as_read_once_its_program_fails_in_the_project() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        let pull_request = termloop_domain::PlaybookWaitingOnKind::PullRequest;
+        let observation = |fingerprint: Option<&str>| PlaybookWatchObservation {
+            key: WatchKey {
+                cwd: ".".into(),
+                arguments: vec!["gh".into(), "pr".into(), "view".into(), "1".into()],
+            },
+            task_ids: vec!["task-1".into()],
+            fingerprint: fingerprint.map(str::to_owned),
+        };
+        assert!(runtime.reads_wait_kind_itself(&project_id, pull_request));
+        assert!(
+            !runtime
+                .reads_wait_kind_itself(&project_id, termloop_domain::PlaybookWaitingOnKind::Other)
+        );
+        runtime.apply_playbook_watch_observations(vec![observation(None)], NOW);
+        assert!(!runtime.reads_wait_kind_itself(&project_id, pull_request));
+        assert!(runtime.reads_wait_kind_itself("another-project", pull_request));
+        runtime.apply_playbook_watch_observations(vec![observation(Some("open"))], NOW);
+        assert!(runtime.reads_wait_kind_itself(&project_id, pull_request));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     use crate::companion_integrations::playbook_runtime::tests::{

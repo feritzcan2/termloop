@@ -1102,3 +1102,41 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
     );
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn a_watch_is_proposed_only_for_a_wait_core_cannot_read_itself() {
+    let report = |kind: termloop_domain::PlaybookWaitingOnKind| {
+        let (mut runtime, root, project) = pipeline_runtime();
+        let claim = claim(&mut runtime, &project);
+        evaluator(&mut runtime, &claim);
+        runtime.read_playbook_evaluation("reviewer-token").unwrap();
+        let result = runtime
+            .complete_playbook_evaluation(
+                "reviewer-token",
+                "evaluation-check",
+                PlaybookStepVerdict::Waiting,
+                "Waiting on the release.".into(),
+                vec![],
+                None,
+                Some(json!({"kind": kind, "reference": "42"})),
+                Some(json!({
+                    "id": "release-status",
+                    "title": "Release status",
+                    "command": "az pipelines runs show --id {ref} --query status",
+                })),
+            )
+            .unwrap();
+        std::fs::remove_dir_all(root).ok();
+        result
+    };
+    // Core reads a pull request itself, so a watch for it is never offered.
+    assert!(
+        report(termloop_domain::PlaybookWaitingOnKind::PullRequest)["result"]["watchProposal"]
+            .is_null()
+    );
+    // A wait Core cannot read still offers the user the proposed watch.
+    assert!(
+        report(termloop_domain::PlaybookWaitingOnKind::Other)["result"]["watchProposal"]
+            .is_object()
+    );
+}

@@ -80,14 +80,16 @@ Steward even if your evidence text repeats, so state what is due in the
 evidence rather than inventing marker text. Omit `dueInSeconds` when nothing in
 the rule is time-based.
 
-For `pending` or `blocked`, also report `waitingOn`: the one thing the step
-waits for. Use `githubRun` with the run ID, `pullRequest` with its number,
+For `pending` or `blocked`, always report `waitingOn`: the one thing the step
+waits for. A step waiting on a pull request's review, approval, or merge waits
+on `pullRequest`; one waiting on a CI or deploy run waits on `githubRun`. Use
+`githubRun` with the run ID, `pullRequest` with its number,
 `jiraIssue` with the issue key, `agentWork` when the Task's own Agent must still
 do or report work, `watch` with a `watchId` from `stepState.watches` and its
 argument as `reference`, or `other` when none fits. `stepState.waitingOn` is
 what the previous check named: keep the same kind and reference while the wait
 is the same, and change them only when the step now waits for something else.
-TermLoop reads `githubRun`, `pullRequest`, and `watch` waits itself and asks
+TermLoop reads `githubRun`, `pullRequest`, `jiraIssue`, and `watch` waits itself and asks
 for a new evaluation only when they change, and it tells the Steward only when
 the verdict or the wait itself changes, never because the evidence is worded
 differently.
@@ -102,9 +104,14 @@ one read-only command could, also send `proposedWatch` with a short `id`, a
 `title`, and the `command`: whitespace-separated arguments, the first a plain
 executable on PATH such as `gh` or `az` (never a shell or interpreter), with
 `{ref}` where the reference goes, for example
-`gh pr view {ref} --json reviewDecision,state`. The user approves it once; later
-checks name it with kind `watch`. Propose only a command that reads, never one
-that changes anything, and never one already listed in `stepState.watches`.
+`az pipelines runs show --id {ref} --query status`. The user approves it once;
+later checks name it with kind `watch`, so the `id` and `title` name the kind of
+wait, never one Task's run, pull request, or issue. The command's output must
+change when the wait ends, so print the status or result field, not only names
+or IDs, and leave out fields that change on every read, such as timestamps.
+Propose only a command that reads, never one that changes anything, never one
+already listed in `stepState.watches`, and never one for a wait you report as
+`githubRun`, `pullRequest`, or `jiraIssue`: TermLoop already reads those.
 
 If the tool returns `invalidArguments`, nothing was recorded: correct the
 arguments, shorten the evidence if needed, and retry the same check. A rejected

@@ -2704,11 +2704,11 @@
           "maximum": 604800
         },
         "waitingOn": {
-          "description": "Optional, for a pending or blocked step only: the one thing the step waits for. TermLoop reads githubRun, pullRequest, and watch waits itself and asks for a new evaluation only when they change, and tells the Steward only when the wait itself changes, never because the evidence is worded differently. Report connector, with blocked, when a tool you need is unavailable.",
+          "description": "Optional, for a pending or blocked step only: the one thing the step waits for. TermLoop reads githubRun, pullRequest, jiraIssue, and watch waits itself and asks for a new evaluation only when they change, and tells the Steward only when the wait itself changes, never because the evidence is worded differently. Report connector, with blocked, when a tool you need is unavailable.",
           "$ref": "#/$defs/playbookEvaluationWaitingOn"
         },
         "proposedWatch": {
-          "description": "Optional: when the step waits on something TermLoop cannot read yet (kind other) but one read-only command could, propose that command as a Project watch. The user approves it once; later waits name it with kind watch.",
+          "description": "Optional: when the step waits on something TermLoop cannot read yet (kind other) but one read-only command could, propose that command as a Project watch whose output changes when the wait ends. Never propose one for a githubRun, pullRequest, or jiraIssue wait. The user approves it once; later waits name it with kind watch.",
           "$ref": "#/$defs/playbookEvaluationProposedWatch"
         },
         "criteria": {

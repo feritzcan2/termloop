@@ -660,6 +660,7 @@ impl CoreRuntime {
                 "{EVALUATION_REPORT_GUIDANCE_PREFIX}proposedWatch.command must start with a plain executable that is not a shell or interpreter, and may use {{ref}} once per argument."
             )));
         }
+        let waiting_kind = waiting_on.as_ref().map(|waiting_on| waiting_on.kind);
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
             let mut result = runtime.apply_playbook_step_verdicts(
@@ -674,8 +675,12 @@ impl CoreRuntime {
                 termloop_platform::generate_opaque_id(),
                 now,
             )?;
-            // A refused proposal never refuses the verdict it came with.
+            // A refused proposal never refuses the verdict it came with. A
+            // wait Core already reads itself needs no watch of the Project's.
             if let Some(watch) = proposed_watch
+                && !waiting_kind.is_some_and(|kind| {
+                    runtime.reads_wait_kind_itself(&evaluation.capability.project_id, kind)
+                })
                 && let Ok(Some(proposal)) =
                     runtime.propose_playbook_watch(&evaluation.task_id, watch, now)
             {
