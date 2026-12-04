@@ -937,3 +937,102 @@ fn a_failed_worktree_cleanup_does_not_block_archive() {
         operation_id
     );
 }
+
+#[test]
+fn startup_releases_a_failed_archive_of_a_closed_task_so_its_agent_can_close() {
+    let mut fixture = Fixture::new();
+    let task = fixture.create_task("Closed after failed archive", Value::Null);
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    fixture
+        .runtime
+        .store
+        .insert_session(
+            &fixture.runtime.write_authority,
+            termloop_domain::SessionRecord {
+                launch_selection: Default::default(),
+                id: "held-agent".into(),
+                project_id: fixture.project_id.clone(),
+                name: None,
+                kind: termloop_domain::SessionKind::Agent,
+                process: termloop_domain::ProcessDescriptor {
+                    program: "claude".into(),
+                    args: vec![],
+                    cwd: "/tmp".into(),
+                    agent_id: Some("claude".into()),
+                    template_ref: Some("builtin.agent.task-kickoff".into()),
+                    template_version: Some(2),
+                },
+                lifecycle_state: "resumeFailed".into(),
+                runtime_epoch: 1,
+                archived_at_epoch_ms: None,
+                ask_to_source_session_id: None,
+                fork_source_session_id: None,
+                run_configuration_id: None,
+                improver_target: None,
+                ask_to_continuation: None,
+                resume_ref: None,
+                resume_launch_guard: None,
+                resume_failure: Some(termloop_domain::ResumeFailureReason::LaunchReserved),
+                hidden_in_archive: false,
+            },
+        )
+        .unwrap();
+    let stuck_operation_id = Uuid::new_v4().to_string();
+    fixture
+        .runtime
+        .store
+        .begin_task_archive(
+            &fixture.runtime.write_authority,
+            termloop_domain::TaskArchiveOperation {
+                operation_id: stuck_operation_id.clone(),
+                task_id: task_id.clone(),
+                project_id: fixture.project_id.clone(),
+                worktree_path: None,
+                worktree_generation: 0,
+                targets: vec![termloop_domain::TaskArchiveTarget {
+                    session_id: "held-agent".into(),
+                    runtime_epoch: 1,
+                    prior_lifecycle_state: "running".into(),
+                    prior_resume_failure: None,
+                    was_live_agent: true,
+                }],
+                state: termloop_domain::TaskArchiveOperationState::Prepared,
+            },
+        )
+        .unwrap();
+    fixture
+        .runtime
+        .store
+        .mark_task_archive_recovery_attention(
+            &fixture.runtime.write_authority,
+            &task_id,
+            &stuck_operation_id,
+        )
+        .unwrap();
+    fixture
+        .runtime
+        .close_task(json!({ "taskId": task_id }))
+        .unwrap();
+    assert!(
+        fixture
+            .runtime
+            .close_session(json!({ "sessionId": "held-agent" }))
+            .is_err()
+    );
+
+    fixture.runtime.reconcile_task_archive_operations();
+
+    assert!(fixture.runtime.store.task_archive_operations().is_empty());
+    fixture
+        .runtime
+        .close_session(json!({ "sessionId": "held-agent" }))
+        .unwrap();
+    assert!(
+        fixture
+            .runtime
+            .store
+            .sessions()
+            .iter()
+            .all(|session| session.id != "held-agent")
+    );
+}

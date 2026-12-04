@@ -163,6 +163,7 @@ impl CoreRuntime {
     pub(crate) fn reconcile_task_archive_operations(&mut self) {
         for operation in self.store.task_archive_operations().to_vec() {
             if operation.state == TaskArchiveOperationState::RecoveryAttention {
+                self.release_uncommitted_task_archive(&operation);
                 continue;
             }
             let exact_task = self.store.tasks().iter().any(|task| {
@@ -198,6 +199,29 @@ impl CoreRuntime {
                 continue;
             }
             let _ = self.store.mark_task_archive_recovery_attention(
+                &self.write_authority,
+                &operation.task_id,
+                &operation.operation_id,
+            );
+        }
+    }
+
+    /// An archive that failed before commit parked nothing: its Task stays
+    /// unarchived and the commit is what creates suspensions. Left in place it
+    /// reserves the checkout against every resume and holds its Agents against
+    /// close, and when the Task is no longer open nothing else ever clears it.
+    /// Release it once none of its Agents is still running here.
+    fn release_uncommitted_task_archive(&mut self, operation: &TaskArchiveOperation) {
+        let task_unarchived = self.store.tasks().iter().any(|task| {
+            task.id == operation.task_id && task.archived_at_epoch_ms.is_none()
+        });
+        let targets_stopped = operation.targets.iter().all(|target| {
+            self.terminal
+                .contains_session(&target.session_id)
+                .is_ok_and(|live| !live)
+        });
+        if task_unarchived && targets_stopped {
+            let _ = self.store.abandon_task_archive(
                 &self.write_authority,
                 &operation.task_id,
                 &operation.operation_id,
