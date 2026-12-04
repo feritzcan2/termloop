@@ -71,7 +71,7 @@ export function WorktreeAgentChoice({ idPrefix, value, busy, agentCapabilities, 
         onChange={(event) => {
           const agentId = options.find((option) => option.available)?.agentId ?? null;
           change(event.target.checked && agentId
-            ? { ...value, createWorktree: true, workflowId: null, agentId, ...agentLaunchDefaults(agentCapabilities, agentId), kickoffMessage: null }
+            ? { ...value, createWorktree: true, workflowId: null, agentId, ...agentLaunchDefaults(agentCapabilities, agentId), kickoffMessage: DEFAULT_TASK_KICKOFF_MESSAGE }
             : { ...value, agentId: null, model: null, permission: null, reasoning: null, kickoffMessage: null });
         }}
       />

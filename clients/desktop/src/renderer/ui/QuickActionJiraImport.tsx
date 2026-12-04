@@ -187,7 +187,7 @@ export function QuickActionJiraImport({ projectId, actions, agentCapabilities, w
                     className="primary-button"
                     disabled={busy !== undefined || choice !== undefined}
                     aria-expanded={choice !== undefined}
-                    onClick={() => setConfirming({ externalId: candidate.externalId, choice: initialTaskImportChoice(projectId, automation, baseBranches[0]?.exact_ref) })}
+                    onClick={() => setConfirming({ externalId: candidate.externalId, choice: initialTaskImportChoice(projectId, automation, baseBranches[0]?.exact_ref, agentCapabilities) })}
                   >Import as Task</button>
                 </div>
                 {choice ? <CandidateImportOptions

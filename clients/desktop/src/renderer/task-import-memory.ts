@@ -1,5 +1,12 @@
-import type { ProjectTaskAutomationConfigurationDto } from "@termloop/contract/current";
-import { DEFAULT_TASK_WORKTREE_PREFIX, projectTaskAutomationDraftFrom, type TaskImportChoice } from "./project-task-automation.js";
+import type { AgentCapabilityDto, ProjectTaskAutomationConfigurationDto } from "@termloop/contract/current";
+import {
+  agentLaunchDefaults,
+  DEFAULT_TASK_KICKOFF_MESSAGE,
+  DEFAULT_TASK_WORKTREE_PREFIX,
+  defaultAgentId,
+  projectTaskAutomationDraftFrom,
+  type TaskImportChoice,
+} from "./project-task-automation.js";
 import { QUICK_ACTION_AGENT_PERMISSIONS, QUICK_ACTION_AGENT_REASONING } from "./quick-action-memory.js";
 
 // Client-local form preferences, scoped to the connection-qualified Project ID.
@@ -63,14 +70,21 @@ export function rememberTaskImportChoice(
 }
 
 /// The choice an import confirmation opens with: the last local selection for
-/// this Project, else the Project default, else a plain Task without a worktree.
+/// this Project, else the Project default. An import is usually meant to be
+/// worked on, so when neither names an agent or workflow the confirmation opens
+/// with a worktree, the first available agent, and the kickoff message checked
+/// whenever a remote base branch is known; the user can still uncheck them, and
+/// that choice is remembered.
 export function initialTaskImportChoice(
   projectId: string,
   automation: ProjectTaskAutomationConfigurationDto | undefined,
   fallbackBaseRef: string | undefined,
+  agentCapabilities: readonly AgentCapabilityDto[] = [],
   storage?: Pick<Storage, "getItem">,
 ): TaskImportChoice {
-  return readTaskImportChoice(projectId, storage) ?? (automation
+  const remembered = readTaskImportChoice(projectId, storage);
+  if (remembered) return remembered;
+  const base: TaskImportChoice = automation
     ? projectTaskAutomationDraftFrom(automation, fallbackBaseRef)
     : {
       createWorktree: false,
@@ -82,5 +96,15 @@ export function initialTaskImportChoice(
       reasoning: null,
       kickoffMessage: null,
       workflowId: null,
-    });
+    };
+  if (base.agentId !== null || base.workflowId != null || base.baseRef === null) return base;
+  const agentId = defaultAgentId(agentCapabilities);
+  if (agentId === null) return base;
+  return {
+    ...base,
+    createWorktree: true,
+    agentId,
+    ...agentLaunchDefaults(agentCapabilities, agentId),
+    kickoffMessage: DEFAULT_TASK_KICKOFF_MESSAGE,
+  };
 }

@@ -732,7 +732,7 @@ export function TaskSourcesPanel(props: TaskSourcesPanelProps) {
                             setNotice(undefined);
                             setImportChoice({
                               externalId: candidate.externalId,
-                              choice: initialTaskImportChoice(props.projectId, automation?.configuration, baseBranches[0]?.exact_ref),
+                              choice: initialTaskImportChoice(props.projectId, automation?.configuration, baseBranches[0]?.exact_ref, props.agentCapabilities),
                             });
                           }}
                         >{busy === `import:${candidate.externalId}` ? "Importing…" : "Import as Task"}</button> : null}

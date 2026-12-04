@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { TaskImportChoice } from "../src/renderer/project-task-automation.js";
-import { readTaskImportChoice, rememberTaskImportChoice } from "../src/renderer/task-import-memory.js";
+import { DEFAULT_TASK_KICKOFF_MESSAGE, type TaskImportChoice } from "../src/renderer/project-task-automation.js";
+import { initialTaskImportChoice, readTaskImportChoice, rememberTaskImportChoice } from "../src/renderer/task-import-memory.js";
+import { fullAgentCapability } from "./agent-capability-fixture.js";
 
 const choice: TaskImportChoice = {
   createWorktree: true,
@@ -64,5 +65,30 @@ describe("Task import choice memory", () => {
     expect(readTaskImportChoice("p", unavailable)).toBeUndefined();
     expect(() => rememberTaskImportChoice("p", choice, unavailable)).not.toThrow();
     expect(() => rememberTaskImportChoice("p", choice, { ...unavailable, getItem: () => null })).not.toThrow();
+  });
+
+  it("opens a fresh import with a worktree, the first available agent, and the kickoff message", () => {
+    const capabilities = [{ ...fullAgentCapability("codex"), available: false }, fullAgentCapability("claude")];
+    const opened = initialTaskImportChoice("p", undefined, "refs/remotes/origin/main", capabilities, memoryStorage());
+    expect(opened).toMatchObject({
+      createWorktree: true,
+      baseRef: "refs/remotes/origin/main",
+      agentId: "claude",
+      permission: "acceptEdits",
+      workflowId: null,
+      kickoffMessage: DEFAULT_TASK_KICKOFF_MESSAGE,
+    });
+    expect(initialTaskImportChoice("p", undefined, "refs/remotes/origin/main", [], memoryStorage())).toMatchObject({ createWorktree: false, agentId: null, kickoffMessage: null });
+    // Without a known remote base branch the worktree could not be created, so the import stays a plain Task.
+    expect(initialTaskImportChoice("p", undefined, undefined, capabilities, memoryStorage())).toMatchObject({ createWorktree: false, agentId: null, kickoffMessage: null });
+  });
+
+  it("keeps a remembered choice or a Project default that already names an agent or workflow", () => {
+    const capabilities = [fullAgentCapability("claude")];
+    const storage = memoryStorage();
+    rememberTaskImportChoice("p", { ...choice, createWorktree: false, agentId: null, model: null, permission: null, reasoning: null, kickoffMessage: null }, storage);
+    expect(initialTaskImportChoice("p", undefined, undefined, capabilities, storage)).toMatchObject({ createWorktree: false, agentId: null });
+    const workflowDefault = { projectId: "q", createWorktree: true, worktreePrefix: "termloop", baseRef: "refs/remotes/origin/main", workflowId: "workflow-1", agentId: null, model: null, permission: null, reasoning: null, kickoffMessage: null };
+    expect(initialTaskImportChoice("q", workflowDefault, undefined, capabilities, memoryStorage())).toMatchObject({ workflowId: "workflow-1", agentId: null, kickoffMessage: null });
   });
 });

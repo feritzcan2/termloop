@@ -8,6 +8,7 @@ import type {
   TaskSourceCandidateDto,
   TaskSourceDto,
 } from "@termloop/contract/current";
+import { DEFAULT_TASK_KICKOFF_MESSAGE } from "../src/renderer/project-task-automation.js";
 import { TaskSourcesPanel, type TaskSourceActions } from "../src/renderer/ui/TaskSourcesPanel.js";
 import { fullAgentCapability } from "./agent-capability-fixture.js";
 import { workflowConfiguration } from "./workflow-fixture.js";
@@ -547,7 +548,6 @@ describe("Task Sources panel", () => {
       [...host.querySelectorAll<HTMLButtonElement>(`[data-candidate-key="${key}"] button`)]
         .find((button) => button.textContent === "Import as Task")!.click();
     });
-    const clickOption = (id: string) => act(async () => { host.querySelector<HTMLInputElement>(`#task-candidate-import-${id}`)!.click(); });
     const assertRestored = () => {
       expect(host.querySelector<HTMLInputElement>("#task-candidate-import-worktree")!.checked).toBe(true);
       expect(host.querySelector<HTMLInputElement>("#task-candidate-import-start-agent")!.checked).toBe(true);
@@ -569,14 +569,15 @@ describe("Task Sources panel", () => {
     await render(api, capabilities);
     await flush();
     await open();
-    await clickOption("start-agent");
+    // A fresh import opens with a worktree, the first agent, and the kickoff checked.
+    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-start-agent")!.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-kickoff-enabled")!.checked).toBe(true);
     await setInput("task-candidate-import-base-ref", "refs/remotes/origin/main");
     await setInput("task-candidate-import-worktree-prefix", "feature");
     await setInput("task-candidate-import-agent", "codex");
     await setInput("task-candidate-import-model", "gpt-6-astra");
     await setInput("task-candidate-import-permission", "plan");
     await setInput("task-candidate-import-reasoning", "xhigh");
-    await clickOption("kickoff-enabled");
     await setInput("task-candidate-import-kickoff-message", "Implement this Task and run focused tests.");
     await act(async () => {
       [...host.querySelectorAll<HTMLButtonElement>(".task-candidate-import-options button")]
@@ -609,8 +610,9 @@ describe("Task Sources panel", () => {
     await render(actions({ sources: [source()], candidates: [candidate()] }), { ...capabilities, projectId: "project-2" });
     await flush();
     await open();
-    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-worktree")!.checked).toBe(false);
-    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-start-agent")!.checked).toBe(false);
+    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-worktree")!.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-agent")!.value).toBe("claude");
+    expect(host.querySelector<HTMLInputElement>("#task-candidate-import-kickoff-message")!.value).toBe(DEFAULT_TASK_KICKOFF_MESSAGE);
   });
 
   it("restores a workflow after remount and keeps an unavailable remembered template blocked", async () => {
