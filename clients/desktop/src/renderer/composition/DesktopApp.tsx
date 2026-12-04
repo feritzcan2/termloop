@@ -110,7 +110,7 @@ import {
 import type { ConnectionProfileSummary } from "../../connection-profile-types.js";
 import { appearanceTheme, subscribeAppearanceTheme } from "../appearance-theme.js";
 import { droppedPathsText, dropTargetShell } from "../terminal-file-drop.js";
-import { NATIVE_IMAGE_PASTE_INPUT, terminalImagePasteRoute } from "../terminal-image-paste.js";
+import { nativeImagePasteInput } from "../terminal-image-paste.js";
 
 type OrdinaryAgentLaunchPreset = {
   model: string;
@@ -647,8 +647,9 @@ async function pasteDroppedFilesToSession(sessionId: string, paths: readonly str
 async function pasteImageToSession(sessionId: string): Promise<void> {
   const session = projectionStore.getSnapshot().sessions.find((candidate) => candidate.id === sessionId);
   try {
-    if (terminalImagePasteRoute(session && connectionProfileIdOf(session), navigator.userAgent) === "nativeClipboard") {
-      await terminalPool.submitInput(sessionId, NATIVE_IMAGE_PASTE_INPUT);
+    const nativeInput = nativeImagePasteInput(session && connectionProfileIdOf(session), session?.process.agent_id ?? undefined, navigator.userAgent);
+    if (nativeInput) {
+      await terminalPool.submitInput(sessionId, nativeInput);
       return;
     }
     await sourceApiForSession(sessionId).sessionPasteImage(sessionId);
