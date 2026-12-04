@@ -412,7 +412,7 @@ fn short_ref(reference: &str) -> String {
         .to_owned()
 }
 
-fn read_task_branch_pull_requests(
+pub(super) fn read_task_branch_pull_requests(
     task: &TaskSnapshot,
     github: &Option<GitHubClient>,
     azure: &Option<AzureDevOpsClient>,

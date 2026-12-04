@@ -7,6 +7,7 @@ pub mod playbook;
 pub mod playbook_deterministic;
 pub mod playbook_runtime;
 pub mod playbook_watch;
+pub mod playbook_watch_admission;
 pub mod prompt_improvement;
 pub mod pull_request_changes;
 pub mod repository_pull_requests;

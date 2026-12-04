@@ -43,10 +43,16 @@ pub(super) async fn run(state: AppState) {
 }
 
 async fn read_watches(state: &AppState) {
-    let probes = {
+    let (pruned, probes) = {
         let mut core = state.core.lock().await;
-        core.plan_playbook_watches(termloop_platform::current_epoch_ms())
+        let now = termloop_platform::current_epoch_ms();
+        // A watch no step names any more is dropped without asking anyone.
+        let pruned = core.prune_unused_playbook_watches(now);
+        (pruned, core.plan_playbook_watches(now))
     };
+    if pruned {
+        invalidate(state, vec![ProjectionTopic::Playbook]).await;
+    }
     if probes.is_empty() {
         return;
     }

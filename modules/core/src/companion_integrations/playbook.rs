@@ -259,13 +259,25 @@ impl CoreRuntime {
                 .as_ref()
                 .and_then(|value| value.active_hours.clone()),
         };
+        let current_watches = current
+            .as_ref()
+            .map(|value| value.watches.clone())
+            .unwrap_or_default();
         let watches = match draft.watches {
-            Some(watches) => watches,
-            None => current
-                .as_ref()
-                .map(|value| value.watches.clone())
-                .unwrap_or_default(),
+            Some(watches) => {
+                super::playbook_watch_admission::admit_new_watches(&watches, &current_watches)?;
+                watches
+            }
+            None => current_watches,
         };
+        // A watch is a step's: one no step's completion criteria name is
+        // dropped, since no evaluator would ever wait on it.
+        let watches = termloop_domain::playbook_watches_in_use(
+            &watches,
+            upsert_routines
+                .iter()
+                .map(|routine| routine.prompt.as_str()),
+        );
         let document_changed = current.as_ref().is_none_or(|value| {
             value.active_hours != active_hours
                 || value.watches != watches
@@ -1579,6 +1591,62 @@ mod tests {
             updated_at_epoch_ms,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_saved_watch_must_be_generic_and_one_no_step_names_is_dropped() {
+        let (path, folder, mut runtime, project_id) = runtime_with_empty_project();
+        let milestones = two_step_milestones(600, 600, "CI is green: read the `ci-runs` watch.");
+        let save = |runtime: &mut CoreRuntime, watches: Value, at: u64| {
+            let expected = runtime
+                .store
+                .playbook_for_project(&project_id)
+                .map_or(0, |playbook| playbook.revision);
+            apply_playbook(
+                runtime,
+                json!({
+                    "projectId": project_id,
+                    "activePipelineName": "Ship",
+                    "savedPipelines": [],
+                    "milestones": milestones,
+                    "watches": watches,
+                    "expectedPlaybookRevision": expected,
+                }),
+                at,
+            )
+        };
+        let ci_runs = json!({
+            "id": "ci-runs",
+            "title": "CI runs",
+            "command": "gh api repos/o/r/commits/{ref}/check-runs --jq .check_runs[].conclusion",
+        });
+        let unused = json!({
+            "id": "slot",
+            "title": "Slot state",
+            "command": "az webapp show -n {ref} --query state",
+        });
+        save(&mut runtime, json!([ci_runs, unused]), 10).unwrap();
+        let playbook = runtime.store.playbook_for_project(&project_id).unwrap();
+        assert_eq!(
+            playbook
+                .watches
+                .iter()
+                .map(|watch| watch.id.as_str())
+                .collect::<Vec<_>>(),
+            ["ci-runs"]
+        );
+        for refused in [
+            json!({"id": "pr673-gate", "title": "Gate", "command": "gh api {ref}"}),
+            json!({"id": "gate", "title": "Gate", "command": "gh api repos/o/r/actions/runs"}),
+            json!({"id": "gate", "title": "Gate", "command": "gh run view {ref} --json status"}),
+        ] {
+            assert!(matches!(
+                save(&mut runtime, json!([ci_runs, refused]), 11),
+                Err(CoreError::InvalidParams(_))
+            ));
+        }
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

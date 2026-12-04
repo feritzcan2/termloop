@@ -76,7 +76,8 @@ pub use playbook_waiting::{
     PLAYBOOK_WATCH_COMMAND_MAX_BYTES, PLAYBOOK_WATCH_ID_MAX_BYTES,
     PLAYBOOK_WATCH_REFERENCE_PLACEHOLDER, PLAYBOOK_WATCH_TITLE_MAX_BYTES, PLAYBOOK_WATCHES_MAX,
     PlaybookStepOnEnter, PlaybookWaitingOn, PlaybookWaitingOnKind, PlaybookWatch,
-    builtin_watch_command, playbook_watches_are_valid, watch_command_arguments,
+    PlaybookWatchRefusal, builtin_watch_command, playbook_watches_are_valid,
+    playbook_watches_in_use, watch_command_arguments,
 };
 mod task_source;
 pub use playbook::{

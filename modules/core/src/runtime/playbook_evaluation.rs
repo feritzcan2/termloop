@@ -623,6 +623,26 @@ impl CoreRuntime {
         Ok(read)
     }
 
+    /// The two sample reads of a report's proposed watch, planned before the
+    /// report is completed so they run outside the core lock. `None` when
+    /// the report names no runnable sample.
+    pub fn plan_proposed_watch_dry_run(
+        &self,
+        token: &str,
+        check_id: &str,
+        proposed_watch: &Value,
+    ) -> Option<crate::companion_integrations::playbook_watch_admission::PlaybookWatchDryRunPlan>
+    {
+        let evaluation = self.authenticated_playbook_evaluation(token).ok()?;
+        submitted_check_matches(&evaluation, check_id).ok()?;
+        let (watch, sample_reference) =
+            crate::companion_integrations::playbook_watch_admission::parse_proposed_watch(
+                proposed_watch.clone(),
+            )
+            .ok()?;
+        self.plan_playbook_watch_dry_run(&evaluation.task_id, &watch, sample_reference.as_deref())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn complete_playbook_evaluation(
         &mut self,
@@ -634,6 +654,9 @@ impl CoreRuntime {
         due_in_seconds: Option<u64>,
         waiting_on: Option<Value>,
         proposed_watch: Option<Value>,
+        proposed_watch_dry_run: Option<
+            crate::companion_integrations::playbook_watch_admission::PlaybookWatchDryRun,
+        >,
     ) -> Result<Value, CoreError> {
         let waiting_on = waiting_on
             .map(serde_json::from_value::<termloop_domain::PlaybookWaitingOn>)
@@ -653,9 +676,9 @@ impl CoreRuntime {
                 }
             })?;
         let proposed_watch = proposed_watch
-            .map(serde_json::from_value::<termloop_domain::PlaybookWatch>)
-            .transpose()
-            .map_err(|_| CoreError::InvalidParams("proposedWatch".into()))?;
+            .map(crate::companion_integrations::playbook_watch_admission::parse_proposed_watch)
+            .transpose()?
+            .map(|(watch, _)| watch);
         if proposed_watch
             .as_ref()
             .is_some_and(|watch| !watch.is_valid())
@@ -685,8 +708,16 @@ impl CoreRuntime {
                 && !waiting_kind.is_some_and(|kind| {
                     runtime.reads_wait_kind_itself(&evaluation.capability.project_id, kind)
                 })
-                && let Ok(Some(proposal)) =
-                    runtime.propose_playbook_watch(&evaluation.task_id, watch, now)
+                && let step_id = runtime
+                    .claimed_step_milestone(&evaluation.capability)
+                    .map(|milestone| milestone.id.clone())
+                && let Ok(Some(proposal)) = runtime.propose_playbook_watch(
+                    &evaluation.task_id,
+                    step_id.as_deref(),
+                    watch,
+                    proposed_watch_dry_run.as_ref(),
+                    now,
+                )
             {
                 result["watchProposal"] = proposal;
             }

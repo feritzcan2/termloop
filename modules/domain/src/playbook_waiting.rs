@@ -170,6 +170,168 @@ pub fn playbook_watches_are_valid(watches: &[PlaybookWatch]) -> bool {
             .all(|(index, watch)| !watches[..index].iter().any(|other| other.id == watch.id))
 }
 
+/// Why a new watch is refused. Stored watches are never re-judged: these
+/// rules apply only where a watch is written or proposed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybookWatchRefusal {
+    /// The command never reads the waited-for reference, so it would read
+    /// the same fact for every Task.
+    NoReference,
+    /// The id or title names one pull request, issue, run, or commit instead
+    /// of the kind of wait, so the watch would read as one Task's.
+    NamesOneTask,
+    /// A built-in wait kind already reads this.
+    DuplicatesBuiltin,
+    /// Another watch of the Project already runs this command.
+    DuplicatesWatch,
+}
+
+impl PlaybookWatchRefusal {
+    /// The reason, in words a Playbook author can act on.
+    pub fn guidance(self) -> &'static str {
+        match self {
+            Self::NoReference => {
+                "the command must contain {ref}, where TermLoop puts the waited-for reference"
+            }
+            Self::NamesOneTask => {
+                "the id and title must name the kind of wait, never one pull request number, issue key, run ID, or commit"
+            }
+            Self::DuplicatesBuiltin => {
+                "TermLoop already reads GitHub Actions runs, pull requests, and Jira issues itself; name those waits with their own kind"
+            }
+            Self::DuplicatesWatch => "another watch already runs this command",
+        }
+    }
+}
+
+impl PlaybookWatch {
+    /// Whether this watch may be written beside `others`, the Project's
+    /// other watches.
+    pub fn admission(&self, others: &[PlaybookWatch]) -> Result<(), PlaybookWatchRefusal> {
+        if !self.command.contains(PLAYBOOK_WATCH_REFERENCE_PLACEHOLDER) {
+            return Err(PlaybookWatchRefusal::NoReference);
+        }
+        if names_one_item(&self.id) || names_one_item(&self.title) {
+            return Err(PlaybookWatchRefusal::NamesOneTask);
+        }
+        let reads = reference_read(&self.command);
+        if [
+            PlaybookWaitingOnKind::GithubRun,
+            PlaybookWaitingOnKind::PullRequest,
+            PlaybookWaitingOnKind::JiraIssue,
+        ]
+        .into_iter()
+        .filter_map(builtin_watch_command)
+        .any(|builtin| reference_read(builtin) == reads)
+        {
+            return Err(PlaybookWatchRefusal::DuplicatesBuiltin);
+        }
+        let command = normalized_command(&self.command);
+        if others
+            .iter()
+            .any(|other| other.id != self.id && normalized_command(&other.command) == command)
+        {
+            return Err(PlaybookWatchRefusal::DuplicatesWatch);
+        }
+        Ok(())
+    }
+
+    /// Whether `text`, such as a step's completion criteria, names this
+    /// watch by its id as a whole word.
+    pub fn is_named_in(&self, text: &str) -> bool {
+        let is_id_character =
+            |character: char| character.is_ascii_alphanumeric() || matches!(character, '-' | '_');
+        text.match_indices(self.id.as_str())
+            .any(|(start, matched)| {
+                !text[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_id_character)
+                    && !text[start + matched.len()..]
+                        .chars()
+                        .next()
+                        .is_some_and(is_id_character)
+            })
+    }
+}
+
+/// The watches named in at least one of `texts`; the rest are unused and are
+/// dropped, since no step would ever wait on them.
+pub fn playbook_watches_in_use<'a>(
+    watches: &[PlaybookWatch],
+    texts: impl IntoIterator<Item = &'a str>,
+) -> Vec<PlaybookWatch> {
+    let texts = texts.into_iter().collect::<Vec<_>>();
+    watches
+        .iter()
+        .filter(|watch| texts.iter().any(|text| watch.is_named_in(text)))
+        .cloned()
+        .collect()
+}
+
+fn normalized_command(command: &str) -> Vec<&str> {
+    command.split_whitespace().collect()
+}
+
+/// The arguments up to and including the first one with `{ref}`: what the
+/// command reads, without its output selection.
+fn reference_read(command: &str) -> Vec<&str> {
+    let arguments = normalized_command(command);
+    let end = arguments
+        .iter()
+        .position(|argument| argument.contains(PLAYBOOK_WATCH_REFERENCE_PLACEHOLDER))
+        .map_or(arguments.len(), |index| index + 1);
+    arguments[..end].to_vec()
+}
+
+/// Whether a name carries one item's identity: a pull request number
+/// (`pr673`, `#673`), any run of three or more digits, an issue key
+/// (`NUCLEUS-3287`), or a commit SHA.
+fn names_one_item(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let lower = name.to_ascii_lowercase();
+    let lower = lower.as_bytes();
+    let mut digits = 0;
+    for (index, byte) in bytes.iter().enumerate() {
+        digits = if byte.is_ascii_digit() { digits + 1 } else { 0 };
+        if digits >= 3 {
+            return true;
+        }
+        if !byte.is_ascii_digit() {
+            continue;
+        }
+        let before = &lower[..index];
+        let before = before
+            .strip_suffix(b"-")
+            .or_else(|| before.strip_suffix(b"_"))
+            .unwrap_or(before);
+        if before.ends_with(b"#")
+            || (before.ends_with(b"pr")
+                && !before[..before.len() - 2]
+                    .last()
+                    .is_some_and(u8::is_ascii_alphabetic))
+        {
+            return true;
+        }
+    }
+    // An issue key: two or more uppercase letters, a hyphen, digits.
+    let issue_key = bytes.windows(2).enumerate().any(|(index, pair)| {
+        pair[0] == b'-'
+            && pair[1].is_ascii_digit()
+            && bytes[..index]
+                .iter()
+                .rev()
+                .take_while(|byte| byte.is_ascii_alphanumeric())
+                .filter(|byte| byte.is_ascii_uppercase())
+                .count()
+                >= 2
+    });
+    let sha = name
+        .split(|character: char| !character.is_ascii_hexdigit())
+        .any(|run| run.len() >= 7 && run.bytes().any(|byte| byte.is_ascii_digit()));
+    issue_key || sha
+}
+
 /// The arguments of `template` with `{ref}` replaced by `reference`. The
 /// reference must be one plain token, so it can never add an argument or
 /// reach a shell.
@@ -344,6 +506,107 @@ mod tests {
             command: "sh;rm {ref}".into(),
         };
         assert!(!watch.is_valid());
+    }
+
+    fn watch(id: &str, title: &str, command: &str) -> PlaybookWatch {
+        PlaybookWatch {
+            id: id.into(),
+            title: title.into(),
+            command: command.into(),
+        }
+    }
+
+    #[test]
+    fn a_new_watch_reads_its_reference_and_names_a_kind_of_wait() {
+        let generic = watch(
+            "ci-check-runs",
+            "CI check runs",
+            "gh api repos/o/r/commits/{ref}/check-runs --jq .check_runs[].conclusion",
+        );
+        assert_eq!(generic.admission(&[]), Ok(()));
+        let mut no_reference = generic.clone();
+        no_reference.command = "gh api repos/o/r/actions/runs".into();
+        assert_eq!(
+            no_reference.admission(&[]),
+            Err(PlaybookWatchRefusal::NoReference)
+        );
+        for (id, title) in [
+            ("pr673-build-gate", "Build gate"),
+            ("build-gate", "PR 673 build-gate status"),
+            ("build-gate", "PR #673 checks"),
+            ("pr-7-gate", "Gate"),
+            ("gate", "NUCLEUS-3287 gate"),
+            ("gate", "Checks at 1c721ba7"),
+        ] {
+            assert_eq!(
+                watch(id, title, &generic.command).admission(&[]),
+                Err(PlaybookWatchRefusal::NamesOneTask),
+                "{id} / {title}"
+            );
+        }
+        for (id, title) in [
+            ("deploy-v2", "Deploy v2 slot"),
+            ("sprint-gate", "Sprint gate"),
+        ] {
+            assert_eq!(watch(id, title, &generic.command).admission(&[]), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_new_watch_never_repeats_a_builtin_or_another_watch() {
+        assert_eq!(
+            watch(
+                "pr-state",
+                "PR state",
+                "gh pr view {ref} --json state,statusCheckRollup"
+            )
+            .admission(&[]),
+            Err(PlaybookWatchRefusal::DuplicatesBuiltin)
+        );
+        assert_eq!(
+            watch(
+                "jira-status",
+                "Jira status",
+                "acli  jira workitem view {ref} --json"
+            )
+            .admission(&[]),
+            Err(PlaybookWatchRefusal::DuplicatesBuiltin)
+        );
+        let slot = watch(
+            "slot",
+            "Slot state",
+            "az webapp show -n {ref} --query state",
+        );
+        let copy = watch(
+            "slot-copy",
+            "Slot",
+            "az webapp  show -n {ref} --query state",
+        );
+        assert_eq!(
+            copy.admission(std::slice::from_ref(&slot)),
+            Err(PlaybookWatchRefusal::DuplicatesWatch)
+        );
+        assert_eq!(slot.admission(std::slice::from_ref(&slot)), Ok(()));
+    }
+
+    #[test]
+    fn only_watches_a_step_names_stay_in_use() {
+        let slot = watch(
+            "slot",
+            "Slot state",
+            "az webapp show -n {ref} --query state",
+        );
+        let gate = watch("build-gate", "Build gate", "gh api {ref}");
+        assert!(slot.is_named_in("Read the `slot` watch."));
+        assert!(!slot.is_named_in("The slot-swap finished."));
+        assert!(!gate.is_named_in("pr673-build-gate"));
+        assert_eq!(
+            playbook_watches_in_use(
+                &[slot.clone(), gate],
+                ["Done when watch slot reads Running.", "Merged."]
+            ),
+            [slot]
+        );
     }
 
     #[test]

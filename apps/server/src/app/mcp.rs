@@ -1136,6 +1136,7 @@ async fn steward_suggest(
                 })
                 .unwrap_or_default(),
             watch: None,
+            step_id: None,
         }
     });
     let dismisses_findings = matches!(kind, "update" | "attention" | "problem")

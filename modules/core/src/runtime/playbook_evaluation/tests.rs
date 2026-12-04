@@ -482,6 +482,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             None,
             None,
             None,
+            None,
         ),
         Err(CoreError::InvalidParams(reason)) if reason.contains("call playbook_evaluation_read first")
     ));
@@ -513,6 +514,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             None,
             None,
             None,
+            None,
         ),
         Err(CoreError::InvalidParams(reason)) if reason.contains("checkId other-check is not this evaluation's check") && reason.contains("checkId evaluation-check exactly")
     ));
@@ -539,6 +541,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
             None,
             None,
             None,
@@ -579,6 +582,7 @@ fn verdict_requires_exact_fork_read_and_advances_once_without_steward_overwrite(
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
             None,
             None,
             None,
@@ -655,6 +659,7 @@ fn changing_policy_or_manually_moving_task_rejects_the_in_flight_answer() {
                 PlaybookStepVerdict::Passed,
                 "Old evidence".into(),
                 vec![],
+                None,
                 None,
                 None,
                 None,
@@ -751,6 +756,7 @@ fn editing_another_step_advances_the_playbook_but_keeps_the_running_evaluation()
             PlaybookStepVerdict::Passed,
             "PR 42 verified".into(),
             vec![],
+            None,
             None,
             None,
             None,
@@ -944,6 +950,7 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
             None,
             None,
             None,
+            None,
         ),
         Err(CoreError::InvalidParams(_))
     ));
@@ -957,6 +964,7 @@ fn a_task_timeline_joins_checks_findings_and_steward_receipts_newest_first() {
                 criterion("A pull request is open", PlaybookCriterionStatus::Met),
                 criterion("CI is green", PlaybookCriterionStatus::Unknown),
             ],
+            None,
             None,
             None,
             None,
@@ -1069,6 +1077,7 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
             Some(termloop_domain::PLAYBOOK_DUE_IN_MAX_SECONDS + 1),
             None,
             None,
+            None,
         ),
         Err(CoreError::TrackerReportInvalid)
     ));
@@ -1080,6 +1089,7 @@ fn a_declared_due_time_schedules_the_recheck_and_the_record_explains_the_wake() 
             "Deployed to prd; investigation not yet due.".into(),
             vec![],
             Some(600),
+            None,
             None,
             None,
         )
@@ -1124,6 +1134,7 @@ fn a_watch_is_proposed_only_for_a_wait_core_cannot_read_itself() {
                     "title": "Release status",
                     "command": "az pipelines runs show --id {ref} --query status",
                 })),
+                None,
             )
             .unwrap();
         std::fs::remove_dir_all(root).ok();

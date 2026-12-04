@@ -22,6 +22,7 @@ use termloop_domain::{PlaybookPosition, PlaybookStepVerdict};
 
 use serde_json::{Value, json};
 
+use super::playbook_watch_admission::{PlaybookWatchDryRun, bounded};
 use crate::{CoreError, CoreRuntime};
 
 /// How often one watched wait is read.
@@ -47,17 +48,71 @@ pub struct PlaybookWatchRuntime {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-struct WatchKey {
-    cwd: String,
-    arguments: Vec<String>,
+pub(super) struct WatchKey {
+    pub(super) cwd: String,
+    pub(super) arguments: Vec<String>,
 }
 
 /// One read-only command the server runs outside the core lock, and the
 /// Tasks it is read for.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PlaybookWatchProbe {
     key: WatchKey,
     task_ids: Vec<String>,
+    /// Set for a pull request wait: Core first reads it through its own Git
+    /// host clients, GitHub or Azure DevOps, checks included, and runs the
+    /// command only when that read cannot find the pull request.
+    pull_request: Option<PullRequestProbe>,
+}
+
+/// A pull request read from the Task branches' own pull requests.
+#[derive(Clone)]
+struct PullRequestProbe {
+    number: u64,
+    snapshot: super::TaskSnapshot,
+    github: Option<termloop_providers::GitHubClient>,
+    azure: Option<termloop_providers::AzureDevOpsClient>,
+}
+
+impl PullRequestProbe {
+    /// A fingerprint of everything that decides a pull request wait: its
+    /// state, checks, review, mergeability, and branches. `None` when the
+    /// Task branches have no pull request with this number.
+    fn read(&self) -> Option<String> {
+        let super::playbook_deterministic::PullRequestRead::Read { pull_requests, .. } =
+            super::playbook_deterministic::read_task_branch_pull_requests(
+                &self.snapshot,
+                &self.github,
+                &self.azure,
+                true,
+            )
+        else {
+            return None;
+        };
+        let pull_request = pull_requests
+            .iter()
+            .find(|pull_request| pull_request.number == self.number)?;
+        Some(fingerprint(
+            format!(
+                "{:?}|{:?}|{:?}|{:?}|{}|{}",
+                pull_request.state,
+                pull_request.checks,
+                pull_request.review,
+                pull_request.mergeability,
+                pull_request.base_branch,
+                pull_request.head_branch,
+            )
+            .as_bytes(),
+        ))
+    }
+}
+
+/// One wait a Task stands on that Core reads itself.
+struct WatchedWait {
+    task_id: String,
+    key: WatchKey,
+    /// The pull request number of a pull request wait.
+    pull_request: Option<u64>,
 }
 
 /// What one watch read saw: a fingerprint of its output, or nothing when the
@@ -73,7 +128,11 @@ impl PlaybookWatchProbe {
     /// Runs the watch command without a shell, in the Task's folder, bounded
     /// in time and output. Blocking: call it outside the core lock.
     pub fn observe(self) -> PlaybookWatchObservation {
-        let fingerprint = run_watch(&self.key);
+        let fingerprint = self
+            .pull_request
+            .as_ref()
+            .and_then(PullRequestProbe::read)
+            .or_else(|| run_watch(&self.key));
         PlaybookWatchObservation {
             key: self.key,
             task_ids: self.task_ids,
@@ -83,6 +142,11 @@ impl PlaybookWatchProbe {
 }
 
 fn run_watch(key: &WatchKey) -> Option<String> {
+    read_watch_output(key).map(|stdout| fingerprint(&stdout))
+}
+
+/// The standard output of one successful watch read.
+pub(super) fn read_watch_output(key: &WatchKey) -> Option<Vec<u8>> {
     let (program, arguments) = key.arguments.split_first()?;
     let executable = termloop_platform::resolve_executable(program).ok()?;
     let outcome = termloop_platform::run_command(
@@ -93,17 +157,24 @@ fn run_watch(key: &WatchKey) -> Option<String> {
             .output_limit(WATCH_OUTPUT_LIMIT),
     )
     .ok()?;
-    if !outcome.success() {
-        return None;
-    }
+    outcome.success().then_some(outcome.stdout)
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
     let mut digest = Sha256::new();
-    digest.update(&outcome.stdout);
-    Some(
-        digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect(),
+    digest.update(bytes);
+    digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Where a Task's watch reads run: its worktree, else its Project's folder.
+pub(super) fn watch_folder(task: &termloop_domain::TaskRecord, project_folder: &str) -> String {
+    task.worktree.as_ref().map_or_else(
+        || project_folder.to_owned(),
+        |worktree| worktree.path.clone(),
     )
 }
 
@@ -123,12 +194,11 @@ impl CoreRuntime {
     /// The distinct watched waits due a read now, each with the Tasks
     /// waiting on it. Tasks waiting on the same thing share one read.
     pub fn plan_playbook_watches(&mut self, now_epoch_ms: u64) -> Vec<PlaybookWatchProbe> {
-        let mut probes = BTreeMap::<WatchKey, Vec<String>>::new();
-        for (task_id, cwd, arguments) in self.watched_waits() {
-            probes
-                .entry(WatchKey { cwd, arguments })
-                .or_default()
-                .push(task_id);
+        let mut probes = BTreeMap::<WatchKey, (Vec<String>, Option<u64>)>::new();
+        for wait in self.watched_waits() {
+            let entry = probes.entry(wait.key).or_default();
+            entry.0.push(wait.task_id);
+            entry.1 = entry.1.or(wait.pull_request);
         }
         let live = probes.keys().cloned().collect::<HashSet<_>>();
         self.playbook_watches
@@ -137,21 +207,41 @@ impl CoreRuntime {
         self.playbook_watches
             .next_poll_at
             .retain(|key, _| live.contains(key));
-        let next_poll_at = &mut self.playbook_watches.next_poll_at;
         let mut due = Vec::new();
-        for (key, task_ids) in probes {
+        for (key, (task_ids, pull_request)) in probes {
             if due.len() >= WATCH_PROBES_MAX
-                || next_poll_at
+                || self
+                    .playbook_watches
+                    .next_poll_at
                     .get(&key)
                     .is_some_and(|due| *due > now_epoch_ms)
             {
                 continue;
             }
-            next_poll_at.insert(
+            self.playbook_watches.next_poll_at.insert(
                 key.clone(),
                 now_epoch_ms.saturating_add(WATCH_POLL_INTERVAL_MS),
             );
-            due.push(PlaybookWatchProbe { key, task_ids });
+            let pull_request = pull_request.and_then(|number| {
+                let task = self
+                    .store
+                    .tasks()
+                    .iter()
+                    .find(|task| Some(&task.id) == task_ids.first())?;
+                let mut snapshot = super::snapshot(task);
+                snapshot.recorded_branches = self.recorded_task_branches(task);
+                Some(PullRequestProbe {
+                    number,
+                    snapshot,
+                    github: self.github_client.clone(),
+                    azure: self.azure_devops_client.clone(),
+                })
+            });
+            due.push(PlaybookWatchProbe {
+                key,
+                task_ids,
+                pull_request,
+            });
         }
         due
     }
@@ -166,7 +256,7 @@ impl CoreRuntime {
         let current = self
             .watched_waits()
             .into_iter()
-            .map(|(task_id, cwd, arguments)| (task_id, WatchKey { cwd, arguments }))
+            .map(|wait| (wait.task_id, wait.key))
             .collect::<HashSet<_>>();
         let mut changed = Vec::new();
         for observation in observations {
@@ -242,7 +332,7 @@ impl CoreRuntime {
 
     /// Every open Task standing at a step whose latest answer waits on
     /// something Core can watch, with the folder and command to read it.
-    fn watched_waits(&self) -> Vec<(String, String, Vec<String>)> {
+    fn watched_waits(&self) -> Vec<WatchedWait> {
         let mut waits = Vec::new();
         for playbook in self.store.playbook_configurations() {
             let Some(project) = self
@@ -260,11 +350,17 @@ impl CoreRuntime {
                 let Some(arguments) = waiting_on.watch_arguments(&playbook.watches) else {
                     continue;
                 };
-                let cwd = task.worktree.as_ref().map_or_else(
-                    || project.folder_path.clone(),
-                    |worktree| worktree.path.clone(),
-                );
-                waits.push((task.id.clone(), cwd, arguments));
+                let cwd = watch_folder(task, &project.folder_path);
+                let pull_request = (waiting_on.kind
+                    == termloop_domain::PlaybookWaitingOnKind::PullRequest)
+                    .then_some(waiting_on.reference.as_deref())
+                    .flatten()
+                    .and_then(|reference| reference.trim_start_matches('#').parse().ok());
+                waits.push(WatchedWait {
+                    task_id: task.id.clone(),
+                    key: WatchKey { cwd, arguments },
+                    pull_request,
+                });
             }
         }
         waits
@@ -439,12 +535,16 @@ impl CoreRuntime {
 
     /// Turns an evaluator's proposed watch into one Steward proposal the user
     /// approves, unless the Playbook already has it, the Steward is off, or
-    /// another proposal still awaits the user. Returns whether the proposal
-    /// was posted and whether the user had already approved this kind.
+    /// another proposal still awaits the user. A watch that breaks a rule for
+    /// new watches, or whose dry run on its sample reference failed, printed
+    /// nothing, or printed different output twice, is refused with the reason
+    /// the evaluator reads back.
     pub fn propose_playbook_watch(
         &mut self,
         task_id: &str,
+        step_id: Option<&str>,
         watch: termloop_domain::PlaybookWatch,
+        dry_run: Option<&PlaybookWatchDryRun>,
         created_at_epoch_ms: u64,
     ) -> Result<Option<Value>, CoreError> {
         if !watch.is_valid() {
@@ -455,36 +555,48 @@ impl CoreRuntime {
         };
         let project_id = task.project_id.clone();
         let task_title = task.title.clone();
-        let already_present = self
-            .store
-            .playbook_for_project(&project_id)
-            .is_none_or(|playbook| {
-                playbook
-                    .watches
-                    .iter()
-                    .any(|current| current.id == watch.id || current.command == watch.command)
+        let Some(playbook) = self.store.playbook_for_project(&project_id) else {
+            return Ok(None);
+        };
+        if playbook
+            .watches
+            .iter()
+            .any(|current| current.id == watch.id || current.command == watch.command)
+        {
+            return Ok(None);
+        }
+        let refusal = watch
+            .admission(&playbook.watches)
+            .err()
+            .map(termloop_domain::PlaybookWatchRefusal::guidance)
+            .or_else(|| match dry_run {
+                None => Some("send sampleReference, the reference this step waits on now, so TermLoop can read the command before the user sees it"),
+                Some(dry_run) => dry_run.refusal(),
             });
+        if let Some(refusal) = refusal {
+            return Ok(Some(json!({ "refused": refusal })));
+        }
         let steward_enabled = self
             .store
             .steward_configurations()
             .iter()
             .any(|configuration| configuration.project_id == project_id && configuration.enabled);
-        if already_present
-            || !steward_enabled
+        if !steward_enabled
             || self
                 .current_pending_companion_proposal(&project_id)
                 .is_some()
         {
             return Ok(None);
         }
-        let bounded = |value: &str, limit: usize| {
-            let mut end = value.len().min(limit);
-            while !value.is_char_boundary(end) {
-                end -= 1;
-            }
-            value[..end].to_owned()
-        };
         let evidence_limit = termloop_domain::CompanionProposedAction::EVIDENCE_MAX_BYTES;
+        let mut evidence = vec![
+            bounded(&format!("Watch: {}", watch.title), evidence_limit),
+            bounded(&format!("Command: {}", watch.command), evidence_limit),
+            bounded(&format!("Proposed for: {task_title}"), evidence_limit),
+        ];
+        if let Some(PlaybookWatchDryRun::Stable(output)) = dry_run {
+            evidence.push(bounded(&format!("Reads: {output}"), evidence_limit));
+        }
         let appended = self.append_companion_message_input(
             &project_id,
             super::transcript::CompanionMessageAppendInput {
@@ -497,12 +609,9 @@ impl CoreRuntime {
                 },
                 action: Some(super::transcript::CompanionProposedActionInput {
                     kind: "playbookWatchAdd".into(),
-                    evidence: vec![
-                        bounded(&format!("Watch: {}", watch.title), evidence_limit),
-                        bounded(&format!("Command: {}", watch.command), evidence_limit),
-                        bounded(&format!("Proposed for: {task_title}"), evidence_limit),
-                    ],
+                    evidence,
                     watch: Some(watch.clone()),
+                    step_id: step_id.map(str::to_owned),
                 }),
                 content: format!(
                     "Add the Playbook watch `{}` ({}) with the read-only command `{}`, so TermLoop reads this wait itself instead of re-running the evaluator. On approval, call playbook_watch_add with exactly this id, title, and command.",
@@ -566,10 +675,9 @@ impl CoreRuntime {
             .is_some_and(|message| message.kind == termloop_domain::CompanionMessageKind::Approval);
         // The user approved one exact watch: id, title, and command all match
         // the typed proposal, never a phrase found in its prose.
-        let proposed = messages[proposal_index]
-            .action
-            .as_ref()
-            .and_then(|action| action.watch.as_ref());
+        let action = messages[proposal_index].action.as_ref();
+        let proposed = action.and_then(|action| action.watch.as_ref());
+        let step_id = action.and_then(|action| action.step_id.clone());
         if !approved || proposed != Some(&watch) {
             return Err(CoreError::CapabilityDenied);
         }
@@ -587,7 +695,7 @@ impl CoreRuntime {
         {
             return Err(CoreError::CapabilityDenied);
         }
-        self.add_playbook_watch(project_id, watch, updated_at_epoch_ms)
+        self.add_playbook_watch(project_id, watch, step_id.as_deref(), updated_at_epoch_ms)
     }
 
     /// `add_playbook_watch_for_steward` from generated MCP arguments.
@@ -607,69 +715,6 @@ impl CoreRuntime {
             updated_at_epoch_ms,
         )
     }
-
-    /// Adds one watch to the Project's Playbook, or replaces the watch with
-    /// the same ID. The Steward runs it only after the user approved the
-    /// evaluator's proposal; the Builder writes watches through the Playbook.
-    pub fn add_playbook_watch(
-        &mut self,
-        project_id: &str,
-        watch: termloop_domain::PlaybookWatch,
-        updated_at_epoch_ms: u64,
-    ) -> Result<Value, CoreError> {
-        if !watch.is_valid() {
-            return Err(CoreError::InvalidParams("watch".into()));
-        }
-        let mut configuration = self
-            .store
-            .playbook_for_project(project_id)
-            .cloned()
-            .ok_or(CoreError::NotFound)?;
-        if configuration.watches.contains(&watch) {
-            return Ok(json!({
-                "status": "unchanged",
-                "playbookRevision": configuration.revision,
-                "stateRevision": self.store.revision(),
-            }));
-        }
-        match configuration
-            .watches
-            .iter_mut()
-            .find(|current| current.id == watch.id)
-        {
-            Some(current) => *current = watch,
-            None => configuration.watches.push(watch),
-        }
-        configuration.revision = configuration
-            .revision
-            .checked_add(1)
-            .ok_or(CoreError::RevisionConflict)?;
-        configuration.updated_at_epoch_ms = updated_at_epoch_ms;
-        if !configuration.is_valid() {
-            return Err(CoreError::InvalidParams("watch".into()));
-        }
-        let expected_revision = self.store.revision();
-        let configuration = self
-            .store
-            .apply_playbook(
-                &self.write_authority,
-                termloop_store::PlaybookApply {
-                    configuration,
-                    steward_configuration: None,
-                    upsert_routines: Vec::new(),
-                    delete_routine_ids: Vec::new(),
-                    progress_updates: Vec::new(),
-                    progress_inserts: Vec::new(),
-                },
-                expected_revision,
-            )
-            .map_err(crate::store_error)?;
-        Ok(json!({
-            "status": "added",
-            "playbookRevision": configuration.revision,
-            "stateRevision": self.store.revision(),
-        }))
-    }
 }
 
 #[cfg(test)]
@@ -684,6 +729,7 @@ mod tests {
                 arguments: vec!["termloop-no-such-watch-command".into()],
             },
             task_ids: vec!["task-1".into()],
+            pull_request: None,
         }
         .observe();
         assert!(observation.fingerprint.is_none());
@@ -724,6 +770,21 @@ mod tests {
 
     const NOW: u64 = 1_000_000;
 
+    fn stable() -> PlaybookWatchDryRun {
+        PlaybookWatchDryRun::Stable("{\"status\": \"inProgress\"}".into())
+    }
+
+    fn routine_prompt(runtime: &CoreRuntime, routine_id: &str) -> String {
+        runtime
+            .store
+            .tracker_configurations()
+            .iter()
+            .find(|routine| routine.id == routine_id)
+            .unwrap()
+            .prompt
+            .clone()
+    }
+
     fn release_watch() -> PlaybookWatch {
         PlaybookWatch {
             id: "release".into(),
@@ -746,6 +807,7 @@ mod tests {
                     kind: "taskClose".into(),
                     evidence: vec!["Jira: Done".into()],
                     watch: None,
+                    step_id: None,
                 }),
                 "Close it.".into(),
                 at,
@@ -815,6 +877,7 @@ mod tests {
                     kind: "other".into(),
                     evidence: vec![],
                     watch: None,
+                    step_id: None,
                 }),
                 "Do something.".into(),
                 NOW,
@@ -834,14 +897,26 @@ mod tests {
     fn a_proposed_watch_is_added_only_after_the_user_approves_it() {
         let (mut runtime, root, project_id) = pipeline_runtime();
         let proposal = runtime
-            .propose_playbook_watch("task-1", release_watch(), NOW)
+            .propose_playbook_watch(
+                "task-1",
+                Some("deployed"),
+                release_watch(),
+                Some(&stable()),
+                NOW,
+            )
             .unwrap()
             .expect("a new watch is proposed");
         assert_eq!(proposal["autoApproved"], false);
         // One proposal at a time: the next evaluator's proposal waits.
         assert!(
             runtime
-                .propose_playbook_watch("task-1", release_watch(), NOW + 1)
+                .propose_playbook_watch(
+                    "task-1",
+                    Some("deployed"),
+                    release_watch(),
+                    Some(&stable()),
+                    NOW + 1
+                )
                 .unwrap()
                 .is_none()
         );
@@ -892,6 +967,9 @@ mod tests {
         let playbook = runtime.store.playbook_for_project(&project_id).unwrap();
         assert_eq!(playbook.revision, 2);
         assert_eq!(playbook.watches, [release_watch()]);
+        // The approval ties the watch to the step that proposed it.
+        assert!(release_watch().is_named_in(&routine_prompt(&runtime, "routine-deploy")));
+        assert!(!release_watch().is_named_in(&routine_prompt(&runtime, "routine-pr")));
         let again = runtime
             .add_playbook_watch_for_steward(
                 "steward-session",
@@ -904,7 +982,13 @@ mod tests {
         // A watch the Playbook already has is never proposed again.
         assert!(
             runtime
-                .propose_playbook_watch("task-1", release_watch(), NOW + 6)
+                .propose_playbook_watch(
+                    "task-1",
+                    Some("deployed"),
+                    release_watch(),
+                    Some(&stable()),
+                    NOW + 6
+                )
                 .unwrap()
                 .is_none()
         );
@@ -924,7 +1008,13 @@ mod tests {
             ));
         }
         let proposal = runtime
-            .propose_playbook_watch("task-1", release_watch(), NOW)
+            .propose_playbook_watch(
+                "task-1",
+                Some("deployed"),
+                release_watch(),
+                Some(&stable()),
+                NOW,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(proposal["autoApproved"], false);
@@ -955,7 +1045,13 @@ mod tests {
     fn an_approved_watch_never_rewrites_one_the_project_already_defines() {
         let (mut runtime, root, project_id) = pipeline_runtime();
         let proposal = runtime
-            .propose_playbook_watch("task-1", release_watch(), NOW)
+            .propose_playbook_watch(
+                "task-1",
+                Some("deployed"),
+                release_watch(),
+                Some(&stable()),
+                NOW,
+            )
             .unwrap()
             .unwrap();
         runtime
@@ -968,9 +1064,14 @@ mod tests {
             .unwrap();
         // The Builder defined the same id meanwhile.
         let mut builder_watch = release_watch();
-        builder_watch.command = "gh run view {ref} --json status".into();
+        builder_watch.command = "az pipelines runs show --id {ref} --query result".into();
         runtime
-            .add_playbook_watch(&project_id, builder_watch.clone(), NOW + 2)
+            .add_playbook_watch(
+                &project_id,
+                builder_watch.clone(),
+                Some("deployed"),
+                NOW + 2,
+            )
             .unwrap();
         assert!(matches!(
             runtime.add_playbook_watch_for_steward(
@@ -997,6 +1098,7 @@ mod tests {
                     title: "Status".into(),
                     command: "echo {ref}".into(),
                 },
+                Some("pr-open"),
                 NOW,
             )
             .unwrap();
@@ -1027,6 +1129,96 @@ mod tests {
         // brings nothing forward.
         assert!(runtime.plan_playbook_watches(NOW + 2_000).is_empty());
         assert!(!read(&mut runtime, NOW + 1_000 + WATCH_POLL_INTERVAL_MS));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_watch_that_breaks_a_rule_or_its_dry_run_is_refused_back_to_the_evaluator() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        let mut one_pull_request = release_watch();
+        one_pull_request.id = "pr673-build-gate".into();
+        let mut builtin = release_watch();
+        builtin.command = "gh pr view {ref} --json statusCheckRollup".into();
+        let unstable = PlaybookWatchDryRun::Unstable;
+        for (watch, dry_run) in [
+            (one_pull_request, Some(&stable())),
+            (builtin, Some(&stable())),
+            (release_watch(), None),
+            (release_watch(), Some(&PlaybookWatchDryRun::Failed)),
+            (release_watch(), Some(&PlaybookWatchDryRun::Empty)),
+            (release_watch(), Some(&unstable)),
+        ] {
+            let answer = runtime
+                .propose_playbook_watch("task-1", Some("deployed"), watch, dry_run, NOW)
+                .unwrap()
+                .expect("a refusal the evaluator reads");
+            assert!(answer["refused"].is_string(), "{answer}");
+        }
+        assert!(!runtime.companion_has_pending_proposal(&project_id));
+        // A proposal that passes shows what its sample read printed.
+        runtime
+            .propose_playbook_watch(
+                "task-1",
+                Some("deployed"),
+                release_watch(),
+                Some(&stable()),
+                NOW,
+            )
+            .unwrap()
+            .unwrap();
+        let action = runtime
+            .store
+            .companion_messages()
+            .last()
+            .unwrap()
+            .action
+            .clone()
+            .unwrap();
+        assert_eq!(action.step_id.as_deref(), Some("deployed"));
+        assert!(
+            action
+                .evidence
+                .iter()
+                .any(|item| item.starts_with("Reads: {\"status\""))
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_watch_no_step_names_is_dropped_without_asking() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        runtime
+            .add_playbook_watch(&project_id, release_watch(), Some("deployed"), NOW)
+            .unwrap();
+        // A watch written before watches were tied to steps.
+        let mut playbook = runtime
+            .store
+            .playbook_for_project(&project_id)
+            .unwrap()
+            .clone();
+        playbook.watches.push(PlaybookWatch {
+            id: "pr673-build-gate".into(),
+            title: "PR 673 build-gate status".into(),
+            command: "gh api repos/o/r/commits/{ref}/check-runs".into(),
+        });
+        let revision = runtime.store.revision();
+        runtime
+            .store
+            .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+            .unwrap();
+        // Without a step there is nothing to keep a new watch in use.
+        let mut loose = release_watch();
+        loose.id = "slot".into();
+        loose.command = "az webapp show -n {ref} --query state".into();
+        assert!(matches!(
+            runtime.add_playbook_watch(&project_id, loose, None, NOW + 1),
+            Err(CoreError::InvalidParams(_))
+        ));
+
+        assert!(runtime.prune_unused_playbook_watches(NOW + 2));
+        let playbook = runtime.store.playbook_for_project(&project_id).unwrap();
+        assert_eq!(playbook.watches, [release_watch()]);
+        assert!(!runtime.prune_unused_playbook_watches(NOW + 3));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -39,6 +39,9 @@ pub struct CompanionProposedActionInput {
     /// Set only by core for its own watch proposals; MCP callers never
     /// supply one, so a Steward cannot author a watch proposal.
     pub watch: Option<termloop_domain::PlaybookWatch>,
+    /// The step a core watch proposal came from; `None` for every other
+    /// proposal.
+    pub step_id: Option<String>,
 }
 
 impl CompanionProposedActionInput {
@@ -66,6 +69,7 @@ impl CompanionProposedActionInput {
                 .map(|item| item.trim().to_owned())
                 .collect(),
             watch: self.watch,
+            step_id: self.step_id,
         };
         if !action.is_valid() {
             return Err(CoreError::InvalidParams("action.evidence".into()));
@@ -703,6 +707,7 @@ mod tests {
             kind: "taskClose".into(),
             evidence: evidence.into_iter().map(str::to_owned).collect(),
             watch: None,
+            step_id: None,
         };
         for (kind, action, field) in [
             ("update", Some(close(vec![])), "action"),
@@ -712,6 +717,7 @@ mod tests {
                     kind: "merge".into(),
                     evidence: vec![],
                     watch: None,
+                    step_id: None,
                 }),
                 "action.kind",
             ),

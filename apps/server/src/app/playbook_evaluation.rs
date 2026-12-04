@@ -4,6 +4,8 @@ use termloop_contract::current::{
     PlaybookEvaluationCompleteParams, PlaybookEvaluationCriterionInput, ProjectionTopic,
     RoutineAssignmentStatus,
 };
+use termloop_core::companion_integrations::playbook_watch::WATCH_COMMAND_TIMEOUT;
+use termloop_core::companion_integrations::playbook_watch_admission::PlaybookWatchDryRun;
 use termloop_core::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use termloop_core::session_launch::PlaybookEvaluationLaunch;
 use termloop_core::{CoreError, PlaybookCriterionCheck, PlaybookCriterionStatus};
@@ -11,6 +13,11 @@ use termloop_core::{CoreError, PlaybookCriterionCheck, PlaybookCriterionStatus};
 use super::AppState;
 
 const STEP_ROUTING_RETRY_MS: u64 = 30_000;
+/// Two bounded watch reads and the pause between them; a dry run that
+/// outlives this counts as failed.
+const PROPOSED_WATCH_DRY_RUN_TIMEOUT: std::time::Duration = WATCH_COMMAND_TIMEOUT
+    .saturating_mul(2)
+    .saturating_add(std::time::Duration::from_secs(5));
 
 pub(super) fn invalid_report_message(arguments: &Value) -> String {
     let evidence_size = arguments["evidence"]
@@ -156,6 +163,32 @@ pub(super) async fn complete(
         RoutineAssignmentStatus::Rewind => None,
     };
     let criteria = criterion_checks(params.criteria.unwrap_or_default())?;
+    let proposed_watch = params
+        .proposed_watch
+        .map(|watch| serde_json::to_value(watch).unwrap_or(Value::Null));
+    // A proposed watch is read twice on its sample reference before anyone
+    // sees it, outside the core lock.
+    let dry_run_plan = match (&verdict, &proposed_watch) {
+        (Some(_), Some(watch)) => {
+            state
+                .core
+                .lock()
+                .await
+                .plan_proposed_watch_dry_run(token, &params.check_id, watch)
+        }
+        _ => None,
+    };
+    let dry_run = match dry_run_plan {
+        Some(plan) => tokio::time::timeout(
+            PROPOSED_WATCH_DRY_RUN_TIMEOUT,
+            tokio::task::spawn_blocking(move || plan.run()),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .or(Some(PlaybookWatchDryRun::Failed)),
+        None => None,
+    };
     let completion = {
         let mut core = state.core.lock().await;
         match verdict {
@@ -169,9 +202,8 @@ pub(super) async fn complete(
                 params
                     .waiting_on
                     .map(|waiting_on| serde_json::to_value(waiting_on).unwrap_or(Value::Null)),
-                params
-                    .proposed_watch
-                    .map(|watch| serde_json::to_value(watch).unwrap_or(Value::Null)),
+                proposed_watch,
+                dry_run,
             ),
             None => core.complete_playbook_evaluation_rewind(
                 token,

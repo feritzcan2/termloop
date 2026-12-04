@@ -2668,6 +2668,14 @@
           "minLength": 1,
           "maxLength": 500,
           "x-utf8-max-bytes": 500
+        },
+        "sampleReference": {
+          "description": "The reference this step waits on now, such as a commit SHA or resource name. TermLoop runs the command twice with it before showing the proposal: a command that fails, prints nothing, or prints different output each time (timestamps, durations) is refused. A proposal without it is not shown.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "pattern": "^[^-\\s][^\\s]*$",
+          "x-utf8-max-bytes": 200
         }
       }
     },

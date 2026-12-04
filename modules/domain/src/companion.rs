@@ -202,6 +202,10 @@ pub struct CompanionProposedAction {
     /// Present for that kind only; the Steward may add only this watch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub watch: Option<crate::PlaybookWatch>,
+    /// The step whose evaluator proposed `watch`. Approving it names the
+    /// watch in that step's completion criteria, which keeps it in use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<String>,
 }
 
 impl CompanionProposedAction {
@@ -215,7 +219,14 @@ impl CompanionProposedAction {
             }
             None => self.kind != CompanionProposedActionKind::PlaybookWatchAdd,
         };
+        let step_ok = self.step_id.as_deref().is_none_or(|step_id| {
+            self.watch.is_some()
+                && !step_id.trim().is_empty()
+                && step_id.len() <= crate::PLAYBOOK_ENTRY_ID_MAX_BYTES
+                && !step_id.chars().any(char::is_control)
+        });
         watch_matches_kind
+            && step_ok
             && self.evidence.len() <= Self::EVIDENCE_MAX_ITEMS
             && self.evidence.iter().all(|item| {
                 !item.trim().is_empty()
@@ -662,6 +673,7 @@ mod tests {
             kind: CompanionProposedActionKind::TaskClose,
             evidence: vec!["Jira: Done".into(), "prd deployed".into()],
             watch: None,
+            step_id: None,
         };
         let mut message = CompanionMessage {
             id: "p:1".into(),
