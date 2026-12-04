@@ -465,6 +465,17 @@ impl CoreRuntime {
         demands
     }
 
+    /// The pull requests the Git-host list last found for the Task's
+    /// branches, for an evaluator to start from. A display read, never
+    /// evidence: the evaluator verifies what it reports. `None` before the
+    /// list has read the Task.
+    pub(crate) fn known_task_pull_requests(&self, task_id: &str) -> Option<Value> {
+        self.git_host_projections
+            .entries
+            .get(task_id)
+            .map(|entry| known_pull_requests(&entry.projection))
+    }
+
     pub fn cached_git_host_pull_request_list(
         &self,
         project_id: &str,
@@ -536,16 +547,11 @@ impl CoreRuntime {
         })
     }
 
-    fn recorded_task_branches(&self, task: &TaskRecord) -> Vec<String> {
-        let Some(binding) = task.branch.as_ref() else {
-            return Vec::new();
-        };
-        self.store
-            .task_branch_sets()
-            .iter()
-            .filter(|set| set.task_id == task.id)
-            .flat_map(|set| &set.memberships)
-            .filter(|membership| membership.repository_root == binding.repository_root)
+    /// The Task's own recorded branches besides its Task branch: never a
+    /// base branch it only checked out or a branch another Task holds.
+    pub(super) fn recorded_task_branches(&self, task: &TaskRecord) -> Vec<String> {
+        self.task_associated_branches(task)
+            .into_iter()
             .map(|membership| membership.ref_name.clone())
             .collect()
     }
@@ -740,6 +746,28 @@ fn projection_refresh_due(projection: &GitHostTaskProjection, now: u64) -> bool 
     );
     projection.freshness == GitHostProjectionFreshness::Stale
         || now.saturating_sub(projection.last_attempt_observed_at_epoch_ms) >= window
+}
+
+fn known_pull_requests(projection: &GitHostTaskProjection) -> Value {
+    serde_json::json!({
+        "source": "gitHostList",
+        "independentlyVerified": false,
+        "observedAtEpochMs": projection.last_success_observed_at_epoch_ms,
+        "truncated": projection.truncated || projection.candidate_truncated,
+        "items": projection
+            .matches
+            .iter()
+            .map(|summary| serde_json::json!({
+                "number": summary.number,
+                "url": summary.url,
+                "state": summary.state,
+                "baseBranch": summary.base_branch,
+                "headBranch": summary.head_branch,
+                "checks": summary.check_rollup,
+                "review": summary.review_signal,
+            }))
+            .collect::<Vec<_>>(),
+    })
 }
 
 fn cached_projection_for_display(
@@ -2358,6 +2386,16 @@ mod tests {
         };
         assert!(moves_playbook_step(&open, &merged));
         assert!(!moves_playbook_step(&merged, &merged), "nothing moved");
+
+        // An evaluator starts from the pull requests of every Task branch,
+        // with their head and base, and is told they are unverified.
+        let known = known_pull_requests(&merged);
+        assert_eq!(known["independentlyVerified"], false);
+        assert_eq!(known["truncated"], true);
+        assert_eq!(known["items"][0]["number"], 458);
+        assert_eq!(known["items"][0]["headBranch"], "NUCLEUS-3021-MASTER");
+        assert_eq!(known["items"][0]["baseBranch"], "master");
+        assert_eq!(known["items"][0]["state"], "merged");
 
         let fresh = GitHostTaskProjection {
             freshness: GitHostProjectionFreshness::Fresh,

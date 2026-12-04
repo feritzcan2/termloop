@@ -205,3 +205,71 @@ fn pushed_remote_refs_are_the_worktree_commits_under_any_remote_name() {
 
     let _ = std::fs::remove_dir_all(repository.parent().unwrap());
 }
+
+#[test]
+fn evidence_ignores_unrelated_reflogs_deleted_branches_and_detached_targets() {
+    let (repository, worktree) = fixture("unrelated-reflogs");
+    git(&worktree, &["switch", "-c", "UKIE-803"]);
+    git(&worktree, &["switch", "-c", "UKIE-803-MASTER", "main"]);
+    git(&worktree, &["switch", "-c", "scratch"]);
+    // A detached checkout names its target as typed; it is not a branch.
+    let short = String::from_utf8(output(&worktree, &["rev-parse", "--short", "HEAD"])).unwrap();
+    git(&worktree, &["checkout", short.trim()]);
+    git(&worktree, &["switch", "UKIE-803-MASTER"]);
+    git(&repository, &["branch", "-D", "scratch"]);
+    // Another worktree's branch with more reflog entries than the walk reads.
+    let head = String::from_utf8(output(&repository, &["rev-parse", "main"])).unwrap();
+    let head = head.trim();
+    git(&repository, &["branch", "noise"]);
+    let mut noise = String::new();
+    for second in 0..1_100 {
+        noise.push_str(&format!(
+            "{head} {head} TermLoop Test <test@termloop.invalid> {} +0000\tupdate: noise\n",
+            1_700_000_000 + second
+        ));
+    }
+    let noise_log = String::from_utf8(output(
+        &repository,
+        &["rev-parse", "--git-path", "logs/refs/heads/noise"],
+    ))
+    .unwrap();
+    std::fs::write(repository.join(noise_log.trim()), noise).unwrap();
+
+    let runner = GitRunner::discover_with_timeout(Duration::from_millis(2_500)).unwrap();
+    let facts = runner
+        .observe_worktree_branches_with_timeout(
+            &repository,
+            &worktree,
+            Duration::from_millis(2_500),
+        )
+        .unwrap();
+    assert!(!facts.truncated);
+    let master = facts
+        .observations
+        .iter()
+        .find(|observation| observation.reference.as_bytes() == b"refs/heads/UKIE-803-MASTER")
+        .unwrap();
+    assert_eq!(
+        master
+            .parent_reference
+            .as_ref()
+            .map(|parent| parent.as_bytes()),
+        Some(b"refs/heads/main".as_slice())
+    );
+    let mut names = facts
+        .branches
+        .iter()
+        .map(|branch| String::from_utf8(branch.as_bytes().to_vec()).unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "refs/heads/UKIE-803",
+            "refs/heads/UKIE-803-MASTER",
+            "refs/heads/generated"
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(repository.parent().unwrap());
+}

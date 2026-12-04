@@ -60,6 +60,28 @@ fn branch_membership_is_durable_monotonic_bounded_and_deleted_with_task() {
     assert_eq!(retried.memberships[0].id, "branch-1");
     assert_eq!(store.revision(), revision);
 
+    // The truncation flag reports the latest read: an incomplete read sets
+    // it without dropping memberships, and a later complete read clears it.
+    let truncated = store
+        .reconcile_task_branch_set(&authority, "task-branches", 1, "/repo/.git", vec![], true)
+        .unwrap();
+    assert!(truncated.evidence_truncated);
+    assert_eq!(truncated.memberships.len(), 1);
+    let complete = store
+        .reconcile_task_branch_set(&authority, "task-branches", 1, "/repo/.git", vec![], false)
+        .unwrap();
+    assert!(!complete.evidence_truncated);
+    assert_eq!(complete.memberships.len(), 1);
+    let revision = store.revision();
+    store
+        .reconcile_task_branch_set(&authority, "task-branches", 1, "/repo/.git", vec![], false)
+        .unwrap();
+    assert_eq!(
+        store.revision(),
+        revision,
+        "an unchanged read writes nothing"
+    );
+
     drop(store);
     let mut reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.task_branch_sets()[0].memberships.len(), 1);

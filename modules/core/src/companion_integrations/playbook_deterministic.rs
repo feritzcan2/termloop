@@ -167,7 +167,11 @@ impl CoreRuntime {
                 .flatten(),
             check,
             watch,
-            snapshot: snapshot(task),
+            snapshot: {
+                let mut snapshot = snapshot(task);
+                snapshot.recorded_branches = self.recorded_task_branches(task);
+                snapshot
+            },
             github: (!commit_check)
                 .then(|| self.github_client.clone())
                 .flatten(),
@@ -492,16 +496,17 @@ fn read_task_branch_pull_requests(
     pull_requests.dedup_by(|left, right| identity(left) == identity(right));
     PullRequestRead::Read {
         repository,
-        branch: branch.clone(),
+        branch: task_branch_names(task).collect::<Vec<_>>().join(" or "),
         pull_requests,
         truncated,
     }
 }
 
-/// The pull request candidates a gate reads: the durable Task branch and the
-/// remote branches holding commits the Task worktree made. Other branches the
-/// worktree only checked out are display aliases, not the work this gate is
-/// about.
+/// The pull request candidates a gate reads: the durable Task branch, the
+/// branches the Task's worktree opened for the same work (even after their
+/// remote branch was deleted on merge), and the remote branches holding
+/// commits the Task worktree made. Base branches the worktree only checked
+/// out, and branches another Task holds, are not the work this gate is about.
 fn gate_candidates(
     task: &TaskSnapshot,
     branch: &str,
@@ -509,10 +514,17 @@ fn gate_candidates(
     runner: &GitRunner,
     remaining: &dyn Fn() -> Result<Duration, Fallback>,
 ) -> Result<LocalObservation, Fallback> {
+    let mut names = vec![branch.as_bytes().to_vec()];
+    for name in task_branch_names(task).skip(1) {
+        let name = name.as_bytes().to_vec();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
     let branches = runner
         .observe_branch_remotes_including_missing_with_timeout(
             repository_root,
-            &[branch.as_bytes().to_vec()],
+            &names,
             remaining()?,
         )
         .map_err(|error| local_fallback(map_git_error(&error)))?;
@@ -542,6 +554,16 @@ fn gate_candidates(
             candidate_truncated: false,
         },
     ))
+}
+
+/// The Task branch, then its associated branches, as short names.
+fn task_branch_names(task: &TaskSnapshot) -> impl Iterator<Item = &str> {
+    task.branch_name.as_deref().into_iter().chain(
+        task.recorded_branches
+            .iter()
+            .filter_map(|reference| reference.strip_prefix("refs/heads/"))
+            .filter(|name| !name.is_empty()),
+    )
 }
 
 fn identity(summary: &PullRequestSummary) -> (String, String, String, Option<String>, String, u64) {
@@ -618,11 +640,10 @@ fn planned_check(milestone: &PlaybookMilestone) -> Option<PlaybookDeterministicC
 }
 
 /// Whether a newer pull request than the one the watched step recorded is
-/// open on the Task branch. Pure.
+/// open on the Task's branches. Pure.
 pub(crate) fn watch_decision(watch: &RestartWatch, read: &PullRequestRead) -> WatchDecision {
     // A partial read can neither prove a newer pull request nor the newest.
     let PullRequestRead::Read {
-        branch,
         pull_requests,
         truncated: false,
         ..
@@ -652,8 +673,9 @@ pub(crate) fn watch_decision(watch: &RestartWatch, read: &PullRequestRead) -> Wa
             .max_by_key(|summary| summary.number)
             .map_or(WatchDecision::Quiet, |newer| {
                 WatchDecision::Restart(bounded_evidence(format!(
-                    "PR #{} from {branch} on {} was opened after PR #{recorded}.",
+                    "PR #{} from {} on {} was opened after PR #{recorded}.",
                     newer.number,
+                    newer.head_branch,
                     summary_repository(newer)
                 )))
             }),
@@ -776,8 +798,9 @@ pub(crate) fn decide_focused(
             .max_by_key(|summary| summary.number)
     {
         return DeterministicDecision::Waiting(bounded_evidence(format!(
-            "PR #{} from {branch} on {} is {}{} and not merged yet; PR #{} merged earlier.",
+            "PR #{} from {} on {} is {}{} and not merged yet; PR #{} merged earlier.",
             newer.number,
+            newer.head_branch,
             summary_repository(newer),
             if newer.state == PullRequestState::Draft {
                 "a draft"
@@ -811,8 +834,9 @@ pub(crate) fn decide_focused(
             return match check.kind {
                 PlaybookDeterministicCheckKind::PullRequestOpen => {
                     DeterministicDecision::Passed(bounded_evidence(format!(
-                        "PR #{} from {branch} on {} was opened and has merged into {}.",
+                        "PR #{} from {} on {} was opened and has merged into {}.",
                         merged.number,
+                        merged.head_branch,
                         summary_repository(merged),
                         merged.base_branch
                     )))
@@ -825,14 +849,16 @@ pub(crate) fn decide_focused(
         let merged_check = check.kind == PlaybookDeterministicCheckKind::PullRequestMerged;
         let evidence = if merged_check && open.len() == 1 {
             format!(
-                "PR #{} from {branch} on {} is open{target} and not merged yet.",
+                "PR #{} from {} on {} is open{target} and not merged yet.",
                 open[0].number,
+                open[0].head_branch,
                 summary_repository(open[0])
             )
         } else if drafts.len() == 1 {
             format!(
-                "PR #{} from {branch} on {} is still a draft{target}.",
+                "PR #{} from {} on {} is still a draft{target}.",
                 drafts[0].number,
+                drafts[0].head_branch,
                 summary_repository(drafts[0])
             )
         } else if merged_check {

@@ -279,14 +279,15 @@ fn summary_request(
 /// the Task's commit summary shows. A Playbook gate reads this instead of the
 /// display cache.
 ///
-/// An Agent may continue the Task on a branch it created from the Task branch
-/// in the same worktree (for example a ticket-named branch). Those descendants
-/// are counted against the Task's own base too, so committing there satisfies
-/// the gate exactly as committing on the Task branch would.
+/// An Agent may continue the Task on another branch it opened in the same
+/// worktree: a ticket-named branch continued from the Task branch, or a
+/// cherry-pick branch cut from another base. Commits there satisfy the gate
+/// exactly as commits on the Task branch would.
 #[derive(Clone)]
 pub(crate) struct TaskBranchCommitProbe {
     repository_root: String,
-    /// The Task branch first, then its descendants in membership order.
+    /// The Task branch first, then its associated branches in membership
+    /// order.
     branches: Vec<(String, BranchCommitSummaryRequest)>,
 }
 
@@ -324,8 +325,8 @@ impl TaskBranchCommitProbe {
 }
 
 impl CoreRuntime {
-    /// The commit read for this Task's current branch and the branches it was
-    /// continued on, or `None` when it has no branch.
+    /// The commit read for this Task's current branch and every other branch
+    /// its worktree opened for the same work, or `None` when it has no branch.
     pub(crate) fn task_branch_commit_probe(&self, task_id: &str) -> Option<TaskBranchCommitProbe> {
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let binding = task.branch.as_ref()?;
@@ -334,79 +335,79 @@ impl CoreRuntime {
             binding.name.clone(),
             summary_request(binding, recorded_base.as_ref()),
         )];
-        branches.extend(
-            self.task_descendant_branches(task, binding)
-                .into_iter()
-                .map(|name| {
-                    let request = summary_request(
-                        &TaskBranchBinding {
-                            repository_root: binding.repository_root.clone(),
-                            name: name.clone(),
-                        },
-                        recorded_base.as_ref(),
-                    );
-                    (name, request)
-                }),
-        );
+        branches.extend(self.task_associated_branch_requests(
+            task,
+            binding,
+            recorded_base.as_ref(),
+        ));
         Some(TaskBranchCommitProbe {
             repository_root: binding.repository_root.clone(),
             branches,
         })
     }
 
-    /// Worktree-observed branches created from the Task branch, directly or
-    /// through another such branch, that no other Task holds.
-    fn task_descendant_branches(
+    /// One request per associated branch. A branch continued from the Task
+    /// branch, directly or through another such branch, counts against the
+    /// Task's own base, exactly as the Task branch does. Any other branch,
+    /// such as a cherry-pick branch cut from another base, counts only the
+    /// commits made after the worktree first saw it.
+    fn task_associated_branch_requests(
         &self,
         task: &TaskRecord,
         binding: &TaskBranchBinding,
-    ) -> Vec<String> {
-        let Some(set) = self
-            .store
-            .task_branch_sets()
-            .iter()
-            .find(|set| set.task_id == task.id)
-        else {
-            return Vec::new();
-        };
-        let held_elsewhere = |ref_name: &str| {
-            self.store.tasks().iter().any(|candidate| {
-                candidate.id != task.id
-                    && candidate.branch.as_ref().is_some_and(|other| {
-                        other.repository_root == binding.repository_root
-                            && format!("refs/heads/{}", other.name) == ref_name
-                    })
-            })
-        };
+        recorded_base: Option<&(String, String)>,
+    ) -> Vec<(String, BranchCommitSummaryRequest)> {
+        let associated = self.task_associated_branches(task);
         let mut family = vec![format!("refs/heads/{}", binding.name)];
-        let mut descendants = Vec::new();
         // Memberships are bounded; each pass adopts at least one or stops.
         loop {
-            let adopted = set
-                .memberships
+            let adopted = associated
                 .iter()
                 .filter(|membership| {
-                    membership.repository_root == binding.repository_root
-                        && !family.contains(&membership.ref_name)
+                    !family.contains(&membership.ref_name)
                         && membership
                             .parent_ref_name
                             .as_ref()
                             .is_some_and(|parent| family.contains(parent))
-                        && !held_elsewhere(&membership.ref_name)
                 })
-                .filter_map(|membership| {
-                    let name = membership.ref_name.strip_prefix("refs/heads/")?;
-                    (!name.is_empty()).then(|| (membership.ref_name.clone(), name.to_owned()))
-                })
+                .map(|membership| membership.ref_name.clone())
                 .collect::<Vec<_>>();
             if adopted.is_empty() {
-                return descendants;
+                break;
             }
-            for (ref_name, name) in adopted {
-                family.push(ref_name);
-                descendants.push(name);
-            }
+            family.extend(adopted);
         }
+        associated
+            .into_iter()
+            .filter_map(|membership| {
+                let name = membership
+                    .ref_name
+                    .strip_prefix("refs/heads/")
+                    .filter(|name| !name.is_empty())?
+                    .to_owned();
+                let request = if family.contains(&membership.ref_name) {
+                    summary_request(
+                        &TaskBranchBinding {
+                            repository_root: binding.repository_root.clone(),
+                            name: name.clone(),
+                        },
+                        recorded_base,
+                    )
+                } else {
+                    BranchCommitSummaryRequest::with_recorded_base(
+                        name.as_bytes().to_vec(),
+                        membership
+                            .parent_ref_name
+                            .as_deref()
+                            .unwrap_or(&membership.ref_name)
+                            .as_bytes()
+                            .to_vec(),
+                        membership.first_observed_oid.as_bytes().to_vec(),
+                    )
+                };
+                Some((name, request))
+            })
+            .collect()
     }
 
     pub fn plan_task_branch_commit_summary_list(

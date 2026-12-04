@@ -69,6 +69,7 @@ fn managed_task_slug(title: &str) -> String {
 
 pub(crate) mod archive;
 mod branch_binding;
+mod branch_roles;
 mod branch_commits;
 mod changes;
 mod cleanup;

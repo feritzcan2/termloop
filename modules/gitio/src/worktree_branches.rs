@@ -137,18 +137,34 @@ impl GitRunner {
         };
         evidence.truncated = truncated;
         apply_head_reflog(&mut evidence, &head_entries)?;
+        retain_existing_branches(&mut evidence, worktree_root, &mut scope);
 
-        let creation_outcome = scope.execute(
-            GitOperation::ReadReflog,
-            worktree_root,
-            [
-                "log",
-                "-g",
-                "--all",
-                "--format=%gD%x00%H%x00%gs%x00",
-                "--max-count=1025",
-            ],
-        );
+        // Walk only the reflogs of branches this worktree used: a shared
+        // repository's other worktrees and branches would otherwise exhaust
+        // the entry limit and mark every worktree's evidence truncated.
+        // Branches deleted since are ignored rather than failing the walk.
+        if evidence.branches.is_empty() {
+            return Ok(evidence);
+        }
+        let mut creation_arguments = vec![
+            OsString::from("log"),
+            OsString::from("-g"),
+            OsString::from("--ignore-missing"),
+            OsString::from("--format=%gD%x00%H%x00%gs%x00"),
+            OsString::from(format!(
+                "--max-count={}",
+                BRANCH_CREATION_REFLOG_ENTRY_LIMIT + 1
+            )),
+        ];
+        for reference in &evidence.branches {
+            match termloop_platform::os_string_from_process_bytes(reference.as_bytes().to_vec()) {
+                Ok(argument) => creation_arguments.push(argument),
+                Err(_) => evidence.truncated = true,
+            }
+        }
+        creation_arguments.push(OsString::from("--"));
+        let creation_outcome =
+            scope.execute(GitOperation::ReadReflog, worktree_root, creation_arguments);
         match creation_outcome {
             Ok(outcome)
                 if matches!(outcome.termination, CommandTermination::Exited { code: 0 }) =>
@@ -433,6 +449,51 @@ fn parse_branch_creation_reflogs(
         );
     }
     Ok((observations, entries > BRANCH_CREATION_REFLOG_ENTRY_LIMIT))
+}
+
+/// A checkout subject names its target as typed, so a detached checkout of
+/// `origin/main` or an abbreviated commit reads like a local branch. Keep only
+/// names that are local branches now; a branch deleted before it was ever
+/// observed is dropped with them.
+fn retain_existing_branches(
+    evidence: &mut WorktreeBranchEvidence,
+    worktree_root: &Path,
+    scope: &mut GitCommandScope<'_>,
+) {
+    if evidence.branches.is_empty() {
+        return;
+    }
+    let mut arguments = vec![
+        OsString::from("for-each-ref"),
+        OsString::from("--format=%(refname)"),
+    ];
+    for reference in &evidence.branches {
+        match termloop_platform::os_string_from_process_bytes(reference.as_bytes().to_vec()) {
+            Ok(argument) => arguments.push(argument),
+            Err(_) => evidence.truncated = true,
+        }
+    }
+    let existing = match scope.execute(GitOperation::ListLocalBranches, worktree_root, arguments) {
+        Ok(outcome) if matches!(outcome.termination, CommandTermination::Exited { code: 0 }) => {
+            outcome
+                .stdout
+                .split(|byte| *byte == b'\n')
+                .map(strip_git_line_cr)
+                .filter(|line| !line.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect::<Vec<_>>()
+        }
+        // Unproven names stay; the evidence says it is incomplete.
+        _ => {
+            evidence.truncated = true;
+            return;
+        }
+    };
+    let exists = |reference: &GitRefName| existing.iter().any(|line| line == reference.as_bytes());
+    evidence.branches.retain(exists);
+    evidence
+        .observations
+        .retain(|observation| exists(&observation.reference));
 }
 
 fn apply_branch_creations(

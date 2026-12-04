@@ -653,12 +653,13 @@ impl CoreRuntime {
             .parent_ref_name
             .clone()
             .unwrap_or_else(|| membership.ref_name.clone());
-        let (role, held_by_task_id) = associated_branch_role(
-            self,
+        let branch_role = self.task_branch_role(
             task,
             &membership.repository_root,
             &membership.ref_name,
+            membership.parent_ref_name.as_deref(),
         );
+        let (role, held_by_task_id) = (branch_role.label(), branch_role.held_by_task_id());
         Ok(TaskCommitBranchSelection {
             branch_id: membership.id.clone(),
             binding: TaskBranchBinding {
@@ -694,48 +695,6 @@ fn observe_repository(
         return Err(CoreError::BranchMutationConflict);
     }
     Ok(runner)
-}
-
-fn associated_branch_role(
-    runtime: &CoreRuntime,
-    task: &termloop_domain::TaskRecord,
-    repository_root: &str,
-    ref_name: &str,
-) -> (&'static str, Option<String>) {
-    let is_base = task
-        .branch
-        .as_ref()
-        .and_then(|binding| runtime.task_recorded_branch_base(&task.id, binding))
-        .and_then(|(reference, _)| display_ref_name(reference.as_bytes()).ok())
-        .is_some_and(|name| format!("refs/heads/{name}") == ref_name);
-    if is_base {
-        return ("baseBranch", None);
-    }
-    match runtime.store.tasks().iter().find(|candidate| {
-        candidate.id != task.id
-            && candidate.project_id == task.project_id
-            && candidate.branch.as_ref().is_some_and(|binding| {
-                binding.repository_root == repository_root
-                    && format!("refs/heads/{}", binding.name) == ref_name
-            })
-    }) {
-        Some(holder) => ("heldByOtherTask", Some(holder.id.clone())),
-        None => ("associated", None),
-    }
-}
-
-fn display_ref_name(bytes: &[u8]) -> Result<String, CoreError> {
-    let reference = std::str::from_utf8(bytes).map_err(|_| CoreError::RepositoryUnavailable)?;
-    reference
-        .strip_prefix("refs/heads/")
-        .or_else(|| {
-            reference
-                .strip_prefix("refs/remotes/")
-                .and_then(|value| value.split_once('/').map(|(_, branch)| branch))
-        })
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
-        .ok_or(CoreError::RepositoryUnavailable)
 }
 
 fn project_commit(

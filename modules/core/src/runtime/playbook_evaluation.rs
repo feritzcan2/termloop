@@ -611,12 +611,16 @@ impl CoreRuntime {
             .expect("authenticated evaluation")
             .read = true;
         let step_state = self.playbook_step_state_for_evaluator(&evaluation);
-        Ok(json!({
+        let mut read = json!({
             "assignment": evaluation.assignment,
             "task": task,
             "sourceSessionId": evaluation.source_session_id,
             "stepState": step_state,
-        }))
+        });
+        if let Some(pull_requests) = self.known_task_pull_requests(&evaluation.task_id) {
+            read["pullRequests"] = pull_requests;
+        }
+        Ok(read)
     }
 
     #[allow(clippy::too_many_arguments)]

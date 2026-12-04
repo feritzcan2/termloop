@@ -6,7 +6,9 @@ use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
 
 impl Store {
     /// Monotonically adds exact-worktree branch evidence to the Task's bounded
-    /// current membership set. Existing rows retain their first observation.
+    /// current membership set. Existing rows retain their first observation;
+    /// the truncation flag reports the latest observation, so a later complete
+    /// read clears it.
     pub fn reconcile_task_branch_set(
         &mut self,
         _authority: &CoreWriteAuthority,
@@ -91,8 +93,8 @@ impl Store {
         }
 
         if additions.is_empty()
-            && existing_index.is_none_or(|index| {
-                !evidence_truncated || self.state.task_branch_sets[index].evidence_truncated
+            && existing_index.map_or(!evidence_truncated, |index| {
+                self.state.task_branch_sets[index].evidence_truncated == evidence_truncated
             })
         {
             return Ok(existing_index
@@ -107,7 +109,7 @@ impl Store {
         let previous = self.state.clone();
         let set = if let Some(index) = existing_index {
             let set = &mut self.state.task_branch_sets[index];
-            set.evidence_truncated |= evidence_truncated;
+            set.evidence_truncated = evidence_truncated;
             set.memberships.extend(additions);
             set
         } else {

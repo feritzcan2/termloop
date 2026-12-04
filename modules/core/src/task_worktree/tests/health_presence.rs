@@ -290,6 +290,56 @@ fn exact_worktree_branch_evidence_becomes_durable_and_drives_commit_review() {
 }
 
 #[test]
+fn a_branch_cut_from_another_base_counts_only_its_own_commits() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);
+    let runner = GitRunner::discover().unwrap();
+    std::fs::write(destination.join("task.txt"), "task\n").unwrap();
+    termloop_gitio::test_support::commit_all(&runner, &destination, "task commit").unwrap();
+    // A promotion branch cut from the base, not from the Task branch, the way
+    // a cherry-pick branch for another target is.
+    termloop_gitio::test_support::checkout(&runner, &destination, "origin/main").unwrap();
+    termloop_gitio::test_support::checkout_new_branch(&runner, &destination, "feature/promotion")
+        .unwrap();
+    std::fs::write(destination.join("promotion.txt"), "promotion\n").unwrap();
+    termloop_gitio::test_support::commit_all(&runner, &destination, "promotion commit").unwrap();
+
+    let observed = fixture
+        .runtime
+        .plan_task_worktree_health(&task_id)
+        .unwrap()
+        .observe();
+    fixture
+        .runtime
+        .apply_observed_task_worktree_health(observed, 10)
+        .unwrap();
+    let projected = fixture.runtime.task_current_projection(&task_id).unwrap();
+    assert_eq!(projected["branches"]["evidence_truncated"], false);
+    let promotion = projected["branches"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|branch| branch["name"] == "feature/promotion")
+        .unwrap();
+    assert_eq!(promotion["role"], "associated");
+
+    let states = fixture
+        .runtime
+        .task_branch_commit_probe(&task_id)
+        .unwrap()
+        .observe()
+        .unwrap();
+    let counts = states
+        .iter()
+        .map(|(name, state)| match state {
+            termloop_gitio::BranchCommitState::Available { count, .. } => (name.as_str(), *count),
+            other => panic!("{name} unavailable: {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(counts, [("feature/cleanup", 1), ("feature/promotion", 1)]);
+}
+
+#[test]
 fn cleanup_presence_uses_one_bounded_running_or_reserved_resume_predicate() {
     let mut fixture = Fixture::new();
     let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);

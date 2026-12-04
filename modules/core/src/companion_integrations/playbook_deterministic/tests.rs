@@ -1138,3 +1138,66 @@ fn a_new_pull_request_sends_the_task_back_from_any_later_step_only_when_opted_in
     assert_eq!(runtime.playbook_step_due_epoch_ms("routine-pr"), Some(0));
     let _ = std::fs::remove_dir_all(root);
 }
+
+#[test]
+fn each_target_reads_its_own_pull_request_across_the_task_branches() {
+    // The Task branch carries the development pull request; a cherry-pick
+    // branch the worktree opened carries the master promotion.
+    let development = pull_request(10, Merged, "development", Passing);
+    let mut promotion = pull_request(11, Open, "master", Pending);
+    promotion.head_branch = "feature/login-MASTER".into();
+    let read = PullRequestRead::Read {
+        repository: "github.com/acme/widgets".into(),
+        branch: "feature/login or feature/login-MASTER".into(),
+        pull_requests: vec![development, promotion],
+        truncated: false,
+    };
+    assert_eq!(
+        decide(&check(PullRequestMerged, Some("development")), &read),
+        DeterministicDecision::Passed(
+            "PR #10 merged on github.com/acme/widgets targeting development.".into()
+        )
+    );
+    assert_eq!(
+        decide(&check(PullRequestOpen, Some("master")), &read),
+        DeterministicDecision::Passed(
+            "PR #11 open on github.com/acme/widgets targeting master.".into()
+        )
+    );
+    assert_eq!(
+        decide(&check(PullRequestMerged, Some("master")), &read),
+        DeterministicDecision::Waiting(
+            "PR #11 from feature/login-MASTER on github.com/acme/widgets is open targeting master and not merged yet."
+                .into()
+        )
+    );
+    // Without a target, pull requests from every Task branch count: the
+    // promotion is the only open one.
+    assert_eq!(
+        decide(&check(PullRequestOpen, None), &read),
+        DeterministicDecision::Passed(
+            "PR #11 open on github.com/acme/widgets targeting master.".into()
+        )
+    );
+}
+
+#[test]
+fn task_branch_names_lead_with_the_task_branch() {
+    let task = TaskSnapshot {
+        task_id: "task".into(),
+        project_id: "project".into(),
+        branch_name: Some("feature/login".into()),
+        repository_root: None,
+        worktree_path: None,
+        worktree_generation: 1,
+        recorded_branches: vec![
+            "refs/heads/feature/login-MASTER".into(),
+            "refs/remotes/origin/elsewhere".into(),
+        ],
+        force_refresh: false,
+    };
+    assert_eq!(
+        task_branch_names(&task).collect::<Vec<_>>(),
+        ["feature/login", "feature/login-MASTER"]
+    );
+}

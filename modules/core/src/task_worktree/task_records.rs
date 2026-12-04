@@ -770,14 +770,13 @@ impl CoreRuntime {
                     .parent_ref_name
                     .as_deref()
                     .and_then(display_branch_ref);
-                let (role, held_by_task_id) = self.task_branch_membership_role(
+                let branch_role = self.task_branch_role(
                     task,
                     &membership.repository_root,
                     &membership.ref_name,
-                    recorded_base
-                        .as_ref()
-                        .map(|(reference, _)| reference.as_str()),
+                    membership.parent_ref_name.as_deref(),
                 );
+                let (role, held_by_task_id) = (branch_role.label(), branch_role.held_by_task_id());
                 items.push(json!({
                     "branch_id": membership.id,
                     "name": name,
@@ -810,33 +809,6 @@ impl CoreRuntime {
             "items": items,
         })
     }
-
-    fn task_branch_membership_role(
-        &self,
-        task: &TaskRecord,
-        repository_root: &str,
-        ref_name: &str,
-        recorded_base_ref: Option<&str>,
-    ) -> (&'static str, Option<String>) {
-        if recorded_base_ref
-            .and_then(local_counterpart_ref)
-            .is_some_and(|base| base == ref_name)
-        {
-            return ("baseBranch", None);
-        }
-        let held = self.store.tasks().iter().find(|candidate| {
-            candidate.id != task.id
-                && candidate.project_id == task.project_id
-                && candidate.branch.as_ref().is_some_and(|binding| {
-                    binding.repository_root == repository_root
-                        && format!("refs/heads/{}", binding.name) == ref_name
-                })
-        });
-        match held {
-            Some(held) => ("heldByOtherTask", Some(held.id.clone())),
-            None => ("associated", None),
-        }
-    }
 }
 
 fn parse_developer_notes(params: &Value, key: &str) -> Result<Vec<TaskDeveloperNote>, CoreError> {
@@ -860,7 +832,7 @@ fn parse_developer_notes(params: &Value, key: &str) -> Result<Vec<TaskDeveloperN
     Ok(notes)
 }
 
-fn display_branch_ref(reference: &str) -> Option<String> {
+pub(super) fn display_branch_ref(reference: &str) -> Option<String> {
     reference
         .strip_prefix("refs/heads/")
         .or_else(|| {
@@ -870,10 +842,6 @@ fn display_branch_ref(reference: &str) -> Option<String> {
         })
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
-}
-
-fn local_counterpart_ref(reference: &str) -> Option<String> {
-    display_branch_ref(reference).map(|name| format!("refs/heads/{name}"))
 }
 
 fn normalized_required_text(params: &Value, key: &str, limit: usize) -> Result<String, CoreError> {

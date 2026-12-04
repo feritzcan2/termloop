@@ -54,7 +54,7 @@ fn evaluation_forks_apply_selected_model_and_permissions_with_visible_instructio
                 launch.provenance().template_ref,
                 "builtin.agent.playbook-evaluator"
             );
-            assert_eq!(launch.provenance().template_version, 10);
+            assert_eq!(launch.provenance().template_version, 11);
             assert_eq!(launch.inspectable_manifest().target.permission, permission);
             assert_eq!(
                 launch.delivered_prompt().unwrap(),
@@ -69,6 +69,9 @@ fn evaluation_forks_apply_selected_model_and_permissions_with_visible_instructio
             // server connects; the prompt makes it wait instead of giving up.
             assert!(prompt.contains("still be connecting"));
             assert!(prompt.contains("sleep 5"));
+            // A pull request from any of the Task's own branches is its own.
+            assert!(prompt.contains("`task.branches`"));
+            assert!(prompt.contains("`pullRequests`"));
             assert!(prompt.contains("invalidArguments"));
             assert!(prompt.contains("retry the same check"));
             assert!(prompt.contains("Never repeat an accepted report"));
