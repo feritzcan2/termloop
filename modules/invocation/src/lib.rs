@@ -140,7 +140,7 @@ const ROUTINE_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const PLAYBOOK_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.playbook",
-    version: 36,
+    version: 37,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook.md"),
 };
 
