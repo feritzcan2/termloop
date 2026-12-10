@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 
 import type { LayoutDocument } from "./layout/model.js";
 import type { NotificationPreferences } from "./notification-preferences.js";
+import type { RendererErrorReport } from "./renderer-error-report.js";
 import type {
   ConnectionProfileConnectInput,
   RemoteHostTransport,
@@ -79,6 +80,8 @@ contextBridge.exposeInMainWorld("termloop", {
   launchAtLoginSet: (enabled: boolean) => ipcRenderer.invoke("termloop:launch-at-login-set", enabled),
   telemetryGet: () => ipcRenderer.invoke("termloop:telemetry-get"),
   telemetrySet: (enabled: boolean) => ipcRenderer.invoke("termloop:telemetry-set", enabled),
+  rendererErrorReport: (report: RendererErrorReport) =>
+    ipcRenderer.invoke("termloop:renderer-error-report", report),
   pickLocalFolder: (defaultPath?: string) => ipcRenderer.invoke("termloop:pick-local-folder", defaultPath),
   mobileAccessPairing: () => ipcRenderer.invoke("termloop:mobile-access-pairing"),
   remoteMobileAccessPairing: (profileId: string) => ipcRenderer.invoke("termloop:remote-mobile-access-pairing", profileId),

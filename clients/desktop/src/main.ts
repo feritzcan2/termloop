@@ -130,7 +130,12 @@ import {
 } from "./notification-preferences.js";
 import { NotificationPreferencesFileStore } from "./platform/notification-preferences-store.js";
 import { launchAtLoginStatus, setLaunchAtLogin } from "./platform/launch-at-login.js";
-import { desktopTelemetryStatus, setDesktopTelemetryEnabled, startDesktopTelemetry } from "./platform/telemetry.js";
+import {
+  desktopTelemetryStatus,
+  reportRendererError,
+  setDesktopTelemetryEnabled,
+  startDesktopTelemetry,
+} from "./platform/telemetry.js";
 
 declare const TERMLOOP_COMPILED_DEV_PROFILE: string | null;
 
@@ -396,6 +401,11 @@ handleIpc("termloop:telemetry-set", (event, enabled: unknown) => {
   requireMainRenderer(event);
   if (typeof enabled !== "boolean") throw new Error("invalidTelemetry");
   return setDesktopTelemetryEnabled(enabled);
+});
+
+handleIpc("termloop:renderer-error-report", (event, report: unknown) => {
+  requireMainRenderer(event);
+  reportRendererError(report);
 });
 
 /// The OS folder panel, offered next to the daemon's own folder listing. It can

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
   IPCMode,
+  captureException,
   childProcessIntegration,
   close,
   contextLinesIntegration,
@@ -17,8 +18,10 @@ import {
   normalizePathsIntegration,
   onUncaughtExceptionIntegration,
   onUnhandledRejectionIntegration,
+  withScope,
 } from "@sentry/electron/main";
 
+import { parseRendererErrorReport, rendererErrorKey } from "../renderer-error-report.js";
 import type { TelemetryStatus } from "../telemetry-status.js";
 import {
   LOCAL_MARKER_FILE,
@@ -49,10 +52,11 @@ function unavailable(options: DesktopTelemetryOptions | undefined): options is u
 }
 
 /**
- * Sends release-health sessions and main-process error reports. Breadcrumbs,
- * minidumps, local variables, screenshots, renderer instrumentation, IP
- * address, and host name are never collected; home directory paths are
- * replaced with `~`. Must run before the app is ready.
+ * Sends release-health sessions and main-process error reports, plus the
+ * renderer's uncaught errors relayed through `reportRendererError`.
+ * Breadcrumbs, minidumps, local variables, screenshots, renderer performance
+ * instrumentation, IP address, and host name are never collected; home
+ * directory paths are replaced with `~`. Must run before the app is ready.
  */
 export function startDesktopTelemetry(options: DesktopTelemetryOptions): void {
   configured = options;
@@ -98,6 +102,28 @@ export function startDesktopTelemetry(options: DesktopTelemetryOptions): void {
     beforeSendTransaction: () => null,
   });
   running = true;
+}
+
+const RENDERER_REPORT_LIMIT = 50;
+const reportedRendererErrors = new Set<string>();
+
+/** Reports a renderer error once per launch, up to a fixed number of distinct errors. */
+export function reportRendererError(value: unknown): void {
+  if (!running) return;
+  const report = parseRendererErrorReport(value);
+  if (!report) return;
+  const key = rendererErrorKey(report);
+  if (reportedRendererErrors.has(key) || reportedRendererErrors.size >= RENDERER_REPORT_LIMIT) return;
+  reportedRendererErrors.add(key);
+  const error = new Error(report.message);
+  error.name = report.name;
+  error.stack = report.stack ?? `${report.name}: ${report.message}`;
+  withScope((scope) => {
+    scope.setTag("process", "renderer");
+    captureException(error, {
+      mechanism: { type: report.kind === "error" ? "onerror" : "onunhandledrejection", handled: false },
+    });
+  });
 }
 
 export function desktopTelemetryStatus(): TelemetryStatus {
