@@ -1,6 +1,6 @@
 import { Icon, agentIconName, type IconName } from "./Icon.js";
 import type { AgentCapabilityDto } from "@termloop/contract/current";
-import type { WorkspaceView } from "../workspace-view-memory.js";
+import type { SidebarView } from "../all-projects-view-memory.js";
 import type { ReactNode } from "react";
 import type { QuickActionShortcut } from "../quick-action-shortcuts.js";
 import { groupQuickActionShortcuts } from "../quick-action-shortcut-order.js";
@@ -10,15 +10,15 @@ import { QuickActionShortcutLaunchers, type QuickActionShortcutLaunchersProps } 
 
 export type { WorkspaceView } from "../workspace-view-memory.js";
 
-export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents = [], select, launchTerminal, launchAgent, setupDevServer, runDevServer, attentionCount = 0, taskAttentionCount = 0, viewAction, settingsAction, setupAgents, workflowLauncher, shortcutLaunchers, providerShortcuts = [], configureAgent }: {
-  view: WorkspaceView;
+export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents = [], select, launchTerminal, launchAgent, setupDevServer, runDevServer, attentionCount = 0, taskAttentionCount = 0, showAllProjects = false, otherProjectsAttentionCount = 0, viewAction, settingsAction, setupAgents, workflowLauncher, shortcutLaunchers, providerShortcuts = [], configureAgent }: {
+  view: SidebarView;
   /// False while another rail (Skills, MCP, Prompts) owns the sidebar: the bar
   /// keeps its place and its launch actions, but no tab claims to be showing
   /// what is below it.
   viewActive?: boolean;
   disabled: boolean;
   agents?: readonly AgentCapabilityDto[];
-  select(view: WorkspaceView): void;
+  select(view: SidebarView): void;
   launchTerminal(): Promise<void>;
   launchAgent(agentId: string): Promise<void>;
   workflowLauncher?: ReactNode;
@@ -43,6 +43,12 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
   /// The subset of those agents running inside a Task, so the Tasks tab lights
   /// up too even while another view has the rail.
   taskAttentionCount?: number;
+  /// Offers the cross-Project agent view. It compares Projects, so the caller
+  /// leaves it off until there is more than one.
+  showAllProjects?: boolean;
+  /// Live agents waiting on the user in Projects other than the selected one:
+  /// the waiting work no other tab on this bar can show.
+  otherProjectsAttentionCount?: number;
   /// The selected view's one primary action — Create Task, agent search —
   /// rendered beside the tabs. The rails below carry no title row of their
   /// own, so this slot is where those actions live. The bar is two rows: the
@@ -54,7 +60,7 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
   /// far edge so Create Task remains beside the Tasks tab.
   settingsAction?: { label: string; icon: IconName; run(): void; pressed?: boolean; disabled?: boolean } | undefined;
 }) {
-  const selected = (candidate: WorkspaceView) => viewActive && view === candidate;
+  const selected = (candidate: SidebarView) => viewActive && view === candidate;
   return (
     <div className="workspace-view-bar">
       <div className="workspace-view-row">
@@ -77,6 +83,15 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
             title="Tasks and Sessions"
             onClick={() => select("overview")}
           ><Icon name="task" /><span className="workspace-view-label">Tasks</span>{taskAttentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${taskAttentionCount} Tasks need you`} /> : null}</button>
+          {showAllProjects ? <button
+            type="button"
+            role="tab"
+            aria-label="Agents across all Projects view"
+            aria-selected={selected("allProjects")}
+            className={selected("allProjects") ? "selected" : undefined}
+            title="Agents across all Projects, grouped by state"
+            onClick={() => select("allProjects")}
+          ><Icon name="layers" /><span className="workspace-view-label">All</span>{otherProjectsAttentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${otherProjectsAttentionCount} agents in other Projects need you`} /> : null}</button> : null}
       </div>
       {viewAction ? (
         <button

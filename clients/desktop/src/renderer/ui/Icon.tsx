@@ -6,7 +6,7 @@ export type IconName =
   | "chevronDown" | "circle" | "close" | "collapseAll" | "copy" | "edit" | "external" | "focus" | "folder" | "grip"
   | "history" | "link" | "mcp" | "more" | "panelDown" | "panelRight" | "play" | "search" | "settings" | "stop" | "task" | "terminal"
   | "archive" | "branch" | "fork" | "reopen" | "restart" | "sparkles" | "star" | "trash"
-  | "alert" | "power" | "bell" | "monitor" | "palette" | "phone" | "download" | "upload" | "minus" | "undo" | "check" | "unfocus";
+  | "alert" | "power" | "bell" | "monitor" | "palette" | "phone" | "download" | "upload" | "minus" | "undo" | "check" | "unfocus" | "layers";
 
 export function Icon({ name, ...props }: SVGProps<SVGSVGElement> & { name: IconName }) {
   const brandIcon = name === "claude" || name === "codex" || name === "opencode";
@@ -25,6 +25,7 @@ export function agentIconName(agentId: string): IconName {
 const paths: Record<IconName, ReactNode> = {
   gemini: <image href={geminiIcon} x="1" y="1" width="18" height="18" />,
   add: <><path d="M10 4v12M4 10h12" /></>,
+  layers: <><path d="m10 3.5 6.5 3.25L10 10 3.5 6.75z" /><path d="m3.5 10 6.5 3.25L16.5 10" /><path d="m3.5 13.25 6.5 3.25 6.5-3.25" /></>,
   download: <><path d="M10 3.5v9M6 8.5l4 4 4-4" /><path d="M4 15.5h12" /></>,
   upload: <><path d="M10 12.5v-9M6 7.5l4-4 4 4" /><path d="M4 15.5h12" /></>,
   minus: <><path d="M4 10h12" /></>,

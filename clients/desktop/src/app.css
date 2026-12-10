@@ -3077,6 +3077,25 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .active-agent-section[data-active-agent-section="Favs"] .rail-subhead > span:first-child { color: light-dark(#79683f, #c7ad69); }
 .active-agent-section[data-active-agent-section="10m+ ago"] { opacity: .76; }
 .active-agent-row .agent-status-awaitingInput, .active-agent-row .agent-status-compacting { animation: none; }
+/* The cross-Project agent view. It borrows the Agents rail's rows and state
+   headings; only the Project chips and the folding headings are its own. */
+.all-projects-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 11px 3px; }
+.all-projects-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 20px; padding: 0 7px; border: 1px solid var(--rule); border-radius: 999px; background: transparent; color: var(--sidebar-dim); font: 600 9.5px/1 var(--font-ui); }
+.all-projects-chip:hover, .all-projects-chip:focus-visible { outline: 0; border-color: rgba(102,179,255,.28); color: var(--sidebar-text); }
+.all-projects-chip[aria-pressed="true"] { border-color: transparent; background: var(--accent-wash); color: var(--accent-strong); }
+.all-projects-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.all-projects-chip-count { flex: none; color: var(--sidebar-dimmer); font: 600 8.5px/1 var(--font-mono); }
+.all-projects-chip[aria-pressed="true"] .all-projects-chip-count { color: inherit; opacity: .75; }
+button.all-projects-section-head { width: 100%; border: 0; background: transparent; text-align: left; }
+button.all-projects-section-head:hover, button.all-projects-section-head:focus-visible { outline: 0; color: var(--sidebar-text); }
+.all-projects-section-head > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.all-projects-section-head i { flex: none; width: 0; height: 0; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; border-left: 5px solid currentColor; transform: rotate(90deg); transition: transform 120ms ease; }
+.all-projects-section-head[aria-expanded="false"] i { transform: rotate(0deg); }
+.all-projects-row .row-actions { right: 5px; }
+/* The Project tag borrows the ticket key's slot before the title, so it
+   wraps with the title instead of being dropped under width pressure: without
+   it a row no longer says where it would take the user. */
+.all-projects-row .row-title-key { margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: var(--accent-wash); color: var(--accent-strong); font: 600 9.5px/1.3 var(--font-ui); letter-spacing: 0; }
 
 /* Workflow members use one line while retaining Session selection and actions. */
 .workflow-agent-group .active-agent-row .session-item { min-height: 27px; grid-template-columns: 14px minmax(0,1fr) 6px; gap: 5px; padding: 3px 4px; border-radius: 4px; }

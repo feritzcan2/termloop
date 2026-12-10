@@ -95,7 +95,7 @@ import { createAssistantActions } from "./assistant-actions.js";
 import { presentedAgentStatus } from "../session-presentation.js";
 import { nativeOverlayPassiveVisible, restoreTerminalFocusAfterOverlay, terminalSurfaceVisible, useNativeOverlayWindow } from "./native-overlay-window.js";
 import { OverlayPortal } from "../ui/OverlayPortal.js";
-import { selectProjectWithTerminalFocus } from "./project-navigation.js";
+import { openSessionInItsProject, selectProjectWithTerminalFocus } from "./project-navigation.js";
 import {
   MAX_CHANGE_REVIEW_MESSAGE_BYTES,
   reviewMessageByteLength,
@@ -1170,6 +1170,15 @@ export function DesktopApp() {
   const navigateSession = useCallback((sessionId: string) => {
     if (selectedProject) presentationStore.getState().navigateSession(selectedProject.id, sessionId);
   }, [selectedProject]);
+  /// The cross-Project agent view lists Sessions the selected Project does not
+  /// own, so the Session is looked up in the whole projection, not in it.
+  const openSessionInProject = useCallback((sessionId: string) => {
+    const session = projectionStore.getSnapshot().sessions.find((candidate) => candidate.id === sessionId);
+    if (!session) return;
+    openSessionInItsProject(presentationStore.getState(), session, focusTerminalSoon, () => {
+      void refreshProjection().catch((error) => projectionStore.setMessage(controlErrorMessage(error)));
+    });
+  }, []);
   const launchTerminal = useCallback(async () => {
     if (!selectedProject) return;
     const activation = captureSessionActivation();
@@ -2581,6 +2590,7 @@ export function DesktopApp() {
       runStateRevision={projection.runStateRevision}
       playbookRuntime={projection.playbookRuntime}
       projectSessions={projectSessions}
+      allSessions={projection.sessions}
       projectWorktreeSummary={projection.projectWorktreeSummary}
       selectedProject={selectedProject}
       selectedSession={selectedSession}
@@ -2691,6 +2701,7 @@ export function DesktopApp() {
       selectProject={selectProject}
       selectSession={selectSession}
       navigateSession={navigateSession}
+      openSessionInProject={openSessionInProject}
       openProjectDialog={presentation.openProjectDialog}
       closeProjectDialog={presentation.closeProjectDialog}
       defaultProjectsRoot={(profileId) => desktopApi.source(profileId).defaultProjectsRoot()}

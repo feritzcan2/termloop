@@ -79,6 +79,7 @@ import { ProviderHistoryRepairDialog } from "./ProviderHistoryRepairDialog.js";
 import { WorkflowCloseDialog, type WorkflowCloseTarget } from "./WorkflowCloseDialog.js";
 import { SidebarSessionDndProvider, isProjectRelocationDragCandidate, isTaskRelocationDragCandidate, useOptionalSidebarSessionDnd } from "./SidebarSessionDnd.js";
 import { ActiveAgentRail, type ActiveAgentTaskIdentity } from "./ActiveAgentRail.js";
+import { AllProjectsRail, agentsWaitingInOtherProjects } from "./AllProjectsRail.js";
 import { activeAgentWorkflows, workflowAgentGroups, workflowAgentLabels } from "./active-agent-workflows.js";
 import { HistoryRail } from "./HistoryRail.js";
 import { playbookBuilderSession } from "../prompt-improver-session-link.js";
@@ -90,7 +91,16 @@ import { persistActiveAgentFavoriteToggle, readActiveAgentFavorites } from "../a
 import { arrangeProjects, moveProject, moveProjectBy, readProjectOrder, writeProjectOrder, type ProjectOrder } from "../project-order-memory.js";
 import { ProjectMenuList } from "./ProjectMenuList.js";
 import { readActiveAgentActivityMemory, updateActiveAgentActivityMemory, writeActiveAgentActivityMemory } from "../active-agent-activity-memory.js";
-import { readWorkspaceViewMemory, rememberWorkspaceView, workspaceViewForProject, type WorkspaceView } from "../workspace-view-memory.js";
+import { readWorkspaceViewMemory, rememberWorkspaceView, workspaceViewForProject } from "../workspace-view-memory.js";
+import {
+  readAllProjectsViewMemory,
+  sidebarViewFor,
+  toggleAllProjectsFilter,
+  toggleAllProjectsSection,
+  writeAllProjectsViewMemory,
+  type AllProjectsViewMemory,
+  type SidebarView,
+} from "../all-projects-view-memory.js";
 import { SessionTabStrip } from "./SessionTabStrip.js";
 import { TaskSourcesPanel, type TaskSourceActions } from "./TaskSourcesPanel.js";
 import { WorkflowEditorPanel, type WorkflowEditorDraft } from "./WorkflowEditorPanel.js";
@@ -197,6 +207,9 @@ export type ShellProps = {
   runStateRevision: number;
   playbookRuntime: PlaybookRuntimeResult | null;
   projectSessions: readonly Session[];
+  /// Every Session of every Project, for the cross-Project agent view. Absent
+  /// hosts simply have no such view.
+  allSessions?: readonly Session[] | undefined;
   projectWorktreeSummary?: ProjectWorktreeSummary | undefined;
   selectedProject: Project | undefined;
   selectedSession: Session | undefined;
@@ -298,6 +311,8 @@ export type ShellProps = {
   selectProject(projectId: string): void;
   selectSession(sessionId: string): void;
   navigateSession(sessionId: string): void;
+  /// Opens a Session in its own Project, selecting that Project first.
+  openSessionInProject?: ((sessionId: string) => void) | undefined;
   openProjectDialog(): void;
   closeProjectDialog(): void;
   defaultProjectsRoot(profileId: string): Promise<{ path: string }>;
@@ -711,10 +726,28 @@ export function Shell(props: ShellProps) {
   }, []);
   const [contextBankRefreshToken, setContextBankRefreshToken] = useState(0);
   const [workspaceViewMemory, setWorkspaceViewMemory] = useState(readWorkspaceViewMemory);
-  const workspaceView = workspaceViewForProject(workspaceViewMemory, props.selectedProject?.id);
-  const setWorkspaceView = useCallback((view: WorkspaceView) => {
-    setWorkspaceViewMemory((current) => rememberWorkspaceView(current, props.selectedProject?.id, view));
-  }, [props.selectedProject?.id]);
+  /// The cross-Project agent view is one window-wide choice laid over each
+  /// Project's remembered rail: it stays open while the user moves between
+  /// Projects, and choosing any Project rail closes it.
+  const [allProjectsMemory, setAllProjectsMemory] = useState(readAllProjectsViewMemory);
+  const updateAllProjectsMemory = useCallback((update: (current: AllProjectsViewMemory) => AllProjectsViewMemory) => {
+    setAllProjectsMemory((current) => {
+      const next = update(current);
+      if (next !== current) writeAllProjectsViewMemory(next);
+      return next;
+    });
+  }, []);
+  const allProjectsAvailable = Boolean(props.allSessions && props.openSessionInProject) && props.projects.length > 1;
+  const workspaceView: SidebarView = allProjectsAvailable
+    ? sidebarViewFor(allProjectsMemory, props.projects.length, workspaceViewForProject(workspaceViewMemory, props.selectedProject?.id))
+    : workspaceViewForProject(workspaceViewMemory, props.selectedProject?.id);
+  const setWorkspaceView = useCallback((view: SidebarView) => {
+    const open = view === "allProjects";
+    updateAllProjectsMemory((current) => current.open === open ? current : { ...current, open });
+    if (view !== "allProjects") {
+      setWorkspaceViewMemory((current) => rememberWorkspaceView(current, props.selectedProject?.id, view));
+    }
+  }, [props.selectedProject?.id, updateAllProjectsMemory]);
   const [activeAgentFavorites, setActiveAgentFavorites] = useState(readActiveAgentFavorites);
   const [activeAgentActivityMemory, setActiveAgentActivityMemory] = useState(readActiveAgentActivityMemory);
   /// User-arranged Project order. Cmd+1…Cmd+9, the Project menu, and the
@@ -764,7 +797,7 @@ export function Shell(props: ShellProps) {
   const [agentSearchOpen, setAgentSearchOpen] = useState(false);
   const [taskCreateRequested, setTaskCreateRequested] = useState(false);
   useEffect(() => {
-    if (workspaceView !== "agents") setAgentSearchOpen(false);
+    if (workspaceView !== "agents" && workspaceView !== "allProjects") setAgentSearchOpen(false);
   }, [workspaceView]);
   const [historyRailOverlayOpen, setHistoryRailOverlayOpen] = useOverlayLeaseCount();
   const [playbookOverlayOpen, setPlaybookOverlayOpen] = useOverlayLeaseCount();
@@ -815,6 +848,23 @@ export function Shell(props: ShellProps) {
         props.reviewReadySessionIds.has(session.id),
       ) <= 1).length,
     [props.projectSessions, props.reviewReadySessionIds, statusesById],
+  );
+  /// What the selected Project's own tabs cannot show: who waits elsewhere.
+  const otherProjectsAttentionCount = useMemo(
+    () => allProjectsAvailable
+      ? agentsWaitingInOtherProjects(props.allSessions ?? [], props.selectedProject?.id, statusesById, props.reviewReadySessionIds)
+      : 0,
+    [allProjectsAvailable, props.allSessions, props.reviewReadySessionIds, props.selectedProject?.id, statusesById],
+  );
+  /// Favorites and remembered activity are kept per Project; across Projects
+  /// they only order rows, so the cross-Project view reads them merged.
+  const allProjectsFavoriteSessionIds = useMemo(
+    () => new Set(Object.values(activeAgentFavorites).flat()),
+    [activeAgentFavorites],
+  );
+  const allProjectsRememberedActivity = useMemo(
+    () => new Map(Object.values(activeAgentActivityMemory).flatMap((activities) => Object.entries(activities))),
+    [activeAgentActivityMemory],
   );
   const toggleFavoriteAgentSession = useCallback((sessionId: string) => {
     const projectId = props.selectedProject?.id;
@@ -1194,6 +1244,18 @@ export function Shell(props: ShellProps) {
     ),
     [dismissChanges, dismissStagePages, props.navigateSession],
   );
+  /// A row of the cross-Project view. One that belongs to the selected Project
+  /// opens exactly as its own rail would; any other switches Project first.
+  const openSessionAcrossProjects = useCallback((sessionId: string) => {
+    if (sessionsById.has(sessionId)) {
+      selectSession(sessionId);
+      return;
+    }
+    if (props.openSessionInProject) openWorkspaceSession(dismissChanges, dismissStagePages, props.openSessionInProject, sessionId);
+  }, [dismissChanges, dismissStagePages, props.openSessionInProject, selectSession, sessionsById]);
+  const retrySessionAcrossProjects = useCallback((sessionId: string) => {
+    resumeWorkspaceSession(openSessionAcrossProjects, props.resumeSession, sessionId);
+  }, [openSessionAcrossProjects, props.resumeSession]);
   const selectAssistantSession = useCallback(
     (sessionId: string) => dismissChangesBeforeNavigation(dismissChanges, props.selectSession, sessionId),
     [dismissChanges, props.selectSession],
@@ -1443,6 +1505,10 @@ export function Shell(props: ShellProps) {
       id: "view.agents", title: "Agents", detail: "Show all active agents in the sidebar.", group: "Session", keywords: ["active", "tab"], shortcutId: "agentsView",
       disabled: !props.selectedProject, perform: () => setWorkspaceView("agents"),
     },
+    ...(allProjectsAvailable ? [{
+      id: "view.allProjects", title: "All Projects", detail: "Show every Project's agents in the sidebar, grouped by state.", group: "Session", keywords: ["agents", "status", "across", "everywhere", "tab"],
+      perform: () => setWorkspaceView("allProjects"),
+    } satisfies ShellCommand] : []),
     {
       id: "view.tasks", title: "Tasks", detail: "Show Tasks and Sessions in the sidebar.", group: "Session", keywords: ["overview", "tab"], shortcutId: "tasksView",
       disabled: !props.selectedProject, perform: () => setWorkspaceView("overview"),
@@ -1810,10 +1876,12 @@ export function Shell(props: ShellProps) {
             } : undefined}
             attentionCount={activeAgentAttentionCount}
             taskAttentionCount={taskAttentionCount}
+            showAllProjects={allProjectsAvailable}
+            otherProjectsAttentionCount={otherProjectsAttentionCount}
             viewAction={workspaceView === "overview"
                 ? { label: "Create Task", icon: "add", disabled, run: () => setTaskCreateRequested(true) }
-                : workspaceView === "agents"
-                  ? { label: agentSearchOpen ? "Close agent search" : "Search active agents", icon: "search", pressed: agentSearchOpen, run: () => setAgentSearchOpen((open) => !open) }
+                : workspaceView === "agents" || workspaceView === "allProjects"
+                  ? { label: agentSearchOpen ? "Close agent search" : workspaceView === "agents" ? "Search active agents" : "Search agents across all Projects", icon: "search", pressed: agentSearchOpen, run: () => setAgentSearchOpen((open) => !open) }
                   : undefined}
             settingsAction={workspaceView === "overview" && props.selectedProject
               ? { label: "Task Settings", icon: "settings", pressed: stagePage?.kind === "taskSettings", run: () => openStagePage({ kind: "taskSettings" }) }
@@ -1944,7 +2012,30 @@ export function Shell(props: ShellProps) {
                 : [])}
             openQuickAction={disabled ? undefined : () => openQuickAction()}
           />
-          </WorkspaceRailCache>{workspaceView === "overview" || workspaceView === "agents" ? null : workspaceView === "history" ? <HistoryRail
+          </WorkspaceRailCache>{workspaceView === "allProjects" ? <AllProjectsRail
+            projects={orderedProjects}
+            sessions={props.allSessions ?? []}
+            selectedProjectId={props.selectedProject?.id}
+            selectedSession={props.selectedSession}
+            visibleSessionIds={props.visibleSessionIds}
+            statusesById={statusesById}
+            reviewReadySessionIds={props.reviewReadySessionIds}
+            favoriteSessionIds={allProjectsFavoriteSessionIds}
+            rememberedActivityBySessionId={allProjectsRememberedActivity}
+            filterProjectIds={allProjectsMemory.projectIds}
+            toggleProjectFilter={(projectId) => updateAllProjectsMemory((current) => toggleAllProjectsFilter(current, projectId))}
+            clearProjectFilter={() => updateAllProjectsMemory((current) => current.projectIds.length === 0 ? current : { ...current, projectIds: [] })}
+            collapsedSections={allProjectsMemory.collapsedSections}
+            toggleSection={(sectionId) => updateAllProjectsMemory((current) => toggleAllProjectsSection(current, sectionId))}
+            menuSessionId={sessionMenu?.sessionId}
+            openSession={openSessionAcrossProjects}
+            openSessionMenu={openSessionMenu}
+            dismissSession={dismissSession}
+            resumeSession={retrySessionAcrossProjects}
+            archiveSession={(sessionId) => { void props.archiveSession(sessionId).then((failure) => { if (!failure) archived.reload(); }); }}
+            searchOpen={agentSearchOpen}
+            setSearchOpen={setAgentSearchOpen}
+          /> : null}{workspaceView === "overview" || workspaceView === "agents" ? null : workspaceView === "history" ? <HistoryRail
             projectId={props.selectedProject?.id}
             projectPath={props.selectedProject?.folder_path}
             projectBranch={props.projectWorktreeSummary?.checked_out_branch}
