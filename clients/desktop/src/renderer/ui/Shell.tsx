@@ -94,10 +94,9 @@ import { readActiveAgentActivityMemory, updateActiveAgentActivityMemory, writeAc
 import { readWorkspaceViewMemory, rememberWorkspaceView, workspaceViewForProject } from "../workspace-view-memory.js";
 import {
   allProjectsViewAfterProjectChange,
-  closeAllProjectsView,
   readAllProjectsViewMemory,
   sidebarViewFor,
-  toggleAllProjectsSection,
+  toggleAllProjectsGroup,
   writeAllProjectsViewMemory,
   type AllProjectsViewMemory,
   type SidebarView,
@@ -729,9 +728,9 @@ export function Shell(props: ShellProps) {
   const [workspaceViewMemory, setWorkspaceViewMemory] = useState(readWorkspaceViewMemory);
   /// The cross-Project agent view is one window-wide choice laid over each
   /// Project's remembered rail. It is a place to look, not a second Project
-  /// switcher: choosing a Project rail, choosing another Project, or opening
-  /// one of its rows closes it, so the sidebar always shows the Project the
-  /// switcher names unless the user is looking across all of them.
+  /// switcher: choosing a Project rail or choosing another Project in the
+  /// switcher closes it. Opening one of its rows selects that row's Project
+  /// but keeps the view open, so the user can move from agent to agent.
   const [allProjectsMemory, setAllProjectsMemory] = useState(readAllProjectsViewMemory);
   const updateAllProjectsMemory = useCallback((update: (current: AllProjectsViewMemory) => AllProjectsViewMemory) => {
     setAllProjectsMemory((current) => {
@@ -752,11 +751,15 @@ export function Shell(props: ShellProps) {
     }
   }, [props.selectedProject?.id, updateAllProjectsMemory]);
   const allProjectsSelectedProjectId = useRef(props.selectedProject?.id);
+  /// The Project the view itself switched to, so that switch does not close it.
+  const allProjectsOpenedProjectId = useRef<string | undefined>(undefined);
   useEffect(() => {
     const previous = allProjectsSelectedProjectId.current;
     const projectId = props.selectedProject?.id;
+    const openedFromView = allProjectsOpenedProjectId.current;
     allProjectsSelectedProjectId.current = projectId;
-    updateAllProjectsMemory((current) => allProjectsViewAfterProjectChange(current, previous, projectId));
+    allProjectsOpenedProjectId.current = undefined;
+    updateAllProjectsMemory((current) => allProjectsViewAfterProjectChange(current, previous, projectId, openedFromView));
   }, [props.selectedProject?.id, updateAllProjectsMemory]);
   const [activeAgentFavorites, setActiveAgentFavorites] = useState(readActiveAgentFavorites);
   const [activeAgentActivityMemory, setActiveAgentActivityMemory] = useState(readActiveAgentActivityMemory);
@@ -1255,19 +1258,17 @@ export function Shell(props: ShellProps) {
     [dismissChanges, dismissStagePages, props.navigateSession],
   );
   /// A row of the cross-Project view. One that belongs to the selected Project
-  /// opens exactly as its own rail would; any other switches Project first.
-  /// Either way the sidebar then shows that Project's Agents rail, where the
-  /// opened row lives, so the view never stays open over another Project.
+  /// opens exactly as its own rail would; any other switches Project first,
+  /// and the view stays open over the newly selected Project.
   const openSessionAcrossProjects = useCallback((sessionId: string) => {
-    const projectId = props.allSessions?.find((session) => session.id === sessionId)?.project_id;
-    if (sessionsById.has(sessionId)) selectSession(sessionId);
-    else if (props.openSessionInProject) openWorkspaceSession(dismissChanges, dismissStagePages, props.openSessionInProject, sessionId);
-    else return;
-    if (projectId) {
-      setWorkspaceViewMemory((current) => current[projectId] === "agents" ? current : rememberWorkspaceView(current, projectId, "agents"));
+    if (sessionsById.has(sessionId)) {
+      selectSession(sessionId);
+      return;
     }
-    updateAllProjectsMemory(closeAllProjectsView);
-  }, [dismissChanges, dismissStagePages, props.allSessions, props.openSessionInProject, selectSession, sessionsById, updateAllProjectsMemory]);
+    if (!props.openSessionInProject) return;
+    allProjectsOpenedProjectId.current = props.allSessions?.find((session) => session.id === sessionId)?.project_id;
+    openWorkspaceSession(dismissChanges, dismissStagePages, props.openSessionInProject, sessionId);
+  }, [dismissChanges, dismissStagePages, props.allSessions, props.openSessionInProject, selectSession, sessionsById]);
   const retrySessionAcrossProjects = useCallback((sessionId: string) => {
     resumeWorkspaceSession(openSessionAcrossProjects, props.resumeSession, sessionId);
   }, [openSessionAcrossProjects, props.resumeSession]);
@@ -2044,8 +2045,8 @@ export function Shell(props: ShellProps) {
             reviewReadySessionIds={props.reviewReadySessionIds}
             favoriteSessionIds={allProjectsFavoriteSessionIds}
             rememberedActivityBySessionId={allProjectsRememberedActivity}
-            collapsedSections={allProjectsMemory.collapsedSections}
-            toggleSection={(sectionId) => updateAllProjectsMemory((current) => toggleAllProjectsSection(current, sectionId))}
+            collapsedProjectIds={allProjectsMemory.collapsedProjectIds}
+            toggleProjectGroup={(projectId) => updateAllProjectsMemory((current) => toggleAllProjectsGroup(current, projectId))}
             menuSessionId={sessionMenu?.sessionId}
             openSession={openSessionAcrossProjects}
             openSessionMenu={openSessionMenu}

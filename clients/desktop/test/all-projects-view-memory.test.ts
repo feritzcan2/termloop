@@ -2,10 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ALL_PROJECTS_VIEW_MEMORY,
   allProjectsViewAfterProjectChange,
-  closeAllProjectsView,
   readAllProjectsViewMemory,
   sidebarViewFor,
-  toggleAllProjectsSection,
+  toggleAllProjectsGroup,
   writeAllProjectsViewMemory,
 } from "../src/renderer/all-projects-view-memory.js";
 
@@ -22,29 +21,19 @@ function memoryStorage(initial: string | null = null): Storage {
 }
 
 describe("all Projects view memory", () => {
-  it("starts closed with the quiet sections folded", () => {
-    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({
-      open: false,
-      collapsedSections: ["resting", "older", "stopped"],
-    });
+  it("starts closed with every Project group open", () => {
+    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({ open: false, collapsedProjectIds: [] });
   });
 
-  it("restores the open view and its folded sections", () => {
+  it("restores the open view and its folded Project groups", () => {
     const storage = memoryStorage();
     let memory = { ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true };
-    memory = toggleAllProjectsSection(memory, "stopped");
-    memory = toggleAllProjectsSection(memory, "inProgress");
+    memory = toggleAllProjectsGroup(memory, "project-a");
+    memory = toggleAllProjectsGroup(memory, "project-b");
+    memory = toggleAllProjectsGroup(memory, "project-a");
     writeAllProjectsViewMemory(memory, storage);
 
-    expect(readAllProjectsViewMemory(storage)).toEqual({
-      open: true,
-      collapsedSections: ["resting", "older", "inProgress"],
-    });
-  });
-
-  it("keeps an explicit choice to unfold every section", () => {
-    const storage = memoryStorage(JSON.stringify({ open: true, collapsedSections: [] }));
-    expect(readAllProjectsViewMemory(storage).collapsedSections).toEqual([]);
+    expect(readAllProjectsViewMemory(storage)).toEqual({ open: true, collapsedProjectIds: ["project-b"] });
   });
 
   it("ignores malformed memory", () => {
@@ -52,16 +41,16 @@ describe("all Projects view memory", () => {
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify(["allProjects"])))).toEqual(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
       open: "yes",
-      collapsedSections: ["stopped", "favorites", "stopped"],
-    })))).toEqual({ open: false, collapsedSections: ["stopped"] });
+      collapsedProjectIds: ["project-a", "", 4, "project-a"],
+    })))).toEqual({ open: false, collapsedProjectIds: ["project-a"] });
   });
 
-  it("drops the Project filter an earlier version remembered", () => {
+  it("drops what an earlier build remembered: a Project filter and folded state sections", () => {
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
       open: true,
       projectIds: ["project-a"],
-      collapsedSections: [],
-    })))).toEqual({ open: true, collapsedSections: [] });
+      collapsedSections: ["stopped"],
+    })))).toEqual({ open: true, collapsedProjectIds: [] });
   });
 
   it("survives a blocked preference store", () => {
@@ -70,17 +59,18 @@ describe("all Projects view memory", () => {
     })).not.toThrow();
   });
 
-  it("closes without forgetting folded sections, and leaves a closed view untouched", () => {
-    const open = { open: true, collapsedSections: ["stopped"] as const };
-    expect(closeAllProjectsView(open)).toEqual({ open: false, collapsedSections: ["stopped"] });
-    expect(closeAllProjectsView(DEFAULT_ALL_PROJECTS_VIEW_MEMORY)).toBe(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
+  it("closes when the user moves to another Project, keeping its folded groups", () => {
+    const open = { open: true, collapsedProjectIds: ["project-c"] };
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b")).toEqual({ open: false, collapsedProjectIds: ["project-c"] });
+    expect(allProjectsViewAfterProjectChange(DEFAULT_ALL_PROJECTS_VIEW_MEMORY, "project-a", "project-b")).toBe(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
   });
 
-  it("closes when the user moves to another Project, but survives the Project a launch restores", () => {
+  it("stays open for the Project a launch restores and for the switch its own row made", () => {
     const open = { ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true };
-    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b").open).toBe(false);
     expect(allProjectsViewAfterProjectChange(open, undefined, "project-a")).toBe(open);
     expect(allProjectsViewAfterProjectChange(open, "project-a", "project-a")).toBe(open);
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b", "project-b")).toBe(open);
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-c", "project-b").open).toBe(false);
   });
 
   it("lays the open view over the Project's own rail only when there is more than one Project", () => {

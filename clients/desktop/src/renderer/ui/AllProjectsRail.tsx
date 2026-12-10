@@ -2,22 +2,36 @@ import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent 
 import type { AgentStatus, Project, Session } from "../model.js";
 import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
 import { agentActivityPriority } from "../session-presentation.js";
-import { ALL_PROJECTS_SECTION_IDS, type AllProjectsSectionId } from "../all-projects-view-memory.js";
 import { activeAgentSections, type ActiveAgentSections } from "./ActiveAgentRail.js";
 import { isAssistantSession } from "./AssistantRail.js";
 import { SessionRowButton, SessionRowClose, sessionRelationshipLabel } from "./SessionRow.js";
 
-const SECTION_LABELS: Record<AllProjectsSectionId, string> = {
-  actionNeeded: "Action needed",
-  interrupted: "Interrupted",
-  inProgress: "In progress",
-  resting: "Idle / paused",
-  older: "10m+ ago",
-  stopped: "Stopped",
-};
+/// Within a Project, rows follow the Agents rail's state buckets in this
+/// order: who waits on the user, who was interrupted, who works, who rests,
+/// then the quiet tail.
+const STATE_ORDER = ["actionNeeded", "interrupted", "inProgress", "resting", "older", "stopped"] as const satisfies readonly (keyof ActiveAgentSections)[];
+type AllProjectsAgentState = typeof STATE_ORDER[number];
+const QUIET_STATES: ReadonlySet<AllProjectsAgentState> = new Set(["older", "stopped"]);
+
+export type AllProjectsRow = Readonly<{
+  session: Session;
+  state: AllProjectsAgentState;
+  /// Idle for long or no longer running: listed, but set back visually.
+  quiet: boolean;
+}>;
+
+export type AllProjectsGroup = Readonly<{
+  project: Project;
+  rows: readonly AllProjectsRow[];
+  /// Rows whose Agent waits on the user: input or review.
+  attentionCount: number;
+}>;
 
 export type AllProjectsAgents = {
-  sections: ActiveAgentSections;
+  /// One group per Project with a matching Agent, in the caller's Project
+  /// order, the order the Project switcher shows. It stays put while states
+  /// change, so a Project does not jump under the pointer.
+  groups: readonly AllProjectsGroup[];
   /// Agents across every Project before the search applies.
   agentCount: number;
 };
@@ -52,12 +66,10 @@ export function agentsWaitingInOtherProjects(
     && agentNeedsUser(session, statusesById, reviewReadySessionIds)).length;
 }
 
-/// A presentation-only projection across every Project. It reuses the selected
-/// Project rail's state buckets and ordering, so an Agent sits under the same
-/// heading here as in its own Project, and it never re-parents a Session: each
-/// row names the Project the daemon projected it in. It deliberately offers no
-/// Project filter: choosing a Project is the Project switcher's job, and the
-/// row's Project tag already says where it belongs.
+/// A presentation-only projection across every Project, grouped by the Project
+/// the daemon projected each Session in; it never re-parents a Session. Inside
+/// a group it reuses the Project rail's state buckets and their ordering, so an
+/// Agent ranks among its Project's Agents here exactly as it does there.
 export function allProjectsAgents(input: {
   projects: readonly Project[];
   sessions: readonly Session[];
@@ -77,15 +89,27 @@ export function allProjectsAgents(input: {
       || projectsById.get(session.project_id)!.name.toLowerCase().includes(normalizedQuery)
       || basename(session.process.cwd).toLowerCase().includes(normalizedQuery);
   });
+  const sections = activeAgentSections(
+    shown,
+    input.statusesById,
+    input.reviewReadySessionIds,
+    input.favoriteSessionIds,
+    input.nowEpochMs,
+    input.rememberedActivityBySessionId,
+  );
+  const rowsByProjectId = new Map<string, AllProjectsRow[]>();
+  for (const state of STATE_ORDER) {
+    for (const session of sections[state]) {
+      const rows = rowsByProjectId.get(session.project_id) ?? [];
+      rows.push({ session, state, quiet: QUIET_STATES.has(state) });
+      rowsByProjectId.set(session.project_id, rows);
+    }
+  }
   return {
-    sections: activeAgentSections(
-      shown,
-      input.statusesById,
-      input.reviewReadySessionIds,
-      input.favoriteSessionIds,
-      input.nowEpochMs,
-      input.rememberedActivityBySessionId,
-    ),
+    groups: input.projects.flatMap((project) => {
+      const rows = rowsByProjectId.get(project.id);
+      return rows ? [{ project, rows, attentionCount: rows.filter((row) => row.state === "actionNeeded").length }] : [];
+    }),
     agentCount: agents.length,
   };
 }
@@ -102,12 +126,11 @@ export type AllProjectsRailProps = {
   reviewReadySessionIds: ReadonlySet<string>;
   favoriteSessionIds?: ReadonlySet<string> | undefined;
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
-  collapsedSections: readonly AllProjectsSectionId[];
-  toggleSection(sectionId: AllProjectsSectionId): void;
+  collapsedProjectIds: readonly string[];
+  toggleProjectGroup(projectId: string): void;
   menuSessionId: string | undefined;
   /// Switches to the Session's own Project when it is not the selected one,
-  /// opens the Session there, and hands the sidebar back to that Project's own
-  /// rail, so the view never disagrees with the Project switcher.
+  /// then opens the Session there. The view stays open.
   openSession(sessionId: string): void;
   /// The Session menu acts on the selected Project, so only its rows open one.
   openSessionMenu(sessionId: string, x: number, y: number, invoker: HTMLElement): void;
@@ -141,9 +164,7 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
     query,
     nowEpochMs,
   }), [nowEpochMs, props.favoriteSessionIds, props.projects, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.sessions, props.statusesById, query]);
-  const projectsById = useMemo(() => new Map(props.projects.map((project) => [project.id, project])), [props.projects]);
   const sessionsById = useMemo(() => new Map(props.sessions.map((session) => [session.id, session])), [props.sessions]);
-  const shownCount = ALL_PROJECTS_SECTION_IDS.reduce((count, sectionId) => count + view.sections[sectionId].length, 0);
   const narrowed = query.trim().length > 0;
   /// Arrow keys move focus only. Selecting on every step, as the Project rail
   /// does, would switch Projects under the user while they are still reading.
@@ -186,43 +207,47 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
         <div className="agent-empty">
           <p className="agent-empty-copy">Every Claude or Codex Session from every Project appears here, grouped by state, so you can see who is waiting on you without switching Projects.</p>
         </div>
-      ) : shownCount === 0 ? (
+      ) : view.groups.length === 0 ? (
         <p className="rail-empty">{narrowed ? "No matching agents" : "None running"}</p>
-      ) : ALL_PROJECTS_SECTION_IDS.map((sectionId) => {
-        const sessions = view.sections[sectionId];
-        if (sessions.length === 0) return null;
-        const label = SECTION_LABELS[sectionId];
-        /// A search is a request to see matches, so it opens folded sections.
-        const collapsed = props.collapsedSections.includes(sectionId) && query.trim().length === 0;
+      ) : view.groups.map(({ project, rows, attentionCount }) => {
+        /// A search is a request to see matches, so it opens folded groups.
+        const collapsed = props.collapsedProjectIds.includes(project.id) && !narrowed;
+        const selectedProject = project.id === props.selectedProjectId;
         return (
-          <section key={sectionId} className="active-agent-section all-projects-section" aria-label={label} data-active-agent-section={label}>
+          <section
+            key={project.id}
+            className="active-agent-section all-projects-group"
+            aria-label={project.name}
+            data-all-projects-group={project.id}
+            data-selected-project={selectedProject ? "true" : undefined}
+          >
             <button
               type="button"
-              className="rail-subhead all-projects-section-head"
+              className="all-projects-group-head"
               aria-expanded={!collapsed}
-              onClick={() => props.toggleSection(sectionId)}
-            ><span><i aria-hidden="true" />{label}</span><span>{sessions.length}</span></button>
+              title={project.folder_path}
+              onClick={() => props.toggleProjectGroup(project.id)}
+            >
+              <i aria-hidden="true" />
+              <span className="all-projects-group-name">{project.name}</span>
+              {attentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${attentionCount} need you`} /> : null}
+              <span className="all-projects-group-count">{rows.length}</span>
+            </button>
             {collapsed ? null : (
               <div className="active-agent-list" role="list">
-                {sessions.map((session) => {
-                  const project = projectsById.get(session.project_id)!;
+                {rows.map(({ session, quiet }) => {
                   const sourceId = session.ask_to_source_session_id ?? session.fork_source_session_id;
                   const source = sourceId ? sessionsById.get(sourceId) : undefined;
-                  const inSelectedProject = session.project_id === props.selectedProjectId;
                   return (
                     <div key={session.id} className="active-agent-entry" role="listitem" data-session-project-id={session.project_id}>
-                      <div className="session-row active-agent-row all-projects-row">
+                      <div className={`session-row active-agent-row all-projects-row${quiet ? " all-projects-row-quiet" : ""}`}>
                         <SessionRowButton
                           session={session}
                           agentStatus={props.statusesById.get(session.id)}
                           reviewReady={props.reviewReadySessionIds.has(session.id)}
-                          /// The Project leads the title as the row's identity token,
-                          /// where the Agents rail prints a ticket key: it is the one
-                          /// fact this view adds, so it must not be the first token a
-                          /// narrow state line drops. The folder is left to say only
-                          /// what the Project does not: a worktree.
-                          titleKey={project.name}
                           displayName={sessionLabel(session)}
+                          /// The group heading names the Project, so the folder
+                          /// line says only what it does not: a worktree.
                           subtitle={session.process.cwd === project.folder_path ? "" : basename(session.process.cwd)}
                           {...(source?.kind === "Agent" ? { relationshipLabel: sessionRelationshipLabel(source, session) } : {})}
                           active={session.id === props.selectedSession?.id}
@@ -230,7 +255,7 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
                           menuOpen={session.id === props.menuSessionId}
                           select={() => props.openSession(session.id)}
                           openMenu={(x, y, invoker) => {
-                            if (inSelectedProject) props.openSessionMenu(session.id, x, y, invoker);
+                            if (selectedProject) props.openSessionMenu(session.id, x, y, invoker);
                           }}
                         />
                         <SessionRowClose

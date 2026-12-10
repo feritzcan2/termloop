@@ -71,8 +71,8 @@ const statuses = [
 const statusesById = new Map(statuses.map((value) => [value.sessionId, value]));
 const reviewReadySessionIds = new Set([reviewing.id]);
 
-function ids(list: readonly Session[]): string[] {
-  return list.map((session) => session.id);
+function groupIds(view: ReturnType<typeof allProjectsAgents>): Array<[string, string[]]> {
+  return view.groups.map((group) => [group.project.id, group.rows.map((row) => row.session.id)]);
 }
 
 function railProps(overrides: Partial<AllProjectsRailProps> = {}): AllProjectsRailProps {
@@ -84,8 +84,8 @@ function railProps(overrides: Partial<AllProjectsRailProps> = {}): AllProjectsRa
     visibleSessionIds: new Set(),
     statusesById,
     reviewReadySessionIds,
-    collapsedSections: [],
-    toggleSection: () => {},
+    collapsedProjectIds: [],
+    toggleProjectGroup: () => {},
     menuSessionId: undefined,
     openSession: () => {},
     openSessionMenu: () => {},
@@ -108,13 +108,13 @@ async function renderRail(props: AllProjectsRailProps): Promise<{ container: HTM
   return { container, root };
 }
 
-function sectionRowIds(container: HTMLElement, label: string): string[] {
-  return [...container.querySelectorAll(`[data-active-agent-section="${label}"] [data-session-id]`)]
+function groupRowIds(container: HTMLElement, projectId: string): string[] {
+  return [...container.querySelectorAll(`[data-all-projects-group="${projectId}"] [data-session-id]`)]
     .map((row) => row.getAttribute("data-session-id") ?? "");
 }
 
 describe("agents across all Projects", () => {
-  it("buckets every Project's agents by state rather than by Project", () => {
+  it("groups agents by Project in the caller's order, most urgent first within each", () => {
     const view = allProjectsAgents({
       projects: [alpha, beta, gamma],
       sessions,
@@ -123,12 +123,25 @@ describe("agents across all Projects", () => {
       nowEpochMs: NOW,
     });
 
-    expect(ids(view.sections.actionNeeded)).toEqual(["waiting", "reviewing"]);
-    expect(ids(view.sections.inProgress)).toEqual(["working"]);
-    expect(ids(view.sections.resting)).toEqual(["resting"]);
-    expect(ids(view.sections.older)).toEqual(["old"]);
-    expect(ids(view.sections.stopped)).toEqual(["stopped"]);
+    expect(groupIds(view)).toEqual([
+      ["alpha", ["working", "resting"]],
+      ["beta", ["waiting", "old"]],
+      ["gamma", ["reviewing", "stopped"]],
+    ]);
+    expect(view.groups.map((group) => group.attentionCount)).toEqual([0, 1, 1]);
+    expect(view.groups.flatMap((group) => group.rows.filter((row) => row.quiet).map((row) => row.session.id))).toEqual(["old", "stopped"]);
     expect(view.agentCount).toBe(6);
+  });
+
+  it("follows the caller's Project order and leaves out Projects without agents", () => {
+    const view = allProjectsAgents({
+      projects: [gamma, project("empty", "Empty"), alpha],
+      sessions: [working, reviewing],
+      statusesById,
+      reviewReadySessionIds,
+      nowEpochMs: NOW,
+    });
+    expect(groupIds(view)).toEqual([["gamma", ["reviewing"]], ["alpha", ["working"]]]);
   });
 
   it("searches agent names, Project names, and worktree folders", () => {
@@ -144,7 +157,7 @@ describe("agents across all Projects", () => {
         query,
         nowEpochMs: NOW,
       });
-      return Object.values(view.sections).flatMap(ids).sort();
+      return view.groups.flatMap((group) => group.rows.map((row) => row.session.id)).sort();
     };
 
     expect(search("gamma")).toEqual(["reviewing", "stopped"]);
@@ -168,7 +181,7 @@ describe("agents across all Projects", () => {
       nowEpochMs: NOW,
     });
 
-    expect(Object.values(view.sections).flatMap(ids)).toEqual(["working"]);
+    expect(groupIds(view)).toEqual([["alpha", ["working"]]]);
     expect(view.agentCount).toBe(1);
   });
 
@@ -181,28 +194,31 @@ describe("agents across all Projects", () => {
 });
 
 describe("All Projects rail", () => {
-  it("lists rows under state headings and tags every row with its Project", async () => {
+  it("lists rows under Project headings, marking the selected Project and who needs the user", async () => {
     const { container, root } = await renderRail(railProps());
+    const heads = [...container.querySelectorAll<HTMLButtonElement>(".all-projects-group-head")];
 
-    expect([...container.querySelectorAll("[data-active-agent-section]")].map((section) => section.getAttribute("data-active-agent-section")))
-      .toEqual(["Action needed", "In progress", "Idle / paused", "10m+ ago", "Stopped"]);
-    expect(sectionRowIds(container, "Action needed")).toEqual(["waiting", "reviewing"]);
+    expect(heads.map((head) => head.textContent)).toEqual(["Alpha2", "Beta2", "Gamma2"]);
+    expect(heads.map((head) => head.querySelector(".workspace-view-attention")?.getAttribute("aria-label") ?? null))
+      .toEqual([null, "1 need you", "1 need you"]);
+    expect([...container.querySelectorAll('[data-selected-project="true"]')].map((group) => group.getAttribute("data-all-projects-group")))
+      .toEqual(["alpha"]);
+    expect([...container.querySelectorAll("[data-session-id]")].map((row) => row.getAttribute("data-session-id")))
+      .toEqual(["working", "resting", "waiting", "old", "reviewing", "stopped"]);
+    expect([...container.querySelectorAll(".all-projects-row-quiet [data-session-id]")].map((row) => row.getAttribute("data-session-id")))
+      .toEqual(["old", "stopped"]);
     const waitingRow = container.querySelector('[data-session-id="waiting"]')!;
-    expect(waitingRow.querySelector(".row-title-key")?.textContent).toBe("Beta");
-    expect(waitingRow.querySelector(".row-title")?.textContent).toBe("Betawaiting");
+    expect(waitingRow.querySelector(".row-title-key")).toBeNull();
+    expect(waitingRow.querySelector(".row-title")?.textContent).toBe("waiting");
     expect(waitingRow.querySelector(".row-subtitle")).toBeNull();
-    expect(waitingRow.getAttribute("aria-label")).toContain("Beta waiting, Waiting for your input.");
-    expect([...container.querySelectorAll("[data-session-id] .row-title-key")].map((key) => key.textContent))
-      .toEqual(["Beta", "Gamma", "Alpha", "Alpha", "Beta", "Gamma"]);
     expect(waitingRow.querySelector(".row-state")?.textContent).toBe("Needs input");
     expect(container.querySelector('[data-session-id="reviewing"] .row-state')?.textContent).toBe("Needs review");
     await act(async () => root.unmount());
   });
 
-  it("tags the Project on the title and leaves the folder line to the worktree", async () => {
+  it("leaves the folder line to the worktree", async () => {
     const worktree = agent("fixer", "beta", { process: { ...working.process, cwd: "/worktrees/payments-refund" } });
     const { container, root } = await renderRail(railProps({ sessions: [worktree] }));
-    expect(container.querySelector('[data-session-id="fixer"] .row-title-key')?.textContent).toBe("Beta");
     expect(container.querySelector('[data-session-id="fixer"] .row-subtitle')?.textContent).toBe("payments-refund");
     await act(async () => root.unmount());
   });
@@ -241,38 +257,37 @@ describe("All Projects rail", () => {
     await act(async () => root.unmount());
   });
 
-  it("folds a section to its heading and count, and reports the toggle", async () => {
-    const toggleSection = vi.fn();
-    const { container, root } = await renderRail(railProps({ collapsedSections: ["stopped"], toggleSection }));
-    const head = container.querySelector<HTMLButtonElement>('[data-active-agent-section="Stopped"] .all-projects-section-head')!;
+  it("folds a Project group to its heading and count, and reports the toggle", async () => {
+    const toggleProjectGroup = vi.fn();
+    const { container, root } = await renderRail(railProps({ collapsedProjectIds: ["gamma"], toggleProjectGroup }));
+    const head = container.querySelector<HTMLButtonElement>('[data-all-projects-group="gamma"] .all-projects-group-head')!;
 
     expect(head.getAttribute("aria-expanded")).toBe("false");
-    expect(head.textContent).toBe("Stopped1");
-    expect(sectionRowIds(container, "Stopped")).toEqual([]);
-    expect(sectionRowIds(container, "In progress")).toEqual(["working"]);
+    expect(head.textContent).toBe("Gamma2");
+    expect(groupRowIds(container, "gamma")).toEqual([]);
+    expect(groupRowIds(container, "alpha")).toEqual(["working", "resting"]);
 
     await act(async () => head.click());
-    expect(toggleSection).toHaveBeenCalledWith("stopped");
+    expect(toggleProjectGroup).toHaveBeenCalledWith("gamma");
     await act(async () => root.unmount());
   });
 
-  it("opens folded sections while a search is typed", async () => {
-    const { container, root } = await renderRail(railProps({ collapsedSections: ["stopped"], searchOpen: true }));
+  it("opens folded groups while a search is typed", async () => {
+    const { container, root } = await renderRail(railProps({ collapsedProjectIds: ["gamma"], searchOpen: true }));
     const input = container.querySelector<HTMLInputElement>(".active-agent-search input")!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "gamma");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
 
-    expect(sectionRowIds(container, "Stopped")).toEqual(["stopped"]);
-    expect(sectionRowIds(container, "Action needed")).toEqual(["reviewing"]);
-    expect(container.querySelector('[data-active-agent-section="In progress"]')).toBeNull();
+    expect(groupRowIds(container, "gamma")).toEqual(["reviewing", "stopped"]);
+    expect(container.querySelector('[data-all-projects-group="alpha"]')).toBeNull();
     await act(async () => root.unmount());
   });
 
   it("moves focus with the arrow keys without opening anything", async () => {
     const openSession = vi.fn();
-    const { container, root } = await renderRail(railProps({ openSession, collapsedSections: ["older", "stopped"] }));
+    const { container, root } = await renderRail(railProps({ openSession, collapsedProjectIds: ["gamma"] }));
     const rail = container.querySelector<HTMLElement>(".all-projects-rail")!;
     const press = (key: string) => act(async () => {
       (document.activeElement && rail.contains(document.activeElement) ? document.activeElement : rail)
@@ -280,12 +295,12 @@ describe("All Projects rail", () => {
     });
 
     await press("ArrowDown");
-    expect(document.activeElement?.getAttribute("data-session-id")).toBe("waiting");
+    expect(document.activeElement?.getAttribute("data-session-id")).toBe("working");
     await press("ArrowDown");
-    expect(document.activeElement?.getAttribute("data-session-id")).toBe("reviewing");
-    await press("ArrowUp");
-    await press("ArrowUp");
     expect(document.activeElement?.getAttribute("data-session-id")).toBe("resting");
+    await press("ArrowUp");
+    await press("ArrowUp");
+    expect(document.activeElement?.getAttribute("data-session-id")).toBe("old");
     expect(openSession).not.toHaveBeenCalled();
     await act(async () => root.unmount());
   });
@@ -293,7 +308,7 @@ describe("All Projects rail", () => {
   it("explains itself when no Project has an agent", () => {
     const empty = renderToStaticMarkup(createElement(AllProjectsRail, railProps({ sessions: [] })));
     expect(empty).toContain("from every Project appears here");
-    expect(empty).not.toContain("data-active-agent-section");
+    expect(empty).not.toContain("data-all-projects-group");
   });
 });
 
