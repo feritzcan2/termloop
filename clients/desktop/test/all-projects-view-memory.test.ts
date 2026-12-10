@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ALL_PROJECTS_VIEW_MEMORY,
+  allProjectsViewAfterProjectChange,
+  closeAllProjectsView,
   readAllProjectsViewMemory,
   sidebarViewFor,
-  toggleAllProjectsFilter,
   toggleAllProjectsSection,
   writeAllProjectsViewMemory,
 } from "../src/renderer/all-projects-view-memory.js";
@@ -21,33 +22,28 @@ function memoryStorage(initial: string | null = null): Storage {
 }
 
 describe("all Projects view memory", () => {
-  it("starts closed, unfiltered, with the quiet sections folded", () => {
+  it("starts closed with the quiet sections folded", () => {
     expect(readAllProjectsViewMemory(memoryStorage())).toEqual({
       open: false,
-      projectIds: [],
       collapsedSections: ["resting", "older", "stopped"],
     });
   });
 
-  it("restores the open view, its Project filter, and its folded sections", () => {
+  it("restores the open view and its folded sections", () => {
     const storage = memoryStorage();
     let memory = { ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true };
-    memory = toggleAllProjectsFilter(memory, "project-a");
-    memory = toggleAllProjectsFilter(memory, "project-b");
-    memory = toggleAllProjectsFilter(memory, "project-a");
     memory = toggleAllProjectsSection(memory, "stopped");
     memory = toggleAllProjectsSection(memory, "inProgress");
     writeAllProjectsViewMemory(memory, storage);
 
     expect(readAllProjectsViewMemory(storage)).toEqual({
       open: true,
-      projectIds: ["project-b"],
       collapsedSections: ["resting", "older", "inProgress"],
     });
   });
 
   it("keeps an explicit choice to unfold every section", () => {
-    const storage = memoryStorage(JSON.stringify({ open: true, projectIds: [], collapsedSections: [] }));
+    const storage = memoryStorage(JSON.stringify({ open: true, collapsedSections: [] }));
     expect(readAllProjectsViewMemory(storage).collapsedSections).toEqual([]);
   });
 
@@ -56,15 +52,35 @@ describe("all Projects view memory", () => {
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify(["allProjects"])))).toEqual(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
       open: "yes",
-      projectIds: ["project-a", "", 4, "project-a"],
       collapsedSections: ["stopped", "favorites", "stopped"],
-    })))).toEqual({ open: false, projectIds: ["project-a"], collapsedSections: ["stopped"] });
+    })))).toEqual({ open: false, collapsedSections: ["stopped"] });
+  });
+
+  it("drops the Project filter an earlier version remembered", () => {
+    expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
+      open: true,
+      projectIds: ["project-a"],
+      collapsedSections: [],
+    })))).toEqual({ open: true, collapsedSections: [] });
   });
 
   it("survives a blocked preference store", () => {
     expect(() => writeAllProjectsViewMemory(DEFAULT_ALL_PROJECTS_VIEW_MEMORY, {
       setItem: () => { throw new Error("blocked"); },
     })).not.toThrow();
+  });
+
+  it("closes without forgetting folded sections, and leaves a closed view untouched", () => {
+    const open = { open: true, collapsedSections: ["stopped"] as const };
+    expect(closeAllProjectsView(open)).toEqual({ open: false, collapsedSections: ["stopped"] });
+    expect(closeAllProjectsView(DEFAULT_ALL_PROJECTS_VIEW_MEMORY)).toBe(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
+  });
+
+  it("closes when the user moves to another Project, but survives the Project a launch restores", () => {
+    const open = { ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true };
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b").open).toBe(false);
+    expect(allProjectsViewAfterProjectChange(open, undefined, "project-a")).toBe(open);
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-a")).toBe(open);
   });
 
   it("lays the open view over the Project's own rail only when there is more than one Project", () => {

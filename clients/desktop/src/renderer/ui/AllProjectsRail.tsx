@@ -16,23 +16,9 @@ const SECTION_LABELS: Record<AllProjectsSectionId, string> = {
   stopped: "Stopped",
 };
 
-export type AllProjectsProjectSummary = {
-  project: Project;
-  /// Every Agent row the Project contributes, whatever its state.
-  agentCount: number;
-  /// The live Agents among them that wait on the user: input or review.
-  attentionCount: number;
-};
-
 export type AllProjectsAgents = {
   sections: ActiveAgentSections;
-  /// Projects that hold at least one Agent, or that the filter still names, in
-  /// the caller's Project order. Counts ignore the filter and the search, so a
-  /// chip keeps saying what narrowing to it would show.
-  projects: readonly AllProjectsProjectSummary[];
-  /// The filter with Projects that no longer exist removed. Empty means all.
-  filterProjectIds: ReadonlySet<string>;
-  /// Agents across every Project before the filter and the search apply.
+  /// Agents across every Project before the search applies.
   agentCount: number;
 };
 
@@ -69,7 +55,9 @@ export function agentsWaitingInOtherProjects(
 /// A presentation-only projection across every Project. It reuses the selected
 /// Project rail's state buckets and ordering, so an Agent sits under the same
 /// heading here as in its own Project, and it never re-parents a Session: each
-/// row names the Project the daemon projected it in.
+/// row names the Project the daemon projected it in. It deliberately offers no
+/// Project filter: choosing a Project is the Project switcher's job, and the
+/// row's Project tag already says where it belongs.
 export function allProjectsAgents(input: {
   projects: readonly Project[];
   sessions: readonly Session[];
@@ -77,31 +65,13 @@ export function allProjectsAgents(input: {
   reviewReadySessionIds: ReadonlySet<string>;
   favoriteSessionIds?: ReadonlySet<string> | undefined;
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
-  filterProjectIds?: readonly string[] | undefined;
   query?: string | undefined;
   nowEpochMs?: number | undefined;
 }): AllProjectsAgents {
   const projectsById = new Map(input.projects.map((project) => [project.id, project]));
   const agents = input.sessions.filter((session) => isListedAgent(session) && projectsById.has(session.project_id));
-  const filterProjectIds = new Set((input.filterProjectIds ?? []).filter((projectId) => projectsById.has(projectId)));
-  const agentCounts = new Map<string, number>();
-  const attentionCounts = new Map<string, number>();
-  for (const session of agents) {
-    agentCounts.set(session.project_id, (agentCounts.get(session.project_id) ?? 0) + 1);
-    if (agentNeedsUser(session, input.statusesById, input.reviewReadySessionIds)) {
-      attentionCounts.set(session.project_id, (attentionCounts.get(session.project_id) ?? 0) + 1);
-    }
-  }
-  const projects = input.projects
-    .filter((project) => agentCounts.has(project.id) || filterProjectIds.has(project.id))
-    .map((project) => ({
-      project,
-      agentCount: agentCounts.get(project.id) ?? 0,
-      attentionCount: attentionCounts.get(project.id) ?? 0,
-    }));
   const normalizedQuery = input.query?.trim().toLowerCase() ?? "";
   const shown = agents.filter((session) => {
-    if (filterProjectIds.size > 0 && !filterProjectIds.has(session.project_id)) return false;
     if (!normalizedQuery) return true;
     return sessionLabel(session).toLowerCase().includes(normalizedQuery)
       || projectsById.get(session.project_id)!.name.toLowerCase().includes(normalizedQuery)
@@ -116,8 +86,6 @@ export function allProjectsAgents(input: {
       input.nowEpochMs,
       input.rememberedActivityBySessionId,
     ),
-    projects,
-    filterProjectIds,
     agentCount: agents.length,
   };
 }
@@ -134,14 +102,12 @@ export type AllProjectsRailProps = {
   reviewReadySessionIds: ReadonlySet<string>;
   favoriteSessionIds?: ReadonlySet<string> | undefined;
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
-  filterProjectIds: readonly string[];
-  toggleProjectFilter(projectId: string): void;
-  clearProjectFilter(): void;
   collapsedSections: readonly AllProjectsSectionId[];
   toggleSection(sectionId: AllProjectsSectionId): void;
   menuSessionId: string | undefined;
   /// Switches to the Session's own Project when it is not the selected one,
-  /// then opens the Session there.
+  /// opens the Session there, and hands the sidebar back to that Project's own
+  /// rail, so the view never disagrees with the Project switcher.
   openSession(sessionId: string): void;
   /// The Session menu acts on the selected Project, so only its rows open one.
   openSessionMenu(sessionId: string, x: number, y: number, invoker: HTMLElement): void;
@@ -172,14 +138,13 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
     reviewReadySessionIds: props.reviewReadySessionIds,
     favoriteSessionIds: props.favoriteSessionIds,
     rememberedActivityBySessionId: props.rememberedActivityBySessionId,
-    filterProjectIds: props.filterProjectIds,
     query,
     nowEpochMs,
-  }), [nowEpochMs, props.favoriteSessionIds, props.filterProjectIds, props.projects, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.sessions, props.statusesById, query]);
+  }), [nowEpochMs, props.favoriteSessionIds, props.projects, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.sessions, props.statusesById, query]);
   const projectsById = useMemo(() => new Map(props.projects.map((project) => [project.id, project])), [props.projects]);
   const sessionsById = useMemo(() => new Map(props.sessions.map((session) => [session.id, session])), [props.sessions]);
   const shownCount = ALL_PROJECTS_SECTION_IDS.reduce((count, sectionId) => count + view.sections[sectionId].length, 0);
-  const narrowed = view.filterProjectIds.size > 0 || query.trim().length > 0;
+  const narrowed = query.trim().length > 0;
   /// Arrow keys move focus only. Selecting on every step, as the Project rail
   /// does, would switch Projects under the user while they are still reading.
   const moveFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -215,33 +180,6 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
               setQuery("");
             }}
           />
-        </div>
-      ) : null}
-      {view.projects.length > 1 || view.filterProjectIds.size > 0 ? (
-        <div className="all-projects-filter" role="group" aria-label="Filter by Project">
-          <button
-            type="button"
-            className="all-projects-chip"
-            aria-pressed={view.filterProjectIds.size === 0}
-            title="Show agents from every Project"
-            onClick={props.clearProjectFilter}
-          ><span className="all-projects-chip-name">All</span><span className="all-projects-chip-count">{view.agentCount}</span></button>
-          {view.projects.map(({ project, agentCount, attentionCount }) => (
-            <button
-              key={project.id}
-              type="button"
-              className="all-projects-chip"
-              aria-pressed={view.filterProjectIds.has(project.id)}
-              aria-label={`${project.name}, ${agentCount} ${agentCount === 1 ? "agent" : "agents"}${attentionCount > 0 ? `, ${attentionCount} need you` : ""}`}
-              title={`${project.name}${attentionCount > 0 ? ` · ${attentionCount} need you` : ""}`}
-              data-project-filter-id={project.id}
-              onClick={() => props.toggleProjectFilter(project.id)}
-            >
-              {attentionCount > 0 ? <span className="workspace-view-attention" aria-hidden="true" /> : null}
-              <span className="all-projects-chip-name">{project.name}</span>
-              <span className="all-projects-chip-count">{agentCount}</span>
-            </button>
-          ))}
         </div>
       ) : null}
       {view.agentCount === 0 ? (

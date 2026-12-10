@@ -3078,14 +3078,7 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .active-agent-section[data-active-agent-section="10m+ ago"] { opacity: .76; }
 .active-agent-row .agent-status-awaitingInput, .active-agent-row .agent-status-compacting { animation: none; }
 /* The cross-Project agent view. It borrows the Agents rail's rows and state
-   headings; only the Project chips and the folding headings are its own. */
-.all-projects-filter { display: flex; flex-wrap: wrap; gap: 4px; padding: 7px 11px 3px; }
-.all-projects-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-height: 20px; padding: 0 7px; border: 1px solid var(--rule); border-radius: 999px; background: transparent; color: var(--sidebar-dim); font: 600 9.5px/1 var(--font-ui); }
-.all-projects-chip:hover, .all-projects-chip:focus-visible { outline: 0; border-color: rgba(102,179,255,.28); color: var(--sidebar-text); }
-.all-projects-chip[aria-pressed="true"] { border-color: transparent; background: var(--accent-wash); color: var(--accent-strong); }
-.all-projects-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.all-projects-chip-count { flex: none; color: var(--sidebar-dimmer); font: 600 8.5px/1 var(--font-mono); }
-.all-projects-chip[aria-pressed="true"] .all-projects-chip-count { color: inherit; opacity: .75; }
+   headings; only the folding headings are its own. */
 button.all-projects-section-head { width: 100%; border: 0; background: transparent; text-align: left; }
 button.all-projects-section-head:hover, button.all-projects-section-head:focus-visible { outline: 0; color: var(--sidebar-text); }
 .all-projects-section-head > span:first-child { display: inline-flex; align-items: center; gap: 6px; }

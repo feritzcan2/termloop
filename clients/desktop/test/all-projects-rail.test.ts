@@ -84,9 +84,6 @@ function railProps(overrides: Partial<AllProjectsRailProps> = {}): AllProjectsRa
     visibleSessionIds: new Set(),
     statusesById,
     reviewReadySessionIds,
-    filterProjectIds: [],
-    toggleProjectFilter: () => {},
-    clearProjectFilter: () => {},
     collapsedSections: [],
     toggleSection: () => {},
     menuSessionId: undefined,
@@ -132,38 +129,6 @@ describe("agents across all Projects", () => {
     expect(ids(view.sections.older)).toEqual(["old"]);
     expect(ids(view.sections.stopped)).toEqual(["stopped"]);
     expect(view.agentCount).toBe(6);
-    expect(view.projects.map(({ project: listed, agentCount, attentionCount }) => [listed.id, agentCount, attentionCount]))
-      .toEqual([["alpha", 2, 0], ["beta", 2, 1], ["gamma", 2, 1]]);
-  });
-
-  it("narrows to the chosen Projects without changing what each chip counts", () => {
-    const view = allProjectsAgents({
-      projects: [alpha, beta, gamma],
-      sessions,
-      statusesById,
-      reviewReadySessionIds,
-      filterProjectIds: ["beta", "deleted-project"],
-      nowEpochMs: NOW,
-    });
-
-    expect([...view.filterProjectIds]).toEqual(["beta"]);
-    expect(ids(view.sections.actionNeeded)).toEqual(["waiting"]);
-    expect(ids(view.sections.inProgress)).toEqual([]);
-    expect(ids(view.sections.older)).toEqual(["old"]);
-    expect(view.projects.map(({ agentCount }) => agentCount)).toEqual([2, 2, 2]);
-  });
-
-  it("falls back to every Project when the filter names only Projects that are gone", () => {
-    const view = allProjectsAgents({
-      projects: [alpha, beta, gamma],
-      sessions,
-      statusesById,
-      reviewReadySessionIds,
-      filterProjectIds: ["deleted-project"],
-      nowEpochMs: NOW,
-    });
-    expect(view.filterProjectIds.size).toBe(0);
-    expect(ids(view.sections.actionNeeded)).toEqual(["waiting", "reviewing"]);
   });
 
   it("searches agent names, Project names, and worktree folders", () => {
@@ -204,7 +169,7 @@ describe("agents across all Projects", () => {
     });
 
     expect(Object.values(view.sections).flatMap(ids)).toEqual(["working"]);
-    expect(view.projects.map(({ project: listed }) => listed.id)).toEqual(["alpha"]);
+    expect(view.agentCount).toBe(1);
   });
 
   it("counts only agents waiting outside the selected Project", () => {
@@ -269,29 +234,10 @@ describe("All Projects rail", () => {
     await act(async () => root.unmount());
   });
 
-  it("shows a chip per Project with its count and marks the ones that need the user", async () => {
-    const toggleProjectFilter = vi.fn();
-    const clearProjectFilter = vi.fn();
-    const { container, root } = await renderRail(railProps({ filterProjectIds: ["beta"], toggleProjectFilter, clearProjectFilter }));
-    const chips = [...container.querySelectorAll<HTMLButtonElement>(".all-projects-chip")];
-
-    expect(chips.map((chip) => chip.textContent)).toEqual(["All6", "Alpha2", "Beta2", "Gamma2"]);
-    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual(["false", "false", "true", "false"]);
-    expect(chips.map((chip) => chip.querySelector(".workspace-view-attention") !== null)).toEqual([false, false, true, true]);
-    expect(chips[2]!.getAttribute("aria-label")).toBe("Beta, 2 agents, 1 need you");
-    expect(sectionRowIds(container, "Action needed")).toEqual(["waiting"]);
-    expect(container.querySelector('[data-active-agent-section="In progress"]')).toBeNull();
-
-    await act(async () => chips[3]!.click());
-    await act(async () => chips[0]!.click());
-    expect(toggleProjectFilter).toHaveBeenCalledWith("gamma");
-    expect(clearProjectFilter).toHaveBeenCalledOnce();
-    await act(async () => root.unmount());
-  });
-
-  it("omits the chips when only one Project has agents and nothing is filtered", async () => {
-    const { container, root } = await renderRail(railProps({ sessions: [working, resting] }));
+  it("offers no Project filter: choosing a Project is the switcher's job", async () => {
+    const { container, root } = await renderRail(railProps());
     expect(container.querySelector(".all-projects-filter")).toBeNull();
+    expect(container.querySelector("[data-project-filter-id]")).toBeNull();
     await act(async () => root.unmount());
   });
 
@@ -344,17 +290,10 @@ describe("All Projects rail", () => {
     await act(async () => root.unmount());
   });
 
-  it("explains itself when no Project has an agent, and says so when a filter matches nothing", () => {
+  it("explains itself when no Project has an agent", () => {
     const empty = renderToStaticMarkup(createElement(AllProjectsRail, railProps({ sessions: [] })));
     expect(empty).toContain("from every Project appears here");
     expect(empty).not.toContain("data-active-agent-section");
-
-    const filtered = renderToStaticMarkup(createElement(AllProjectsRail, railProps({
-      projects: [alpha, beta, gamma, project("delta", "Delta")],
-      filterProjectIds: ["delta"],
-    })));
-    expect(filtered).toContain("No matching agents");
-    expect(filtered).toContain('data-project-filter-id="delta"');
   });
 });
 
