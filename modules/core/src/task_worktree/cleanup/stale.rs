@@ -296,8 +296,10 @@ impl CoreRuntime {
         let operation_id = required_string(&params, "operationId")?;
         Uuid::parse_str(&operation_id)
             .map_err(|_| CoreError::InvalidParams("operationId".into()))?;
+        // Archive is no barrier: resolving the binding of a checkout that is
+        // already gone is how an archived Task finishes closing, and archived
+        // cleanup removal is allowed for the same reason.
         let task_id = required_string(&params, "taskId")?;
-        self.ensure_task_active(&task_id)?;
         let expected_managed_worktree_operation_id =
             match params.get("expectedManagedWorktreeOperationId") {
                 Some(Value::Null) => None,

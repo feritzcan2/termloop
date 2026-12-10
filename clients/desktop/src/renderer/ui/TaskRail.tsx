@@ -54,6 +54,13 @@ export function filterTasks(tasks: readonly Task[], query: string): Task[] {
   });
 }
 
+/// The board shows every Task with work in flight: an open one, and any Task
+/// still holding a worktree on disk, even after close or archive, because a
+/// worktree left behind must stay visible until it is removed.
+export function taskShownOnBoard(task: Task): boolean {
+  return task.status === "open" || task.worktree !== null;
+}
+
 export function taskRowRenders(): number {
   return taskRowRenderCount;
 }
@@ -426,7 +433,7 @@ export function TaskRail(props: TaskRailProps) {
     [props.tasks, props.sessionsById],
   );
   const allOpenTasks = openTasksByActivity(
-    props.tasks.filter((task) => task.status === "open"),
+    props.tasks.filter(taskShownOnBoard),
     props.sessionsById,
     props.statusesById,
     props.reviewReadySessionIds,
@@ -721,9 +728,15 @@ export function TaskRail(props: TaskRailProps) {
             {menuTask.worktree_repair?.dismissible ? <MenuButton icon="close" label="Dismiss repair" detail="No Git mutation was invoked" action={() => perform(() => props.dismissTaskWorktreeRepair(menuTask.id, menuTask.worktree_repair!.operation_id))} /> : null}
             {menuTask.status === "open" ? (
               <MenuButton icon="archive" label="Close Task" detail={menuTask.worktree ? "Remove its worktree, then close" : "Close completed work"} action={() => perform(() => menuTask.worktree ? setCloseTarget(menuTask) : props.setTaskClosed(menuTask.id, true))} />
-            ) : (
+            ) : null}
+            {menuTask.status !== "open" && menuTask.worktree ? (
+              /// An archived Task's earlier removal stopped midway; closing it
+              /// again resumes that removal. A closed one is reviewed first.
+              <MenuButton icon="archive" label="Remove worktree" detail="Delete the worktree this closed Task left behind" action={() => perform(() => menuTask.archived_at_epoch_ms === null ? setCloseTarget(menuTask) : props.setTaskClosed(menuTask.id, true))} />
+            ) : null}
+            {menuTask.status !== "open" && menuTask.archived_at_epoch_ms === null ? (
               <MenuButton icon="reopen" label="Reopen Task" detail="Return it to open work" action={() => perform(() => props.setTaskClosed(menuTask.id, false))} />
-            )}
+            ) : null}
           </div>
         </div>
       ) : null}

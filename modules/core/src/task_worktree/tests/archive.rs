@@ -1036,3 +1036,108 @@ fn startup_releases_a_failed_archive_of_a_closed_task_so_its_agent_can_close() {
             .all(|session| session.id != "held-agent")
     );
 }
+
+fn stopped_agent(fixture: &Fixture, id: &str, cwd: &Path) -> termloop_domain::SessionRecord {
+    termloop_domain::SessionRecord {
+        launch_selection: Default::default(),
+        id: id.into(),
+        project_id: fixture.project_id.clone(),
+        name: None,
+        kind: termloop_domain::SessionKind::Agent,
+        process: termloop_domain::ProcessDescriptor {
+            program: "codex".into(),
+            args: vec![],
+            cwd: cwd.to_string_lossy().into_owned(),
+            agent_id: Some("codex".into()),
+            template_ref: Some("builtin.agent.interactive".into()),
+            template_version: Some(1),
+        },
+        lifecycle_state: "exited".into(),
+        runtime_epoch: 1,
+        archived_at_epoch_ms: None,
+        ask_to_source_session_id: None,
+        fork_source_session_id: None,
+        run_configuration_id: None,
+        improver_target: None,
+        ask_to_continuation: None,
+        resume_ref: None,
+        resume_launch_guard: None,
+        resume_failure: None,
+        hidden_in_archive: false,
+    }
+}
+
+/// Removing one Task's worktree leaves its parked Agents recorded in a folder
+/// that is gone. That must not block archiving and cleaning up every other
+/// Task in the Project.
+#[test]
+fn a_stopped_agent_in_a_removed_folder_does_not_block_other_tasks() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    let removed = destination.with_file_name("removed-task-worktree");
+    assert!(!removed.exists());
+    let agent = stopped_agent(&fixture, "agent-of-removed-worktree", &removed);
+    fixture
+        .runtime
+        .store
+        .insert_session(&fixture.runtime.write_authority, agent)
+        .unwrap();
+
+    let preview = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(preview["can_archive"], true, "{preview}");
+    fixture
+        .runtime
+        .archive_task(json!({
+            "taskId": task_id,
+            "operationId": Uuid::new_v4().to_string(),
+            "archiveTicket": preview["archive_ticket"],
+        }))
+        .unwrap();
+    let cleanup = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(cleanup["decision"], "allowed", "{cleanup}");
+    fixture
+        .runtime
+        .cleanup_task_worktree(cleanup_params(
+            &task_id,
+            &Uuid::new_v4().to_string(),
+            &proof_id,
+            generation,
+        ))
+        .unwrap();
+    assert!(!destination.exists());
+}
+
+/// A folder recorded inside the checkout itself still fails closed.
+#[test]
+fn an_unresolvable_folder_inside_the_checkout_still_blocks_archive() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);
+    let agent = stopped_agent(
+        &fixture,
+        "agent-in-deleted-subfolder",
+        &destination.join("gone"),
+    );
+    fixture
+        .runtime
+        .store
+        .insert_session(&fixture.runtime.write_authority, agent)
+        .unwrap();
+
+    let preview = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    assert_eq!(preview["can_archive"], false, "{preview}");
+    assert!(
+        preview["blockers"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cwdIdentityUnavailable"))
+    );
+}

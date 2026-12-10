@@ -290,7 +290,10 @@ fn skill_application_error(
     }
 }
 
-async fn archive_task(params: Value, state: &AppState) -> Result<Value, termloop_core::CoreError> {
+pub(super) async fn archive_task(
+    params: Value,
+    state: &AppState,
+) -> Result<Value, termloop_core::CoreError> {
     let (plan, runtimes, prepared_revision) = {
         let mut core = state.core.lock().await;
         let plan = core.prepare_task_archive(params)?;

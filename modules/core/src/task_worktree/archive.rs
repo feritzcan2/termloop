@@ -80,10 +80,16 @@ impl CoreRuntime {
         let Some(target_path) = target_path else {
             return Ok(Some((archived_at_epoch_ms, declared_cohort)));
         };
+        // A checkout already gone from disk holds nothing to protect, the same
+        // as one whose removal is under way; any other unresolvable path
+        // fails closed.
         let target_key = match comparison_key(Path::new(target_path)) {
             Ok(key) => key,
             Err(_error)
-                if self.store.cleanup_operations().iter().any(|operation| {
+                if matches!(
+                    termloop_platform::canonical_directory_if_exists(Path::new(target_path)),
+                    Ok(None)
+                ) || self.store.cleanup_operations().iter().any(|operation| {
                     operation.task_id == task_id
                         && matches!(
                             operation.stage,
@@ -109,7 +115,9 @@ impl CoreRuntime {
             }) else {
                 continue;
             };
-            let session_key = comparison_key(Path::new(&session.process.cwd))?;
+            let Some(session_key) = self.session_containment_key(session, &target_key)? else {
+                continue;
+            };
             if target_key.contains_or_equals(&session_key) {
                 cohort.push(session.id.clone());
             }
@@ -126,7 +134,9 @@ impl CoreRuntime {
             .iter()
             .filter(|session| session.project_id == task.project_id)
         {
-            let session_key = comparison_key(Path::new(&session.process.cwd))?;
+            let Some(session_key) = self.session_containment_key(session, &target_key)? else {
+                continue;
+            };
             if target_key.contains_or_equals(&session_key)
                 && !cohort_ids.contains(session.id.as_str())
             {
@@ -290,8 +300,9 @@ impl CoreRuntime {
             let Some(worktree_key) = worktree_key.as_ref() else {
                 continue;
             };
-            let session_key = match comparison_key(Path::new(&session.process.cwd)) {
-                Ok(key) => key,
+            let session_key = match self.session_containment_key(session, worktree_key) {
+                Ok(Some(key)) => key,
+                Ok(None) => continue,
                 Err(_) => {
                     blockers.push("cwdIdentityUnavailable".to_owned());
                     blocker_session_ids.push(session.id.clone());

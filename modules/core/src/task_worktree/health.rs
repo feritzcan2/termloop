@@ -954,6 +954,38 @@ impl CoreRuntime {
         self.worktree_projections.remove_task(task_id);
         self.worktree_projections.remove_presence(task_id);
     }
+
+    /// Resolves a Session's folder for checkout containment. Closing a Task
+    /// removes its worktree, but its stopped Agents stay recorded in that
+    /// folder. Such a Session lies outside every other checkout, so it yields
+    /// `None` instead of failing archive and cleanup for every Task in the
+    /// Project. A live Session, or a missing folder whose nearest existing
+    /// ancestor lies inside `target`, still fails closed.
+    pub(crate) fn session_containment_key(
+        &self,
+        session: &termloop_domain::SessionRecord,
+        target: &PathComparisonKey,
+    ) -> Result<Option<PathComparisonKey>, CoreError> {
+        let cwd = Path::new(&session.process.cwd);
+        let error = match comparison_key(cwd) {
+            Ok(key) => return Ok(Some(key)),
+            Err(error) => error,
+        };
+        let live = self
+            .terminal
+            .contains_session(&session.id)
+            .map_err(crate::terminal_error)?;
+        let may_lie_inside = cwd
+            .ancestors()
+            .skip(1)
+            .find_map(|ancestor| comparison_key(ancestor).ok())
+            .is_none_or(|ancestor| target.contains_or_equals(&ancestor));
+        if live || may_lie_inside {
+            Err(error)
+        } else {
+            Ok(None)
+        }
+    }
 }
 
 pub(crate) fn comparison_key(path: &Path) -> Result<PathComparisonKey, CoreError> {

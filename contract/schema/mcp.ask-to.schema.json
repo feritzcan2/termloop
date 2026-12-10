@@ -373,7 +373,7 @@
       }
     },
     "task_close": {
-      "description": "Close an existing Task in this authenticated Project.",
+      "description": "Close an existing Task in this authenticated Project. Closing always deletes the Task's worktree folder; its branch and commits stay. Build output Git ignores is discarded. Close is refused, changing nothing, while the worktree holds uncommitted or untracked work. When you ask the user to approve a close, say that its worktree will be deleted.",
       "role": "steward",
       "params": {
         "$ref": "#/$defs/mcpStewardTaskIdParams"

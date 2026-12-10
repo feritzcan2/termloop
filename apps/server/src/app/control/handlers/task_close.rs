@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use termloop_core::CoreError;
 use termloop_core::task_worktree::{
-    TaskClosePreparation, TaskWorktreeRecreationBase, TaskWorktreeRecreationPlan,
-    branch_worktree_leaf,
+    TaskCloseCheckout, TaskClosePreparation, TaskCloseRemoval, TaskWorktreeRecreationBase,
+    TaskWorktreeRecreationPlan, branch_worktree_leaf,
 };
 
 use super::super::super::AppState;
@@ -188,12 +188,105 @@ fn fresh_branch_checkout(
     Err(CoreError::InvalidParams("branchName".into()))
 }
 
-/// Closes a Task and parks the live Agents in its checkout. Core plans the
-/// cohort under the lock; the PTYs are terminated outside it.
+/// Closes a Task, always removing its checkout. A Task without one only parks
+/// its Agents. Otherwise close is composed from the journaled commands the
+/// desktop's remove-and-close uses: archive parks the Agents, cleanup removes
+/// the checkout, and finalize settles the Task closed so reopen recreates the
+/// checkout and resumes the Agents in it. Content only the person may discard
+/// refuses the close before anything changes. A removal that fails after the
+/// archive leaves the Task archived with its checkout, and closing it again
+/// resumes that removal.
 pub(in crate::app) async fn close_task(
     params: Value,
     state: &AppState,
 ) -> Result<Value, CoreError> {
+    let task_id = params
+        .get("taskId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CoreError::InvalidParams("taskId".into()))?
+        .to_owned();
+    let checkout = state.core.lock().await.task_close_checkout(&task_id)?;
+    let TaskCloseCheckout::Remove { archive_first } = checkout else {
+        return close_task_parking_agents(params, state).await;
+    };
+    let inspect = || super::inspect_task_worktree_cleanup(json!({ "taskId": task_id }), state);
+    if archive_first {
+        let preview = inspect().await?;
+        let removal = state
+            .core
+            .lock()
+            .await
+            .task_close_removal(&task_id, &preview, true)?;
+        // A stale binding is forgotten before archive: nothing on disk is the
+        // Task's checkout anymore, so the Task then closes like one without
+        // a checkout.
+        if let TaskCloseRemoval::ForgetStaleBinding(request) = removal {
+            super::resolve_stale_task_worktree(request, false, state).await?;
+            return close_task_parking_agents(params, state).await;
+        }
+        // Archive refuses with the preview's blockers when it cannot park
+        // every Session in the checkout.
+        let archive = state
+            .core
+            .lock()
+            .await
+            .handle("task.inspectArchive", json!({ "taskId": task_id }))?;
+        super::super::dispatch::archive_task(
+            json!({
+                "taskId": task_id,
+                "operationId": termloop_platform::generate_uuid_v4(),
+                "archiveTicket": archive["archive_ticket"],
+            }),
+            state,
+        )
+        .await?;
+    }
+    let preview = inspect().await?;
+    let removal = state
+        .core
+        .lock()
+        .await
+        .task_close_removal(&task_id, &preview, false)?;
+    let request = match removal {
+        TaskCloseRemoval::Cleanup(request) => request,
+        // The Task is archived, so it is already closed once the stale
+        // binding is gone.
+        TaskCloseRemoval::ForgetStaleBinding(request) => {
+            return super::resolve_stale_task_worktree(request, false, state).await;
+        }
+    };
+    let cleanup = super::cleanup_task_worktree(request, state).await?;
+    if cleanup["outcome"] == "running" {
+        return Err(CoreError::CleanupInProgress {
+            task_id,
+            operation_id: cleanup["cleanup"]["operation_id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        });
+    }
+    let (result, previous_revision, current_revision) = {
+        let mut core = state.core.lock().await;
+        let previous_revision = core.state_revision();
+        let result = core.handle(
+            "task.finalizeClosedWorktreeRemoval",
+            json!({ "taskId": task_id }),
+        );
+        (result, previous_revision, core.state_revision())
+    };
+    queue_changed_commit_invalidation(
+        state,
+        CommitImpact::TaskSessionAgent,
+        previous_revision,
+        current_revision,
+    )
+    .await;
+    result
+}
+
+/// Closes a Task and parks the live Agents in its checkout. Core plans the
+/// cohort under the lock; the PTYs are terminated outside it.
+async fn close_task_parking_agents(params: Value, state: &AppState) -> Result<Value, CoreError> {
     let prepared = {
         let mut core = state.core.lock().await;
         let previous_revision = core.state_revision();

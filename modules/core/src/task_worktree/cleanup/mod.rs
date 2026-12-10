@@ -12,6 +12,7 @@ use termloop_gitio::{
     WorktreeObservationBudget,
 };
 
+mod close_removal;
 mod inspection;
 mod policy;
 mod projection;
@@ -19,6 +20,7 @@ mod reconcile;
 mod saga;
 mod stale;
 
+pub use close_removal::{TaskCloseCheckout, TaskCloseRemoval};
 pub use reconcile::TaskWorktreeCleanupRecoveryPlan;
 
 pub use saga::{

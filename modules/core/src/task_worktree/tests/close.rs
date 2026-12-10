@@ -396,3 +396,196 @@ fn exit_reconciled_mid_close_does_not_open_a_continuation_shell() {
         "running",
     );
 }
+
+fn cleanup_request(removal: TaskCloseRemoval) -> Value {
+    match removal {
+        TaskCloseRemoval::Cleanup(request) => request,
+        other => panic!("close chose {other:?} instead of removing the checkout"),
+    }
+}
+
+/// Close always removes the checkout. It discards build output Git ignores,
+/// which is regenerated, and nothing else.
+#[test]
+fn close_removal_discards_ignored_build_output_and_removes_the_checkout() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);
+    let exclude = fixture.project_directory.join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, "target/\n").unwrap();
+    std::fs::create_dir_all(destination.join("target")).unwrap();
+    std::fs::write(destination.join("target/build.out"), "generated\n").unwrap();
+
+    let preview = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+    let request = fixture
+        .runtime
+        .task_close_removal(&task_id, &preview, false)
+        .map(cleanup_request)
+        .unwrap();
+    assert_eq!(request["cleanupMode"], "discardCheckoutContent");
+    assert_eq!(
+        request["acknowledgedContentBlockers"],
+        json!(["ignoredContent"])
+    );
+    let cleanup = fixture.runtime.cleanup_task_worktree(request).unwrap();
+    assert_eq!(cleanup["outcome"], "removed");
+    assert!(!destination.exists());
+}
+
+#[test]
+fn close_removal_refuses_work_only_the_person_may_discard() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, _, _) = provision_cleanup_fixture(&mut fixture);
+    std::fs::write(destination.join("notes.txt"), "unsaved work\n").unwrap();
+
+    let preview = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+    let refused = fixture.runtime.task_close_removal(&task_id, &preview, true);
+    assert!(matches!(
+        refused,
+        Err(CoreError::WorktreeCleanupRefused { ref blockers, .. })
+            if blockers == &[termloop_domain::WorktreeCleanupBlocker::UntrackedContent]
+    ));
+    assert!(destination.join("notes.txt").exists());
+}
+
+#[test]
+fn close_removal_disregards_attached_agents_only_while_archive_will_park_them() {
+    let mut fixture = Fixture::new();
+    let (task_id, _, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    let preview = json!({
+        "managed_worktree_operation_id": proof_id,
+        "worktree_generation": generation,
+        "blockers": ["sessionAttached"],
+    });
+    let request = fixture
+        .runtime
+        .task_close_removal(&task_id, &preview, true)
+        .map(cleanup_request)
+        .unwrap();
+    assert_eq!(request["cleanupMode"], "safe");
+    assert!(matches!(
+        fixture
+            .runtime
+            .task_close_removal(&task_id, &preview, false),
+        Err(CoreError::WorktreeCleanupRefused { .. })
+    ));
+}
+
+#[test]
+fn close_removal_resumes_a_failed_removal_with_its_journaled_intent() {
+    let mut fixture = Fixture::new();
+    let (task_id, _, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    let failed_operation_id = Uuid::new_v4().to_string();
+    let _removal = prepare_cleanup_removal(
+        &mut fixture,
+        json!({
+            "operationId": failed_operation_id,
+            "taskId": task_id,
+            "expectedManagedWorktreeOperationId": proof_id,
+            "expectedWorktreeGeneration": generation,
+            "cleanupMode": "discardCheckoutContent",
+            "acknowledgedContentBlockers": ["untrackedContent", "ignoredContent"],
+        }),
+    );
+    fixture
+        .runtime
+        .store
+        .fail_task_worktree_cleanup(
+            &fixture.runtime.write_authority,
+            &task_id,
+            &failed_operation_id,
+            termloop_domain::WorktreeCleanupFailure {
+                kind: WorktreeCleanupFailureKind::Timeout,
+                blockers: vec![],
+            },
+            termloop_platform::current_epoch_ms(),
+        )
+        .unwrap();
+    let preview = json!({
+        "managed_worktree_operation_id": proof_id,
+        "worktree_generation": generation,
+        "blockers": ["trackedChanges"],
+    });
+    let request = fixture
+        .runtime
+        .task_close_removal(&task_id, &preview, false)
+        .map(cleanup_request)
+        .unwrap();
+    assert_eq!(request["operationId"], failed_operation_id);
+    assert_eq!(request["cleanupMode"], "discardCheckoutContent");
+    assert_eq!(
+        request["acknowledgedContentBlockers"],
+        json!(["untrackedContent", "ignoredContent"])
+    );
+}
+
+/// A checkout that is already gone cannot be removed, so close forgets its
+/// binding instead, and does so after archive too: archived cleanup and stale
+/// resolution both finish closing an archived Task.
+#[test]
+fn close_removal_forgets_a_stale_binding_even_once_archived() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    let canonical_destination =
+        termloop_platform::canonical_existing_directory_path(&destination).unwrap();
+    fixture
+        .runtime
+        .close_task(json!({ "taskId": task_id }))
+        .unwrap();
+    let archive = fixture
+        .runtime
+        .inspect_task_archive(json!({ "taskId": task_id }))
+        .unwrap();
+    fixture
+        .runtime
+        .archive_task(json!({
+            "taskId": task_id,
+            "operationId": Uuid::new_v4().to_string(),
+            "archiveTicket": archive["archive_ticket"],
+        }))
+        .unwrap();
+    std::fs::remove_dir_all(&destination).unwrap();
+    std::fs::remove_dir_all(fixture.project_directory.join(".git")).unwrap();
+
+    let preview = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+    let TaskCloseRemoval::ForgetStaleBinding(request) = fixture
+        .runtime
+        .task_close_removal(&task_id, &preview, false)
+        .unwrap()
+    else {
+        panic!("close tried to remove a checkout that is already gone");
+    };
+    assert_eq!(request["expectedManagedWorktreeOperationId"], proof_id);
+    assert_eq!(request["expectedWorktreeGeneration"], generation);
+    assert_eq!(request["targetPath"], json!(canonical_destination));
+
+    let TaskWorktreeStaleResolutionPlanning::Observe(plan) = fixture
+        .runtime
+        .plan_task_worktree_stale_forget(request)
+        .unwrap()
+    else {
+        panic!("forget unexpectedly replayed");
+    };
+    let TaskWorktreeStaleResolutionProgress::Revalidate(step) = fixture
+        .runtime
+        .begin_task_worktree_stale_resolution(plan.observe().unwrap())
+        .unwrap()
+    else {
+        panic!("record-only forget skipped final tuple validation");
+    };
+    let task = fixture
+        .runtime
+        .apply_task_worktree_stale_forget(step.observe())
+        .unwrap();
+    assert!(task["worktree"].is_null());
+    assert!(task["archived_at_epoch_ms"].is_number());
+}

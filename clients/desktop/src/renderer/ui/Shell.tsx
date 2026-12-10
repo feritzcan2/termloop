@@ -1350,6 +1350,13 @@ export function Shell(props: ShellProps) {
     list: props.listDeletedSessions,
     restore: props.restoreDeletedSession,
   });
+  /// An archived Task whose worktree is still on disk stays on the board
+  /// beside the active ones until that worktree is removed.
+  const boardTasks = useMemo(() => {
+    const active = new Set(props.projectTasks.map((task) => task.id));
+    const lingering = archived.tasks.filter((task) => task.worktree !== null && !active.has(task.id));
+    return lingering.length === 0 ? props.projectTasks : [...props.projectTasks, ...lingering];
+  }, [props.projectTasks, archived.tasks]);
   /// Active, closed, and archived Tasks delete through different commands;
   /// an archived delete also re-reads the separate archived page.
   const deleteAnyTask = async (task: Task, review?: TaskDeleteWorktreeReview): Promise<TaskDeleteWorktreeResult> => {
@@ -1909,7 +1916,7 @@ export function Shell(props: ShellProps) {
             retryAgentStart={taskAgentStarts.retry}
             dismissAgentStart={taskAgentStarts.dismiss}
             projectFolder={props.selectedProject?.folder_path}
-            tasks={props.projectTasks}
+            tasks={boardTasks}
             gitHostProjections={props.gitHostProjections}
             branchCommitSummaries={props.branchCommitSummaries}
             runConfigurations={props.runConfigurations}

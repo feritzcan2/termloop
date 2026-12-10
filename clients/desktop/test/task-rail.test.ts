@@ -1566,11 +1566,31 @@ describe("Task rail row anatomy", () => {
 });
 
 describe("Task rail first-run UX", () => {
+  it("keeps a closed or archived Task on the board while its worktree is still on disk", async () => {
+    const closedWithWorktree = { ...launchableTask(), id: "task-left-behind", title: "Closed, worktree kept", status: "closed" as const };
+    const archivedWithWorktree = { ...launchableTask(), id: "task-archived-left-behind", title: "Archived, worktree kept", status: "closed" as const, archived_at_epoch_ms: 5 };
+    const closedClean = { ...launchableTask(), id: "task-clean", title: "Closed and removed", status: "closed" as const, worktree: null };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root.render(createElement(TaskRail, railProps({ tasks: [launchableTask(), closedWithWorktree, archivedWithWorktree, closedClean] }))));
+
+    expect(container.querySelector('.task-board [data-task-id="task-left-behind"]')).not.toBeNull();
+    expect(container.querySelector('.task-board [data-task-id="task-archived-left-behind"]')).not.toBeNull();
+    expect(container.querySelector('[data-task-id="task-clean"]')).toBeNull();
+    expect(container.querySelector('[data-task-id="task-left-behind"]')?.closest(".task-group")?.querySelector(".task-meta-worktree")).not.toBeNull();
+
+    await act(async () => root.unmount());
+    container.remove();
+    delete (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+  });
+
   it("boards every active Task as a card and leaves closed Tasks off the rail", async () => {
     const active = { ...launchableTask(), brief: "Keep the selected Task context visible in the sidebar." };
     const second = { ...launchableTask(), id: "task-2", title: "Second Task" };
-    const closed = { ...launchableTask(), id: "task-closed", title: "Finished Task", status: "closed" as const, updated_at_epoch_ms: 200 };
-    const olderClosed = { ...launchableTask(), id: "task-older-closed", title: "Older finished Task", status: "closed" as const, updated_at_epoch_ms: 100 };
+    const closed = { ...launchableTask(), id: "task-closed", title: "Finished Task", status: "closed" as const, worktree: null, updated_at_epoch_ms: 200 };
+    const olderClosed = { ...launchableTask(), id: "task-older-closed", title: "Older finished Task", status: "closed" as const, worktree: null, updated_at_epoch_ms: 100 };
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);
