@@ -43,7 +43,7 @@ import {
   type ChangeEntry,
   type ChangeTreeSection,
 } from "./ChangeFileTree.js";
-import { editableChangePath, type ChangesEditing } from "./ChangesFileEditor.js";
+import { editableChangePath, useEditableChangeFile, type ChangesEditing } from "./ChangesFileEditor.js";
 import { ChangesDiffEditor, type ChangeNavigator, type ChangePosition } from "./ChangesDiffEditor.js";
 import { changeBlockCount, diffStats, hideWhitespaceChanges, targetChangeBlock, type DiffStats } from "../diff-review.js";
 import { DiffSummary, REVIEW_KEYS, ReviewShortcuts, nextPendingEntry } from "./ChangesReviewAids.js";
@@ -194,6 +194,10 @@ export function ChangesOverlay({
   const [sendingReview, setSendingReview] = useState(false);
   const [reviewError, setReviewError] = useState<string>();
   const [collapsedFolders, setCollapsedFolders] = useState<ReadonlySet<string>>(new Set());
+  // A refresh that opened on local changes lists commits once the first file
+  // is shown; `generation` drops a result an intervening refresh replaced.
+  const refreshGeneration = useRef(0);
+  const [deferredCommits, setDeferredCommits] = useState<{ generation: number; branchId: string | undefined }>();
   const hasWorktree = subject.hasWorktree;
   const hasBranch = subject.hasBranch;
   const branchScopes = useMemo(() => subject.kind === "task"
@@ -242,20 +246,45 @@ export function ChangesOverlay({
     setPreImageError(undefined);
     setCommitChanges(new Map());
     setPullRequestChanges(new Map());
+    const generation = ++refreshGeneration.current;
+    setDeferredCommits(undefined);
+    // The source the view was opened for wins only on its own branch; another
+    // branch opens on that branch's most relevant source.
+    const selection = (nextLocal: LocalChangeListResult | undefined, nextCommits: TaskBranchCommitListResult | undefined) => {
+      const opened = refreshedInitialSelection(initialSource, nextLocal, nextCommits, gitHostProjectionRef.current);
+      return scope && (scope.key !== initialBranchScopeKey || !scopeAllowsSource(scope, opened))
+        ? scopeDefaultSource(scope, Boolean(nextLocal?.entries.length), nextCommits, gitHostProjectionRef.current?.freshness_generation)
+        : opened;
+    };
+    // Opened on local changes, the commit list only fills the source picker.
+    // Listing commits holds the daemon's Git lane for the Project, so it waits
+    // until the first file is shown instead of delaying that file's reads.
+    const localRead = hasWorktree ? list(subject.id) : Promise.resolve(undefined);
+    if (hasWorktree && loadCommits && initialSource.kind === "local") {
+      const [localResult] = await Promise.allSettled([localRead]);
+      if (generation !== refreshGeneration.current) return;
+      const nextLocal = localResult.status === "fulfilled" ? localResult.value : undefined;
+      const preferred = selection(nextLocal, undefined);
+      if (nextLocal?.entries.length && preferred.kind === "local") {
+        setLocalChanges(nextLocal);
+        // A previous listing's commits name a stale observation.
+        setCommitList(undefined);
+        setSelectedSource(preferred);
+        setDeferredCommits({ generation, branchId: commitBranchId });
+        setLoadingSources(false);
+        return;
+      }
+    }
     const [localResult, commitResult] = await Promise.allSettled([
-      hasWorktree ? list(subject.id) : Promise.resolve(undefined),
+      localRead,
       loadCommits ? listCommits(subject.id, commitBranchId) : Promise.resolve(undefined),
     ]);
+    if (generation !== refreshGeneration.current) return;
     const nextLocal = localResult.status === "fulfilled" ? localResult.value : undefined;
     const nextCommits = commitResult.status === "fulfilled" ? commitResult.value : undefined;
     setLocalChanges(nextLocal);
     setCommitList(nextCommits);
-    // The source the view was opened for wins only on its own branch; another
-    // branch opens on that branch's most relevant source.
-    const opened = refreshedInitialSelection(initialSource, nextLocal, nextCommits, gitHostProjectionRef.current);
-    const preferred = scope && (scope.key !== initialBranchScopeKey || !scopeAllowsSource(scope, opened))
-      ? scopeDefaultSource(scope, Boolean(nextLocal?.entries.length), nextCommits, gitHostProjectionRef.current?.freshness_generation)
-      : opened;
+    const preferred = selection(nextLocal, nextCommits);
     setSelectedSource(preferred);
     if (initialSource.kind === "local" && localResult.status === "rejected") {
       setError(errorMessage(localResult.reason, "Local changes could not be loaded."));
@@ -284,6 +313,10 @@ export function ChangesOverlay({
     setSelectedSource({ kind: "local" });
     setSelectedId(entry.entry_id);
   }, [initialEntryKey, localChanges]);
+
+  // The editable diff and syntax colors both need Monaco; load it while the
+  // first change is still being listed rather than after its reads.
+  useEffect(() => { void import("../monaco-editor.js").catch(() => undefined); }, []);
 
   useEffect(() => {
     const previousFocus = document.activeElement instanceof HTMLElement
@@ -407,14 +440,6 @@ export function ChangesOverlay({
     readDiff: readEntryDiff,
     cachedDiff: cachedEntryDiff,
   });
-  const prefetchedStats = usePrefetchedDiffStats({
-    scope: !prefetchLineCounts || loadingSources || loadingSourceKey === selectedSourceKey || !currentObservationId
-      || (selectedSource.kind === "pullRequest" && !selectedPullRequestIsCurrent)
-      ? undefined : `${selectedSourceKey}\u0000${currentObservationId}`,
-    entries: currentEntries,
-    readDiff: readEntryDiff,
-    cachedDiff: cachedEntryDiff,
-  });
   const changeTreeSections = useMemo<readonly ChangeTreeSection[]>(() => {
     const pending = currentEntries.filter((entry) => !reviewedEntryIds.has(entry.entry_id));
     const reviewed = currentEntries.filter((entry) => reviewedEntryIds.has(entry.entry_id));
@@ -524,6 +549,7 @@ export function ChangesOverlay({
       : selectedPreImage.state === "content" ? selectedPreImage.content ?? undefined : undefined;
   const editableDiff = editOriginal !== undefined;
   const awaitingEditableDiff = editPath !== undefined && !selectedPreImage && !preImageError;
+  useEditableChangeFile(editing?.editor, editableDiff || awaitingEditableDiff ? editPath : undefined);
   // A working-tree change that falls back to the read-only diff says why.
   const editRefusal = editPath === undefined || editableDiff || awaitingEditableDiff ? undefined
     : `Read-only here: ${editFallbackReason ?? preImageError ?? (selectedPreImage && preImageRefusal(selectedPreImage.state)) ?? "the original file could not be read."}`;
@@ -579,6 +605,29 @@ export function ChangesOverlay({
   );
   const selectedStats = useMemo(() => renderedHunks ? diffStats(renderedHunks) : undefined, [renderedHunks]);
   const selectedBlockCount = useMemo(() => renderedHunks ? changeBlockCount(renderedHunks) : 0, [renderedHunks]);
+  // The opened file's own reads share the daemon's per-Project Git lane with
+  // the read-ahead below and the deferred commit list; they go first.
+  const selectedReadsPending = loadingSources || loadingDiff || loadingPreImage || awaitingEditableDiff
+    || (selected !== undefined && selected.render_state !== "notShown" && !selectedDiff && !error)
+    || (selectedId === undefined && visibleEntries.length > 0);
+  const prefetchedStats = usePrefetchedDiffStats({
+    scope: !prefetchLineCounts || loadingSources || loadingSourceKey === selectedSourceKey || !currentObservationId
+      || (selectedSource.kind === "pullRequest" && !selectedPullRequestIsCurrent)
+      ? undefined : `${selectedSourceKey}\u0000${currentObservationId}`,
+    paused: selectedReadsPending,
+    entries: currentEntries,
+    readDiff: readEntryDiff,
+    cachedDiff: cachedEntryDiff,
+  });
+  useEffect(() => {
+    if (!deferredCommits || selectedReadsPending) return;
+    const { generation, branchId } = deferredCommits;
+    setDeferredCommits(undefined);
+    readsRef.current.listCommits(subject.id, branchId).then(
+      (result) => { if (generation === refreshGeneration.current) setCommitList(result); },
+      () => { if (generation === refreshGeneration.current) setCommitList(undefined); },
+    );
+  }, [deferredCommits, selectedReadsPending, subject.id]);
   // Line counts per file: the list itself carries none, so they come from
   // patches already in the cache, else from the background read-ahead.
   // Each cached patch is parsed for its counts once, not on every LRU touch.

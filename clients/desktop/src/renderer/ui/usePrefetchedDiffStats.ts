@@ -6,14 +6,22 @@ import type { ChangeEntry } from "./ChangeFileTree.js";
 
 /// Files read ahead per listing; a larger change set counts only its first ones.
 export const MAX_PREFETCHED_STATS = 200;
-const CONCURRENT_READS = 3;
+/// The daemon runs one Git observation per Project at a time, so more reads
+/// in flight would only queue ahead of the file the reader opens next.
+const CONCURRENT_READS = 2;
+/// Counts that arrive together are shown together, so a large listing does
+/// not re-render the whole review once per file.
+const PREFETCHED_STATS_FLUSH_MS = 120;
 
 /// Added/removed line counts for every listed file, read in the background
 /// so the file tree shows them before a file is opened. Only the counts are
 /// kept; read patches are dropped and stay out of the bounded diff cache.
 /// `scope` names the listing (source and observation); a new scope starts over.
-export function usePrefetchedDiffStats({ scope, entries, readDiff, cachedDiff }: {
+/// While `paused`, no new read starts, so the opened file's own reads do not
+/// wait behind read-ahead in the daemon's Git lane; reads in flight finish.
+export function usePrefetchedDiffStats({ scope, paused, entries, readDiff, cachedDiff }: {
   scope: string | undefined;
+  paused: boolean;
   entries: readonly ChangeEntry[];
   readDiff(entryId: string): Promise<CachedDiff>;
   cachedDiff(entryId: string): CachedDiff | undefined;
@@ -24,6 +32,14 @@ export function usePrefetchedDiffStats({ scope, entries, readDiff, cachedDiff }:
   const reads = useRef({ readDiff, cachedDiff });
   reads.current = { readDiff, cachedDiff };
   const requested = useRef<{ scope: string | undefined; ids: Set<string> }>({ scope, ids: new Set() });
+  const gate = useRef<{ paused: boolean; resume: (() => void)[] }>({ paused, resume: [] });
+  gate.current.paused = paused;
+
+  useEffect(() => {
+    if (paused) return;
+    const waiting = gate.current.resume.splice(0);
+    for (const resume of waiting) resume();
+  }, [paused]);
 
   useEffect(() => {
     if (!scope) return;
@@ -38,8 +54,28 @@ export function usePrefetchedDiffStats({ scope, entries, readDiff, cachedDiff }:
     for (const id of queue) ids.add(id);
     let active = true;
     let stopped = false;
+    let pending = new Map<string, DiffStats>();
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    const flush = () => {
+      clearTimeout(flushTimer);
+      flushTimer = undefined;
+      if (!active || pending.size === 0) return;
+      const batch = pending;
+      pending = new Map();
+      setCounted((current) => {
+        const stats = new Map(current.scope === scope ? current.stats : undefined);
+        for (const [id, value] of batch) stats.set(id, value);
+        return { scope, stats };
+      });
+    };
+    const resumed = () => gate.current.paused
+      ? new Promise<void>((resume) => { gate.current.resume.push(resume); })
+      : undefined;
     const worker = async () => {
-      for (let id = queue.shift(); id !== undefined && active && !stopped; id = queue.shift()) {
+      for (;;) {
+        await resumed();
+        const id = active && !stopped ? queue.shift() : undefined;
+        if (id === undefined) return;
         let stats: DiffStats | undefined;
         try {
           const diff = reads.current.cachedDiff(id) ?? await reads.current.readDiff(id);
@@ -54,23 +90,26 @@ export function usePrefetchedDiffStats({ scope, entries, readDiff, cachedDiff }:
         }
         if (!active || stopped) {
           ids.delete(id);
-          break;
+          return;
         }
         if (stats) {
-          const value = stats;
-          setCounted((current) => {
-            const base = current.scope === scope ? current.stats : new Map<string, DiffStats>();
-            return { scope, stats: new Map(base).set(id, value) };
-          });
+          pending.set(id, stats);
+          flushTimer ??= setTimeout(flush, PREFETCHED_STATS_FLUSH_MS);
         }
       }
     };
     void Promise.all(Array.from({ length: CONCURRENT_READS }, worker)).then(() => {
+      flush();
       if (stopped) for (const id of queue) ids.delete(id);
     });
     return () => {
       active = false;
+      clearTimeout(flushTimer);
+      // Files read but not yet shown are read again by the next run.
       for (const id of queue) ids.delete(id);
+      for (const id of pending.keys()) ids.delete(id);
+      const waiting = gate.current.resume.splice(0);
+      for (const resume of waiting) resume();
     };
   }, [entries, scope]);
 

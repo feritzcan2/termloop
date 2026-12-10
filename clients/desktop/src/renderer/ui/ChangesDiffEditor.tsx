@@ -18,8 +18,9 @@ export function monacoReviewLine(side: "old" | "new", lineNumber: number): Chang
 }
 
 /// A local working-tree change as an editable diff: the index or HEAD
-/// pre-image on the left, the working-tree file on the right. Edits go
-/// through the shared file editor, so saves keep its compare-and-swap.
+/// pre-image on the left, the working-tree file on the right. The caller
+/// keeps the file open (`useEditableChangeFile`) while the diff is shown.
+/// Edits go through the shared file editor, so saves keep its compare-and-swap.
 /// Monaco computes the diff in a worker; a first result that never arrives
 /// within this time is treated as failed.
 export const MONACO_DIFF_TIMEOUT_MS = 8_000;
@@ -87,17 +88,6 @@ export function ChangesDiffEditor({ editing, path, original, viewType, fullFile,
   // Monaco first paints both files unaligned and uncollapsed; the surface
   // stays invisible until the first diff result lays them out.
   const [laidOut, setLaidOut] = useState(false);
-
-  // Viewing a change opens its file only for as long as it is shown, unless
-  // it was already open or still holds unsaved edits. A tab that was already
-  // open may hold content from before the change was made (an agent edited
-  // the file since), so a clean one re-reads the file.
-  useEffect(() => {
-    const alreadyOpen = editor.tab(path) !== undefined;
-    editor.open(path);
-    if (alreadyOpen) editor.revalidate(path);
-    return () => { if (!alreadyOpen && !editor.tab(path)?.dirty) editor.close(path); };
-  }, [editor, path]);
 
   // Monaco mounts once the file has loaded, so its model starts from the file.
   useEffect(() => {
