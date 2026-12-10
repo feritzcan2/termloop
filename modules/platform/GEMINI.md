@@ -1,59 +1,37 @@
-# Platform agent rules
+# Platform module rules
 
 ## Ownership
 
-- Own all daemon-side OS adapters: PTY/process primitives, process-tree control,
-  private provider-process ownership records and crash reconciliation,
-  filesystem watch and atomic replace, path normalization, credential access,
-  runtime/state directories, clock, randomness, and notifications.
-- Generate fixed-width runtime capability bearers as primitive random values;
-  callers own policy and keep values out of argv, persistence, and diagnostics.
-- Return typed facts and portable handles; callers own product policy.
-
-## Dependencies
-
-- Internal dependencies: none.
-- No domain policy, Git semantics, persistence schema, prompts, UI, or provider
-  behavior.
+- Owns all daemon-side OS adapters: PTY and process primitives, process-tree
+  control, filesystem watch and atomic replace, paths, credentials,
+  state/runtime directories, clock, randomness, notifications.
+- Returns typed facts and handles; callers own product policy.
+- OS conditionals in production daemon code live only here (CI:
+  `OS_CONDITIONAL_OWNER`).
 
 ## Invariants
 
-- OS conditionals in production daemon code live here.
-- On Windows, persist comparable drive-form canonical paths, opt Git into long
-  paths, and pass filesystem arguments through the subprocess-path helper.
-  Never compare raw verbatim (`\\?\`) paths with Git output.
-- Generated paste bytes pass through the platform encoder. Windows ConPTY uses
-  unframed content followed by settlement-aware Enter; Unix PTYs use
-  `ESC[200~...ESC[201~` bracketed-paste framing. Do not introduce a fixed
+- Windows directory links use `shared_entries::create_junction`, never
+  `symlink_dir` (symlinks need Developer Mode or elevation and fail on CI).
+- On Windows, store drive-form canonical paths and never compare verbatim
+  `\\?\` paths with Git output.
+- Generated paste goes through the platform encoder: ConPTY gets unframed
+  content plus settlement-aware Enter, Unix gets bracketed paste. No fixed
   paste-to-Enter delay.
-- Durable state directories and ephemeral runtime/discovery directories are
-  distinct on every OS.
-- A consume-once bounded runtime metadata read removes its exact file whether
-  decoding succeeds or fails; callers own format and policy, and no watcher or
-  polling behavior is implied.
-- Explicit runtime/state overrides win. Debug linked-worktree builds use a
-  compile-time checkout profile fallback; primary and release defaults do not
-  change.
-- Process termination covers the child tree and reaps it. Failure does not make
-  the process handle unreachable.
-- New process primitives use argument vectors rather than a shell and expose
-  explicit timeout, output bounds, stdin, environment-delta, and tree-termination
-  semantics. The legacy unbounded `probe_command` is not a template for new work.
-- Crash reconciliation signals only a process whose current OS start identity
-  matches the private ownership record; PID reuse is treated as stale metadata.
-- `unsafe` is forbidden except at the narrowest documented platform FFI scope,
-  with an adjacent `// SAFETY:` argument and focused test; never allow it across
-  an entire function when a smaller expression/block suffices.
-- Secrets are returned as opaque credentials or references, not logged strings.
-- Exact stale-directory removal is shell-free, bounded, non-following, and
-  identity-checked. Platform returns primitive hazard facts; core owns policy.
-- Child processes receive an opaque allowlist-reconstructed environment. Do not
-  use ambient `std::env::vars*` outside the environment adapter or rely on
-  `Command`/PTY default inheritance.
+- Process termination kills and reaps the whole child tree.
+- New process primitives use argument vectors with explicit timeout, output
+  bounds, stdin, and environment. Legacy `probe_command` is not a template.
+- Child processes get an explicit allowlisted environment; no ambient
+  `std::env::vars*` outside the environment adapter (CI: `AMBIENT_ENV_OWNER`).
+- Signal a process only when its OS start identity matches the record; treat
+  PID reuse as stale.
+- `unsafe` only in the smallest FFI block, with a `// SAFETY:` comment and a
+  test (CI: `UNSAFE_OWNER`).
+- Secrets are opaque values, never logged strings.
 
 ## Verification
 
-- Run `cargo test -p termloop-platform`.
-- Run `cargo clippy -p termloop-platform --all-targets -- -D warnings`.
-- Run platform-specific fixtures on every affected target; a cross-check alone
-  is not runtime evidence.
+- `cargo test -p termloop-platform` and
+  `cargo clippy -p termloop-platform --all-targets -- -D warnings`.
+- A cross-compile is not runtime evidence; run affected fixtures on each target
+  OS (CI matrix).

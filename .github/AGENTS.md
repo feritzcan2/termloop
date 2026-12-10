@@ -1,85 +1,42 @@
-# Repository integration and CI agent rules
+# CI, main integration, and release rules
 
-## Ownership
+## Merging into `main`
 
-- This boundary owns GitHub Actions, native verification, release gating,
-  release packaging, and the repository workflow for integrating completed work
-  into `main`.
-
-## Main integration
-
-- When the user asks to merge a branch or completed work into `main`, locate the
-  designated local `main` checkout with `git worktree list`. Do not assume the
-  current feature worktree owns `main`.
-- Fetch the remote, merge the completed feature branch and current `origin/main`
-  into local `main`, resolve conflicts there, and run proportionate verification
-  from the integrated state before pushing that exact local `main` commit to
-  `origin/main`.
-- Never substitute a direct refspec push such as `HEAD:main` or
-  `<feature>:main`. Do not report success while the designated local `main`
-  remains divergent.
-- If the designated checkout is on any branch and contains uncommitted tracked
-  or untracked work, stage and commit all of it directly to its current branch
-  with a change-describing message, without asking. Do not create an artificial
-  preservation commit on `main`; never stash, discard, overwrite, or omit those
-  changes. Then switch the checkout to `main` and continue.
-- Complete an in-progress Git operation when its intent is clear. Stop for
-  direction only when resolution would risk local work.
-- After pushing, fetch if necessary and verify that local `main` and
-  `origin/main` resolve to the same commit and that the local `main` checkout is
+- Find the designated local `main` checkout with `git worktree list`; don't
+  assume the current worktree owns `main`.
+- If that checkout has uncommitted work on any branch, commit all of it to its
+  current branch with a descriptive message, without asking. Never stash,
+  discard, or commit it onto `main`. Then switch to `main`.
+- Fetch, merge the feature branch and `origin/main` into local `main`, resolve
+  conflicts there, verify proportionately, and push that exact commit. Never
+  push a refspec like `HEAD:main`.
+- Finish an in-progress Git operation when its intent is clear; stop only if
+  resolving it would risk local work.
+- Afterwards confirm local `main` equals `origin/main` and the checkout is
   clean.
 
-## Native verification
+## CI
 
-- The three-platform CI and release gates below apply to desktop/server releases
-  and cross-platform native changes. Mobile TestFlight, App Store Connect, OTA,
-  and private device releases use the mobile checks and their deployment workflow;
-  desktop/server CI failures or unavailable runners must not block those releases.
-- Treat GitHub Actions as native verification, not as a lint or type-check
-  iteration loop.
-- macOS, Linux, and Windows are desktop/server release gates. Local builds and
-  cross-compiles are preflight evidence only; PTY, path, process, packaging, and other native
-  changes need runtime evidence on every affected host.
-- Use the dedicated self-hosted runners for all three platforms: macOS with
-  `termloop-macos`, Linux with `netcup`, and Windows with `termloop-windows`.
-  The Mac with no `termloop-macos` label is not the CI or release host.
-- Start the full three-platform CI matrix directly when preparing a desktop/server
-  release or validating cross-platform changes. Native jobs may run alongside preflight;
-  do not wait for a single-platform diagnostic before starting the other hosts.
-  macOS preflight still runs static validation plus Linux and Windows
-  cross-target clippy, and remains required for a successful full CI run.
-  Native jobs must not duplicate those static checks.
-- Keep the native matrix `fail-fast: false` so one failure does not discard
-  the other platforms' evidence.
-- Before dispatching manual release CI after a code change, exhaust the required
-  local checks and installed affected Rust cross-target clippy checks. A code
-  fix requires a new immutable commit and a new exact-SHA run; never rewrite
-  `main` to reuse old CI evidence.
-- `.github/workflows/native-diagnostic.yml` is optional for focused iteration on
-  native-only failures. Select the useful platforms, including all three when
-  parallel feedback is faster, and default to `tests` scope unless diagnosing
-  acceptance, smoke, packaging, or bundle assembly. A diagnostic is never a
-  prerequisite for dispatching full CI on the self-hosted runners.
-- A partial diagnostic success is not desktop/server release evidence. Publishing
-  those releases requires one successful full `ci.yml` run for the exact candidate SHA,
-  including preflight and all three native platforms.
-- Fix and exhaust local verification before starting another exact-SHA run.
-- Use `gh run rerun --failed` only for a transient failure when the candidate SHA
-  and code are unchanged.
-- If an Actions budget prevents a hosted job from starting, do not retry or
-  dispatch another hosted workflow until the budget resets or is increased. A
-  budget-rejected job contributes no native evidence.
-- The full suite is CI's responsibility before merge or desktop/server release.
-  State when it was not run locally and list the narrower checks that were run.
+- Self-hosted runners: macOS `termloop-macos`, Linux `netcup`, Windows
+  `termloop-windows`. A Mac without the `termloop-macos` label is not a CI host.
+- GitHub Actions is native verification, not a lint/type-check loop. Exhaust
+  local checks (including Rust cross-target clippy) before dispatching.
+- Desktop/server releases and cross-platform native changes need one successful
+  full `ci.yml` run on the exact candidate SHA (preflight plus all three
+  platforms). Start the full matrix directly; native jobs may run alongside
+  preflight. A partial or `native-diagnostic.yml` success is not release
+  evidence.
+- `native-diagnostic.yml` is optional for iterating on native-only failures;
+  default to `tests` scope.
+- A code fix needs a new commit and a new run; never rewrite `main` to reuse
+  old evidence. `gh run rerun --failed` is only for transient failures on
+  unchanged code.
+- If the Actions budget blocks a hosted job, don't retry until it resets.
+- Mobile releases (TestFlight, App Store, OTA) use the mobile checks only; the
+  desktop/server matrix never blocks them.
 
 ## Release
 
-- Build and publish desktop/server releases from one immutable commit or tag only
-  after the exact candidate has a successful full native CI run.
-- Mobile releases require the mobile client's checks and the selected mobile
-  deployment workflow. They do not require the desktop/server CI matrix.
-- macOS release apps are universal: build both Rust targets, combine native
-  binaries with `lipo`, build universal Ghostty, package with
-  `electron-builder --universal`, and verify the final bundle with `codesign`.
-- Keep CI evidence and unsigned intermediates short-lived. Durable downloadable
-  binaries belong to the GitHub Release rather than Actions artifact storage.
+- Build desktop/server releases from one immutable commit or tag after its full
+  CI run passes. `release.yml` builds the universal macOS app and verifies
+  signing; durable binaries belong on the GitHub Release, not Actions artifacts.

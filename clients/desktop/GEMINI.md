@@ -1,42 +1,32 @@
-# Desktop client agent rules
+# Desktop client rules
 
 ## Ownership
 
-- Own the Electron shell, sandboxed renderer, xterm.js rendering, project/task
-  views, local pane/layout state, generated control client, and binary terminal
-  client.
-- This is a thin projection and interaction surface, not a second domain model.
-  Every fact (Git changes, Sessions, launch manifests, Jira context) comes from
-  named generated reads; every mutation goes through named generated commands.
-
-## Dependencies
-
-- Internal dependencies: generated `contract` client and the renderer-only
-  `terminal-surface` package.
-- No Rust modules, direct database, Git, filesystem, or process access, daemon
-  PTY ownership, provider secrets, or hidden prompts.
-- Node filesystem/network/process APIs and OS branching live only in
-  `src/platform/**` (CI: `CLIENT_PRIVILEGE`, `OS_CONDITIONAL_OWNER`).
+- Owns the Electron shell, sandboxed renderer, terminal rendering, views, and
+  client-local layout.
+- It is a thin projection, not a second domain model. Facts come from generated
+  reads and mutations go through generated commands. Never infer relationships
+  (Session ownership, Ask-To nesting) from cwd, names, order, or terminal
+  output.
+- Depends on the generated `contract` client and `@termloop/terminal-surface`.
+  No Rust modules, database, Git, or process access.
 
 ## Invariants
 
-- Keep `contextIsolation: true`, sandbox enabled, Node integration disabled, and
-  a restrictive CSP.
-- Preload exposes named, allowlisted operations only. The renderer never
-  receives raw tokens or spawn authority.
-- PTY bytes use the binary data plane. xterm.js renders; it does not own the PTY.
-- `renderer/ui/**` renders props and raises intents only; it never imports
-  `transport/` or `terminal/`. `renderer/composition/` is the single wiring
-  seam (CI: `UI_TRANSPORT_SKIP`).
-- Zustand only in `renderer/state/presentation-store.ts`, never for daemon
-  projections, and no persist middleware.
-- xterm imports live only in the xterm renderer adapter.
-- Layout is client-local and caps at eight panes. Closing a pane detaches;
-  layout restore never launches a process.
-- Never infer relationships (Ask-To nesting, Session ownership) from cwd, names,
-  order, or terminal output; render only what the daemon projects.
+- Keep `contextIsolation`, sandbox, disabled Node integration, and a strict CSP.
+  Preload exposes named, allowlisted operations; the renderer never gets tokens
+  (CI: `RENDERER_TOKEN`).
+- Node filesystem/network/process APIs and OS branching live only in
+  `src/platform/` (CI: `CLIENT_PRIVILEGE`, `OS_CONDITIONAL_OWNER`).
+- `renderer/ui/` renders props and raises intents; it never imports `transport/`
+  or `terminal/`. `renderer/composition/` is the wiring seam (CI:
+  `UI_TRANSPORT_SKIP`).
+- Zustand only in `renderer/state/presentation-store.ts`, only for presentation
+  state, no persist middleware.
+- PTY bytes use the binary data plane. Closing a pane detaches; restoring a
+  layout never launches a process.
 
 ## Verification
 
-- Run `pnpm --filter @termloop/desktop check`.
-- Run `pnpm --filter @termloop/desktop test`.
+- `pnpm --filter @termloop/desktop check` and
+  `pnpm --filter @termloop/desktop test`.

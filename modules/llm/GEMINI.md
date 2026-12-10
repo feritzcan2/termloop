@@ -1,27 +1,11 @@
-# LLM gateway agent rules
+# LLM gateway rules
 
-## Ownership
-
-- Own capability-scoped daemon transport to supported LLM providers.
-- Accept provenance-bearing invocation envelopes and return normalized transport
-  responses or typed failures.
-
-## Dependencies
-
-- Allowed internal dependency: `platform` only.
-- No `core`, `store`, domain truth, prompt authoring, Companion policy, or UI.
-
-## Invariants
-
-- Credentials are acquired from `platform` and never cross the protocol boundary.
-- Do not accept arbitrary endpoints, headers, or raw credential material from an
-  unprivileged client.
-- This module transports prompts; it does not invent, persist, or authorize them.
-- LLM output is untrusted opinion. A Steward Task-create request remains
-  ephemeral until a full-control user confirmation composes the ordinary Core
-  command; the LLM transport never authorizes it.
-
-## Verification
-
-- Run `cargo test -p termloop-llm`.
-- Test capability denial, credential redaction, provider failure, and cancellation.
+- Owns capability-scoped daemon transport to LLM providers: it carries prompts
+  and returns normalized responses or typed failures. It doesn't author,
+  persist, or authorize anything.
+- Credentials come from `platform` and never cross the protocol boundary. Never
+  accept arbitrary endpoints, headers, or credentials from clients.
+- LLM output is untrusted. An LLM-suggested action takes effect only after the
+  user confirms it through a normal core command.
+- Verify with `cargo test -p termloop-llm` (capability denial, credential
+  redaction, provider failure, cancellation).
