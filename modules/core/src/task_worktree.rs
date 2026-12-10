@@ -69,8 +69,8 @@ fn managed_task_slug(title: &str) -> String {
 
 pub(crate) mod archive;
 mod branch_binding;
-mod branch_roles;
 mod branch_commits;
+mod branch_roles;
 mod changes;
 mod cleanup;
 mod close;
@@ -101,8 +101,8 @@ pub use cleanup::{
     CleanupPathState, CleanupRegistrationState, CleanupWarning, ExecutedTaskWorktreeCleanupRemoval,
     ExecutedTaskWorktreeStaleDisposal, ObservedTaskWorktreeCleanup,
     ObservedTaskWorktreeCleanupInspection, ObservedTaskWorktreeStaleForget,
-    ObservedTaskWorktreeStaleResolution, TaskCloseCheckout, TaskCloseRemoval, TaskWorktreeCleanupFacts,
-    TaskWorktreeCleanupFinalization, TaskWorktreeCleanupInspectionPlan,
+    ObservedTaskWorktreeStaleResolution, TaskCloseCheckout, TaskCloseConsent, TaskCloseRemoval,
+    TaskWorktreeCleanupFacts, TaskWorktreeCleanupFinalization, TaskWorktreeCleanupInspectionPlan,
     TaskWorktreeCleanupInspectionPlanning, TaskWorktreeCleanupObservationStep,
     TaskWorktreeCleanupPlan, TaskWorktreeCleanupPlanning, TaskWorktreeCleanupProgress,
     TaskWorktreeCleanupRecoveryPlan, TaskWorktreeCleanupRemovalStep, TaskWorktreeStaleDisposalStep,

@@ -51,6 +51,7 @@ import { taskRowRenders } from "../ui/TaskRail.js";
 import { agentForkErrorMessage, agentForkRequiresProviderHistoryRepair, controlErrorIsServiceBusy, controlErrorMessage, projectDeleteErrorMessage, sessionDismissErrorMessage, sessionRequiresProviderHistoryRepair } from "../control-error.js";
 import { automaticGitHostTaskIds, isLiveSession, sessionDismissCommand, sessionLabel, taskArchiveBlockedMessage, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
 import { orchestrateTaskDelete } from "./task-delete-orchestration.js";
+import { taskCloseParams } from "./task-close.js";
 import { dismissSessionDescriptor } from "./session-dismiss.js";
 import { createSessionRename } from "./session-rename.js";
 import { createQuickActionImageRestore } from "./quick-action-image-restore.js";
@@ -2022,7 +2023,7 @@ export function DesktopApp() {
   );
   const setTaskClosed = useCallback(async (taskId: string, closed: boolean) => {
     try {
-      if (closed) await sourceApiForTask(taskId).taskClose(taskId);
+      if (closed) await sourceApiForTask(taskId).taskClose(taskCloseParams(taskId));
       else await sourceApiForTask(taskId).taskReopen(taskId);
       await refreshProjection();
     } catch (error) {
@@ -2168,61 +2169,25 @@ export function DesktopApp() {
     review?: TaskDeleteWorktreeReview,
   ): Promise<TaskDeleteWorktreeResult> => {
     setDeletingTaskIds((current) => current.has(taskId) ? current : new Set(current).add(taskId));
+    const api = sourceApiForTask(taskId);
     try {
-      const api = sourceApiForTask(taskId);
-      const initialTask = projectionStore.getSnapshot().tasks.find((task) => task.id === taskId);
-      if (!initialTask) return { status: "completed" };
-      if (!initialTask.worktree) {
-        await api.taskClose(taskId);
-        await refreshProjection();
-        return { status: "completed" };
-      }
-      if (!review) {
-        const message = "Inspect the worktree before removing it.";
-        projectionStore.setMessage(message);
-        return { status: "failed", message };
-      }
-      const archivePreview = await api.taskInspectArchive(taskId);
-      if (!archivePreview.can_archive) {
-        const message = taskArchiveBlockedMessage(archivePreview);
-        projectionStore.setMessage(message);
-        return { status: "failed", message };
-      }
-      const archived = await api.taskArchive(taskId, archivePreview.archive_ticket);
-      let currentTask: Task | undefined = archived.task;
+      await api.taskClose(taskCloseParams(taskId, review));
       await refreshProjection();
-      const refresh = async () => {
-        await refreshProjection();
-        currentTask = (await api.taskList(initialTask.project_id, [taskId], "archived"))[0]
-          ?? projectionStore.getSnapshot().tasks.find((task) => task.id === taskId);
-      };
-      const result = await orchestrateTaskDelete({
-        taskId,
-        review,
-        currentTask: () => currentTask,
-        currentSession: (sessionId) => projectionStore.getSnapshot().sessions.find((session) => session.id === sessionId),
-        inspect: () => api.taskInspectWorktreeCleanup(taskId),
-        refresh,
-        terminate: (sessionId) => api.sessionTerminate(sessionId),
-        close: (sessionId) => api.sessionClose(sessionId),
-        cleanup: (params) => api.taskCleanupWorktree(params),
-        forgetStale: (params) => api.taskForgetStaleWorktree(params),
-        discardStale: (params) => api.taskDiscardStaleWorktree(params),
-        deleteTask: () => api.taskFinalizeClosedWorktreeRemoval(taskId),
-        completion: "close",
-        freshId: () => globalThis.crypto.randomUUID(),
-        errorMessage: controlErrorMessage,
-      });
-      const finalResult = result.status !== "completed"
-        ? { ...result, message: `Task and Agents remain safely parked in Archived. ${result.message}` }
-        : result;
-      if (finalResult.message) projectionStore.setMessage(finalResult.message);
-      return finalResult;
+      return review
+        ? { status: "completed", message: "Worktree removed and Task closed. Parked Agents will restore when the Task is reopened." }
+        : { status: "completed" };
     } catch (error) {
       try {
         await refreshProjection();
       } catch {}
-      const message = controlErrorMessage(error);
+      let message = controlErrorMessage(error);
+      // The refusal names only blocker codes; the archive preview says which
+      // Agent or terminal could not be parked.
+      if (/Task archive was refused/u.test(message)) {
+        try {
+          message = taskArchiveBlockedMessage(await api.taskInspectArchive(taskId));
+        } catch {}
+      }
       projectionStore.setMessage(message);
       return { status: "failed", message };
     } finally {

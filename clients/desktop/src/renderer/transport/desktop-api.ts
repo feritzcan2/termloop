@@ -188,10 +188,10 @@ import type {
   McpToolDescriptionUpdateParams,
   McpToolSettingsResult,
   TaskArchivePreviewDto,
-  TaskArchiveResultDto,
   TaskArchiveAbandonResultDto,
   TaskRestoreResultDto,
   TaskArchivedContextDto,
+  TaskCloseParams,
   TaskUpdateDeveloperNotesParams,
   SessionArchivePreviewDto,
   SessionRelocationPreviewDto,
@@ -375,10 +375,10 @@ export type DesktopApi = {
   taskRename(taskId: string, title: string): Promise<Task>;
   taskUpdateBrief(taskId: string, brief: string | null): Promise<Task>;
   taskUpdateDeveloperNotes(params: TaskUpdateDeveloperNotesParams): Promise<Task>;
-  taskClose(taskId: string): Promise<Task>;
-  taskFinalizeClosedWorktreeRemoval(taskId: string): Promise<Task>;
+  /// The one close path: it always removes the Task's worktree. `params`
+  /// carries the person's review of that worktree, when there is one.
+  taskClose(params: TaskCloseParams): Promise<Task>;
   taskInspectArchive(taskId: string): Promise<TaskArchivePreviewDto>;
-  taskArchive(taskId: string, archiveTicket: string): Promise<TaskArchiveResultDto>;
   taskAbandonArchive(taskId: string, operationId: string): Promise<TaskArchiveAbandonResultDto>;
   taskRestore(taskId: string): Promise<TaskRestoreResultDto>;
   taskArchivedContext(taskId: string): Promise<TaskArchivedContextDto>;

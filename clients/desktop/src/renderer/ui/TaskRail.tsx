@@ -730,9 +730,9 @@ export function TaskRail(props: TaskRailProps) {
               <MenuButton icon="archive" label="Close Task" detail={menuTask.worktree ? "Remove its worktree, then close" : "Close completed work"} action={() => perform(() => menuTask.worktree ? setCloseTarget(menuTask) : props.setTaskClosed(menuTask.id, true))} />
             ) : null}
             {menuTask.status !== "open" && menuTask.worktree ? (
-              /// An archived Task's earlier removal stopped midway; closing it
-              /// again resumes that removal. A closed one is reviewed first.
-              <MenuButton icon="archive" label="Remove worktree" detail="Delete the worktree this closed Task left behind" action={() => perform(() => menuTask.archived_at_epoch_ms === null ? setCloseTarget(menuTask) : props.setTaskClosed(menuTask.id, true))} />
+              /// Closing again finishes the removal; the review lets the person
+              /// discard content that stopped an earlier attempt.
+              <MenuButton icon="archive" label="Remove worktree" detail="Delete the worktree this closed Task left behind" action={() => perform(() => setCloseTarget(menuTask))} />
             ) : null}
             {menuTask.status !== "open" && menuTask.archived_at_epoch_ms === null ? (
               <MenuButton icon="reopen" label="Reopen Task" detail="Return it to open work" action={() => perform(() => props.setTaskClosed(menuTask.id, false))} />

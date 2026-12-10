@@ -772,7 +772,8 @@ impl CoreRuntime {
                     return Err(CoreError::CapabilityDenied);
                 }
             }
-            "task.rename" | "task.updateBrief" | "task.close" | "task.reopen" | "task.delete" => {
+            // Close runs only through the daemon, which removes the checkout.
+            "task.rename" | "task.updateBrief" | "task.reopen" | "task.delete" => {
                 let task_id = params
                     .get("taskId")
                     .and_then(Value::as_str)

@@ -42,6 +42,7 @@ import {
   type SessionJiraTaskProposalRespondParams,
   type GitHostRepositoryPullRequestFilter,
   type ResultFor,
+  type TaskCloseParams,
   type TaskProvisionWorktreeParams,
   type TaskUpdateDeveloperNotesParams,
 } from "@termloop/contract/current";
@@ -1026,21 +1027,11 @@ handleIpc("termloop:task-update-brief", (_event, taskId: string, brief: string |
 handleIpc("termloop:task-update-developer-notes", (_event, params: TaskUpdateDeveloperNotesParams) =>
   typedControlCall("task.updateDeveloperNotes", params),
 );
-handleIpc("termloop:task-close", (_event, taskId: string) =>
-  controlCall("task.close", { taskId }),
-);
-handleIpc("termloop:task-finalize-closed-worktree-removal", (_event, taskId: string) =>
-  controlCall("task.finalizeClosedWorktreeRemoval", { taskId }),
+handleIpc("termloop:task-close", (_event, params: TaskCloseParams) =>
+  typedControlCall("task.close", params),
 );
 handleIpc("termloop:task-inspect-archive", (_event, taskId: string) =>
   controlCall("task.inspectArchive", { taskId }),
-);
-handleIpc("termloop:task-archive", (_event, taskId: string, archiveTicket: string) =>
-  controlCall("task.archive", {
-    taskId,
-    archiveTicket,
-    operationId: createArchiveOperationId(),
-  }),
 );
 handleIpc("termloop:task-abandon-archive", (_event, taskId: string, operationId: string) =>
   controlCall("task.abandonArchive", { taskId, operationId }),

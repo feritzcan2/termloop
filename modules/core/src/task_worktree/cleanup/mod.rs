@@ -20,7 +20,7 @@ mod reconcile;
 mod saga;
 mod stale;
 
-pub use close_removal::{TaskCloseCheckout, TaskCloseRemoval};
+pub use close_removal::{TaskCloseCheckout, TaskCloseConsent, TaskCloseRemoval};
 pub use reconcile::TaskWorktreeCleanupRecoveryPlan;
 
 pub use saga::{

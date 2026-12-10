@@ -1,8 +1,8 @@
 use serde_json::{Value, json};
 use termloop_core::CoreError;
 use termloop_core::task_worktree::{
-    TaskCloseCheckout, TaskClosePreparation, TaskCloseRemoval, TaskWorktreeRecreationBase,
-    TaskWorktreeRecreationPlan, branch_worktree_leaf,
+    TaskCloseCheckout, TaskCloseConsent, TaskClosePreparation, TaskCloseRemoval,
+    TaskWorktreeRecreationBase, TaskWorktreeRecreationPlan, branch_worktree_leaf,
 };
 
 use super::super::super::AppState;
@@ -188,14 +188,16 @@ fn fresh_branch_checkout(
     Err(CoreError::InvalidParams("branchName".into()))
 }
 
-/// Closes a Task, always removing its checkout. A Task without one only parks
-/// its Agents. Otherwise close is composed from the journaled commands the
-/// desktop's remove-and-close uses: archive parks the Agents, cleanup removes
-/// the checkout, and finalize settles the Task closed so reopen recreates the
-/// checkout and resumes the Agents in it. Content only the person may discard
-/// refuses the close before anything changes. A removal that fails after the
-/// archive leaves the Task archived with its checkout, and closing it again
-/// resumes that removal.
+/// Closes a Task, always removing its checkout, and is the one close path for
+/// every client. A Task without a checkout only parks its Agents. Otherwise
+/// close is composed from journaled commands: archive parks the Agents,
+/// cleanup removes the checkout, and finalize settles the Task closed so
+/// reopen recreates the checkout and resumes the Agents in it. Content only
+/// the person may discard refuses the close before anything changes, unless
+/// they acknowledged it while reviewing that same checkout, as desktop close
+/// does. A removal that fails after the archive leaves the Task archived with
+/// its checkout, still on the board, and closing it again resumes that
+/// removal.
 pub(in crate::app) async fn close_task(
     params: Value,
     state: &AppState,
@@ -205,6 +207,7 @@ pub(in crate::app) async fn close_task(
         .and_then(Value::as_str)
         .ok_or_else(|| CoreError::InvalidParams("taskId".into()))?
         .to_owned();
+    let consent = TaskCloseConsent::from_params(&params)?;
     let checkout = state.core.lock().await.task_close_checkout(&task_id)?;
     let TaskCloseCheckout::Remove { archive_first } = checkout else {
         return close_task_parking_agents(params, state).await;
@@ -216,7 +219,7 @@ pub(in crate::app) async fn close_task(
             .core
             .lock()
             .await
-            .task_close_removal(&task_id, &preview, true)?;
+            .task_close_removal(&task_id, &preview, true, &consent)?;
         // A stale binding is forgotten before archive: nothing on disk is the
         // Task's checkout anymore, so the Task then closes like one without
         // a checkout.
@@ -246,24 +249,30 @@ pub(in crate::app) async fn close_task(
         .core
         .lock()
         .await
-        .task_close_removal(&task_id, &preview, false)?;
-    let request = match removal {
-        TaskCloseRemoval::Cleanup(request) => request,
+        .task_close_removal(&task_id, &preview, false, &consent)?;
+    match removal {
+        TaskCloseRemoval::Cleanup(request) => {
+            let cleanup = super::cleanup_task_worktree(request, state).await?;
+            if cleanup["outcome"] == "running" {
+                return Err(CoreError::CleanupInProgress {
+                    task_id,
+                    operation_id: cleanup["cleanup"]["operation_id"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                });
+            }
+        }
+        // Archive parked the Agents, so the unverified folder the person chose
+        // to delete has no live Session left in it.
+        TaskCloseRemoval::DiscardStaleDirectory(request) => {
+            super::resolve_stale_task_worktree(request, true, state).await?;
+        }
         // The Task is archived, so it is already closed once the stale
         // binding is gone.
         TaskCloseRemoval::ForgetStaleBinding(request) => {
             return super::resolve_stale_task_worktree(request, false, state).await;
         }
-    };
-    let cleanup = super::cleanup_task_worktree(request, state).await?;
-    if cleanup["outcome"] == "running" {
-        return Err(CoreError::CleanupInProgress {
-            task_id,
-            operation_id: cleanup["cleanup"]["operation_id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-        });
     }
     let (result, previous_revision, current_revision) = {
         let mut core = state.core.lock().await;

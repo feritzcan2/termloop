@@ -607,7 +607,7 @@
     },
     "task.close": {
       "params": {
-        "$ref": "#/$defs/taskIdParams"
+        "$ref": "#/$defs/taskCloseParams"
       },
       "result": {
         "$ref": "#/$defs/taskDto"
@@ -7634,6 +7634,45 @@
           "type": "array",
           "maxItems": 50,
           "items": { "$ref": "#/$defs/taskDeveloperNoteDto" }
+        }
+      }
+    },
+    "taskCloseParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskCloseParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "taskId"
+      ],
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expectedManagedWorktreeOperationId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "expectedWorktreeGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "acknowledgedContentBlockers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/taskWorktreeCleanupBlocker"
+          },
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "acknowledgeUnverifiedDirectoryDeletion": {
+          "type": "boolean"
         }
       }
     },

@@ -75,6 +75,10 @@ impl CoreRuntime {
             "task.rename" => self.rename_task(params),
             "task.updateBrief" => self.update_task_brief(params),
             "task.updateDeveloperNotes" => self.update_task_developer_notes(params),
+            // The daemon's `task.close` is the one close path: it removes the
+            // checkout and stops Agents outside the core lock. This in-core
+            // close only parks Agents and backs unit tests.
+            #[cfg(test)]
             "task.close" => self.close_task(params),
             "task.finalizeClosedWorktreeRemoval" => self.finalize_closed_worktree_removal(params),
             "task.reopen" => self.reopen_task(params),

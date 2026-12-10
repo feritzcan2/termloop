@@ -28,7 +28,6 @@ export type TaskDeleteOrchestration = {
   forgetStale(params: TaskForgetStaleWorktreeParams): Promise<TaskControlDesktopResult<Task>>;
   discardStale(params: TaskDiscardStaleWorktreeParams): Promise<TaskControlDesktopResult<Task>>;
   deleteTask(): Promise<unknown>;
-  completion?: "delete" | "close";
   freshId(): string;
   errorMessage(error: unknown): string;
 };
@@ -57,10 +56,7 @@ function cleanupIntent(current: Preview): {
 }
 
 export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Promise<TaskDeleteWorktreeResult> {
-  const closesTask = input.completion === "close";
-  const completedResult = (): TaskDeleteWorktreeResult => closesTask
-    ? { status: "completed", message: "Worktree removed and Task closed. Parked Agents will restore when the Task is reopened." }
-    : retainedDescriptors > 0
+  const completedResult = (): TaskDeleteWorktreeResult => retainedDescriptors > 0
       ? { status: "completed", message: `${retainedDescriptors} stopped Session descriptor${retainedDescriptors === 1 ? " was" : "s were"} retained.` }
       : { status: "completed" };
   const reviewRequired = (preview: Preview, message: string): TaskDeleteWorktreeResult => ({
@@ -68,17 +64,6 @@ export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Pro
     preview,
     message,
   });
-  // Close removes the worktree of a Task it archived first. When the Task was
-  // restored in the meantime, its Agents are coming back, so keep the worktree.
-  const restoredBeforeRemoval = async (): Promise<boolean> => {
-    if (!closesTask) return false;
-    await input.refresh();
-    return input.currentTask()?.archived_at_epoch_ms === null;
-  };
-  const keptForRestore: TaskDeleteWorktreeResult = {
-    status: "completed",
-    message: "The Task was restored before its worktree was removed, so the worktree was kept.",
-  };
   let worktreeRemoved = false;
   let bindingForgotten = false;
   let retainedDescriptors = 0;
@@ -98,9 +83,6 @@ export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Pro
     }
 
     if (input.review.kind === "forgetStaleBinding") {
-      if (closesTask) {
-        return reviewRequired(preview, "Choose permanent folder deletion to remove the worktree and close this Task.");
-      }
       if (preview.stale_resolution.forget_status !== "available"
         || !preview.target_path) {
         return reviewRequired(preview, "The stale binding can no longer be forgotten. Review the fresh inspection.");
@@ -199,7 +181,6 @@ export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Pro
         && currentResolution.target_path === preview.target_path
         ? currentResolution.operation_id
         : undefined;
-      if (await restoredBeforeRemoval()) return keptForRestore;
       const outcome = await input.discardStale({
         operationId: retryOperationId ?? input.freshId(),
         taskId: input.taskId,
@@ -295,14 +276,13 @@ export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Pro
       cleanupMode: intent.mode,
       acknowledgedContentBlockers: intent.acknowledgedContentBlockers,
     };
-    if (await restoredBeforeRemoval()) return keptForRestore;
     try {
       const cleanup = await input.cleanup(cleanupParams);
       if (cleanup.outcome === "running") {
         await input.refresh();
         return {
           status: "failed",
-          message: `Worktree cleanup is still running. Wait for it to finish before ${closesTask ? "closing" : "deleting"} the Task.`,
+          message: "Worktree cleanup is still running. Wait for it to finish before deleting the Task.",
         };
       }
     } catch (cleanupError) {
@@ -331,7 +311,7 @@ export async function orchestrateTaskDelete(input: TaskDeleteOrchestration): Pro
     return {
       status: "failed",
       message: worktreeRemoved
-        ? `The worktree was removed, but the Task could not be ${closesTask ? "closed" : "deleted"}: ${message}`
+        ? `The worktree was removed, but the Task could not be deleted: ${message}`
         : bindingForgotten
           ? `The stale binding was forgotten and the folder was kept, but the Task could not be deleted: ${message}`
           : message,

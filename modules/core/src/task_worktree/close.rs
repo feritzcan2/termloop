@@ -217,6 +217,7 @@ impl CoreRuntime {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn close_task(&mut self, params: Value) -> Result<Value, CoreError> {
         let plan = match self.prepare_task_close(params)? {
             TaskClosePreparation::Closed(result) => return Ok(result),
@@ -246,6 +247,7 @@ impl CoreRuntime {
     pub fn prepare_task_close(&mut self, params: Value) -> Result<TaskClosePreparation, CoreError> {
         let task_id = required_string(&params, "taskId")?;
         self.ensure_task_active(&task_id)?;
+        self.ensure_no_task_provisioning(&task_id)?;
         if self.pending_task_closes.contains_key(&task_id) {
             return Err(CoreError::InvalidParams("taskCloseInProgress".into()));
         }

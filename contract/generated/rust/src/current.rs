@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:85710531c15f29b2a665a8a3887a6283bbd7b03953363db00279050838971d8f";
+    "sha256:5f246ca6c6c950cf41372123ebb1620a0e953797088422c214a904fb6a8c5209";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -3547,6 +3547,33 @@ pub struct TaskUpdateDeveloperNotesParams {
     pub expected_developer_notes: Vec<TaskDeveloperNoteDto>,
     #[serde(rename = "developerNotes")]
     pub developer_notes: Vec<TaskDeveloperNoteDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskCloseParams {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(
+        rename = "expectedManagedWorktreeOperationId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_managed_worktree_operation_id: Option<String>,
+    #[serde(
+        rename = "expectedWorktreeGeneration",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub expected_worktree_generation: Option<u64>,
+    #[serde(
+        rename = "acknowledgedContentBlockers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub acknowledged_content_blockers: Option<Vec<TaskWorktreeCleanupBlocker>>,
+    #[serde(
+        rename = "acknowledgeUnverifiedDirectoryDeletion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub acknowledge_unverified_directory_deletion: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10091,7 +10118,6 @@ pub type TaskDismissWorktreeProvisioningResult = TaskDto;
 pub type TaskRenameResult = TaskDto;
 pub type TaskUpdateBriefResult = TaskDto;
 pub type TaskUpdateDeveloperNotesResult = TaskDto;
-pub type TaskCloseParams = TaskIdParams;
 pub type TaskCloseResult = TaskDto;
 pub type TaskFinalizeClosedWorktreeRemovalParams = TaskIdParams;
 pub type TaskFinalizeClosedWorktreeRemovalResult = TaskDto;
@@ -18066,6 +18092,62 @@ fn validate_task_update_developer_notes_params(value: &Value) -> bool {
             })
             && object.keys().all(|key| {
                 ["taskId", "expectedDeveloperNotes", "developerNotes"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_close_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("taskId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object
+                .get("expectedManagedWorktreeOperationId")
+                .is_none_or(|field| {
+                    (field.as_str().is_some_and(|text| {
+                        text.chars().count() >= 1 && text.chars().count() <= 64
+                    }) || field.is_null())
+                })
+            && object
+                .get("expectedWorktreeGeneration")
+                .is_none_or(|field| {
+                    field.as_number().is_some_and(|number| {
+                        (number.as_i64().is_some() || number.as_u64().is_some())
+                            && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                    })
+                })
+            && object
+                .get("acknowledgedContentBlockers")
+                .is_none_or(|field| {
+                    field.as_array().is_some_and(|items| {
+                        items.len() <= 4
+                            && json_array_unique(items)
+                            && items
+                                .iter()
+                                .all(|item| validate_task_worktree_cleanup_blocker(item))
+                    })
+                })
+            && object
+                .get("acknowledgeUnverifiedDirectoryDeletion")
+                .is_none_or(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "taskId",
+                    "expectedManagedWorktreeOperationId",
+                    "expectedWorktreeGeneration",
+                    "acknowledgedContentBlockers",
+                    "acknowledgeUnverifiedDirectoryDeletion",
+                ]
+                .contains(&key.as_str())
             })
     })
 }
@@ -36709,7 +36791,7 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
         }
         "task.close" => {
             serde_json::from_value::<TaskCloseParams>(params.clone()).is_ok()
-                && validate_task_id_params(params)
+                && validate_task_close_params(params)
         }
         "task.finalizeClosedWorktreeRemoval" => {
             serde_json::from_value::<TaskFinalizeClosedWorktreeRemovalParams>(params.clone())

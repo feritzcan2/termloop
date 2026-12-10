@@ -1,5 +1,5 @@
 use super::*;
-use termloop_domain::{SessionKind, TaskSuspensionReason};
+use termloop_domain::{SessionKind, TaskStatus, TaskSuspensionReason};
 
 fn canonical(path: &Path) -> String {
     termloop_platform::canonical_existing_directory_path(path)
@@ -422,7 +422,7 @@ fn close_removal_discards_ignored_build_output_and_removes_the_checkout() {
         .unwrap();
     let request = fixture
         .runtime
-        .task_close_removal(&task_id, &preview, false)
+        .task_close_removal(&task_id, &preview, false, &TaskCloseConsent::default())
         .map(cleanup_request)
         .unwrap();
     assert_eq!(request["cleanupMode"], "discardCheckoutContent");
@@ -445,7 +445,10 @@ fn close_removal_refuses_work_only_the_person_may_discard() {
         .runtime
         .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
         .unwrap();
-    let refused = fixture.runtime.task_close_removal(&task_id, &preview, true);
+    let refused =
+        fixture
+            .runtime
+            .task_close_removal(&task_id, &preview, true, &TaskCloseConsent::default());
     assert!(matches!(
         refused,
         Err(CoreError::WorktreeCleanupRefused { ref blockers, .. })
@@ -465,14 +468,14 @@ fn close_removal_disregards_attached_agents_only_while_archive_will_park_them() 
     });
     let request = fixture
         .runtime
-        .task_close_removal(&task_id, &preview, true)
+        .task_close_removal(&task_id, &preview, true, &TaskCloseConsent::default())
         .map(cleanup_request)
         .unwrap();
     assert_eq!(request["cleanupMode"], "safe");
     assert!(matches!(
         fixture
             .runtime
-            .task_close_removal(&task_id, &preview, false),
+            .task_close_removal(&task_id, &preview, false, &TaskCloseConsent::default()),
         Err(CoreError::WorktreeCleanupRefused { .. })
     ));
 }
@@ -514,7 +517,7 @@ fn close_removal_resumes_a_failed_removal_with_its_journaled_intent() {
     });
     let request = fixture
         .runtime
-        .task_close_removal(&task_id, &preview, false)
+        .task_close_removal(&task_id, &preview, false, &TaskCloseConsent::default())
         .map(cleanup_request)
         .unwrap();
     assert_eq!(request["operationId"], failed_operation_id);
@@ -559,7 +562,7 @@ fn close_removal_forgets_a_stale_binding_even_once_archived() {
         .unwrap();
     let TaskCloseRemoval::ForgetStaleBinding(request) = fixture
         .runtime
-        .task_close_removal(&task_id, &preview, false)
+        .task_close_removal(&task_id, &preview, false, &TaskCloseConsent::default())
         .unwrap()
     else {
         panic!("close tried to remove a checkout that is already gone");
@@ -588,4 +591,194 @@ fn close_removal_forgets_a_stale_binding_even_once_archived() {
         .unwrap();
     assert!(task["worktree"].is_null());
     assert!(task["archived_at_epoch_ms"].is_number());
+}
+
+/// A reviewed close discards exactly the content the person acknowledged, and
+/// never content they did not see.
+#[test]
+fn close_removal_discards_only_the_content_the_person_acknowledged() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    std::fs::write(destination.join("notes.txt"), "draft\n").unwrap();
+    let preview = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+
+    let acknowledged_other = TaskCloseConsent::from_params(&json!({
+        "taskId": task_id,
+        "acknowledgedContentBlockers": ["trackedChanges"],
+    }))
+    .unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .task_close_removal(&task_id, &preview, false, &acknowledged_other),
+        Err(CoreError::WorktreeCleanupRefused { ref blockers, .. })
+            if blockers == &[termloop_domain::WorktreeCleanupBlocker::UntrackedContent]
+    ));
+
+    let reviewed = TaskCloseConsent::from_params(&json!({
+        "taskId": task_id,
+        "expectedManagedWorktreeOperationId": proof_id,
+        "expectedWorktreeGeneration": generation,
+        "acknowledgedContentBlockers": ["untrackedContent"],
+    }))
+    .unwrap();
+    let request = fixture
+        .runtime
+        .task_close_removal(&task_id, &preview, false, &reviewed)
+        .map(cleanup_request)
+        .unwrap();
+    assert_eq!(request["cleanupMode"], "discardCheckoutContent");
+    assert_eq!(
+        request["acknowledgedContentBlockers"],
+        json!(["untrackedContent"])
+    );
+    let cleanup = fixture.runtime.cleanup_task_worktree(request).unwrap();
+    assert_eq!(cleanup["outcome"], "removed");
+    assert!(!destination.exists());
+}
+
+#[test]
+fn close_removal_refuses_a_checkout_other_than_the_one_reviewed() {
+    let mut fixture = Fixture::new();
+    let (task_id, destination, proof_id, generation) = provision_cleanup_fixture(&mut fixture);
+    let preview = fixture
+        .runtime
+        .inspect_task_worktree_cleanup(json!({ "taskId": task_id }))
+        .unwrap();
+    let reviewed_earlier = TaskCloseConsent::from_params(&json!({
+        "taskId": task_id,
+        "expectedManagedWorktreeOperationId": proof_id,
+        "expectedWorktreeGeneration": generation + 1,
+    }))
+    .unwrap();
+    assert!(matches!(
+        fixture
+            .runtime
+            .task_close_removal(&task_id, &preview, true, &reviewed_earlier),
+        Err(CoreError::ManagedWorktreeProofChanged { current_worktree_generation, .. })
+            if current_worktree_generation == generation
+    ));
+    assert!(destination.exists());
+}
+
+#[test]
+fn close_consent_rejects_a_partial_or_malformed_review() {
+    for params in [
+        json!({ "taskId": "task", "expectedManagedWorktreeOperationId": "proof" }),
+        json!({ "taskId": "task", "expectedManagedWorktreeOperationId": 3, "expectedWorktreeGeneration": 1 }),
+        json!({ "taskId": "task", "acknowledgedContentBlockers": ["notABlocker"] }),
+        json!({ "taskId": "task", "acknowledgeUnverifiedDirectoryDeletion": "yes" }),
+    ] {
+        assert!(
+            matches!(
+                TaskCloseConsent::from_params(&params),
+                Err(CoreError::InvalidParams(_))
+            ),
+            "{params}"
+        );
+    }
+    assert_eq!(
+        TaskCloseConsent::from_params(&json!({ "taskId": "task" })).unwrap(),
+        TaskCloseConsent::default()
+    );
+}
+
+/// A checkout still being created would attach to the Task after close found
+/// nothing to remove, so close waits for provisioning to finish or be
+/// dismissed.
+#[test]
+fn close_is_refused_while_the_checkout_is_being_created() {
+    let mut fixture = Fixture::new();
+    let runner = GitRunner::discover().unwrap();
+    termloop_gitio::test_support::initialize_repository(&runner, &fixture.project_directory)
+        .unwrap();
+    let task = fixture.create_task("Close during provisioning", Value::Null);
+    let task_id = task["id"].as_str().unwrap().to_owned();
+    let destination = fixture
+        .project_directory
+        .with_file_name(format!("close-during-provisioning-{}", Uuid::new_v4()));
+    let operation = reserve_create_operation(
+        &mut fixture,
+        &runner,
+        &task_id,
+        &destination,
+        "feature/close-during-provisioning",
+    );
+    let revision = fixture.runtime.state_revision();
+
+    for refused in [
+        fixture.runtime.task_close_checkout(&task_id).map(drop),
+        fixture
+            .runtime
+            .handle("task.close", json!({ "taskId": task_id }))
+            .map(drop),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(CoreError::ProvisioningAlreadyInProgress { ref operation_id })
+                if *operation_id == operation.operation_id
+        ));
+    }
+    assert_eq!(fixture.runtime.state_revision(), revision);
+    assert_eq!(fixture.runtime.store.tasks()[0].status, TaskStatus::Open);
+}
+
+/// An unverified stale folder is deleted only when the person chose that;
+/// otherwise close only forgets the binding and leaves the folder alone.
+#[test]
+fn close_removal_deletes_a_stale_folder_only_when_the_person_chose_it() {
+    let fixture = Fixture::new();
+    let stale = |disposal: &str| {
+        json!({
+            "managed_worktree_operation_id": "proof",
+            "worktree_generation": 4,
+            "target_path": "/elsewhere/checkout",
+            "blockers": ["orphanedManagedDirectory"],
+            "stale_resolution": { "forget_status": "available", "disposal_status": disposal },
+        })
+    };
+    let chose_deletion = TaskCloseConsent::from_params(&json!({
+        "taskId": "task",
+        "acknowledgeUnverifiedDirectoryDeletion": true,
+    }))
+    .unwrap();
+    let removal = |preview: &Value, agents_will_park, consent: &TaskCloseConsent| {
+        fixture
+            .runtime
+            .task_close_removal("task", preview, agents_will_park, consent)
+            .unwrap()
+    };
+
+    let TaskCloseRemoval::DiscardStaleDirectory(request) =
+        removal(&stale("available"), false, &chose_deletion)
+    else {
+        panic!("close kept a folder the person chose to delete");
+    };
+    assert_eq!(request["acknowledgeUnverifiedDirectoryDeletion"], true);
+    assert_eq!(request["targetPath"], "/elsewhere/checkout");
+    assert_eq!(request["expectedWorktreeGeneration"], 4);
+    // Archive parks the attached Agents before the folder is deleted.
+    assert!(matches!(
+        removal(&stale("sessionRetirementRequired"), true, &chose_deletion),
+        TaskCloseRemoval::DiscardStaleDirectory(_)
+    ));
+    // An Agent still attached after archive keeps the folder, and close says
+    // so instead of quietly forgetting a folder the person chose to delete.
+    assert!(matches!(
+        fixture.runtime.task_close_removal(
+            "task",
+            &stale("sessionRetirementRequired"),
+            false,
+            &chose_deletion
+        ),
+        Err(CoreError::WorktreeCleanupRefused { ref blockers, .. })
+            if blockers == &[termloop_domain::WorktreeCleanupBlocker::SessionAttached]
+    ));
+    assert!(matches!(
+        removal(&stale("available"), false, &TaskCloseConsent::default()),
+        TaskCloseRemoval::ForgetStaleBinding(_)
+    ));
 }
