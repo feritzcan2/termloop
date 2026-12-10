@@ -906,6 +906,33 @@ fn text_result(
     })
 }
 
+/// Without a taskId, task_read lists only open Tasks, each as its identity.
+/// Full records of every Task outgrow the tool result as a Project builds up
+/// closed history; a closed Task, and any full record, is read by its exact
+/// taskId.
+fn open_task_summaries(
+    core: &termloop_core::CoreRuntime,
+    project_id: &str,
+) -> Result<Value, termloop_core::CoreError> {
+    let page = core.list_tasks_current(json!({ "projectId": project_id, "status": "open" }))?;
+    let items = page["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|task| {
+            json!({
+                "id": task["id"],
+                "title": task["title"],
+                "status": task["status"],
+                "jira_url": task["jira_url"],
+                "branch": task["branch"]["name"],
+                "worktree": task["worktree"]["path"],
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({ "items": items, "truncated": !page["next_cursor"].is_null() }))
+}
+
 async fn read_tasks(
     project_id: &str,
     assignment_session_id: Option<&str>,
@@ -916,13 +943,7 @@ async fn read_tasks(
         if params.check_id.is_some() {
             return Err(termloop_core::CoreError::InvalidParams("checkId".into()));
         }
-        return text_result(
-            state
-                .core
-                .lock()
-                .await
-                .list_tasks_current(json!({ "projectId": project_id })),
-        );
+        return text_result(open_task_summaries(&*state.core.lock().await, project_id));
     };
 
     let assignment_claim = if let (Some(session_id), Some(check_id)) =
@@ -2272,6 +2293,71 @@ fn json_rpc_error(id: Value, code: i64, message: &str) -> Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn task_list_holds_only_open_tasks_as_their_identity() {
+        let directory = std::env::temp_dir().join(format!(
+            "termloop-steward-task-list-{}",
+            termloop_platform::generate_uuid_v4()
+        ));
+        let project_directory = directory.join("project");
+        std::fs::create_dir_all(&project_directory).unwrap();
+        let mut core = termloop_core::CoreRuntime::open(
+            directory.join("state.json"),
+            termloop_terminal::TerminalService::default(),
+            1,
+        )
+        .unwrap();
+        let project_id = core
+            .handle(
+                "project.create",
+                serde_json::json!({"name": "Project", "folderPath": project_directory}),
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let mut create = |title: &str| {
+            core.handle(
+                "task.create",
+                serde_json::json!({
+                    "projectId": project_id,
+                    "title": title,
+                    "brief": "A long brief the list must not carry.",
+                    "worktreeIntent": "none",
+                }),
+            )
+            .unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let open = create("Open work");
+        let closed = create("Finished work");
+        assert!(matches!(
+            core.prepare_task_close(serde_json::json!({ "taskId": closed })),
+            Ok(termloop_core::task_worktree::TaskClosePreparation::Closed(
+                _
+            ))
+        ));
+
+        let list = super::open_task_summaries(&core, &project_id).unwrap();
+        assert_eq!(
+            list,
+            serde_json::json!({
+                "items": [{
+                    "id": open,
+                    "title": "Open work",
+                    "status": "open",
+                    "jira_url": null,
+                    "branch": null,
+                    "worktree": null,
+                }],
+                "truncated": false,
+            })
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
     #[test]
     fn only_a_submitted_agent_message_counts_as_a_steward_request() {
         assert!(super::agent_message_submitted(
