@@ -64,6 +64,8 @@ describe.skipIf(process.platform !== "win32")("Windows Mobile Access service", (
       expect(details).toMatchObject({ logon: 3, runLevel: 0, limit: "PT0S", battery: false, stopOnBattery: false, instances: 2, trigger: 9, protected: true });
       expect(details.identities).toHaveLength(2);
       expect(details.identities).toContain("S-1-5-18");
+      expect(details.executable.toLowerCase()).toBe(path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "conhost.exe").toLowerCase());
+      expect(details.action).toMatch(/^--headless "[^"]+powershell\.exe" /i);
       expect(details.action).not.toContain(pairing.controlToken);
       expect(details.action).not.toContain(pairing.terminalToken);
 
@@ -123,7 +125,8 @@ if ($inputData.operation -eq 'inspect') {
   @{ logon = $task.Definition.Principal.LogonType; runLevel = $task.Definition.Principal.RunLevel;
     limit = $task.Definition.Settings.ExecutionTimeLimit; battery = $task.Definition.Settings.DisallowStartIfOnBatteries;
     stopOnBattery = $task.Definition.Settings.StopIfGoingOnBatteries; instances = $task.Definition.Settings.MultipleInstances;
-    trigger = $task.Definition.Triggers.Item(1).Type; action = $task.Definition.Actions.Item(1).Arguments;
+    trigger = $task.Definition.Triggers.Item(1).Type; executable = $task.Definition.Actions.Item(1).Path;
+    action = $task.Definition.Actions.Item(1).Arguments;
     protected = $acl.AreAccessRulesProtected; identities = @($acl.Access | ForEach-Object { $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value })
   } | ConvertTo-Json -Compress
 } elseif ($null -ne $task) {

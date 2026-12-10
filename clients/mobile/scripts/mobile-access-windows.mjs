@@ -35,6 +35,10 @@ function windowsPowerShell() {
   return path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 }
 
+function windowsConsoleHost() {
+  return path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "conhost.exe");
+}
+
 export async function secureWindowsGatewayDirectory(directory, powershellBin) {
   if ((await lstat(directory)).isSymbolicLink()) throw new Error("Mobile Access state cannot be a symbolic link.");
   await runWindowsPowerShell(`
@@ -54,11 +58,13 @@ export async function windowsTaskPlan(input) {
   const launcher = windowsGatewayLauncher(input);
   const fingerprint = createHash("sha256").update(launcher).digest("hex");
   const description = `TermLoop Mobile Access ${fingerprint}`;
+  // A headless console host keeps the launcher off screen. Without it, Windows
+  // 11 hands the console to Windows Terminal, which ignores -WindowStyle Hidden.
   const taskInput = {
     label: input.label,
     description,
-    executable: windowsPowerShell(),
-    arguments: `-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${Buffer.from(launcher, "utf16le").toString("base64")}`,
+    executable: windowsConsoleHost(),
+    arguments: `--headless "${windowsPowerShell()}" -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(launcher, "utf16le").toString("base64")}`,
     directory: input.stateDirectory,
   };
   const run = (operation) => runWindowsPowerShell(taskManager, { ...taskInput, operation }, input.powershellBin);
@@ -113,15 +119,17 @@ exit $result
 `;
 }
 
-// Task Scheduler stops its action process; PowerShell's native children can
-// otherwise survive it. A private, non-inherited job handle makes closing or
-// killing the launcher also terminate exactly its gateway descendants.
+// Task Scheduler stops its action process, the headless console host, and
+// PowerShell outlives a killed console host. The launcher exits with that host,
+// and a private, non-inherited job handle makes the launcher's exit also
+// terminate exactly its gateway descendants.
 const gatewayJob = `
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 public static class TermLoopMobileJob {
   [StructLayout(LayoutKind.Sequential)] struct BasicLimits {
     public long ProcessTime, JobTime;
@@ -154,9 +162,19 @@ public static class TermLoopMobileJob {
         || !AssignProcessToJobObject(handle, Process.GetCurrentProcess().Handle))
       throw new Win32Exception(Marshal.GetLastWin32Error());
   }
+  public static void ExitWith(int hostId) {
+    var host = Process.GetProcessById(hostId);
+    var watcher = new Thread(() => { host.WaitForExit(); Process.GetCurrentProcess().Kill(); });
+    watcher.IsBackground = true;
+    watcher.Start();
+  }
 }
 '@ -ErrorAction Stop
-try { [TermLoopMobileJob]::Attach() } catch { exit 1 }
+try {
+  [TermLoopMobileJob]::Attach()
+  $hostProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $PID" -ErrorAction Stop
+  [TermLoopMobileJob]::ExitWith([int]$hostProcess.ParentProcessId)
+} catch { exit 1 }
 `;
 
 // The scheduler owns the process tree, restart policy and logon lifetime. No
