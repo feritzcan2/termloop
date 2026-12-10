@@ -16,9 +16,11 @@ fn restore_stopped_agent(
     failure: Option<ResumeFailureReason>,
 ) {
     match failure {
-        Some(failure) => runtime
-            .store
-            .mark_session_resume_failed(&runtime.write_authority, session_id, failure),
+        Some(failure) => {
+            runtime
+                .store
+                .mark_session_resume_failed(&runtime.write_authority, session_id, failure)
+        }
         None => runtime
             .store
             .mark_session_exited(&runtime.write_authority, session_id),
@@ -3435,7 +3437,10 @@ fn startup_ownership_uncertainty_holds_every_resuming_agent_including_stopped_on
     // A stopped Agent returns to automatic resume, but no automatic resume
     // starts while an earlier provider process may still own it.
     assert_eq!(stopped["lifecycle_state"], "resumeFailed");
-    assert_eq!(stopped["resume_failure_reason"], "runtimeOwnershipUncertain");
+    assert_eq!(
+        stopped["resume_failure_reason"],
+        "runtimeOwnershipUncertain"
+    );
     let _ = std::fs::remove_file(path);
 }
 

@@ -761,15 +761,14 @@ async fn run_observation_gate(
         // optional locks), so a user-requested read never waits for a status
         // scan to finish. Explicit work stays serialized per Project, and
         // background work never starts in a Project with any live observation.
-        for priority in [ObservationPriority::Explicit, ObservationPriority::Background] {
+        for priority in [
+            ObservationPriority::Explicit,
+            ObservationPriority::Background,
+        ] {
             while active.has_slot(priority) {
-                let Some(project_id) = admit_next_observation(
-                    &mut queues,
-                    &mut projects,
-                    &active,
-                    priority,
-                    &release,
-                ) else {
+                let Some(project_id) =
+                    admit_next_observation(&mut queues, &mut projects, &active, priority, &release)
+                else {
                     break;
                 };
                 active.admit(project_id, priority);
@@ -1005,7 +1004,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn observation_gate_admits_explicit_work_without_waiting_for_other_projects_background_work() {
+    async fn observation_gate_admits_explicit_work_without_waiting_for_other_projects_background_work()
+     {
         let gate = FairObservationGate::new();
         let first = gate
             .acquire("occupied-a", ObservationPriority::Background)

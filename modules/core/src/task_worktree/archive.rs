@@ -222,9 +222,11 @@ impl CoreRuntime {
     /// close, and when the Task is no longer open nothing else ever clears it.
     /// Release it once none of its Agents is still running here.
     fn release_uncommitted_task_archive(&mut self, operation: &TaskArchiveOperation) {
-        let task_unarchived = self.store.tasks().iter().any(|task| {
-            task.id == operation.task_id && task.archived_at_epoch_ms.is_none()
-        });
+        let task_unarchived = self
+            .store
+            .tasks()
+            .iter()
+            .any(|task| task.id == operation.task_id && task.archived_at_epoch_ms.is_none());
         let targets_stopped = operation.targets.iter().all(|target| {
             self.terminal
                 .contains_session(&target.session_id)
