@@ -155,24 +155,53 @@ impl GitRunner {
                     ));
                 }
             };
-        let identity = scope.execute(
-            GitOperation::RepositoryIdentity,
-            &resolved_path,
-            ["rev-parse", "--is-bare-repository", "--absolute-git-dir"],
+        let identity = |scope: &mut GitCommandScope<'_>, args: &[&str]| {
+            let output = scope.execute(GitOperation::RepositoryIdentity, &resolved_path, args)?;
+            if !output.success() {
+                return Err(repository_failure(
+                    GitOperation::RepositoryIdentity,
+                    output.termination,
+                    &output.stderr,
+                ));
+            }
+            Ok(output.stdout)
+        };
+        // One process for every fact that is valid in a bare repository;
+        // `--show-toplevel` fails there, so it stays a separate call.
+        let combined = identity(
+            scope,
+            &[
+                "rev-parse",
+                "--is-bare-repository",
+                "--absolute-git-dir",
+                "--git-common-dir",
+            ],
         )?;
-        if !identity.success() {
-            return Err(repository_failure(
-                GitOperation::RepositoryIdentity,
-                identity.termination,
-                &identity.stderr,
-            ));
-        }
-        let (bare, git_dir) = parse_bare_and_path(&identity.stdout)?;
+        let (bare, git_dir, common_dir) = match parse_repository_identity(&combined)? {
+            CombinedIdentity::Parsed {
+                bare,
+                git_dir,
+                common_dir,
+            } => (bare, git_dir, Some(common_dir)),
+            // A path holding a newline makes the combined lines ambiguous;
+            // read each fact from its own call, as single-line output.
+            CombinedIdentity::Ambiguous => {
+                let output = identity(
+                    scope,
+                    &["rev-parse", "--is-bare-repository", "--absolute-git-dir"],
+                )?;
+                let (bare, git_dir) = parse_bare_and_path(&output)?;
+                (bare, git_dir, None)
+            }
+        };
         let git_dir = resolve_existing_path(&resolved_path, git_dir)?;
         let common_dir = if bare {
             git_dir.clone()
         } else {
-            let common_dir = self.path_fact_in_scope(&resolved_path, "--git-common-dir", scope)?;
+            let common_dir = match common_dir {
+                Some(common_dir) => common_dir,
+                None => self.path_fact_in_scope(&resolved_path, "--git-common-dir", scope)?,
+            };
             resolve_existing_path(&resolved_path, common_dir)?
         };
         let worktree_root = if bare {
@@ -471,6 +500,53 @@ fn parse_remote_branches(bytes: &[u8]) -> Result<RemoteBranchList, GitError> {
     })
 }
 
+enum CombinedIdentity {
+    Parsed {
+        bare: bool,
+        git_dir: PathBuf,
+        common_dir: PathBuf,
+    },
+    Ambiguous,
+}
+
+/// `rev-parse --is-bare-repository --absolute-git-dir --git-common-dir`.
+/// Both paths are non-empty, so exactly three lines means neither holds a
+/// newline; more lines cannot be split safely and are reported as ambiguous.
+fn parse_repository_identity(bytes: &[u8]) -> Result<CombinedIdentity, GitError> {
+    let parse_failed = || GitError::ParseFailed {
+        operation: GitOperation::RepositoryIdentity,
+    };
+    let body = bytes.strip_suffix(b"\n").ok_or_else(parse_failed)?;
+    let lines = body
+        .split(|byte| *byte == b'\n')
+        .map(strip_git_line_cr)
+        .collect::<Vec<_>>();
+    if lines.len() > 3 {
+        return Ok(CombinedIdentity::Ambiguous);
+    }
+    let [bare, git_dir, common_dir] = lines.as_slice() else {
+        return Err(parse_failed());
+    };
+    let bare = match *bare {
+        b"true" => true,
+        b"false" => false,
+        _ => return Err(parse_failed()),
+    };
+    let path = |line: &[u8]| {
+        if line.is_empty() {
+            return Err(parse_failed());
+        }
+        termloop_platform::path_from_process_bytes(line.to_vec()).map_err(|error| {
+            crate::error::map_platform_error(error, GitOperation::RepositoryIdentity)
+        })
+    };
+    Ok(CombinedIdentity::Parsed {
+        bare,
+        git_dir: path(git_dir)?,
+        common_dir: path(common_dir)?,
+    })
+}
+
 fn parse_bare_and_path(bytes: &[u8]) -> Result<(bool, PathBuf), GitError> {
     let separator = bytes
         .iter()
@@ -601,6 +677,28 @@ mod tests {
 
     #[test]
     fn line_oriented_repository_output_accepts_windows_crlf() {
+        let CombinedIdentity::Parsed {
+            bare,
+            git_dir,
+            common_dir,
+        } = parse_repository_identity(b"false\r\nC:/fixture/.git\r\nC:/fixture/.git\r\n").unwrap()
+        else {
+            panic!("three plain lines must parse");
+        };
+        assert!(!bare);
+        assert_eq!(git_dir, PathBuf::from("C:/fixture/.git"));
+        assert_eq!(common_dir, PathBuf::from("C:/fixture/.git"));
+        assert!(
+            parse_repository_identity(b"false\n/fixture/.git\n").is_err(),
+            "a missing common directory line must not parse"
+        );
+        assert!(
+            matches!(
+                parse_repository_identity(b"false\n/fix\nture/.git\n/fixture/.git\n").unwrap(),
+                CombinedIdentity::Ambiguous
+            ),
+            "a path split across lines must fall back, not be guessed"
+        );
         let (bare, path) = parse_bare_and_path(b"false\r\nC:/fixture/.git\r\n").unwrap();
         assert!(!bare);
         assert_eq!(path, PathBuf::from("C:/fixture/.git"));

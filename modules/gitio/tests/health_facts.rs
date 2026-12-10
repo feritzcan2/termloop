@@ -47,7 +47,7 @@ fn clean_and_checkout_local_status_facts_remain_independent() {
     assert_eq!(clean.status.index_lock, LockState::Absent);
     assert_eq!(clean.status.upstream, UpstreamState::NotConfigured);
     assert!(clean.registration.is_some());
-    assert_eq!(clean.git_process_count, 7);
+    assert_eq!(clean.git_process_count, 6);
 
     fs::write(repository.root().join("staged.txt"), "staged\n").unwrap();
     repository.git(["add", "--", "staged.txt"]);
@@ -210,7 +210,7 @@ fn multiple_initialized_submodules_degrade_to_unknown_without_exceeding_the_proc
     assert_eq!(observation.status.submodules.state, SubmoduleState::Unknown);
     assert_eq!(observation.status.submodules.tracked_gitlinks, 2);
     assert_eq!(observation.status.submodules.initialized_gitlinks, 2);
-    assert_eq!(observation.git_process_count, 7);
+    assert_eq!(observation.git_process_count, 6);
 }
 
 #[test]
@@ -285,10 +285,9 @@ fn health_observation_has_typed_short_timeout_and_output_bounds() {
                 return;
             }
             let cwd = std::env::current_dir().unwrap();
-            if args == ["rev-parse", "--is-bare-repository", "--absolute-git-dir"] {
+            if args == ["rev-parse", "--is-bare-repository", "--absolute-git-dir", "--git-common-dir"] {
                 println!("false");
                 println!("{}", cwd.join(".git").display());
-            } else if args == ["rev-parse", "--git-common-dir"] {
                 println!("{}", cwd.join(".git").display());
             } else if args == ["rev-parse", "--show-toplevel"] {
                 println!("{}", cwd.display());
@@ -472,8 +471,8 @@ fn complete_health_process_bound_counts_descendant_git_invocations() {
             .lines()
             .filter(|line| line.contains(r#""event":"start""#))
             .count();
-        assert_eq!(observation.git_process_count, 8);
-        assert_eq!(actual_invocations, 8);
+        assert_eq!(observation.git_process_count, 7);
+        assert_eq!(actual_invocations, 7);
         return;
     }
 

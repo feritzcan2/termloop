@@ -434,12 +434,11 @@ fn repository_identity_stays_within_non_bare_and_bare_process_bounds() {
             ).unwrap();
             let cwd = std::env::current_dir().unwrap();
             let bare = cwd.join("bare-marker").exists();
-            if args == ["rev-parse", "--is-bare-repository", "--absolute-git-dir"] {
+            if args == ["rev-parse", "--is-bare-repository", "--absolute-git-dir", "--git-common-dir"] {
                 println!("{}", bare);
                 let git_dir = if bare { cwd.clone() } else { cwd.join(".git") };
                 println!("{}", git_dir.display());
-            } else if args == ["rev-parse", "--git-common-dir"] {
-                println!("{}", cwd.join(".git").display());
+                println!("{}", if bare { ".".to_owned() } else { git_dir.display().to_string() });
             } else if args == ["rev-parse", "--show-toplevel"] {
                 println!("{}", cwd.display());
             } else if args.first().map(String::as_str) == Some("status") {
@@ -459,7 +458,7 @@ fn repository_identity_stays_within_non_bare_and_bare_process_bounds() {
     fs::create_dir_all(non_bare.join(".git")).unwrap();
     let runner = GitRunner::discover_program(&fake_git).unwrap();
     assert!(!runner.inspect_repository(&non_bare).unwrap().bare);
-    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 4);
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 3);
 
     fs::write(&count, b"").unwrap();
     let bare = directory.path().join("bare");

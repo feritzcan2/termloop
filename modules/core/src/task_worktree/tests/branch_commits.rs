@@ -18,10 +18,7 @@ fn main() {
     let cwd = std::env::current_dir().unwrap();
     match args.first().map(String::as_str) {
         Some("rev-parse") if args.get(1).map(String::as_str) == Some("--is-bare-repository") => {
-            print!("false\n{}/.git\n", cwd.display());
-        }
-        Some("rev-parse") if args.get(1).map(String::as_str) == Some("--git-common-dir") => {
-            print!(".git\n");
+            print!("false\n{}/.git\n.git\n", cwd.display());
         }
         Some("rev-parse") if args.get(1).map(String::as_str) == Some("--show-toplevel") => {
             println!("{}", cwd.display());

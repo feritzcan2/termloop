@@ -312,8 +312,13 @@ enum ObservationGateCommand {
     },
     Release {
         project_id: String,
+        priority: ObservationPriority,
     },
 }
+
+/// Live observations per priority class. Each class has its own slots, so a
+/// user-requested read never waits for background refreshes to finish.
+const OBSERVATION_SLOTS_PER_PRIORITY: usize = 2;
 
 struct QueuedObservation {
     source: &'static std::panic::Location<'static>,
@@ -350,6 +355,7 @@ impl Drop for FairObservationPermit {
         }
         let _ = self.commands.send(ObservationGateCommand::Release {
             project_id: self.project_id.clone(),
+            priority: self.priority,
         });
     }
 }
@@ -726,8 +732,7 @@ async fn run_observation_gate(
 ) {
     let mut queues = HashMap::<String, ProjectObservationQueue>::new();
     let mut projects = VecDeque::<String>::new();
-    let mut active_projects = HashSet::<String>::new();
-    let mut active = 0_usize;
+    let mut active = ActiveObservations::default();
     while let Some(command) = receiver.recv().await {
         match command {
             ObservationGateCommand::Acquire {
@@ -746,53 +751,90 @@ async fn run_observation_gate(
                     projects.push_back(project_id);
                 }
             }
-            ObservationGateCommand::Release { project_id } => {
-                active = active.saturating_sub(1);
-                active_projects.remove(&project_id);
-            }
+            ObservationGateCommand::Release {
+                project_id,
+                priority,
+            } => active.release(&project_id, priority),
         }
-        // A user-requested read must not wait for another Project's
-        // background refresh to take one of the shared slots, so every
-        // Project's explicit work is offered a slot before any background work.
-        while active < 2 {
-            let admitted = admit_next_observation(
-                &mut queues,
-                &mut projects,
-                &active_projects,
-                ObservationPriority::Explicit,
-                &release,
-            )
-            .or_else(|| {
-                admit_next_observation(
+        // Explicit work has its own slots and may overlap a running background
+        // refresh of the same Project: background work only reads (no
+        // optional locks), so a user-requested read never waits for a status
+        // scan to finish. Explicit work stays serialized per Project, and
+        // background work never starts in a Project with any live observation.
+        for priority in [ObservationPriority::Explicit, ObservationPriority::Background] {
+            while active.has_slot(priority) {
+                let Some(project_id) = admit_next_observation(
                     &mut queues,
                     &mut projects,
-                    &active_projects,
-                    ObservationPriority::Background,
+                    &active,
+                    priority,
                     &release,
-                )
-            });
-            let Some(project_id) = admitted else {
-                break;
-            };
-            active += 1;
-            active_projects.insert(project_id);
+                ) else {
+                    break;
+                };
+                active.admit(project_id, priority);
+            }
         }
     }
 }
 
+#[derive(Default)]
+struct ActiveObservations {
+    explicit: HashSet<String>,
+    background: HashSet<String>,
+}
+
+impl ActiveObservations {
+    fn lane(&self, priority: ObservationPriority) -> &HashSet<String> {
+        match priority {
+            ObservationPriority::Explicit => &self.explicit,
+            ObservationPriority::Background => &self.background,
+        }
+    }
+
+    fn has_slot(&self, priority: ObservationPriority) -> bool {
+        self.lane(priority).len() < OBSERVATION_SLOTS_PER_PRIORITY
+    }
+
+    /// Whether a waiter of `priority` must keep waiting for this Project.
+    fn blocks(&self, project_id: &str, priority: ObservationPriority) -> bool {
+        match priority {
+            ObservationPriority::Explicit => self.explicit.contains(project_id),
+            ObservationPriority::Background => {
+                self.explicit.contains(project_id) || self.background.contains(project_id)
+            }
+        }
+    }
+
+    fn lane_mut(&mut self, priority: ObservationPriority) -> &mut HashSet<String> {
+        match priority {
+            ObservationPriority::Explicit => &mut self.explicit,
+            ObservationPriority::Background => &mut self.background,
+        }
+    }
+
+    fn admit(&mut self, project_id: String, priority: ObservationPriority) {
+        self.lane_mut(priority).insert(project_id);
+    }
+
+    fn release(&mut self, project_id: &str, priority: ObservationPriority) {
+        self.lane_mut(priority).remove(project_id);
+    }
+}
+
 /// Admits the first live waiter of `priority`, visiting Projects round-robin
-/// and skipping a Project whose lane is already active. Waiters whose request
-/// was cancelled while queued are discarded on the way.
+/// and skipping a Project whose live observations block that priority.
+/// Waiters whose request was cancelled while queued are discarded on the way.
 fn admit_next_observation(
     queues: &mut HashMap<String, ProjectObservationQueue>,
     projects: &mut VecDeque<String>,
-    active_projects: &HashSet<String>,
+    active: &ActiveObservations,
     priority: ObservationPriority,
     release: &mpsc::WeakUnboundedSender<ObservationGateCommand>,
 ) -> Option<String> {
     for _ in 0..projects.len() {
         let project_id = projects.pop_front()?;
-        if active_projects.contains(&project_id) {
+        if active.blocks(&project_id, priority) {
             projects.push_back(project_id);
             continue;
         }
@@ -872,30 +914,98 @@ mod tests {
                 .unwrap();
             wait
         };
-        let mut cap_probe = enqueue("cap-probe", ObservationPriority::Explicit);
+        let mut background_cap_probe = enqueue("cap-probe", ObservationPriority::Background);
         assert!(
-            tokio::time::timeout(Duration::from_millis(25), &mut cap_probe)
+            tokio::time::timeout(Duration::from_millis(25), &mut background_cap_probe)
                 .await
                 .is_err(),
-            "a third live observation bypassed the two-slot cap"
+            "a third background observation bypassed its two-slot cap"
         );
-        drop(cap_probe);
+        drop(background_cap_probe);
         let project_a_background = enqueue("project-a", ObservationPriority::Background);
         let project_a_explicit = enqueue("project-a", ObservationPriority::Explicit);
         let project_b_background = enqueue("project-b", ObservationPriority::Background);
-        drop(first);
-        let project_a_explicit = project_a_explicit.await.unwrap();
+        // Saturated background slots never hold up explicit work.
+        let project_a_explicit = tokio::time::timeout(Duration::from_secs(1), project_a_explicit)
+            .await
+            .expect("explicit work waited for background slots")
+            .unwrap();
+        let explicit_c = gate
+            .acquire("project-c", ObservationPriority::Explicit)
+            .await
+            .unwrap();
+        let mut explicit_cap_probe = enqueue("project-d", ObservationPriority::Explicit);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), &mut explicit_cap_probe)
+                .await
+                .is_err(),
+            "a third explicit observation bypassed its two-slot cap"
+        );
+        drop(explicit_cap_probe);
 
-        drop(second);
+        drop(first);
         let project_b_background = project_b_background.await.unwrap();
 
+        drop(second);
+        let mut project_a_background = project_a_background;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), &mut project_a_background)
+                .await
+                .is_err(),
+            "background work started in a Project with live explicit work"
+        );
         drop(project_a_explicit);
         let project_a_background = project_a_background.await.unwrap();
-        drop((project_a_background, project_b_background));
+        drop((project_a_background, project_b_background, explicit_c));
     }
 
     #[tokio::test]
-    async fn observation_gate_admits_explicit_work_before_other_projects_background_work() {
+    async fn observation_gate_lets_explicit_work_overlap_the_same_projects_background_refresh() {
+        let gate = FairObservationGate::new();
+        let background = gate
+            .acquire("project", ObservationPriority::Background)
+            .await
+            .unwrap();
+        let explicit = tokio::time::timeout(
+            Duration::from_secs(1),
+            gate.acquire("project", ObservationPriority::Explicit),
+        )
+        .await
+        .expect("explicit work waited for the Project's background refresh")
+        .unwrap();
+        drop((background, explicit));
+    }
+
+    #[tokio::test]
+    async fn observation_gate_serializes_background_work_behind_the_same_projects_explicit_work() {
+        let gate = FairObservationGate::new();
+        let explicit = gate
+            .acquire("project", ObservationPriority::Explicit)
+            .await
+            .unwrap();
+        let waiting_gate = gate.clone();
+        let background = tokio::spawn(async move {
+            waiting_gate
+                .acquire("project", ObservationPriority::Background)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(
+            !background.is_finished(),
+            "background work started while the Project's explicit work was live"
+        );
+        drop(explicit);
+        drop(
+            tokio::time::timeout(Duration::from_secs(1), background)
+                .await
+                .expect("background work never resumed after explicit work released")
+                .unwrap()
+                .unwrap(),
+        );
+    }
+
+    #[tokio::test]
+    async fn observation_gate_admits_explicit_work_without_waiting_for_other_projects_background_work() {
         let gate = FairObservationGate::new();
         let first = gate
             .acquire("occupied-a", ObservationPriority::Background)
@@ -918,20 +1028,24 @@ mod tests {
                 .acquire("explicit-project", ObservationPriority::Explicit)
                 .await
         });
-        tokio::time::sleep(Duration::from_millis(10)).await;
-
-        drop(first);
         let explicit = tokio::time::timeout(Duration::from_secs(1), explicit)
             .await
-            .expect("explicit observation waited behind another Project's background work")
+            .expect("explicit observation waited behind other Projects' background work")
             .unwrap()
             .unwrap();
         assert!(
             !background.is_finished(),
-            "background work took the only free slot ahead of explicit work"
+            "background work bypassed its saturated slots"
+        );
+        drop(first);
+        drop(
+            tokio::time::timeout(Duration::from_secs(1), background)
+                .await
+                .expect("queued background work never took the freed slot")
+                .unwrap()
+                .unwrap(),
         );
         drop((second, explicit));
-        drop(background.await.unwrap().unwrap());
     }
 
     #[tokio::test]

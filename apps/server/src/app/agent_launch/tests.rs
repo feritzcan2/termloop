@@ -4,8 +4,10 @@ use tokio::sync::oneshot;
 #[tokio::test]
 async fn launch_observation_waits_for_the_existing_project_queue() {
     let gate = FairObservationGate::new();
+    // Launch preparation is explicit work: it overlaps a background refresh
+    // but stays serialized behind the Project's other explicit work.
     let holder = gate
-        .acquire("project", ObservationPriority::Background)
+        .acquire("project", ObservationPriority::Explicit)
         .await
         .unwrap();
     let scope = ("helper-task".to_owned(), "project".to_owned());
