@@ -296,8 +296,18 @@ mod tests {
         let root = fixture_root();
         fs::create_dir_all(root.join("nested")).unwrap();
         fs::write(root.join("older.jsonl"), b"older").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(5));
         fs::write(root.join("nested/newer.jsonl"), b"newer").unwrap();
+        // Set the times explicitly: a coarse filesystem clock can give two
+        // writes made moments apart the same modification time.
+        let base = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for (name, offset) in [("older.jsonl", 0), ("nested/newer.jsonl", 10)] {
+            fs::File::options()
+                .write(true)
+                .open(root.join(name))
+                .unwrap()
+                .set_modified(base + std::time::Duration::from_secs(offset))
+                .unwrap();
+        }
         fs::write(root.join("ignored.txt"), b"ignored").unwrap();
         let files = discover_bounded_history_files(&root, "jsonl", 2, 1).unwrap();
         assert_eq!(files.len(), 1);
