@@ -3,8 +3,10 @@ import {
   DEFAULT_ALL_PROJECTS_VIEW_MEMORY,
   allProjectsViewAfterProjectChange,
   readAllProjectsViewMemory,
+  setAllProjectsGrouping,
   sidebarViewFor,
   toggleAllProjectsGroup,
+  toggleAllProjectsSection,
   writeAllProjectsViewMemory,
 } from "../src/renderer/all-projects-view-memory.js";
 
@@ -21,8 +23,25 @@ function memoryStorage(initial: string | null = null): Storage {
 }
 
 describe("all Projects view memory", () => {
-  it("starts closed with every Project group open", () => {
-    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({ open: false, collapsedProjectIds: [] });
+  it("starts closed, grouped by Project with every group open and the quiet states folded", () => {
+    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({ open: false, groupBy: "project", collapsedSections: ["resting", "older", "stopped"], collapsedProjectIds: [] });
+  });
+
+  it("restores the grouping by state and its folded state headings, apart from the Project folds", () => {
+    const storage = memoryStorage();
+    let memory = setAllProjectsGrouping({ ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true }, "state");
+    memory = toggleAllProjectsSection(memory, "stopped");
+    memory = toggleAllProjectsSection(memory, "actionNeeded");
+    memory = toggleAllProjectsGroup(memory, "project-a");
+    writeAllProjectsViewMemory(memory, storage);
+
+    expect(readAllProjectsViewMemory(storage)).toEqual({
+      open: true,
+      groupBy: "state",
+      collapsedProjectIds: ["project-a"],
+      collapsedSections: ["resting", "older", "actionNeeded"],
+    });
+    expect(setAllProjectsGrouping(memory, "state")).toBe(memory);
   });
 
   it("restores the open view and its folded Project groups", () => {
@@ -33,7 +52,7 @@ describe("all Projects view memory", () => {
     memory = toggleAllProjectsGroup(memory, "project-a");
     writeAllProjectsViewMemory(memory, storage);
 
-    expect(readAllProjectsViewMemory(storage)).toEqual({ open: true, collapsedProjectIds: ["project-b"] });
+    expect(readAllProjectsViewMemory(storage)).toEqual({ open: true, groupBy: "project", collapsedSections: ["resting", "older", "stopped"], collapsedProjectIds: ["project-b"] });
   });
 
   it("ignores malformed memory", () => {
@@ -41,16 +60,18 @@ describe("all Projects view memory", () => {
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify(["allProjects"])))).toEqual(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
       open: "yes",
+      groupBy: "status",
       collapsedProjectIds: ["project-a", "", 4, "project-a"],
-    })))).toEqual({ open: false, collapsedProjectIds: ["project-a"] });
+      collapsedSections: ["stopped", "nope", 3, "stopped"],
+    })))).toEqual({ open: false, groupBy: "project", collapsedProjectIds: ["project-a"], collapsedSections: ["stopped"] });
   });
 
-  it("drops what an earlier build remembered: a Project filter and folded state sections", () => {
+  it("drops an earlier build's Project filter and keeps its folded state headings", () => {
     expect(readAllProjectsViewMemory(memoryStorage(JSON.stringify({
       open: true,
       projectIds: ["project-a"],
       collapsedSections: ["stopped"],
-    })))).toEqual({ open: true, collapsedProjectIds: [] });
+    })))).toEqual({ open: true, groupBy: "project", collapsedProjectIds: [], collapsedSections: ["stopped"] });
   });
 
   it("survives a blocked preference store", () => {
@@ -60,8 +81,8 @@ describe("all Projects view memory", () => {
   });
 
   it("closes when the user moves to another Project, keeping its folded groups", () => {
-    const open = { open: true, collapsedProjectIds: ["project-c"] };
-    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b")).toEqual({ open: false, collapsedProjectIds: ["project-c"] });
+    const open = { ...DEFAULT_ALL_PROJECTS_VIEW_MEMORY, open: true, collapsedProjectIds: ["project-c"] };
+    expect(allProjectsViewAfterProjectChange(open, "project-a", "project-b")).toEqual({ ...open, open: false });
     expect(allProjectsViewAfterProjectChange(DEFAULT_ALL_PROJECTS_VIEW_MEMORY, "project-a", "project-b")).toBe(DEFAULT_ALL_PROJECTS_VIEW_MEMORY);
   });
 

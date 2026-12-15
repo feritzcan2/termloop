@@ -133,6 +133,24 @@ describe("agents across all Projects", () => {
     expect(view.agentCount).toBe(6);
   });
 
+  it("also lists the same rows under one group per non-empty state, most urgent first", () => {
+    const view = allProjectsAgents({
+      projects: [alpha, beta, gamma],
+      sessions,
+      statusesById,
+      reviewReadySessionIds,
+      nowEpochMs: NOW,
+    });
+
+    expect(view.sections.map((section) => [section.state, section.rows.map((row) => row.session.id)])).toEqual([
+      ["actionNeeded", ["waiting", "reviewing"]],
+      ["inProgress", ["working"]],
+      ["resting", ["resting"]],
+      ["older", ["old"]],
+      ["stopped", ["stopped"]],
+    ]);
+  });
+
   it("follows the caller's Project order and leaves out Projects without agents", () => {
     const view = allProjectsAgents({
       projects: [gamma, project("empty", "Empty"), alpha],
@@ -269,6 +287,62 @@ describe("All Projects rail", () => {
 
     await act(async () => head.click());
     expect(toggleProjectGroup).toHaveBeenCalledWith("gamma");
+    await act(async () => root.unmount());
+  });
+
+  it("offers the grouping switch only when the caller can change it, and reports the choice", async () => {
+    const plain = await renderRail(railProps());
+    expect(plain.container.querySelector(".all-projects-grouping")).toBeNull();
+    await act(async () => plain.root.unmount());
+
+    const setGroupBy = vi.fn();
+    const { container, root } = await renderRail(railProps({ groupBy: "project", setGroupBy }));
+    const options = [...container.querySelectorAll<HTMLButtonElement>("[data-all-projects-grouping]")];
+    expect(options.map((option) => [option.textContent, option.getAttribute("aria-checked")]))
+      .toEqual([["Project", "true"], ["State", "false"]]);
+    await act(async () => options[1]!.click());
+    expect(setGroupBy).toHaveBeenCalledWith("state");
+    await act(async () => root.unmount());
+  });
+
+  it("grouped by state, lists every Project's rows under state headings with the Project leading each title", async () => {
+    const toggleSection = vi.fn();
+    const { container, root } = await renderRail(railProps({
+      groupBy: "state",
+      setGroupBy: () => {},
+      collapsedSections: ["resting", "older", "stopped"],
+      toggleSection,
+    }));
+    const heads = [...container.querySelectorAll<HTMLButtonElement>(".all-projects-group-head")];
+
+    expect(heads.map((head) => [head.textContent, head.getAttribute("aria-expanded")])).toEqual([
+      ["Action needed2", "true"],
+      ["In progress1", "true"],
+      ["Idle / paused1", "false"],
+      ["10m+ ago1", "false"],
+      ["Stopped1", "false"],
+    ]);
+    expect(container.querySelector("[data-all-projects-group]")).toBeNull();
+    expect([...container.querySelectorAll("[data-session-id]")].map((row) => row.getAttribute("data-session-id")))
+      .toEqual(["waiting", "reviewing", "working"]);
+    expect(container.querySelector('[data-session-id="waiting"] .row-title-key')?.textContent).toBe("Beta");
+    expect(container.querySelector('[data-session-id="working"] .row-title-key')?.textContent).toBe("Alpha");
+
+    await act(async () => heads[4]!.click());
+    expect(toggleSection).toHaveBeenCalledWith("stopped");
+    await act(async () => root.unmount());
+  });
+
+  it("grouped by state, offers the Session menu only on rows of the selected Project", async () => {
+    const openSessionMenu = vi.fn();
+    const { container, root } = await renderRail(railProps({ groupBy: "state", openSessionMenu }));
+    for (const sessionId of ["waiting", "working"]) {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>(`[data-session-id="${sessionId}"]`)!
+          .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 4, clientY: 5 }));
+      });
+    }
+    expect(openSessionMenu.mock.calls.map((call) => call[0])).toEqual(["working"]);
     await act(async () => root.unmount());
   });
 

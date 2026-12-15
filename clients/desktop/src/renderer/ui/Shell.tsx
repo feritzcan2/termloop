@@ -96,7 +96,9 @@ import {
   allProjectsViewAfterProjectChange,
   readAllProjectsViewMemory,
   sidebarViewFor,
+  setAllProjectsGrouping,
   toggleAllProjectsGroup,
+  toggleAllProjectsSection,
   writeAllProjectsViewMemory,
   type AllProjectsViewMemory,
   type SidebarView,
@@ -1529,7 +1531,7 @@ export function Shell(props: ShellProps) {
       disabled: !props.selectedProject, perform: () => setWorkspaceView("agents"),
     },
     ...(allProjectsAvailable ? [{
-      id: "view.allProjects", title: "All Projects", detail: "Show every Project's agents in the sidebar, grouped by state.", group: "Session", keywords: ["agents", "status", "across", "everywhere", "tab"],
+      id: "view.allProjects", title: "All Projects", detail: "Show every Project's agents in the sidebar, grouped by Project or by state.", group: "Session", keywords: ["agents", "status", "across", "everywhere", "tab"],
       perform: () => setWorkspaceView("allProjects"),
     } satisfies ShellCommand] : []),
     {
@@ -2045,8 +2047,12 @@ export function Shell(props: ShellProps) {
             reviewReadySessionIds={props.reviewReadySessionIds}
             favoriteSessionIds={allProjectsFavoriteSessionIds}
             rememberedActivityBySessionId={allProjectsRememberedActivity}
+            groupBy={allProjectsMemory.groupBy}
+            setGroupBy={(groupBy) => updateAllProjectsMemory((current) => setAllProjectsGrouping(current, groupBy))}
             collapsedProjectIds={allProjectsMemory.collapsedProjectIds}
             toggleProjectGroup={(projectId) => updateAllProjectsMemory((current) => toggleAllProjectsGroup(current, projectId))}
+            collapsedSections={allProjectsMemory.collapsedSections}
+            toggleSection={(stateId) => updateAllProjectsMemory((current) => toggleAllProjectsSection(current, stateId))}
             menuSessionId={sessionMenu?.sessionId}
             openSession={openSessionAcrossProjects}
             openSessionMenu={openSessionMenu}
