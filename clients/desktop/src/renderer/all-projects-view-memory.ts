@@ -2,25 +2,47 @@ import type { WorkspaceView } from "./workspace-view-memory.js";
 
 /// Client-local memory for the cross-Project agent view. A Project remembers
 /// its own rail in `workspace-view-memory.ts`; this view belongs to no Project,
-/// so whether it is open and which Project groups are folded are remembered
-/// once for the whole window. Core owns none of this presentation preference.
+/// so whether it is open, how it groups agents, and which groups are folded
+/// are remembered once for the whole window. Core owns none of this presentation preference.
 const ALL_PROJECTS_VIEW_KEY = "termloop.allProjectsView.v1";
 
 /// What the sidebar shows: one Project's remembered rail, or every Project's
 /// agents together.
 export type SidebarView = WorkspaceView | "allProjects";
 
+/// The view lists agents under one heading per Project, or under one heading
+/// per state with each row naming its Project.
+export type AllProjectsGrouping = "project" | "state";
+
+/// The state headings of the grouping by state, in the Agents rail's order:
+/// who waits on the user, who was interrupted, who works, who rests, then the
+/// quiet tail.
+export const ALL_PROJECTS_STATE_IDS = ["actionNeeded", "interrupted", "inProgress", "resting", "older", "stopped"] as const;
+export type AllProjectsStateId = typeof ALL_PROJECTS_STATE_IDS[number];
+
 export type AllProjectsViewMemory = Readonly<{
   open: boolean;
-  /// Projects whose group is folded to its heading. An earlier build folded
-  /// state sections instead; that memory is ignored.
+  groupBy: AllProjectsGrouping;
+  /// Projects whose group is folded to its heading.
   collapsedProjectIds: readonly string[];
+  /// State headings folded when grouping by state. Each grouping keeps its own
+  /// folds, so switching back and forth restores both.
+  collapsedSections: readonly AllProjectsStateId[];
 }>;
 
+/// Across every Project the quiet states are the long ones: Agents parked but
+/// not yet closed or archived pile up there. Grouped by state they start
+/// folded to a heading and a count.
 export const DEFAULT_ALL_PROJECTS_VIEW_MEMORY: AllProjectsViewMemory = {
   open: false,
+  groupBy: "project",
   collapsedProjectIds: [],
+  collapsedSections: ["resting", "older", "stopped"],
 };
+
+function isStateId(value: unknown): value is AllProjectsStateId {
+  return typeof value === "string" && (ALL_PROJECTS_STATE_IDS as readonly string[]).includes(value);
+}
 
 export function readAllProjectsViewMemory(storage?: Pick<Storage, "getItem">): AllProjectsViewMemory {
   try {
@@ -28,12 +50,16 @@ export function readAllProjectsViewMemory(storage?: Pick<Storage, "getItem">): A
     if (!source) return DEFAULT_ALL_PROJECTS_VIEW_MEMORY;
     const parsed = JSON.parse(source.getItem(ALL_PROJECTS_VIEW_KEY) ?? "null") as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return DEFAULT_ALL_PROJECTS_VIEW_MEMORY;
-    const { open, collapsedProjectIds } = parsed as Record<string, unknown>;
+    const { open, groupBy, collapsedProjectIds, collapsedSections } = parsed as Record<string, unknown>;
     return {
       open: open === true,
+      groupBy: groupBy === "state" ? "state" : "project",
       collapsedProjectIds: Array.isArray(collapsedProjectIds)
         ? [...new Set(collapsedProjectIds.filter((id): id is string => typeof id === "string" && id.length > 0))]
         : [],
+      collapsedSections: Array.isArray(collapsedSections)
+        ? [...new Set(collapsedSections.filter(isStateId))]
+        : DEFAULT_ALL_PROJECTS_VIEW_MEMORY.collapsedSections,
     };
   } catch {
     return DEFAULT_ALL_PROJECTS_VIEW_MEMORY;
@@ -54,6 +80,17 @@ export function toggleAllProjectsGroup(memory: AllProjectsViewMemory, projectId:
     ? memory.collapsedProjectIds.filter((candidate) => candidate !== projectId)
     : [...memory.collapsedProjectIds, projectId];
   return { ...memory, collapsedProjectIds };
+}
+
+export function toggleAllProjectsSection(memory: AllProjectsViewMemory, stateId: AllProjectsStateId): AllProjectsViewMemory {
+  const collapsedSections = memory.collapsedSections.includes(stateId)
+    ? memory.collapsedSections.filter((candidate) => candidate !== stateId)
+    : [...memory.collapsedSections, stateId];
+  return { ...memory, collapsedSections };
+}
+
+export function setAllProjectsGrouping(memory: AllProjectsViewMemory, groupBy: AllProjectsGrouping): AllProjectsViewMemory {
+  return memory.groupBy === groupBy ? memory : { ...memory, groupBy };
 }
 
 /// Choosing another Project in the switcher closes the view, so the sidebar
