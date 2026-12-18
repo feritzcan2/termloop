@@ -151,6 +151,20 @@ describe("agents across all Projects", () => {
     ]);
   });
 
+  it("lifts a pinned agent out of the state groups but keeps it in its Project group", () => {
+    const view = allProjectsAgents({
+      projects: [alpha, beta, gamma],
+      sessions,
+      statusesById,
+      reviewReadySessionIds,
+      pinnedSessionId: old.id,
+      nowEpochMs: NOW,
+    });
+    expect(view.pinned).toMatchObject({ session: { id: "old" }, state: "older" });
+    expect(view.sections.map((section) => section.state)).not.toContain("older");
+    expect(groupIds(view)).toContainEqual(["beta", ["waiting", "old"]]);
+  });
+
   it("follows the caller's Project order and leaves out Projects without agents", () => {
     const view = allProjectsAgents({
       projects: [gamma, project("empty", "Empty"), alpha],
@@ -330,6 +344,46 @@ describe("All Projects rail", () => {
 
     await act(async () => heads[4]!.click());
     expect(toggleSection).toHaveBeenCalledWith("stopped");
+    await act(async () => root.unmount());
+  });
+
+  it("grouped by state, keeps the open agent on top after its review clears, until it starts working", async () => {
+    const props = railProps({ groupBy: "state", setGroupBy: () => {}, collapsedSections: ["resting", "older"] });
+    const { container, root } = await renderRail(props);
+    const currentIds = () => [...container.querySelectorAll('[data-all-projects-state="current"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"));
+    const actionIds = () => [...container.querySelectorAll('[data-all-projects-state="actionNeeded"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"));
+    expect(currentIds()).toEqual([]);
+
+    // Opening the reviewed agent clears its review flag; it would fall to a folded group.
+    const opened = { ...props, selectedSession: reviewing, reviewReadySessionIds: new Set<string>() };
+    await act(async () => root.render(createElement(AllProjectsRail, opened)));
+    expect(currentIds()).toEqual(["reviewing"]);
+    expect(container.querySelector('[data-all-projects-state="current"] .all-projects-group-head')?.textContent).toBe("Open now");
+    expect(actionIds()).toEqual(["waiting"]);
+
+    // Sending it input makes it work: it takes its place among the states.
+    const workingStatuses = new Map(statusesById).set(reviewing.id, status(reviewing.id, "working"));
+    await act(async () => root.render(createElement(AllProjectsRail, { ...opened, statusesById: workingStatuses })));
+    expect(currentIds()).toEqual([]);
+    expect([...container.querySelectorAll('[data-all-projects-state="inProgress"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"))).toEqual(["working", "reviewing"]);
+
+    // Done working, still open: it stays with the states instead of jumping back up.
+    await act(async () => root.render(createElement(AllProjectsRail, opened)));
+    expect(currentIds()).toEqual([]);
+
+    // Opening another agent pins that one.
+    await act(async () => root.render(createElement(AllProjectsRail, { ...opened, selectedSession: old })));
+    expect(currentIds()).toEqual(["old"]);
+    await act(async () => root.unmount());
+  });
+
+  it("pins the open agent only when grouped by state", async () => {
+    const { container, root } = await renderRail(railProps({ selectedSession: resting }));
+    expect(container.querySelector('[data-all-projects-state="current"]')).toBeNull();
+    expect(groupRowIds(container, "alpha")).toEqual(["working", "resting"]);
     await act(async () => root.unmount());
   });
 
