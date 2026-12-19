@@ -657,7 +657,7 @@ pub fn atomic_replace_private_file(path: &Path, bytes: &[u8]) -> Result<(), Plat
     {
         if path.exists() {
             if let Err(error) = replace_file_through_transient_holds(path, &temp) {
-                let _ = fs::remove_file(&temp);
+                remove_replacement_unless_sole_copy(path, &temp);
                 return Err(error.into());
             }
         } else {
@@ -739,7 +739,7 @@ pub fn atomic_replace_file_preserving_permissions(
 
     #[cfg(target_os = "windows")]
     if let Err(error) = replace_file_through_transient_holds(path, &temp) {
-        let _ = fs::remove_file(&temp);
+        remove_replacement_unless_sole_copy(path, &temp);
         return Err(error.into());
     }
 
@@ -753,15 +753,21 @@ const TRANSIENT_HOLD_RETRY_DELAYS_MS: [u64; 7] = [10, 20, 40, 80, 160, 320, 640]
 /// Replaces `destination` with `replacement`, retrying while another process
 /// such as an antivirus scanner or the search indexer briefly holds the
 /// destination open. Those refusals leave both files under their original
-/// names, so a retry is safe; every other failure returns immediately.
+/// names, so a retry is safe. When `ReplaceFileW` has already moved the
+/// destination aside but cannot move the replacement in, the destination name
+/// is empty and the replacement is the only current copy, so it is renamed
+/// into place instead. Every other failure returns immediately.
 #[cfg(windows)]
 fn replace_file_through_transient_holds(destination: &Path, replacement: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::{
-        ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_REMOVE_REPLACED,
+        ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_UNABLE_TO_MOVE_REPLACEMENT,
+        ERROR_UNABLE_TO_MOVE_REPLACEMENT_2, ERROR_UNABLE_TO_REMOVE_REPLACED,
     };
     use windows_sys::Win32::Storage::FileSystem::{REPLACEFILE_WRITE_THROUGH, ReplaceFileW};
 
+    let destination_path = destination;
+    let replacement_path = replacement;
     let destination: Vec<u16> = destination
         .as_os_str()
         .encode_wide()
@@ -791,6 +797,13 @@ fn replace_file_through_transient_holds(destination: &Path, replacement: &Path) 
             return Ok(());
         }
         let error = io::Error::last_os_error();
+        if matches!(
+            error.raw_os_error().map(|code| code as u32),
+            Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2)
+        ) && !destination_path.exists()
+        {
+            return move_replacement_into_place(destination_path, replacement_path);
+        }
         let transient = matches!(
             error.raw_os_error().map(|code| code as u32),
             Some(ERROR_UNABLE_TO_REMOVE_REPLACED | ERROR_SHARING_VIOLATION | ERROR_ACCESS_DENIED)
@@ -802,6 +815,72 @@ fn replace_file_through_transient_holds(destination: &Path, replacement: &Path) 
             _ => return Err(error),
         }
     }
+}
+
+/// Finishes a `ReplaceFileW` that moved the destination aside but not the
+/// replacement in, retrying while the replacement is briefly held open.
+#[cfg(windows)]
+fn move_replacement_into_place(destination: &Path, replacement: &Path) -> io::Result<()> {
+    let mut delays = TRANSIENT_HOLD_RETRY_DELAYS_MS.iter();
+    loop {
+        match fs::rename(replacement, destination) {
+            Ok(()) => return Ok(()),
+            Err(error) => match delays.next() {
+                Some(delay) => std::thread::sleep(std::time::Duration::from_millis(*delay)),
+                None => return Err(error),
+            },
+        }
+    }
+}
+
+/// Discards a failed replacement unless the destination is gone, in which case
+/// the replacement holds the only current bytes and is kept for recovery by
+/// [`interrupted_replace_leftovers`].
+#[cfg(windows)]
+fn remove_replacement_unless_sole_copy(destination: &Path, replacement: &Path) {
+    if destination.exists() {
+        let _ = fs::remove_file(replacement);
+    }
+}
+
+/// Lists the sibling files an interrupted [`atomic_replace_private_file`] of
+/// `path` can leave behind: its own `<stem>.tmp-<pid>` replacement and the
+/// `<name>~RF<hex>.TMP` copy `ReplaceFileW` moves the previous file to. Callers
+/// consult these only when `path` itself is missing, and must validate each
+/// candidate's contents, since a replacement can also be partially written.
+pub fn interrupted_replace_leftovers(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Ok(Vec::new());
+    };
+    let name = name.to_string_lossy().into_owned();
+    let temp_prefix = path
+        .with_extension("tmp-")
+        .file_name()
+        .map(|prefix| prefix.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let backup_prefix = format!("{name}~RF");
+    let entries = match fs::read_dir(parent) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut leftovers = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let entry_name = entry.file_name().to_string_lossy().into_owned();
+        let own_temp = entry_name
+            .strip_prefix(&temp_prefix)
+            .is_some_and(|pid| !pid.is_empty() && pid.bytes().all(|byte| byte.is_ascii_digit()));
+        let replace_backup = entry_name
+            .strip_prefix(&backup_prefix)
+            .and_then(|rest| rest.strip_suffix(".TMP"))
+            .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        if (own_temp || replace_backup) && entry.file_type()?.is_file() {
+            leftovers.push(entry.path());
+        }
+    }
+    leftovers.sort();
+    Ok(leftovers)
 }
 
 /// Creates an exclusive private sibling backup and atomically replaces the
@@ -1040,6 +1119,44 @@ mod tests {
         let log = crate::BoundedPrivateLog::open(&log_path, 4096).unwrap();
         log.append_line("fixture").unwrap();
         assert_protected_single_ace_dacl(&log_path);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn interrupted_replace_leftovers_lists_only_the_targets_own_siblings() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-replace-leftovers-{}-{}",
+            std::process::id(),
+            crate::current_epoch_ms()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("state.v1.json");
+        for name in [
+            "state.v1.tmp-25868",
+            "state.v1.json~RF44e0232.TMP",
+            "state.v1.tmp-",
+            "state.v1.tmp-12ab",
+            "state.v1.json~RFzz.TMP",
+            "other.v1.tmp-1",
+            "terminal-grids.json~RF1.TMP",
+        ] {
+            std::fs::write(root.join(name), b"{}").unwrap();
+        }
+
+        let leftovers = super::interrupted_replace_leftovers(&path).unwrap();
+
+        assert_eq!(
+            leftovers,
+            vec![
+                root.join("state.v1.json~RF44e0232.TMP"),
+                root.join("state.v1.tmp-25868"),
+            ]
+        );
+        assert!(
+            super::interrupted_replace_leftovers(&root.join("missing/state.v1.json"))
+                .unwrap()
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

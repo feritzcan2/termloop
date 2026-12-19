@@ -341,6 +341,9 @@ impl Store {
         let path = path.into();
         let (state, migrated) = if path.exists() {
             decode_and_migrate_state(&fs::read(&path).map_err(io_error)?)?
+        } else if let Some(recovered) = recover_interrupted_replace(&path)? {
+            // Persist the recovered state under the real name right away.
+            (recovered, true)
         } else {
             (CurrentState::default(), false)
         };
@@ -501,6 +504,30 @@ impl Store {
         self.persisted_bytes = persist_state(&self.path, &self.state, self.persisted_bytes)?;
         Ok(self.state.revision)
     }
+}
+
+/// A missing state file is not proof of a first run: an interrupted atomic
+/// replace can remove the current name while its bytes survive in a sibling.
+/// Starting empty would then overwrite every Project on the next write, so the
+/// newest decodable leftover is adopted instead.
+fn recover_interrupted_replace(path: &Path) -> Result<Option<CurrentState>, StoreError> {
+    let leftovers = termloop_platform::interrupted_replace_leftovers(path).map_err(io_error)?;
+    let mut newest: Option<CurrentState> = None;
+    for leftover in leftovers {
+        let Ok(bytes) = fs::read(&leftover) else {
+            continue;
+        };
+        let Ok((state, _)) = decode_and_migrate_state(&bytes) else {
+            continue;
+        };
+        if newest
+            .as_ref()
+            .is_none_or(|current| state.revision > current.revision)
+        {
+            newest = Some(state);
+        }
+    }
+    Ok(newest)
 }
 
 fn persist_state(
