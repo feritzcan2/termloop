@@ -131,7 +131,12 @@ mod tests {
                 plan.fork_source_ref.as_ref().unwrap().native_session_id
             );
             assert_eq!(request.permission().as_launch_selection(), permission);
-            assert!(launch.initial_input().is_none());
+            // Only a Windows `.cmd` shim moves the multi-line first message
+            // from argv to the first terminal turn.
+            assert!(launch.initial_input().is_none_or(|input| {
+                launch.inspectable_manifest().transport.kind == "terminalInput"
+                    && Some(input.trim_end_matches('\r')) == launch.delivered_prompt()
+            }));
             assert_eq!(
                 launch.provenance().template_ref,
                 if helper {

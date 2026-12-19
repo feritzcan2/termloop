@@ -176,6 +176,27 @@ impl ResolvedLaunchManifest {
         {
             return Err(InvocationError::InvalidPromptBinding);
         }
+        // `cmd.exe` ends its command line at the first line break, so a `.cmd`
+        // shim (npm-installed agent CLIs on Windows) would receive only the
+        // first line. Such messages become the submitted first terminal turn.
+        if self.target.kind() == termloop_platform::LaunchTargetKind::WindowsCmdScript
+            && content.contains(['\n', '\r'])
+        {
+            let input = InitialInputDelivery::submitted(content)?;
+            self.inspectable.content_parts.push(content_part(
+                "first-message",
+                "firstMessage",
+                source,
+                "terminalInput",
+                content,
+            ));
+            self.inspectable.transport = transport("terminalInput", &input.delivered);
+            self.initial_input = Some(input);
+            self.delivered_prompt = Some(content.into());
+            self.inspectable.provenance.delivered_digest = content_digest(content);
+            finalize_digest(&mut self.inspectable);
+            return Ok(());
+        }
         self.arguments.extend([
             ResolvedArgument::exact("--", "first-message delimiter"),
             ResolvedArgument::private(content, purpose),

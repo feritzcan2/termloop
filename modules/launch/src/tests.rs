@@ -111,6 +111,81 @@ fn opencode_v2_uses_private_server_configuration_for_every_model_and_permission(
 }
 
 #[test]
+fn multi_line_positional_message_is_submitted_as_terminal_input_through_a_cmd_shim() {
+    let directory = std::env::temp_dir().join(format!(
+        "termloop-positional-message-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    termloop_platform::test_support::write_cli_fixture(
+        &directory,
+        "claude",
+        "#!/bin/sh\nexit 0\n",
+        "@echo off\r\nexit /b 0\r\n",
+    )
+    .unwrap();
+    let template = PromptTemplate {
+        id: "positional-message-test",
+        version: 1,
+        authored_body: "Inspect the project",
+    };
+    for content in [
+        "Review the race.",
+        "Helper for request-1.\n\nQuestion:\n\nReview the race.",
+    ] {
+        let mut request = LaunchRequest::interactive("claude", "/tmp/example", &template);
+        request.executable_directory = Some(&directory);
+        let mut resolved = resolve(request).unwrap();
+        let cmd_shim =
+            resolved.target.kind() == termloop_platform::LaunchTargetKind::WindowsCmdScript;
+        resolved
+            .positional_message(content, "resources/prompts/test", "test first message")
+            .unwrap();
+        let payload = resolved.into_payload();
+        let manifest = payload.inspectable_manifest();
+        assert_eq!(payload.delivered_prompt(), Some(content));
+        assert_eq!(manifest.content_parts.last().unwrap().content, content);
+        if cmd_shim && content.contains('\n') {
+            // cmd.exe would truncate this argument at its first line break.
+            assert!(
+                !payload
+                    .args()
+                    .iter()
+                    .any(|argument| argument == "--" || argument.contains("Question:"))
+            );
+            assert_eq!(
+                payload.initial_input(),
+                Some(format!("{content}\r").as_str())
+            );
+            assert_eq!(
+                payload.initial_input_sequence().unwrap(),
+                termloop_platform::generated_terminal_paste_submission_sequence(content.as_bytes())
+                    .unwrap()
+            );
+            assert_eq!(
+                manifest.content_parts.last().unwrap().delivery,
+                "terminalInput"
+            );
+            assert_eq!(manifest.transport.kind, "terminalInput");
+            assert_eq!(manifest.transport.delivered_content, format!("{content}\r"));
+        } else {
+            assert_eq!(
+                payload.args()[payload.args().len() - 2..],
+                ["--".to_owned(), content.to_owned()]
+            );
+            assert!(payload.initial_input().is_none());
+            assert_eq!(manifest.content_parts.last().unwrap().delivery, "argv");
+            assert_eq!(manifest.transport.kind, "argv");
+        }
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn opencode_initial_prompt_is_literal_and_never_replayed_through_the_terminal() {
     let directory = std::env::temp_dir().join(format!(
         "termloop-opencode-prompt-{}-{}",

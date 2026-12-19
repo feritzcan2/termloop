@@ -2475,20 +2475,26 @@ fn ask_to_helper_uses_visible_bound_prompt_as_the_delivered_initial_turn() {
     );
     assert_eq!(launch.provenance().template_version, 2);
     let delivered = launch.delivered_prompt().expect("initial prompt");
-    assert!(launch.args().iter().any(|argument| argument == delivered));
-    let delimiter = launch
-        .args()
-        .iter()
-        .position(|argument| argument == "--")
-        .expect("Claude option terminator");
-    assert_eq!(
-        &launch.args()[delimiter.saturating_sub(2)..delimiter],
-        ["--mcp-config", "/private/runtime/agent-mcp.json"]
-    );
-    assert_eq!(
-        launch.args().get(delimiter + 1),
-        Some(&delivered.to_owned())
-    );
+    if launch.inspectable_manifest().transport.kind == "terminalInput" {
+        // A Windows `.cmd` shim cannot carry the multi-line prompt in argv.
+        assert!(!launch.args().iter().any(|argument| argument == "--"));
+        assert_terminal_submission(launch.initial_input_sequence().unwrap(), delivered);
+    } else {
+        let delimiter = launch
+            .args()
+            .iter()
+            .position(|argument| argument == "--")
+            .expect("Claude option terminator");
+        assert_eq!(
+            &launch.args()[delimiter.saturating_sub(2)..delimiter],
+            ["--mcp-config", "/private/runtime/agent-mcp.json"]
+        );
+        assert_eq!(
+            launch.args().get(delimiter + 1),
+            Some(&delivered.to_owned())
+        );
+        assert!(launch.initial_input().is_none());
+    }
     assert_eq!(
         launch.bindings().collect::<Vec<_>>(),
         [("request_id", "request-1"), ("message", "Review the race.")]
@@ -2519,15 +2525,22 @@ fn ask_to_helper_uses_visible_bound_prompt_as_the_delivered_initial_turn() {
         None,
     )
     .unwrap();
-    let codex_delimiter = codex
-        .args()
-        .iter()
-        .position(|argument| argument == "--")
-        .expect("Codex option terminator");
-    assert_eq!(
-        codex.args().get(codex_delimiter + 1),
-        Some(&codex.delivered_prompt().unwrap().to_owned())
-    );
+    if codex.inspectable_manifest().transport.kind == "terminalInput" {
+        assert_eq!(
+            codex.initial_input(),
+            Some(format!("{}\r", codex.delivered_prompt().unwrap()).as_str())
+        );
+    } else {
+        let codex_delimiter = codex
+            .args()
+            .iter()
+            .position(|argument| argument == "--")
+            .expect("Codex option terminator");
+        assert_eq!(
+            codex.args().get(codex_delimiter + 1),
+            Some(&codex.delivered_prompt().unwrap().to_owned())
+        );
+    }
 
     let literal_placeholder = ask_to_helper_agent_for_conversation(
         "claude",
