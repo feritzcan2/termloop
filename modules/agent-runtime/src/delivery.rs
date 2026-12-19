@@ -20,6 +20,11 @@ const COMPOSER_RENDER_SETTLEMENT_QUIET: Duration = Duration::from_millis(1_500);
 const COMPOSER_RENDER_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(10);
 const COMPOSER_READY_TIMEOUT: Duration = Duration::from_secs(20);
 const LATE_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(120);
+/// A provider-queue paste lands while the provider's turn is running, and its
+/// working animation keeps the terminal from going quiet until that turn ends.
+/// Keep it pending through a long turn instead of abandoning it after the
+/// ordinary late-settlement window.
+const PROVIDER_QUEUE_LATE_SETTLEMENT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const LATE_SETTLEMENT_POLL: Duration = Duration::from_secs(3);
 const PROTOCOL_REPLY_SETTLEMENT_TIMEOUT: Duration = Duration::from_millis(125);
 const MAX_PROTOCOL_REPLY_SETTLEMENT_WAITS: usize = 8;
@@ -1282,6 +1287,7 @@ fn run_transport_delivery(plan: GeneratedInputTransportPlan) -> GeneratedInputTr
     // serialized after the paste no longer withhold that one submit.
     let output_observed_before_write =
         output_at_write_start.sequence() > output_before_paste.sequence();
+    let late_timeout = late_settlement_timeout(settlement);
     let settlement = match settlement {
         GeneratedInputSettlement::ComposerRender
         | GeneratedInputSettlement::CodexComposerRender
@@ -1324,6 +1330,7 @@ fn run_transport_delivery(plan: GeneratedInputTransportPlan) -> GeneratedInputTr
             runtime_epoch,
             user_input_baseline,
             &cancel_submit,
+            late_timeout,
         ),
         settled => settled,
     };
@@ -1407,8 +1414,9 @@ fn wait_for_late_settlement(
     runtime_epoch: u64,
     user_input_baseline: UserInputActivitySnapshot,
     cancel_submit: &AtomicBool,
+    timeout: Duration,
 ) -> Result<termloop_terminal::OutputSettlementReceipt, OutputSettlementFailure> {
-    let deadline = termloop_platform::MonotonicDeadline::after(LATE_SETTLEMENT_TIMEOUT)
+    let deadline = termloop_platform::MonotonicDeadline::after(timeout)
         .map_err(|_| OutputSettlementFailure::InvalidWindow)?;
     let terminal_failure = |error| match error {
         TerminalError::SessionNotFound => OutputSettlementFailure::TerminalClosed,
@@ -1439,6 +1447,15 @@ fn wait_for_late_settlement(
             Ok(_) if !input_untouched()? => return Err(OutputSettlementFailure::TimedOut),
             settled => return settled,
         }
+    }
+}
+
+fn late_settlement_timeout(settlement: GeneratedInputSettlement) -> Duration {
+    match settlement {
+        GeneratedInputSettlement::ProviderQueue => PROVIDER_QUEUE_LATE_SETTLEMENT_TIMEOUT,
+        GeneratedInputSettlement::OutputActivity
+        | GeneratedInputSettlement::ComposerRender
+        | GeneratedInputSettlement::CodexComposerRender => LATE_SETTLEMENT_TIMEOUT,
     }
 }
 

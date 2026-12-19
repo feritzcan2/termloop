@@ -1053,6 +1053,23 @@ fn provider_progress_stops_an_unacknowledged_submit_retry() {
 }
 
 #[test]
+fn provider_queue_paste_stays_pending_through_a_long_running_turn() {
+    // A reply queued into a working provider cannot settle until the turn's
+    // animation stops; the ordinary two-minute window abandoned it unsubmitted.
+    assert!(
+        late_settlement_timeout(GeneratedInputSettlement::ProviderQueue)
+            >= Duration::from_secs(60 * 60)
+    );
+    for settlement in [
+        GeneratedInputSettlement::OutputActivity,
+        GeneratedInputSettlement::ComposerRender,
+        GeneratedInputSettlement::CodexComposerRender,
+    ] {
+        assert_eq!(late_settlement_timeout(settlement), LATE_SETTLEMENT_TIMEOUT);
+    }
+}
+
+#[test]
 fn provider_progress_leaves_an_awaiting_provider_queue_delivery_to_queue_confirmation() {
     let mut runtime = GeneratedInputDeliveryRuntime::default();
     let terminal = TerminalService::default();
