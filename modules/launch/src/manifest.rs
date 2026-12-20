@@ -142,6 +142,20 @@ impl ResolvedArgument {
         }
     }
 
+    /// Joins non-blank lines with single spaces for a transport that cannot
+    /// carry a line break inside one argument.
+    pub(crate) fn join_lines(&mut self) {
+        if self.value.contains(['\n', '\r']) {
+            self.value = self
+                .value
+                .split(['\n', '\r'])
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+    }
+
     pub(crate) fn inspect(&self, position: usize) -> InspectableArgument {
         let (display, visibility, classification) = match self.visibility {
             ArgumentVisibility::Exact => (self.value.clone(), "exact", "public"),

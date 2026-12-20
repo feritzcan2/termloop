@@ -60,6 +60,26 @@ fn provider_args(launch: &LaunchPayload) -> &[String] {
         .map_or_else(|| launch.args(), |index| &launch.args()[index + 1..])
 }
 
+/// `cmd.exe` cannot carry a line break inside one argument, so a `.cmd` shim
+/// receives multi-line instructions with their non-blank lines space-joined.
+fn delivered_argument(launch: &LaunchPayload, value: &str) -> String {
+    let executable = launch
+        .inspectable_manifest()
+        .target
+        .executable
+        .to_ascii_lowercase();
+    if executable.ends_with(".cmd") || executable.ends_with(".bat") {
+        value
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        value.to_owned()
+    }
+}
+
 fn app_server_args(launch: &CodexAppServerLaunch) -> &[String] {
     let index = launch
         .args()
@@ -1878,7 +1898,7 @@ fn managed_worktree_launch_appends_task_worktree_instructions_to_the_system_prom
                 .iter()
                 .position(|arg| arg == "--append-system-prompt")
                 .unwrap();
-            assert_eq!(args[position + 1], expected);
+            assert_eq!(args[position + 1], delivered_argument(&managed, &expected));
             assert_eq!(
                 args.iter()
                     .filter(|arg| *arg == "--append-system-prompt")
@@ -2150,7 +2170,7 @@ fn provider_resume_arguments_are_private_and_preserve_observation_args() {
             "--mcp-config",
             "/tmp/termloop-mcp.json",
             "--append-system-prompt",
-            INTERACTIVE_AGENT_TEMPLATE.body(),
+            &delivered_argument(&fresh, INTERACTIVE_AGENT_TEMPLATE.body()),
         ]
     );
     assert!(
@@ -2349,7 +2369,7 @@ fn launch_local_mcp_keeps_bearer_out_of_arguments_and_debug() {
             "--mcp-config",
             "/private/runtime/agent-mcp.json",
             "--append-system-prompt",
-            INTERACTIVE_AGENT_TEMPLATE.body(),
+            &delivered_argument(&claude, INTERACTIVE_AGENT_TEMPLATE.body()),
         ]
     );
     assert!(!claude.args().join(" ").contains("secret-mcp-token"));

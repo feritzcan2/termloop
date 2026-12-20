@@ -186,6 +186,58 @@ fn multi_line_positional_message_is_submitted_as_terminal_input_through_a_cmd_sh
 }
 
 #[test]
+fn multi_line_instructions_reach_a_cmd_shim_on_one_line() {
+    let directory = std::env::temp_dir().join(format!(
+        "termloop-cmd-shim-instructions-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    termloop_platform::test_support::write_cli_fixture(
+        &directory,
+        "claude",
+        "#!/bin/sh\nexit 0\n",
+        "@echo off\r\nexit /b 0\r\n",
+    )
+    .unwrap();
+    let template = PromptTemplate {
+        id: "cmd-shim-instructions-test",
+        version: 1,
+        authored_body: "Inspect the project",
+    };
+    let mut request = LaunchRequest::interactive("claude", "/tmp/example", &template);
+    request.executable_directory = Some(&directory);
+    let instructions = PromptTemplate {
+        id: "cmd-shim-instructions-source",
+        version: 1,
+        authored_body: "First paragraph.\r\n\r\n- second line\nthird line",
+    };
+    request.provider_instructions = Some(instructions.authored_body);
+    request.provider_instructions_source = Some(&instructions);
+    let resolved = resolve(request).unwrap();
+    let cmd_shim = resolved.target.kind() == termloop_platform::LaunchTargetKind::WindowsCmdScript;
+    let payload = resolved.into_payload();
+    let args = payload.args();
+    let position = args
+        .iter()
+        .position(|argument| argument == "--append-system-prompt")
+        .expect("instructions argument");
+    let instructions = &args[position + 1];
+    assert!(instructions.starts_with("First paragraph."));
+    assert!(instructions.ends_with("third line"));
+    if cmd_shim {
+        assert_eq!(instructions, "First paragraph. - second line third line");
+        assert!(!args.iter().any(|argument| argument.contains(['\n', '\r'])));
+    } else {
+        assert!(instructions.contains('\n'));
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn opencode_initial_prompt_is_literal_and_never_replayed_through_the_terminal() {
     let directory = std::env::temp_dir().join(format!(
         "termloop-opencode-prompt-{}-{}",

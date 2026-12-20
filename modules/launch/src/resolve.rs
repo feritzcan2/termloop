@@ -356,6 +356,14 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     let target = termloop_agents::resolve_agent_cli(agent_id, &environment)
         .map_err(|error| agent_cli_error(agent_id, error))?;
     let executable = launch_target_utf8(agent_id, &target)?;
+    if target.kind() == termloop_platform::LaunchTargetKind::WindowsCmdScript {
+        // `cmd.exe` ends its command line at the first line break, so a `.cmd`
+        // shim would receive only the first line of multi-line instructions
+        // and none of the arguments after them.
+        for argument in &mut arguments {
+            argument.join_lines();
+        }
+    }
     if agent_id == "opencode" {
         configure_opencode_launch(&target, &mut arguments, &mut environment, model, permission, reasoning);
     }
