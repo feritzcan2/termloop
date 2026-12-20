@@ -1,5 +1,9 @@
+use std::collections::VecDeque;
+
 use serde_json::Value;
 use termloop_core::{AgentLaunchPlan, CoreError, CoreRuntime};
+use termloop_terminal::{TerminalEvent, TerminalService};
+use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Duration, Instant};
 
 use super::AppState;
@@ -12,6 +16,10 @@ use super::invalidation::{CommittedSessionMutation, finish_session_mutation};
 mod tests;
 
 const LAUNCH_OBSERVATION_TIMEOUT: Duration = Duration::from_secs(8);
+const STARTUP_CURSOR_QUERY_WINDOW: Duration = Duration::from_secs(20);
+/// An attached renderer replies within milliseconds; only then stay silent.
+const RENDERER_CURSOR_REPLY_GRACE: Duration = Duration::from_millis(400);
+const CURSOR_POSITION_QUERY: &[u8] = b"\x1b[6n";
 
 #[derive(Clone, Copy)]
 enum LaunchPreparation {
@@ -141,13 +149,99 @@ async fn execute_launch_attempt<T>(
         tracing::warn!(%error, launch_kind = preparation.label(), "agent status runtime unavailable");
     }
     let prepared_at = Instant::now();
+    let session_id = plan.get_mut().session_id().to_owned();
+    let runtime_epoch = plan.get_mut().runtime_epoch();
     let result = {
         let mut core = state.core.lock().await;
         commit(&mut core, plan.get_mut(), prepared_at)
     };
     // Schedule process-owning disposal before propagating any commit error.
     drop(plan);
+    // Fork readiness answers its own startup DSR before the child is published.
+    if result.is_ok() && !matches!(preparation, LaunchPreparation::Fork) {
+        answer_unrendered_startup_cursor_queries(state.terminal.clone(), session_id, runtime_epoch);
+    }
     result
+}
+
+/// Windows ConPTY asks for the cursor position before its child may run, and
+/// interactive TUIs may ask too. A Session launched from a client without a
+/// terminal emulator (mobile, CLI) has no renderer to reply, so the agent never
+/// starts. Answer each startup query no client answered within a short grace.
+fn answer_unrendered_startup_cursor_queries(
+    terminal: TerminalService,
+    session_id: String,
+    runtime_epoch: u64,
+) {
+    let Ok(mut subscription) = terminal.subscribe(&session_id, runtime_epoch) else {
+        return;
+    };
+    tokio::spawn(async move {
+        let deadline = Instant::now() + STARTUP_CURSOR_QUERY_WINDOW;
+        let mut query_tail = VecDeque::with_capacity(CURSOR_POSITION_QUERY.len());
+        let mut queries = 0_u64;
+        let mut headless_replies = 0_u64;
+        let mut reply_due = None;
+        loop {
+            let wake = reply_due.unwrap_or(deadline).min(deadline);
+            match tokio::time::timeout_at(wake, subscription.recv()).await {
+                Ok(Ok(TerminalEvent::Output(bytes))) => {
+                    let found = count_cursor_position_queries(&mut query_tail, &bytes);
+                    if found > 0 {
+                        queries += found;
+                        reply_due = Some(Instant::now() + RENDERER_CURSOR_REPLY_GRACE);
+                    }
+                }
+                Ok(Ok(TerminalEvent::Gap(_))) | Ok(Err(RecvError::Lagged(_))) => {
+                    query_tail.clear();
+                }
+                Ok(Ok(TerminalEvent::Eof)) | Ok(Err(RecvError::Closed)) => return,
+                Err(_) => {
+                    if reply_due.take().is_some() {
+                        let Ok(client_replies) =
+                            terminal.client_cursor_position_replies(&session_id, runtime_epoch)
+                        else {
+                            return;
+                        };
+                        while client_replies + headless_replies < queries {
+                            if terminal
+                                .input(
+                                    &session_id,
+                                    termloop_terminal::HEADLESS_CURSOR_POSITION_REPORT,
+                                )
+                                .is_err()
+                            {
+                                return;
+                            }
+                            headless_replies += 1;
+                        }
+                    }
+                    if Instant::now() >= deadline {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn count_cursor_position_queries(tail: &mut VecDeque<u8>, bytes: &[u8]) -> u64 {
+    let mut found = 0;
+    for byte in bytes {
+        tail.push_back(*byte);
+        if tail.len() > CURSOR_POSITION_QUERY.len() {
+            tail.pop_front();
+        }
+        if tail
+            .iter()
+            .copied()
+            .eq(CURSOR_POSITION_QUERY.iter().copied())
+        {
+            found += 1;
+            tail.clear();
+        }
+    }
+    found
 }
 
 async fn prepare_launch_plan(

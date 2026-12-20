@@ -161,3 +161,18 @@ async fn failed_preparation_disposes_the_plan_and_releases_the_project_slot() {
             .unwrap();
     assert!(successor.is_some());
 }
+
+#[test]
+fn startup_cursor_queries_are_counted_across_chunk_boundaries() {
+    let mut tail = VecDeque::new();
+    assert_eq!(
+        count_cursor_position_queries(&mut tail, b"\x1b[8;51;74t\x1b["),
+        0
+    );
+    assert_eq!(count_cursor_position_queries(&mut tail, b"6n"), 1);
+    assert_eq!(
+        count_cursor_position_queries(&mut tail, b"\x1b[6nplain\x1b[6n"),
+        2
+    );
+    assert_eq!(count_cursor_position_queries(&mut tail, b"plain output"), 0);
+}

@@ -1186,6 +1186,23 @@ impl TerminalService {
         })
     }
 
+    /// Number of complete cursor-position reports any client sent for this
+    /// runtime's negotiated DSR queries. Byte-free; a fresh runtime starts at 0.
+    pub fn client_cursor_position_replies(
+        &self,
+        session_id: &str,
+        runtime_epoch: u64,
+    ) -> Result<u64, TerminalError> {
+        let runtime = self.runtime(session_id)?;
+        let runtime = runtime
+            .lock()
+            .map_err(|_| TerminalError::RegistryPoisoned)?;
+        if runtime.epoch != runtime_epoch {
+            return Err(TerminalError::SessionNotFound);
+        }
+        Ok(runtime.client_input_activity.cursor_position_replies())
+    }
+
     /// Waits only for a response that the terminal already classified as a
     /// query-bound protocol reply to finish arriving. No PTY bytes are retained
     /// or exposed, and ordinary user input never satisfies this wait.

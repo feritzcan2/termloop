@@ -35,6 +35,7 @@ struct ProtocolState {
     modes: ClientInputModes,
     negotiated: NegotiatedReplies,
     input_fragment: Vec<u8>,
+    cursor_position_replies: u64,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -310,15 +311,22 @@ impl ClientInputActivity {
         let mut input = Vec::with_capacity(protocol.input_fragment.len() + bytes.len());
         input.extend_from_slice(&protocol.input_fragment);
         input.extend_from_slice(bytes);
-        let activity = match classify_protocol_replies(&input, protocol.modes, &protocol.negotiated)
-        {
+        let mut cursor_position_replies = 0;
+        let activity = match classify_protocol_replies(
+            &input,
+            protocol.modes,
+            &protocol.negotiated,
+            &mut cursor_position_replies,
+        ) {
             ProtocolReplyClassification::Complete => {
                 protocol.input_fragment.clear();
+                protocol.cursor_position_replies += cursor_position_replies;
                 ClientInputActivityKind::None
             }
             ProtocolReplyClassification::Incomplete(offset) => {
                 protocol.input_fragment.clear();
                 protocol.input_fragment.extend_from_slice(&input[offset..]);
+                protocol.cursor_position_replies += cursor_position_replies;
                 ClientInputActivityKind::None
             }
             ProtocolReplyClassification::User => {
@@ -337,6 +345,15 @@ impl ClientInputActivity {
     #[cfg(test)]
     pub(crate) fn is_user_activity(&self, bytes: &[u8]) -> bool {
         self.classify(bytes) != ClientInputActivityKind::None
+    }
+
+    /// Counts complete cursor-position reports clients sent for a negotiated
+    /// DSR, so a headless owner can tell whether any renderer answered.
+    pub(crate) fn cursor_position_replies(&self) -> u64 {
+        self.protocol
+            .lock()
+            .map(|protocol| protocol.cursor_position_replies)
+            .unwrap_or(0)
     }
 
     pub(crate) fn has_incomplete_protocol_reply(&self) -> bool {
@@ -531,6 +548,7 @@ fn classify_protocol_replies(
     mut bytes: &[u8],
     modes: ClientInputModes,
     negotiated: &NegotiatedReplies,
+    cursor_position_replies: &mut u64,
 ) -> ProtocolReplyClassification {
     if bytes.is_empty() {
         return ProtocolReplyClassification::User;
@@ -548,6 +566,9 @@ fn classify_protocol_replies(
         if let Some((response, consumed)) = parse_csi(bytes) {
             if !consume_csi_response(response, modes, negotiated) {
                 return ProtocolReplyClassification::User;
+            }
+            if response.final_byte == b'R' {
+                *cursor_position_replies += 1;
             }
             bytes = &bytes[consumed..];
             continue;
@@ -1009,6 +1030,22 @@ mod tests {
         assert!(activity.has_incomplete_protocol_reply());
         assert!(!activity.is_user_activity(b"\\"));
         assert!(!activity.has_incomplete_protocol_reply());
+    }
+
+    #[test]
+    fn cursor_position_replies_count_only_complete_negotiated_reports() {
+        let activity = ClientInputActivity::default();
+        assert!(activity.is_user_activity(b"\x1b[1;1R"));
+        assert_eq!(activity.cursor_position_replies(), 0);
+
+        activity.record_output(b"\x1b[8;51;74t\x1b[6n");
+        assert!(!activity.is_user_activity(b"\x1b[12;"));
+        assert_eq!(activity.cursor_position_replies(), 0);
+        assert!(!activity.is_user_activity(b"3R"));
+        assert_eq!(activity.cursor_position_replies(), 1);
+
+        assert!(activity.is_user_activity(b"typed"));
+        assert_eq!(activity.cursor_position_replies(), 1);
     }
 
     #[test]
