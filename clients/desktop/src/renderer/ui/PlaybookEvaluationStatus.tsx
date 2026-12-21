@@ -8,6 +8,7 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   forkUnavailable: "The task agent fork could not start.",
   evaluatorUnavailable: "The evaluator could not start.",
   evaluationCapacity: "All task evaluation slots are busy.",
+  noEvaluatorAgent: "No agent configured for this Project can run the evaluator.",
 };
 
 export function PlaybookEvaluationStatus(props: {

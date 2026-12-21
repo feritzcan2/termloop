@@ -18128,7 +18128,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent"]
             },
             { "type": "null" }
           ]

@@ -40,6 +40,9 @@ pub(crate) struct PlaybookEvaluationRuntime {
     /// Deferred step checks, keyed by Routine and Task.
     pub(crate) waiting: HashMap<(String, String), PlaybookEvaluationWait>,
     activity: HashMap<String, TaskAgentActivity>,
+    /// Blocked verdicts Core recorded for stuck unattended evaluators, with
+    /// their Project, until the server delivers their Steward wakes.
+    unattended_verdicts: Vec<(String, Value)>,
 }
 
 pub(crate) struct PlaybookEvaluationWait {
@@ -64,6 +67,10 @@ pub(crate) struct PlaybookEvaluation {
     report_rejected: bool,
     /// The one reminder sent after a turn ended with this evaluation open.
     retried: bool,
+    /// A fresh evaluator of a pull-request Task, which nobody watches: when
+    /// it ends without a verdict, the step is recorded as blocked for a
+    /// person instead of waiting to start another evaluator.
+    pub(crate) unattended: bool,
     /// The per-criterion findings of the report being applied, read when its
     /// receipt is finished.
     pub(crate) criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
@@ -453,6 +460,7 @@ impl CoreRuntime {
                 read: false,
                 report_rejected: false,
                 retried: false,
+                unattended: false,
                 criteria: Vec::new(),
             },
         );
@@ -800,6 +808,11 @@ impl CoreRuntime {
     }
 
     pub fn fail_playbook_evaluation_launch(&mut self, check_id: &str) -> Result<Value, CoreError> {
+        if let Some(result) =
+            self.block_unattended_evaluation(check_id, unattended::EVALUATOR_DID_NOT_START)
+        {
+            return Ok(result);
+        }
         let fresh = self
             .playbook_evaluation
             .evaluations
@@ -905,6 +918,7 @@ impl CoreRuntime {
         self.playbook_evaluation
             .waiting
             .retain(|(id, _), _| current.contains(id.as_str()));
+        self.block_stuck_unattended_evaluations(now);
         let stale = self
             .playbook_evaluation
             .evaluations
@@ -975,6 +989,8 @@ impl CoreRuntime {
             .collect())
     }
 }
+
+mod unattended;
 
 #[cfg(test)]
 pub(crate) mod tests;

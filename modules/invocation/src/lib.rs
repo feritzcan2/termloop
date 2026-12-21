@@ -8,7 +8,9 @@ mod personal_agent;
 mod playbook_evaluation;
 mod profiles;
 pub use playbook_evaluation::{
+    PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES, PlaybookEvaluatorTaskContext,
     playbook_evaluator_for_conversation, playbook_evaluator_retry_prompt,
+    playbook_evaluator_with_task_context,
 };
 mod project_workflow;
 pub use agent_fork::{
@@ -293,6 +295,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         ASK_TO_HELPER_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
+        playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,
         ASK_TO_REPLY_TEMPLATE,
         ASK_TO_RESUME_TEMPLATE,

@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:2573dfdbc1cfcd640f7ac70fb68d3fef81e1a2ece8972252d3074b2e641838ad";
+    "sha256:a7f0daea8ac1ebf4d6ad2dfb6ac9019bc3f633fc677007a17718032bc7636190";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -31819,6 +31819,7 @@ fn validate_playbook_evaluation_dto(value: &Value) -> bool {
                     "forkUnavailable",
                     "evaluatorUnavailable",
                     "evaluationCapacity",
+                    "noEvaluatorAgent",
                 ]
                 .contains(&text)
             }) || field.is_null())

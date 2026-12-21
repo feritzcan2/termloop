@@ -273,15 +273,31 @@ pub(super) async fn complete(
 }
 
 pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
-    let (sessions, changed_revision) = {
+    let (sessions, changed_revision, blocked) = {
         let mut core = state.core.lock().await;
         let before = core.state_revision();
         let sessions = core.obsolete_playbook_evaluator_sessions();
         (
             sessions,
             (before != core.state_revision()).then_some(core.state_revision()),
+            core.take_unattended_evaluation_verdicts(),
         )
     };
+    // A stuck unattended evaluator's step was recorded as blocked; the
+    // Steward hears about it exactly as about a reported verdict.
+    for (project_id, result) in blocked {
+        super::mcp::finish_routine_report_for(
+            &project_id,
+            state,
+            super::mcp::step_verdict_wake(&result),
+            vec![
+                ProjectionTopic::Routine,
+                ProjectionTopic::Playbook,
+                ProjectionTopic::Task,
+            ],
+        )
+        .await;
+    }
     if let Some(state_revision) = changed_revision {
         super::invalidation::queue_invalidation(
             &state.invalidation_requests,

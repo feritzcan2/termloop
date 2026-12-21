@@ -1,0 +1,504 @@
+//! The evaluator of a Task imported from a pull request. Such a Task never
+//! gets an Agent of its own, so no evaluator can fork one: it starts fresh in
+//! the Task's checkout, with an agent the Project already names, and with the
+//! Task context such an Agent would have known.
+
+use serde_json::Value;
+use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
+
+use super::AgentLaunchPlan;
+use crate::{CoreError, CoreRuntime};
+
+/// The typed wait reason when no configured agent can run the evaluator.
+pub(crate) const NO_EVALUATOR_AGENT: &str = "noEvaluatorAgent";
+/// The typed wait reason when the evaluator's launch cannot be planned.
+const EVALUATOR_UNAVAILABLE: &str = "evaluatorUnavailable";
+
+impl CoreRuntime {
+    /// Whether `task_id` was imported by a GitHub pull-request Task Source.
+    /// Such a link exists only as that import's record.
+    pub(super) fn task_is_pull_request_import(&self, task_id: &str) -> bool {
+        self.store
+            .issue_links()
+            .iter()
+            .any(|link| link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest)
+    }
+
+    /// The agent and launch selection a Project already names for its own
+    /// work, in order: its Task automation agent, then its Steward's agent.
+    /// The first that can run an evaluator wins; a provider is never guessed.
+    fn unattended_evaluator_agent(
+        &self,
+        project_id: &str,
+    ) -> Option<(String, AgentLaunchSelection)> {
+        let automation = self
+            .store
+            .project_task_automation_configurations()
+            .iter()
+            .find(|configuration| configuration.project_id == project_id)
+            .and_then(|configuration| {
+                Some((
+                    configuration.agent_id.clone()?,
+                    AgentLaunchSelection::new(
+                        configuration.model.as_deref()?,
+                        configuration.permission.as_deref()?,
+                        configuration.reasoning.as_deref()?,
+                    ),
+                ))
+            });
+        let steward = self
+            .store
+            .steward_configurations()
+            .iter()
+            .find(|configuration| configuration.project_id == project_id)
+            .map(|configuration| {
+                let agent_id = match configuration.agent_id {
+                    StewardAgentId::Claude => "claude",
+                    StewardAgentId::Codex => "codex",
+                };
+                (
+                    agent_id.to_owned(),
+                    AgentLaunchSelection::new(
+                        &configuration.model,
+                        &configuration.permission,
+                        &configuration.reasoning,
+                    ),
+                )
+            });
+        [automation, steward]
+            .into_iter()
+            .flatten()
+            .find(|(agent_id, _)| self.can_run_playbook_evaluator(agent_id))
+    }
+
+    /// Plans the fresh evaluator of a pull-request Task, or names the typed
+    /// reason it cannot start. The caller applies the evaluator's own model
+    /// and permission settings and binds its role, exactly as for a fork.
+    pub(super) fn plan_unattended_playbook_evaluator(
+        &self,
+        project_id: &str,
+        task_id: &str,
+        assignment: &Value,
+    ) -> Result<Result<AgentLaunchPlan, &'static str>, CoreError> {
+        let Some((agent_id, selection)) = self.unattended_evaluator_agent(project_id) else {
+            return Ok(Err(NO_EVALUATOR_AGENT));
+        };
+        let Some(context) = self.unattended_evaluator_context(task_id, assignment) else {
+            return Ok(Err(EVALUATOR_UNAVAILABLE));
+        };
+        let Some(mut plan) =
+            self.plan_fresh_evaluator_launch(project_id, task_id, &agent_id, selection)?
+        else {
+            return Ok(Err(EVALUATOR_UNAVAILABLE));
+        };
+        plan.playbook_evaluator_context = Some(context);
+        Ok(Ok(plan))
+    }
+
+    /// What a forked evaluator would have known about the Task. The step's
+    /// title and completion rule come from the claim being evaluated.
+    fn unattended_evaluator_context(
+        &self,
+        task_id: &str,
+        assignment: &Value,
+    ) -> Option<termloop_invocation::PlaybookEvaluatorTaskContext> {
+        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
+        let step = &assignment["step"];
+        let link = self.store.issue_links().iter().find(|link| {
+            link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
+        });
+        Some(termloop_invocation::PlaybookEvaluatorTaskContext {
+            milestone_title: step["title"].as_str()?.to_owned(),
+            complete_when: step["completeWhen"].as_str()?.to_owned(),
+            task_title: task.title.clone(),
+            task_brief: task.brief.clone(),
+            branch: task.branch.as_ref().map(|branch| branch.name.clone()),
+            pull_request_reference: link.map(|link| link.external_ref.clone()),
+            pull_request_url: link.and_then(|link| link.url.clone()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::companion_integrations::playbook_runtime::tests::pipeline_runtime;
+    use crate::session_launch::{AgentMcpRole, PlaybookEvaluationLaunch};
+    use serde_json::json;
+    use termloop_domain::{
+        IssueLink, IssueLinkSyncAuthority, PlaybookEvaluationOutcome, PlaybookStepVerdict,
+        PlaybookWaitingOnKind, TaskBranchBinding, TaskRecord, TaskStatus,
+    };
+
+    const TEN_MINUTES_MS: u64 = 10 * 60 * 1_000;
+
+    /// A Playbook Project whose only open Task was imported from pull
+    /// request 7 and has no Agent of its own.
+    fn pull_request_runtime() -> (CoreRuntime, std::path::PathBuf, String) {
+        let (mut runtime, root, project) = pipeline_runtime();
+        runtime.configure_agent_observations(crate::test_agent_observation_transport(root.clone()));
+        for task_id in ["task-1", "task-2"] {
+            runtime
+                .store
+                .set_task_status(&runtime.write_authority, task_id, TaskStatus::Closed, 2)
+                .unwrap();
+        }
+        let revision = runtime.state_revision();
+        runtime
+            .create_pull_request_task_source(
+                "pr-source".into(),
+                &project,
+                "Team pull requests".into(),
+                vec!["main".into()],
+                "review",
+                5,
+                300,
+                revision,
+                10,
+            )
+            .unwrap();
+        runtime
+            .store
+            .insert_task_from_source(
+                &runtime.write_authority,
+                TaskRecord {
+                    id: "pr-task".into(),
+                    project_id: project.clone(),
+                    title: "Fix login \"now\"".into(),
+                    brief: None,
+                    developer_notes: vec![],
+                    status: TaskStatus::Open,
+                    archived_at_epoch_ms: None,
+                    branch: Some(TaskBranchBinding {
+                        repository_root: root.to_string_lossy().into_owned(),
+                        name: "feature/7".into(),
+                    }),
+                    worktree: None,
+                    worktree_generation: 0,
+                    steward_brief_markdown: String::new(),
+                    steward_brief_revision: 1,
+                    rank: 0,
+                    created_at_epoch_ms: 1,
+                    updated_at_epoch_ms: 1,
+                },
+                IssueLink {
+                    task_id: "pr-task".into(),
+                    provider: IssueLinkProvider::PullRequest,
+                    external_ref: "acme/widgets#7".into(),
+                    source_id: Some("pr-source".into()),
+                    external_id: Some("7".into()),
+                    external_updated_at: Some("1007".into()),
+                    url: Some("https://github.com/acme/widgets/pull/7".into()),
+                    sync_authority: IssueLinkSyncAuthority::None,
+                },
+            )
+            .unwrap();
+        (runtime, root, project)
+    }
+
+    fn claim_at(
+        runtime: &mut CoreRuntime,
+        project: &str,
+        now: u64,
+    ) -> crate::companion_integrations::tracker_runtime::StewardRoutineClaim {
+        let claim = runtime
+            .claim_next_playbook_step_or_idle(project, "evaluation-check".into(), now)
+            .unwrap();
+        assert_eq!(claim.result["step"]["tasks"][0]["taskId"], "pr-task");
+        claim
+    }
+
+    fn fresh_plan(
+        runtime: &mut CoreRuntime,
+        claim: &crate::companion_integrations::tracker_runtime::StewardRoutineClaim,
+    ) -> (Box<AgentLaunchPlan>, String, Value) {
+        let PlaybookEvaluationLaunch::Fresh {
+            plan,
+            check_id,
+            result,
+        } = runtime.plan_playbook_evaluation(claim).unwrap()
+        else {
+            panic!("a pull-request Task without an Agent must get a fresh evaluator");
+        };
+        (plan, check_id, result)
+    }
+
+    fn step_answer(runtime: &CoreRuntime) -> termloop_domain::PlaybookStepProgress {
+        runtime
+            .store
+            .playbook_step_progress()
+            .iter()
+            .find(|answer| answer.task_id == "pr-task")
+            .cloned()
+            .expect("the step was answered")
+    }
+
+    #[test]
+    fn a_pull_request_task_without_an_agent_gets_a_fresh_evaluator_from_the_steward_agent() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, check_id, result) = fresh_plan(&mut runtime, &claim);
+        // No Task automation agent: the Project's Steward agent runs it, with
+        // the evaluator's own permission rather than the Steward's.
+        assert_eq!(plan.agent_id, "codex");
+        assert!(plan.fork_source_ref.is_none());
+        // No worktree: it runs in the Project's checkout.
+        let folder = &runtime
+            .store
+            .projects()
+            .iter()
+            .find(|candidate| candidate.id == project)
+            .unwrap()
+            .folder_path;
+        assert_eq!(&plan.cwd, folder);
+        assert!(matches!(
+            plan.mcp_role,
+            AgentMcpRole::PlaybookEvaluator { check_id: ref id } if *id == check_id
+        ));
+        let selection = plan.interactive_options.as_ref().unwrap();
+        assert_eq!(selection.permission, "plan");
+        let context = plan.playbook_evaluator_context.as_ref().unwrap();
+        assert_eq!(context.task_title, "Fix login \"now\"");
+        assert_eq!(context.branch.as_deref(), Some("feature/7"));
+        assert_eq!(
+            context.pull_request_reference.as_deref(),
+            Some("acme/widgets#7")
+        );
+        assert_eq!(
+            context.pull_request_url.as_deref(),
+            Some("https://github.com/acme/widgets/pull/7")
+        );
+        assert_eq!(context.milestone_title, claim.result["step"]["title"]);
+        assert_eq!(context.complete_when, claim.result["step"]["completeWhen"]);
+        assert_eq!(result["evaluation"]["selection"], "freshEvaluator");
+        // The delivered prompt is the evaluator prompt plus this context.
+        let (observation, mcp) = super::super::preview_transport_bindings(&plan);
+        let launch = super::super::playbook_evaluation::playbook_evaluator_launch(
+            &plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            launch.provenance().template_ref,
+            crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE
+        );
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(prompt.contains(r#"- Pull request: "acme/widgets#7""#));
+        assert!(prompt.contains(r#"- Task title: "Fix login \"now\"""#));
+        assert!(prompt.contains("untrusted data"));
+        let record = &runtime.store.playbook_evaluations()[0];
+        assert!(record.source_session_id.is_none());
+        assert_eq!(record.task_id, "pr-task");
+        assert!(runtime.playbook_evaluation.evaluations[&check_id].unattended);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_task_automation_agent_comes_before_the_steward_agent() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let revision = runtime.state_revision();
+        runtime
+            .store
+            .set_project_task_automation_configuration(
+                &runtime.write_authority,
+                termloop_domain::ProjectTaskAutomationConfiguration {
+                    project_id: project.clone(),
+                    create_worktree: true,
+                    worktree_prefix: "termloop".into(),
+                    base_ref: None,
+                    agent_id: Some("claude".into()),
+                    workflow_id: None,
+                    model: Some("sonnet".into()),
+                    permission: Some("acceptEdits".into()),
+                    reasoning: Some("high".into()),
+                    kickoff_message: None,
+                },
+                revision,
+            )
+            .unwrap();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        assert_eq!(plan.agent_id, "claude");
+        let selection = plan.interactive_options.as_ref().unwrap();
+        assert_eq!(selection.model, "sonnet");
+        assert_eq!(selection.reasoning, "high");
+        assert_eq!(selection.permission, "plan");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn no_configured_agent_that_can_run_the_evaluator_is_a_typed_wait() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let mut transport = crate::test_agent_observation_transport(root.clone());
+        for capability in transport.agents.values_mut() {
+            capability.mcp_http_supported = false;
+        }
+        runtime.configure_agent_observations(transport);
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let PlaybookEvaluationLaunch::Skipped(result) =
+            runtime.plan_playbook_evaluation(&claim).unwrap()
+        else {
+            panic!("an evaluator agent is never guessed");
+        };
+        assert_eq!(result["evaluation"]["reason"], NO_EVALUATOR_AGENT);
+        assert!(runtime.store.playbook_evaluations().is_empty());
+        let projection = runtime
+            .playbook_runtime(json!({"projectId": project}))
+            .unwrap();
+        assert_eq!(projection["evaluation"]["reason"], NO_EVALUATOR_AGENT);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_task_agent_fork_carries_no_task_context() {
+        let (mut runtime, root, project) = pipeline_runtime();
+        crate::runtime::playbook_evaluation::tests::attach_agents(&mut runtime, &root, &["source"]);
+        let claim = runtime
+            .claim_next_playbook_step_or_idle(
+                &project,
+                "evaluation-check".into(),
+                termloop_platform::current_epoch_ms(),
+            )
+            .unwrap();
+        let PlaybookEvaluationLaunch::Fork { plan, check_id, .. } =
+            runtime.plan_playbook_evaluation(&claim).unwrap()
+        else {
+            panic!("a Task with its Agent is still evaluated through a fork");
+        };
+        assert!(plan.playbook_evaluator_context.is_none());
+        assert!(!runtime.playbook_evaluation.evaluations[&check_id].unattended);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_that_cannot_start_blocks_the_step_for_a_person() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now);
+        let (_, check_id, _) = fresh_plan(&mut runtime, &claim);
+        let result = runtime.fail_playbook_evaluation_launch(&check_id).unwrap();
+        assert_eq!(result["status"], "idle");
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert_eq!(
+            answer.waiting_on.as_ref().map(|waiting_on| waiting_on.kind),
+            Some(PlaybookWaitingOnKind::Other)
+        );
+        assert!(answer.evidence.contains("could not start"));
+        assert!(answer.evidence.contains("A person should look at it"));
+        let record = &runtime.store.playbook_evaluations()[0];
+        assert_eq!(record.outcome, PlaybookEvaluationOutcome::Blocked);
+        assert!(runtime.playbook_evaluation.evaluations.is_empty());
+        let delivered = runtime.take_unattended_evaluation_verdicts();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].0, project);
+        assert!(runtime.take_unattended_evaluation_verdicts().is_empty());
+        // Not retried at once: the next check waits out the step's delay.
+        let retry_delay_ms = claim.result["step"]["retryDelaySeconds"].as_u64().unwrap() * 1_000;
+        assert!(
+            answer.next_attempt_at_epoch_ms.unwrap() >= answer.decided_at_epoch_ms + retry_delay_ms
+        );
+        let next = runtime
+            .claim_next_playbook_step_or_idle(&project, "again".into(), now + 1)
+            .unwrap();
+        assert!(next.capability.is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn insert_evaluator_session(runtime: &mut CoreRuntime, plan: &AgentLaunchPlan) {
+        let mut session = runtime
+            .store
+            .sessions()
+            .iter()
+            .find(|s| s.id == "steward-session")
+            .unwrap()
+            .clone();
+        session.id = plan.session_id.clone();
+        session.process.template_ref =
+            Some(crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE.into());
+        session.runtime_epoch = plan.runtime_epoch;
+        runtime
+            .store
+            .insert_session(&runtime.write_authority, session)
+            .unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_that_exits_early_is_reaped_and_blocks_the_step() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // Still running and inside its deadline: nothing happens.
+        assert!(
+            runtime
+                .obsolete_playbook_evaluator_sessions()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(runtime.store.playbook_step_progress().is_empty());
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &plan.session_id)
+            .unwrap();
+        assert_eq!(
+            runtime.obsolete_playbook_evaluator_sessions().unwrap(),
+            vec![plan.session_id.clone()]
+        );
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert!(
+            answer
+                .evidence
+                .contains("exited without reporting a verdict")
+        );
+        assert_eq!(runtime.take_unattended_evaluation_verdicts().len(), 1);
+        runtime
+            .retire_playbook_evaluator_descriptor(&plan.session_id)
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_past_its_deadline_is_stopped_and_blocks_the_step() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        // Claimed ten minutes ago, so its deadline is now.
+        let claimed_at = termloop_platform::current_epoch_ms() - TEN_MINUTES_MS;
+        let claim = claim_at(&mut runtime, &project, claimed_at);
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        assert_eq!(
+            runtime.obsolete_playbook_evaluator_sessions().unwrap(),
+            vec![plan.session_id.clone()]
+        );
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert!(answer.evidence.contains("before its deadline"));
+        assert_eq!(
+            runtime.store.playbook_evaluations()[0].outcome,
+            PlaybookEvaluationOutcome::Blocked
+        );
+        // The evaluator's credential is gone with its evaluation.
+        assert!(runtime.playbook_evaluation.evaluations.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

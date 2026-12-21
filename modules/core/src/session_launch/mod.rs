@@ -4,6 +4,7 @@ mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
 mod playbook_evaluation;
+mod unattended_playbook_evaluator;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
 mod agent_library;
 mod workflow_creator;
@@ -157,6 +158,9 @@ pub struct AgentLaunchPlan {
     steward_task_assignment: Option<StewardTaskAssignmentLaunch>,
     task_kickoff: Option<TaskKickoffLaunch>,
     workflow_launch: Option<WorkflowLaunch>,
+    /// Set only for a fresh evaluator of a Task without its own Agent: what
+    /// that Agent would have known, delivered after the evaluator prompt.
+    playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -702,6 +706,7 @@ impl CoreRuntime {
             steward_task_assignment: None,
             task_kickoff: None,
             workflow_launch: None,
+            playbook_evaluator_context: None,
         })
     }
 
@@ -1981,11 +1986,9 @@ impl CoreRuntime {
         } else if let Some(quick_action) = &plan.quick_action {
             resolve_quick_action_launch(plan, quick_action, conversation, observation, mcp)
         } else if matches!(&plan.mcp_role, AgentMcpRole::PlaybookEvaluator { .. }) {
-            termloop_invocation::playbook_evaluator_for_conversation(
-                &plan.agent_id,
-                &plan.cwd,
-                &plan.interactive_options.clone().unwrap_or_default(),
-                conversation.in_account(plan.account.as_ref()),
+            playbook_evaluation::playbook_evaluator_launch(
+                plan,
+                conversation,
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
                 managed_worktree,
