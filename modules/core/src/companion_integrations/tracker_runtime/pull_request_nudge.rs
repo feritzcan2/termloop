@@ -45,7 +45,7 @@ impl CoreRuntime {
                 routine.id == routine_id
                     && routine.enabled
                     && !routine.trigger_mode.is_scheduled()
-                    && self.playbook_automation_enabled(&routine.project_id)
+                    && self.playbook_automation_covers_task(&routine.project_id, task_id)
             });
             // A step that is already due, or being checked, needs no nudge.
             if !active

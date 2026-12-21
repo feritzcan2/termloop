@@ -672,6 +672,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         .state
         .playbook_step_progress
         .push(PlaybookStepProgress {
+            reviewed_head_oid: None,
             task_id: "task-a".into(),
             milestone_id: "ci".into(),
             routine_id: "routine-a".into(),

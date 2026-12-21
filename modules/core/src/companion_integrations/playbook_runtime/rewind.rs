@@ -112,6 +112,7 @@ impl CoreRuntime {
             target.title, rule.max_times,
         ));
         let waiting = PlaybookStepProgress {
+            reviewed_head_oid: None,
             task_id: task_id.clone(),
             milestone_id: milestone_id.clone(),
             routine_id: assignment.milestone.routine_id.clone(),

@@ -430,6 +430,9 @@ impl CoreRuntime {
                 let Some(on_enter) = milestone.on_enter.as_ref() else {
                     continue;
                 };
+                if self.playbook_task_left_out(&playbook.project_id, &task.id) {
+                    continue;
+                }
                 let Some(answer) = self.store.playbook_step_progress().iter().find(|answer| {
                     answer.task_id == task.id
                         && answer.milestone_id == milestone.id

@@ -46,6 +46,7 @@ pub(super) fn insert_issue_link_record(
                 || link.external_updated_at.is_none()
                 || source_provider(source_id) != Some(source_provider_for(link.provider))
         })
+        || !head_oid_fits(&link)
         || (link.provider == IssueLinkProvider::PullRequest
             && (link.source_id.is_none()
                 || link
@@ -84,6 +85,13 @@ pub(super) fn insert_issue_link_record(
     }
     links.push(link);
     Ok(())
+}
+
+/// Only a pull-request link records a head commit, and only a full one.
+pub(crate) fn head_oid_fits(link: &IssueLink) -> bool {
+    link.head_oid.as_deref().is_none_or(|oid| {
+        link.provider == IssueLinkProvider::PullRequest && termloop_domain::valid_commit_oid(oid)
+    })
 }
 
 /// Jira issue uniqueness is per Project: separate Projects may each track the

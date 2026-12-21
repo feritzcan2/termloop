@@ -11,6 +11,10 @@ pub struct TaskSourceRemoteUpdate {
     pub title: String,
     pub brief: Option<String>,
     pub external_updated_at: String,
+    /// The pull request's current head commit; `None` for a Jira issue and
+    /// for a pull request whose head the provider did not report. Replaces
+    /// the link's recorded head, so an unknown head is never kept as current.
+    pub head_oid: Option<String>,
 }
 
 impl Store {
@@ -149,7 +153,8 @@ impl Store {
 
     /// Jira is the authority for source-linked Task content: every update
     /// replaces the title and brief and advances the link's observed
-    /// `updatedAt` in one transaction, so a Task is never left half-synced.
+    /// `updatedAt` and pull request head in one transaction, so a Task is
+    /// never left half-synced.
     pub fn apply_task_source_remote_updates(
         &mut self,
         _authority: &CoreWriteAuthority,
@@ -182,6 +187,11 @@ impl Store {
                 return Err(StoreError::NotFound);
             };
             link.external_updated_at = Some(update.external_updated_at);
+            link.head_oid = update.head_oid;
+            if !super::issue_link::head_oid_fits(link) {
+                self.state = previous;
+                return Err(StoreError::ConstraintViolation);
+            }
             let Some(task) = self
                 .state
                 .tasks

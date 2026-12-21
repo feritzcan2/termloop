@@ -103,7 +103,7 @@ pub use task_source::{
     TASK_SOURCE_TRACKED_BRANCHES_MAX, TASK_SOURCES_PER_PROJECT_MAX, TaskSourceBoardSelection,
     TaskSourceBranchNaming, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
     TaskSourceScope, TaskSourceStatusSelection, github_pull_request_repository,
-    issue_key_branch_name, valid_tracked_branch_name,
+    issue_key_branch_name, valid_commit_oid, valid_tracked_branch_name,
 };
 
 pub use companion::{
@@ -588,6 +588,11 @@ pub struct IssueLink {
     pub external_updated_at: Option<String>,
     pub url: Option<String>,
     pub sync_authority: IssueLinkSyncAuthority,
+    /// The head commit a pull-request link's source last observed, as
+    /// lowercase hex. Only a pull-request link carries one; omitted when
+    /// unknown, so a link without it serializes as it always has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

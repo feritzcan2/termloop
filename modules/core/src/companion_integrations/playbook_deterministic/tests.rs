@@ -1022,6 +1022,7 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
         epic_key: None,
         epic_summary: None,
         pull_request: Some(crate::TaskSourcePullRequestFacts {
+            head_oid: None,
             number: 42,
             repository_owner: "acme".into(),
             repository_name: "widgets".into(),

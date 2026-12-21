@@ -15,6 +15,7 @@ use crate::{CoreError, CoreRuntime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use termloop_domain::PlaybookStepVerdict;
+mod head_commit;
 mod rewind;
 pub(crate) mod steward_request;
 pub(crate) use rewind::RestartWatch;
@@ -217,6 +218,7 @@ impl CoreRuntime {
                         let (steward_request, steward_request_count) =
                             self.steward_request_with_held(task_id, &milestone.id, None, 0);
                         PlaybookStepProgress {
+                            reviewed_head_oid: None,
                             task_id: task_id.to_owned(),
                             milestone_id: milestone.id.clone(),
                             routine_id: milestone.routine_id.clone(),
@@ -410,6 +412,7 @@ impl CoreRuntime {
             let milestone = &playbook.milestones[index];
             if milestone.routine_id != routine_id
                 || self.step_task_is_checked(routine_id, &standing.task.id)
+                || self.playbook_task_left_out(&playbook.project_id, &standing.task.id)
             {
                 continue;
             }
@@ -470,7 +473,9 @@ impl CoreRuntime {
             return None;
         };
         let milestone = &playbook.milestones[index];
-        if milestone.routine_id != routine_id {
+        if milestone.routine_id != routine_id
+            || self.playbook_task_left_out(&playbook.project_id, task_id)
+        {
             return None;
         }
         let due_at_epoch_ms = standing.due_at_epoch_ms(&milestone.id);
@@ -660,6 +665,11 @@ impl CoreRuntime {
         // its claim before recording through this same path, and a Routine
         // run carries any reason the deterministic read could not decide.
         let (evaluator, deterministic_fallback) = self.claimed_step_evaluation(capability);
+        // An agent's answer holds for the pull request head it was given; a
+        // deterministic read is re-read from the host on every check.
+        let reviewed_head_oid = (evaluator == PlaybookStepEvaluator::Routine)
+            .then(|| self.claimed_step_head_oid(capability))
+            .flatten();
         let mut answers = Vec::with_capacity(verdicts.len());
         let mut reached_due = Vec::with_capacity(verdicts.len());
         let mut previous_waits = Vec::with_capacity(verdicts.len());
@@ -786,6 +796,7 @@ impl CoreRuntime {
                 backoff_delay_ms: unpassed.then_some(backoff_delay_ms),
                 waiting_on,
                 waiting_since_epoch_ms,
+                reviewed_head_oid: reviewed_head_oid.clone(),
             });
             previous_waits.push(previous_wait.cloned());
         }
@@ -1012,6 +1023,11 @@ impl CoreRuntime {
             );
         }
         self.push_runtime_report(report);
+        // The pull request may have moved on while this answer was being
+        // checked; then it is asked again about the current head. The answer
+        // itself is already committed, so a refused release only leaves it
+        // for the next source refresh to retry.
+        let _ = self.release_superseded_head_verdicts(&[task_id], completed_at_epoch_ms);
         let still_waiting = answers.len() - passed.len();
         let blocked = answers
             .iter()
@@ -1101,6 +1117,9 @@ impl CoreRuntime {
                         }
                         if let Some(since) = entry.waiting_since_epoch_ms {
                             row["waitingSinceEpochMs"] = json!(since);
+                        }
+                        if let Some(oid) = &entry.reviewed_head_oid {
+                            row["reviewedHeadOid"] = json!(oid);
                         }
                         row
                     })
@@ -1400,6 +1419,13 @@ pub(crate) mod tests {
     /// A Project with two stages, evaluated by two step Routines in one enabled
     /// Steward, and two open Tasks on it.
     pub(crate) fn pipeline_runtime() -> (CoreRuntime, std::path::PathBuf, String) {
+        pipeline_runtime_with_steward(true)
+    }
+
+    /// The same Project, optionally without any Steward configuration.
+    pub(crate) fn pipeline_runtime_with_steward(
+        steward: bool,
+    ) -> (CoreRuntime, std::path::PathBuf, String) {
         let root = std::env::temp_dir().join(format!(
             "termloop-core-playbook-runtime-{}-{}",
             std::process::id(),
@@ -1422,67 +1448,69 @@ pub(crate) mod tests {
             .as_str()
             .unwrap()
             .to_owned();
-        let revision = runtime.store.revision();
-        runtime
-            .store
-            .set_steward_configuration(
-                &runtime.write_authority,
-                StewardConfiguration {
-                    playbook_evaluator: Default::default(),
-                    auto_compaction: Default::default(),
-                    project_id: project_id.clone(),
+        if steward {
+            let revision = runtime.store.revision();
+            runtime
+                .store
+                .set_steward_configuration(
+                    &runtime.write_authority,
+                    StewardConfiguration {
+                        playbook_evaluator: Default::default(),
+                        auto_compaction: Default::default(),
+                        project_id: project_id.clone(),
 
-                    agent_id: StewardAgentId::Codex,
-                    model: "default".into(),
-                    permission: "bypassPermissions".into(),
-                    reasoning: "default".into(),
-                    enabled: true,
+                        agent_id: StewardAgentId::Codex,
+                        model: "default".into(),
+                        permission: "bypassPermissions".into(),
+                        reasoning: "default".into(),
+                        enabled: true,
 
-                    system_prompt: String::new(),
-                    executor_session_id: None,
-                    generation: 1,
-                    updated_at_epoch_ms: 100,
-                    always_approved_actions: Vec::new(),
-                },
-                revision,
-            )
-            .unwrap();
-        runtime
-            .store
-            .attach_steward_executor_session(
-                &runtime.write_authority,
-                SessionRecord {
-                    id: "steward-session".into(),
-                    project_id: project_id.clone(),
-                    name: Some("Pipeline Steward".into()),
-                    kind: SessionKind::Agent,
-                    process: ProcessDescriptor {
-                        program: "codex".into(),
-                        args: vec![],
-                        cwd: root.to_string_lossy().into_owned(),
-                        agent_id: Some("codex".into()),
-                        template_ref: Some("builtin.steward.executor".into()),
-                        template_version: Some(10),
+                        system_prompt: String::new(),
+                        executor_session_id: None,
+                        generation: 1,
+                        updated_at_epoch_ms: 100,
+                        always_approved_actions: Vec::new(),
                     },
-                    launch_selection: AgentLaunchSelection::default(),
-                    lifecycle_state: "running".into(),
-                    runtime_epoch: 1,
-                    archived_at_epoch_ms: None,
-                    ask_to_source_session_id: None,
-                    fork_source_session_id: None,
-                    run_configuration_id: None,
-                    improver_target: None,
-                    ask_to_continuation: None,
-                    resume_ref: None,
-                    resume_launch_guard: None,
-                    resume_failure: None,
-                    hidden_in_archive: false,
-                },
-                &project_id,
-                1,
-                100,
-            )
-            .unwrap();
+                    revision,
+                )
+                .unwrap();
+            runtime
+                .store
+                .attach_steward_executor_session(
+                    &runtime.write_authority,
+                    SessionRecord {
+                        id: "steward-session".into(),
+                        project_id: project_id.clone(),
+                        name: Some("Pipeline Steward".into()),
+                        kind: SessionKind::Agent,
+                        process: ProcessDescriptor {
+                            program: "codex".into(),
+                            args: vec![],
+                            cwd: root.to_string_lossy().into_owned(),
+                            agent_id: Some("codex".into()),
+                            template_ref: Some("builtin.steward.executor".into()),
+                            template_version: Some(10),
+                        },
+                        launch_selection: AgentLaunchSelection::default(),
+                        lifecycle_state: "running".into(),
+                        runtime_epoch: 1,
+                        archived_at_epoch_ms: None,
+                        ask_to_source_session_id: None,
+                        fork_source_session_id: None,
+                        run_configuration_id: None,
+                        improver_target: None,
+                        ask_to_continuation: None,
+                        resume_ref: None,
+                        resume_launch_guard: None,
+                        resume_failure: None,
+                        hidden_in_archive: false,
+                    },
+                    &project_id,
+                    1,
+                    100,
+                )
+                .unwrap();
+        }
         for routine_id in ["routine-pr", "routine-deploy"] {
             let revision = runtime.store.revision();
             runtime
@@ -1562,6 +1590,117 @@ pub(crate) mod tests {
             )
             .unwrap();
         (runtime, root, project_id)
+    }
+
+    pub(crate) const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    pub(crate) const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// Pull request 7 of acme/widgets, as a trusted refresh observes it.
+    fn pull_request_seven(
+        root: &std::path::Path,
+        head_oid: Option<&str>,
+        updated_at: u64,
+    ) -> crate::TaskSourceObservation {
+        crate::TaskSourceObservation {
+            candidates: vec![crate::TaskSourceCandidateSnapshot {
+                external_id: "7".into(),
+                external_ref: "acme/widgets#7".into(),
+                url: "https://github.com/acme/widgets/pull/7".into(),
+                title: "Fix login".into(),
+                description: None,
+                status_name: "Open".into(),
+                assignee_display: Some("octo-cat".into()),
+                updated_at: updated_at.to_string(),
+                issue_type_name: None,
+                epic_key: None,
+                epic_summary: None,
+                pull_request: Some(crate::TaskSourcePullRequestFacts {
+                    number: 7,
+                    repository_owner: "acme".into(),
+                    repository_name: "widgets".into(),
+                    base_branch: "main".into(),
+                    head: termloop_domain::TaskBranchBinding {
+                        repository_root: root.to_string_lossy().into_owned(),
+                        name: "feature/7".into(),
+                    },
+                    draft: false,
+                    author: Some("octo-cat".into()),
+                    head_oid: head_oid.map(str::to_owned),
+                }),
+            }],
+            truncated: false,
+        }
+    }
+
+    /// One refresh of the `pr-source` pull-request source that observes pull
+    /// request 7 at `head_oid`.
+    pub(crate) fn refresh_pull_request_seven(
+        runtime: &mut CoreRuntime,
+        root: &std::path::Path,
+        head_oid: Option<&str>,
+        updated_at: u64,
+        now: u64,
+    ) {
+        let generation = runtime
+            .task_source_view_by_id("pr-source")
+            .unwrap()
+            .configuration
+            .generation;
+        let plan = runtime
+            .prepare_task_source_refresh("pr-source", generation, now)
+            .unwrap();
+        runtime
+            .apply_task_source_refresh(
+                plan,
+                crate::TaskSourceRefreshOutcome::Observed(pull_request_seven(
+                    root, head_oid, updated_at,
+                )),
+                now,
+            )
+            .unwrap();
+    }
+
+    /// Adds an enabled pull-request source to the Project and imports pull
+    /// request 7, observed at `head_oid`, as the open Task `pr-task`.
+    pub(crate) fn import_pull_request_task(
+        runtime: &mut CoreRuntime,
+        root: &std::path::Path,
+        project_id: &str,
+        head_oid: Option<&str>,
+    ) {
+        let revision = runtime.state_revision();
+        runtime
+            .create_pull_request_task_source(
+                "pr-source".into(),
+                project_id,
+                "Team pull requests".into(),
+                vec!["main".into()],
+                "review",
+                5,
+                300,
+                revision,
+                10,
+            )
+            .unwrap();
+        refresh_pull_request_seven(runtime, root, head_oid, 1_007, 20);
+        let candidate = runtime
+            .task_source_candidates("pr-source")
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.candidate.external_id == "7")
+            .unwrap();
+        let revision = runtime.state_revision();
+        runtime
+            .import_task_source_candidate(
+                "pr-source",
+                "7",
+                candidate.observed_generation,
+                candidate.observation_sequence,
+                revision,
+                "pr-task".into(),
+                30,
+            )
+            .unwrap();
     }
 
     #[test]

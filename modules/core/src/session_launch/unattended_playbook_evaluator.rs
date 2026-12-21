@@ -79,11 +79,12 @@ impl CoreRuntime {
         project_id: &str,
         task_id: &str,
         assignment: &Value,
+        head_oid: Option<String>,
     ) -> Result<Result<AgentLaunchPlan, &'static str>, CoreError> {
         let Some((agent_id, selection)) = self.unattended_evaluator_agent(project_id) else {
             return Ok(Err(NO_EVALUATOR_AGENT));
         };
-        let Some(context) = self.unattended_evaluator_context(task_id, assignment) else {
+        let Some(context) = self.unattended_evaluator_context(task_id, assignment, head_oid) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
         let Some(mut plan) =
@@ -96,11 +97,13 @@ impl CoreRuntime {
     }
 
     /// What a forked evaluator would have known about the Task. The step's
-    /// title and completion rule come from the claim being evaluated.
+    /// title and completion rule come from the claim being evaluated, and so
+    /// does the head commit: the verdict is recorded against that commit.
     fn unattended_evaluator_context(
         &self,
         task_id: &str,
         assignment: &Value,
+        head_oid: Option<String>,
     ) -> Option<termloop_invocation::PlaybookEvaluatorTaskContext> {
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let step = &assignment["step"];
@@ -115,6 +118,7 @@ impl CoreRuntime {
             branch: task.branch.as_ref().map(|branch| branch.name.clone()),
             pull_request_reference: link.map(|link| link.external_ref.clone()),
             pull_request_url: link.and_then(|link| link.url.clone()),
+            pull_request_head_commit: head_oid,
         })
     }
 }
@@ -182,6 +186,7 @@ mod tests {
                     updated_at_epoch_ms: 1,
                 },
                 IssueLink {
+                    head_oid: None,
                     task_id: "pr-task".into(),
                     provider: IssueLinkProvider::PullRequest,
                     external_ref: "acme/widgets#7".into(),
@@ -334,6 +339,88 @@ mod tests {
         assert_eq!(selection.model, "sonnet");
         assert_eq!(selection.reasoning, "high");
         assert_eq!(selection.permission, "plan");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A Teams Project: no Steward configuration at all, an enabled
+    /// pull-request source, and pull request 7 imported at `HEAD_A`.
+    fn teams_runtime() -> (CoreRuntime, std::path::PathBuf, String) {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            HEAD_A, import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+        runtime.configure_agent_observations(crate::test_agent_observation_transport(root.clone()));
+        import_pull_request_task(&mut runtime, &root, &project, Some(HEAD_A));
+        assert!(runtime.store.steward_configurations().is_empty());
+        (runtime, root, project)
+    }
+
+    #[test]
+    fn without_a_steward_the_task_automation_agent_evaluates_the_claimed_head() {
+        use crate::companion_integrations::playbook_runtime::tests::HEAD_A;
+        let (mut runtime, root, project) = teams_runtime();
+        let revision = runtime.state_revision();
+        runtime
+            .store
+            .set_project_task_automation_configuration(
+                &runtime.write_authority,
+                termloop_domain::ProjectTaskAutomationConfiguration {
+                    project_id: project.clone(),
+                    create_worktree: true,
+                    worktree_prefix: "termloop".into(),
+                    base_ref: None,
+                    agent_id: Some("claude".into()),
+                    workflow_id: None,
+                    model: Some("sonnet".into()),
+                    permission: Some("acceptEdits".into()),
+                    reasoning: Some("high".into()),
+                    kickoff_message: None,
+                },
+                revision,
+            )
+            .unwrap();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, check_id, _) = fresh_plan(&mut runtime, &claim);
+        assert_eq!(plan.agent_id, "claude");
+        let context = plan.playbook_evaluator_context.as_ref().unwrap();
+        assert_eq!(context.pull_request_head_commit.as_deref(), Some(HEAD_A));
+        let (observation, mcp) = super::super::preview_transport_bindings(&plan);
+        let launch = super::super::playbook_evaluation::playbook_evaluator_launch(
+            &plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+            false,
+        )
+        .unwrap();
+        assert!(
+            launch
+                .delivered_prompt()
+                .unwrap()
+                .contains(&format!("- Pull request head commit: \"{HEAD_A}\""))
+        );
+        assert!(runtime.playbook_evaluation.evaluations[&check_id].unattended);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn without_a_steward_or_an_automation_agent_the_wait_is_typed() {
+        let (mut runtime, root, project) = teams_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let PlaybookEvaluationLaunch::Skipped(result) =
+            runtime.plan_playbook_evaluation(&claim).unwrap()
+        else {
+            panic!("an evaluator agent is never guessed");
+        };
+        assert_eq!(result["evaluation"]["reason"], NO_EVALUATOR_AGENT);
         std::fs::remove_dir_all(root).unwrap();
     }
 

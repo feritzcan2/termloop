@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 1,
+    version: 2,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -41,6 +41,8 @@ pub struct PlaybookEvaluatorTaskContext {
     pub branch: Option<String>,
     pub pull_request_reference: Option<String>,
     pub pull_request_url: Option<String>,
+    /// The pull request head commit the evaluator checks, when known.
+    pub pull_request_head_commit: Option<String>,
 }
 
 /// The one visible reminder sent to an evaluator whose turn ended while its
@@ -224,6 +226,13 @@ fn bind_task_context(
             "pull_request_url",
             untrusted(
                 context.pull_request_url.as_deref(),
+                PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
+            ),
+        ),
+        (
+            "pull_request_head_commit",
+            untrusted(
+                context.pull_request_head_commit.as_deref(),
                 PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
             ),
         ),

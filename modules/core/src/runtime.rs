@@ -10,6 +10,7 @@ mod playbook_evaluation_history;
 pub(crate) mod preview_tickets;
 pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
+pub(crate) mod pull_request_task;
 mod session_retirement;
 pub(crate) mod steward_change;
 

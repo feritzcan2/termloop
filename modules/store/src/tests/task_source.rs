@@ -51,6 +51,7 @@ fn task(id: &str) -> TaskRecord {
 
 fn link(task_id: &str, source_id: &str) -> IssueLink {
     IssueLink {
+        head_oid: None,
         task_id: task_id.into(),
         provider: IssueLinkProvider::Jira,
         external_ref: "TERM-42".into(),
@@ -358,6 +359,7 @@ fn remote_task_update_is_atomic_and_durable() {
         .insert_task_from_source(&authority, task("task-1"), link("task-1", "source-1"))
         .unwrap();
     let update = |task_id: &str| TaskSourceRemoteUpdate {
+        head_oid: None,
         task_id: task_id.into(),
         title: "Remote title".into(),
         brief: Some("Remote body".into()),
@@ -408,6 +410,7 @@ fn pull_request_source(id: &str) -> TaskSourceConfiguration {
 
 fn pull_request_link(task_id: &str, source_id: &str, repository: &str, number: u64) -> IssueLink {
     IssueLink {
+        head_oid: None,
         task_id: task_id.into(),
         provider: IssueLinkProvider::PullRequest,
         external_ref: format!("{repository}#{number}"),
@@ -568,6 +571,8 @@ fn state_without_pull_request_sources_keeps_its_exact_serialized_shape() {
     assert!(!text.contains("trackedBranches"));
     assert!(!text.contains("githubPullRequests"));
     assert!(!text.contains("pullRequest"));
+    assert!(!text.contains("headOid"));
+    assert!(!text.contains("HeadOid"));
 
     // A forced rewrite of the same state reproduces the same bytes apart
     // from the revision counter, so nothing new leaks into a Jira-only or
@@ -586,5 +591,90 @@ fn state_without_pull_request_sources_keeps_its_exact_serialized_shape() {
     before.as_object_mut().unwrap().remove("revision");
     after.as_object_mut().unwrap().remove("revision");
     assert_eq!(before, after);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_pull_request_link_carries_only_a_valid_head_commit_and_refresh_replaces_it() {
+    const HEAD_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let path = temp_state_path("pull-request-head");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_source_configuration(&authority, source("jira-source"))
+        .unwrap();
+    for bad in ["ABCDEF", &HEAD_A.to_uppercase(), &HEAD_A[..39]] {
+        let mut invalid = pull_request_link("task-1", "pr-source", "acme/widget", 7);
+        invalid.head_oid = Some(bad.into());
+        assert!(matches!(
+            store.insert_task_from_source(&authority, bound_task("task-1", "feature/7"), invalid),
+            Err(StoreError::ConstraintViolation)
+        ));
+    }
+    // A Jira link never carries a head commit.
+    let mut jira = link("task-2", "jira-source");
+    jira.head_oid = Some(HEAD_A.into());
+    assert!(matches!(
+        store.insert_task_from_source(&authority, task("task-2"), jira),
+        Err(StoreError::ConstraintViolation)
+    ));
+    let jira = link("task-2", "jira-source");
+    store
+        .insert_task_from_source(&authority, task("task-2"), jira.clone())
+        .unwrap();
+    let mut with_head = pull_request_link("task-1", "pr-source", "acme/widget", 7);
+    with_head.head_oid = Some(HEAD_A.into());
+    store
+        .insert_task_from_source(&authority, bound_task("task-1", "feature/7"), with_head)
+        .unwrap();
+
+    let update = |task_id: &str, head_oid: Option<&str>| TaskSourceRemoteUpdate {
+        head_oid: head_oid.map(str::to_owned),
+        task_id: task_id.into(),
+        title: "Remote title".into(),
+        brief: None,
+        external_updated_at: "1793000000001".into(),
+    };
+    // An invalid head, or a head on the Jira link, fails the whole batch.
+    let revision = store.revision();
+    for batch in [
+        vec![update("task-1", Some("not-a-commit"))],
+        vec![
+            update("task-1", Some(HEAD_B)),
+            update("task-2", Some(HEAD_A)),
+        ],
+    ] {
+        assert!(matches!(
+            store.apply_task_source_remote_updates(&authority, batch, revision),
+            Err(StoreError::ConstraintViolation)
+        ));
+    }
+    let head = |store: &Store| {
+        store
+            .issue_links()
+            .iter()
+            .find(|link| link.task_id == "task-1")
+            .unwrap()
+            .head_oid
+            .clone()
+    };
+    assert_eq!(head(&store).as_deref(), Some(HEAD_A));
+    store
+        .apply_task_source_remote_updates(
+            &authority,
+            vec![update("task-1", Some(HEAD_B))],
+            revision,
+        )
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(head(&reopened).as_deref(), Some(HEAD_B));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"headOid\"").count(), 1);
+    assert!(reopened.issue_links().contains(&jira));
+    drop(reopened);
     let _ = std::fs::remove_file(path);
 }

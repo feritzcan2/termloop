@@ -17715,6 +17715,13 @@
           "minimum": 0,
           "x-rust-type": "u64"
         },
+        "reviewedHeadOid": {
+          "description": "The pull request head commit an evaluator gave this verdict for, on a Task imported from a pull request. Omitted when no head was known.",
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
         "taskId": {
           "type": "string",
           "minLength": 1,

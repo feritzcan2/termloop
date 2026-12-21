@@ -724,8 +724,10 @@ impl CoreRuntime {
             .filter_map(|observation| {
                 let candidate = &observation.candidate;
                 let (link, task) = self.find_linked_issue(source, &candidate.external_id)?;
+                let head_oid = pull_request::candidate_head_oid(candidate);
                 if link.source_id.is_none()
-                    || link.external_updated_at.as_deref() == Some(candidate.updated_at.as_str())
+                    || (link.external_updated_at.as_deref() == Some(candidate.updated_at.as_str())
+                        && link.head_oid == head_oid)
                 {
                     return None;
                 }
@@ -739,16 +741,16 @@ impl CoreRuntime {
                     },
                     brief: pull_request::remote_brief(source, candidate, task),
                     external_updated_at: candidate.updated_at.clone(),
+                    head_oid,
                 })
             })
             .collect::<Vec<_>>();
-        if updates.is_empty() {
-            return Ok(());
+        if !updates.is_empty() {
+            self.store
+                .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
+                .map_err(store_error)?;
         }
-        self.store
-            .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
-            .map_err(store_error)?;
-        Ok(())
+        self.release_superseded_pull_request_verdicts(source, now_epoch_ms)
     }
 
     pub fn task_source_candidates(
@@ -914,6 +916,7 @@ impl CoreRuntime {
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
+        let head_oid = pull_request::candidate_head_oid(&candidate.candidate);
         let link = IssueLink {
             task_id: task.id.clone(),
             provider: pull_request::issue_link_provider(source.provider),
@@ -923,6 +926,7 @@ impl CoreRuntime {
             external_updated_at: Some(candidate.candidate.updated_at),
             url: Some(candidate.candidate.url),
             sync_authority: IssueLinkSyncAuthority::None,
+            head_oid,
         };
         self.store
             .insert_task_from_source(&self.write_authority, task.clone(), link)
@@ -1716,6 +1720,7 @@ mod tests {
             .insert_task_jira_issue_link(
                 &fixture.runtime.write_authority,
                 IssueLink {
+                    head_oid: None,
                     task_id: other_task["id"].as_str().unwrap().to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "TERM-42".into(),
@@ -1774,6 +1779,7 @@ mod tests {
             .insert_task_jira_issue_link(
                 &fixture.runtime.write_authority,
                 IssueLink {
+                    head_oid: None,
                     task_id: task_id.clone(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "term-42".into(),

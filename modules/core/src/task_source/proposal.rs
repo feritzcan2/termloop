@@ -359,6 +359,7 @@ impl CoreRuntime {
             updated_at_epoch_ms: now_epoch_ms,
         };
         let link = IssueLink {
+            head_oid: None,
             task_id: task.id.clone(),
             provider: IssueLinkProvider::Jira,
             external_ref: created.key.clone(),
@@ -406,6 +407,7 @@ impl CoreRuntime {
             .insert_task_jira_issue_link(
                 &self.write_authority,
                 IssueLink {
+                    head_oid: None,
                     task_id: task_id.to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: created.key.clone(),

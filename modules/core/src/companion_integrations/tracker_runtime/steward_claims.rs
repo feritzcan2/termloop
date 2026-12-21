@@ -263,6 +263,9 @@ impl CoreRuntime {
                 .step_task_nudge
                 .remove(&(routine_id.to_owned(), assignment.waiting[0].task_id.clone()));
         }
+        let step_head_oid = step
+            .and_then(|assignment| self.pull_request_task_head_oid(&assignment.waiting[0].task_id))
+            .map(str::to_owned);
         self.tracker_runtime
             .health
             .entry(routine_id.to_owned())
@@ -272,6 +275,7 @@ impl CoreRuntime {
                 check_id: capability.check_id.clone(),
                 step_milestone_id: step.map(|assignment| assignment.milestone.id.clone()),
                 step_task_id: step.map(|assignment| assignment.waiting[0].task_id.clone()),
+                step_head_oid,
                 step_evaluation: (termloop_domain::PlaybookStepEvaluator::Routine, None),
                 generation: capability.generation,
                 claimed_at_epoch_ms: capability.claimed_at_epoch_ms,

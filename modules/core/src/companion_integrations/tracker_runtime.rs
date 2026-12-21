@@ -48,6 +48,10 @@ struct ActiveTrackerCheck {
     /// the same question current while changing which Task has focus; both
     /// values must still match before a claim can be reused or reported.
     step_task_id: Option<String>,
+    /// The pull request head commit this step claim checks, for a Task
+    /// imported from a pull request whose head is known. The evaluator is
+    /// given exactly this commit, and its verdict is recorded against it.
+    step_head_oid: Option<String>,
     /// Who will answer this step claim, and why a deterministic check did
     /// not. Lives and dies with the claim; never stored.
     step_evaluation: (
@@ -345,6 +349,14 @@ impl CoreRuntime {
         self.claimed_check(capability)?.step_task_id.clone()
     }
 
+    /// The pull request head commit this exact step claim checks.
+    pub(crate) fn claimed_step_head_oid(
+        &self,
+        capability: &TrackerCheckCapability,
+    ) -> Option<String> {
+        self.claimed_check(capability)?.step_head_oid.clone()
+    }
+
     pub(crate) fn step_task_is_checked(&self, routine_id: &str, task_id: &str) -> bool {
         self.tracker_runtime
             .step_task_is_checked(routine_id, task_id)
@@ -462,8 +474,8 @@ impl CoreRuntime {
             .ok_or(CoreError::TrackerReportStale)?;
         // A step check belongs to its evaluator, not to the Steward session
         // that happened to be current when it was claimed.
-        let steward_current = if active.step_task_id.is_some() {
-            self.playbook_automation_enabled(&capability.project_id)
+        let steward_current = if let Some(task_id) = active.step_task_id.as_deref() {
+            self.playbook_automation_covers_task(&capability.project_id, task_id)
         } else {
             self.store.steward_configurations().iter().any(|steward| {
                 steward.project_id == capability.project_id

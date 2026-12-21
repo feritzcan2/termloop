@@ -174,6 +174,7 @@ mod tests {
                     epic_key: None,
                     epic_summary: None,
                     pull_request: Some(TaskSourcePullRequestFacts {
+                        head_oid: None,
                         number: 42,
                         repository_owner: "acme".into(),
                         repository_name: "widgets".into(),

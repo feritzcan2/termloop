@@ -206,7 +206,8 @@ impl CoreRuntime {
             "playbookRevision": standing.playbook.revision,
             "pipelineName": standing.playbook.active_pipeline_name,
             "currentMilestoneId": current.map(|milestone| milestone.id.as_str()),
-            "automationEnabled": self.playbook_automation_enabled(&standing.project_id),
+            "automationEnabled": self
+                .playbook_automation_covers_task(&standing.project_id, &standing.task_id),
             "steps": steps,
             "latestReport": current
                 .and_then(|milestone| self.current_agent_step_report(&standing.task_id, milestone))
@@ -282,6 +283,7 @@ impl CoreRuntime {
                 .filter(|answer| answer.milestone_id != milestone.id)
                 .collect::<Vec<_>>();
             answers.push(PlaybookStepProgress {
+                reviewed_head_oid: None,
                 task_id: task_id.clone(),
                 milestone_id: milestone.id.clone(),
                 routine_id: milestone.routine_id.clone(),
@@ -382,7 +384,7 @@ impl CoreRuntime {
             routine.id == routine_id
                 && routine.enabled
                 && !routine.trigger_mode.is_scheduled()
-                && self.playbook_automation_enabled(&routine.project_id)
+                && self.playbook_automation_covers_task(&routine.project_id, task_id)
         });
         if !active {
             return "recorded";

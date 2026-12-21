@@ -254,6 +254,15 @@ pub fn valid_tracked_branch_name(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
+/// A full Git commit object ID as TermLoop stores it: 40 (SHA-1) or 64
+/// (SHA-256) lowercase hex digits.
+pub fn valid_commit_oid(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
 /// `owner/repository` of an exact
 /// `https://github.com/<owner>/<repository>/pull/<number>` URL, in the case the
 /// URL spells it. GitHub repository names are case-insensitive, so callers
@@ -326,6 +335,15 @@ mod tests {
             scope: TaskSourceScope::All,
             tracked_branches: vec!["main".into(), "release/2.0".into()],
             ..configuration()
+        }
+    }
+
+    #[test]
+    fn a_commit_oid_is_a_full_lowercase_sha1_or_sha256() {
+        assert!(valid_commit_oid(&"a".repeat(40)));
+        assert!(valid_commit_oid(&"0".repeat(64)));
+        for bad in ["", "abc", &"A".repeat(40), &"a".repeat(41), &"g".repeat(40)] {
+            assert!(!valid_commit_oid(bad), "{bad}");
         }
     }
 

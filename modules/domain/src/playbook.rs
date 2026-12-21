@@ -478,6 +478,12 @@ pub struct PlaybookStepProgress {
     /// backoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backoff_delay_ms: Option<u64>,
+    /// The pull request head commit this evaluator-reported answer was given
+    /// to check, for a Task imported from a pull request. Once that pull
+    /// request's head moves to another commit the answer no longer counts
+    /// and the step is checked again. `None` for every other answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewed_head_oid: Option<String>,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -556,6 +562,10 @@ impl PlaybookStepProgress {
                 .steward_request
                 .as_ref()
                 .is_none_or(PlaybookStewardRequest::is_valid)
+            && self
+                .reviewed_head_oid
+                .as_deref()
+                .is_none_or(crate::valid_commit_oid)
             // A fallback explains why the Routine answered; a deterministic
             // answer has none.
             && (self.evaluator == PlaybookStepEvaluator::Routine
@@ -795,6 +805,7 @@ mod tests {
 
     fn passed(task: &str, milestone_id: &str) -> PlaybookStepProgress {
         PlaybookStepProgress {
+            reviewed_head_oid: None,
             task_id: task.into(),
             milestone_id: milestone_id.into(),
             routine_id: "routine-pr".into(),

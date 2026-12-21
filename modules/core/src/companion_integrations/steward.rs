@@ -827,6 +827,7 @@ impl CoreRuntime {
             .insert_task_jira_issue_link(
                 &self.write_authority,
                 IssueLink {
+                    head_oid: None,
                     task_id: task_id.to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: normalized.external_ref,

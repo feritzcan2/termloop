@@ -533,6 +533,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         .unwrap();
 
     let answer = PlaybookStepProgress {
+        reviewed_head_oid: None,
         task_id: "task-1".into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),
@@ -716,6 +717,7 @@ fn task(id: &str, project_id: &str) -> TaskRecord {
 
 fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
     PlaybookStepProgress {
+        reviewed_head_oid: None,
         task_id: task_id.into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),
@@ -816,6 +818,39 @@ fn a_step_verdict_is_current_state_that_a_later_run_replaces() {
     // A deleted Task asks nothing, so its answers go with it.
     store.delete_task(&authority, "task-1").unwrap();
     assert!(store.playbook_step_progress().is_empty());
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_verdict_keeps_the_head_commit_it_was_given_for_and_omits_an_unknown_one() {
+    let (path, mut store, authority) = project_with_pipeline("reviewed-head");
+    let revision = store.revision();
+    store
+        .record_playbook_step_progress(
+            &authority,
+            "project-a",
+            vec![answer("task-1", PlaybookStepVerdict::Passed)],
+            revision,
+        )
+        .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("reviewedHeadOid"));
+
+    let mut invalid = answer("task-1", PlaybookStepVerdict::Waiting);
+    invalid.reviewed_head_oid = Some("HEAD".into());
+    let revision = store.revision();
+    assert!(matches!(
+        store.record_playbook_step_progress(&authority, "project-a", vec![invalid], revision),
+        Err(StoreError::ConstraintViolation)
+    ));
+    let mut reviewed = answer("task-1", PlaybookStepVerdict::Passed);
+    reviewed.reviewed_head_oid = Some("0123456789abcdef0123456789abcdef01234567".into());
+    store
+        .record_playbook_step_progress(&authority, "project-a", vec![reviewed.clone()], revision)
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_step_progress(), [reviewed]);
     let _ = std::fs::remove_file(&path);
 }
 

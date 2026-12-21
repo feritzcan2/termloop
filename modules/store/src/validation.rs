@@ -640,6 +640,7 @@ fn issue_links_are_invalid(state: &CurrentState) -> bool {
         !state.tasks.iter().any(|task| task.id == link.task_id)
             || link.external_ref.is_empty()
             || link.external_ref.len() > link.provider.external_ref_max_bytes()
+            || !crate::records::issue_link::head_oid_fits(link)
             || (link.provider == IssueLinkProvider::PullRequest
                 && (link.source_id.is_none()
                     || link

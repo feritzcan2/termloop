@@ -76,6 +76,8 @@ pub struct TaskSourcePullRequestFacts {
     pub head: TaskBranchBinding,
     pub draft: bool,
     pub author: Option<String>,
+    /// The pull request's head commit, when the provider reported one.
+    pub head_oid: Option<String>,
 }
 
 impl TaskSourceRefreshOutcome {
@@ -234,6 +236,9 @@ pub(super) fn pull_request_candidates(
                     },
                     draft,
                     author: pull_request.author,
+                    head_oid: pull_request
+                        .head_oid
+                        .filter(|oid| termloop_domain::valid_commit_oid(oid)),
                 }),
             })
         })
@@ -250,6 +255,14 @@ pub(super) fn issue_link_provider(provider: TaskSourceProvider) -> IssueLinkProv
         TaskSourceProvider::Jira => IssueLinkProvider::Jira,
         TaskSourceProvider::GithubPullRequests => IssueLinkProvider::PullRequest,
     }
+}
+
+/// The head commit a candidate reports; always `None` for a Jira issue.
+pub(super) fn candidate_head_oid(candidate: &TaskSourceCandidateSnapshot) -> Option<String> {
+    candidate
+        .pull_request
+        .as_ref()
+        .and_then(|facts| facts.head_oid.clone())
 }
 
 /// A refresh may only retitle a pull-request Task; its brief stays the user's.
@@ -477,6 +490,31 @@ impl CoreRuntime {
                         .is_some_and(|(linked, current)| linked.eq_ignore_ascii_case(current))
             }
         }
+    }
+
+    /// After a refresh: a verdict given for a head commit one of this
+    /// source's pull requests has moved past no longer counts, so its step
+    /// is checked again. A Jira source has no head commits.
+    pub(super) fn release_superseded_pull_request_verdicts(
+        &mut self,
+        source: &TaskSourceConfiguration,
+        now_epoch_ms: u64,
+    ) -> Result<(), CoreError> {
+        if source.provider != TaskSourceProvider::GithubPullRequests {
+            return Ok(());
+        }
+        let task_ids = self
+            .store
+            .issue_links()
+            .iter()
+            .filter(|link| {
+                link.provider == IssueLinkProvider::PullRequest
+                    && link.source_id.as_deref() == Some(source.id.as_str())
+                    && link.head_oid.is_some()
+            })
+            .map(|link| link.task_id.clone())
+            .collect::<Vec<_>>();
+        self.release_superseded_head_verdicts(&task_ids, now_epoch_ms)
     }
 
     /// A Task of the source's Project that already holds the candidate's head

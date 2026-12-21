@@ -1002,6 +1002,7 @@ mod tests {
             epic_key: None,
             epic_summary: None,
             pull_request: Some(termloop_core::TaskSourcePullRequestFacts {
+                head_oid: None,
                 number,
                 repository_owner: "acme".into(),
                 repository_name: "widgets".into(),

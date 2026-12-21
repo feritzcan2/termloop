@@ -77,6 +77,7 @@ impl CoreRuntime {
                     &capability.project_id,
                     &task_id,
                     &claim.result,
+                    self.claimed_step_head_oid(capability),
                 )? {
                     Ok(plan) => (plan, None),
                     Err(reason) => {

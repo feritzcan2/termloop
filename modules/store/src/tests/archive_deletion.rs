@@ -266,6 +266,7 @@ fn archived_task_deletion_frees_its_jira_issue_for_a_fresh_import() {
         )
         .unwrap();
     let link = |task_id: &str| IssueLink {
+        head_oid: None,
         task_id: task_id.into(),
         provider: IssueLinkProvider::Jira,
         external_ref: "TERM-42".into(),

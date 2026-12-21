@@ -1,6 +1,9 @@
 //! Playbook step claims. TermLoop evaluates each step in its own evaluator,
 //! so a step claim never waits on, belongs to, or is invalidated by the
-//! Steward session. An enabled Steward only marks the Project's automation on.
+//! Steward session. An enabled Steward marks the Project's automation on for
+//! every Task. Without one, an enabled GitHub pull-request Task Source turns
+//! it on only for the Tasks that source imported: nobody opens those Tasks or
+//! starts their work, so nothing else would walk them through the Playbook.
 
 use super::*;
 
@@ -13,10 +16,37 @@ impl CoreRuntime {
             .cloned()
     }
 
-    /// Whether this Project's Playbook automation is on. A step check stays
-    /// valid across Steward relaunches, model changes, and busy turns.
+    /// Whether this Project's Playbook automation is on for any Task. A step
+    /// check stays valid across Steward relaunches, model changes, and busy
+    /// turns.
     pub(crate) fn playbook_automation_enabled(&self, project_id: &str) -> bool {
         self.playbook_steward(project_id).is_some()
+            || self.project_has_enabled_pull_request_source(project_id)
+    }
+
+    /// Whether this Project's Playbook automation is on for this Task: every
+    /// Task under an enabled Steward, and otherwise only a Task an enabled
+    /// pull-request source of the Project imported.
+    pub(crate) fn playbook_automation_covers_task(&self, project_id: &str, task_id: &str) -> bool {
+        self.playbook_steward(project_id).is_some()
+            || self
+                .enabled_pull_request_import_link(task_id)
+                .is_some_and(|_| {
+                    self.store
+                        .tasks()
+                        .iter()
+                        .any(|task| task.id == task_id && task.project_id == project_id)
+                })
+    }
+
+    /// Whether this Task is left out of a Project whose automation runs only
+    /// for pull-request imports. Under an enabled Steward, or with no
+    /// automation at all, no Task is left out, so those Projects schedule
+    /// and show their steps exactly as before.
+    pub(crate) fn playbook_task_left_out(&self, project_id: &str, task_id: &str) -> bool {
+        self.playbook_steward(project_id).is_none()
+            && self.project_has_enabled_pull_request_source(project_id)
+            && !self.playbook_automation_covers_task(project_id, task_id)
     }
 
     /// When the active step `routine_id` evaluates is outside its hours at
@@ -87,9 +117,12 @@ impl CoreRuntime {
         if check_id.trim().is_empty() || check_id.len() > 128 {
             return Err(CoreError::InvalidParams("checkId".into()));
         }
-        let Some(steward) = self.playbook_steward(project_id) else {
+        if !self.playbook_automation_enabled(project_id) {
             return Ok(None);
-        };
+        }
+        // Without a Steward these stay empty and zero: a step claim never
+        // belongs to a Steward session.
+        let steward = self.playbook_steward(project_id);
         self.initialize_routine_schedules();
         if self.project_step_check_count(project_id) >= PROJECT_STEP_CHECKS_MAX {
             return Ok(None);
@@ -101,6 +134,9 @@ impl CoreRuntime {
             let Some(task_id) = step.waiting.first().map(|task| task.task_id.clone()) else {
                 continue;
             };
+            if !self.playbook_automation_covers_task(project_id, &task_id) {
+                continue;
+            }
             // "Run now" overrides exactly one Task's wait: the Task named in
             // Task details, or the first Task claimed for an unnamed request.
             // Every other Task at the step still waits for its own due time.
@@ -129,8 +165,10 @@ impl CoreRuntime {
                 generation: routine.generation,
                 claimed_at_epoch_ms: now_epoch_ms,
                 deadline_epoch_ms: now_epoch_ms.saturating_add(CHECK_DEADLINE_MAX_MS),
-                steward_generation: steward.generation,
-                steward_session_id: steward.executor_session_id.clone().unwrap_or_default(),
+                steward_generation: steward.as_ref().map_or(0, |steward| steward.generation),
+                steward_session_id: steward
+                    .and_then(|steward| steward.executor_session_id)
+                    .unwrap_or_default(),
             };
             self.hold_routine_check(&routine.id, &capability, Some(&step));
             return Ok(Some(StewardRoutineClaim {
@@ -150,13 +188,23 @@ impl CoreRuntime {
     /// evaluation slots. Each claim is for one Task and is routed to its own
     /// evaluator; none of them waits for the Steward.
     pub fn admit_due_playbook_steps(&mut self, now_epoch_ms: u64) -> Vec<StewardRoutineClaim> {
-        let project_ids = self
+        // Steward Projects in their usual order, then Projects whose
+        // automation runs for pull-request imports alone.
+        let mut project_ids = self
             .store
             .steward_configurations()
             .iter()
             .filter(|steward| steward.enabled)
             .map(|steward| steward.project_id.clone())
             .collect::<Vec<_>>();
+        for source in self.store.task_source_configurations() {
+            if source.enabled
+                && source.provider == termloop_domain::TaskSourceProvider::GithubPullRequests
+                && !project_ids.contains(&source.project_id)
+            {
+                project_ids.push(source.project_id.clone());
+            }
+        }
         let mut claims = Vec::new();
         for project_id in project_ids {
             while let Ok(Some(claim)) = self.claim_next_playbook_step(
@@ -338,6 +386,124 @@ mod tests {
             .unwrap()
             .capability
             .is_some()
+    }
+
+    fn claimed_task(claim: &super::super::StewardRoutineClaim) -> String {
+        claim.result["step"]["tasks"][0]["taskId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_pull_request_source_runs_the_playbook_for_its_imports_without_a_steward() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            HEAD_A, import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        let (mut runtime, root, project_id) = pipeline_runtime_with_steward(false);
+        // No Steward and no pull-request source: nothing is automated.
+        assert!(!runtime.playbook_automation_enabled(&project_id));
+        assert!(runtime.admit_due_playbook_steps(NOW).is_empty());
+
+        import_pull_request_task(&mut runtime, &root, &project_id, Some(HEAD_A));
+        assert!(runtime.playbook_automation_enabled(&project_id));
+        assert!(runtime.playbook_automation_covers_task(&project_id, "pr-task"));
+        assert!(!runtime.playbook_automation_covers_task(&project_id, "task-1"));
+        // Only the imported Task is claimed; the desktop Tasks at the same
+        // step are left alone and never keep the scheduler due.
+        let claims = runtime.admit_due_playbook_steps(NOW);
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claimed_task(&claims[0]), "pr-task");
+        let capability = claims[0].capability.clone().unwrap();
+        assert_eq!(capability.steward_generation, 0);
+        assert!(capability.steward_session_id.is_empty());
+        assert!(runtime.admit_due_playbook_steps(NOW).is_empty());
+        assert_eq!(runtime.next_playbook_step_epoch_ms(NOW), None);
+        assert!(runtime.validate_current_check(&capability, NOW + 1).is_ok());
+        // The claim is answered without any Steward session.
+        let result = runtime
+            .report_steward_step_verdicts(
+                &capability,
+                vec![
+                    crate::companion_integrations::playbook_runtime::StewardStepVerdict {
+                        task_id: "pr-task".into(),
+                        verdict: termloop_domain::PlaybookStepVerdict::Passed,
+                        evidence: "Reviewed and approved.".into(),
+                        due_in_seconds: None,
+                        waiting_on: None,
+                    },
+                ],
+                "pass".into(),
+                NOW + 2,
+            )
+            .unwrap();
+        assert_eq!(result["passedCount"], 1);
+        assert!(runtime.current_enabled_steward_wake(&project_id).is_none());
+
+        // Disabling the source turns the automation off again.
+        let revision = runtime.state_revision();
+        runtime
+            .update_pull_request_task_source(
+                "pr-source",
+                "Team pull requests".into(),
+                false,
+                vec!["main".into()],
+                "review",
+                5,
+                300,
+                1,
+                revision,
+                NOW + 3,
+            )
+            .unwrap();
+        assert!(!runtime.playbook_automation_enabled(&project_id));
+        assert!(!runtime.playbook_automation_covers_task(&project_id, "pr-task"));
+        assert!(runtime.admit_due_playbook_steps(NOW + 4).is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_desktop_task_run_now_is_refused_where_only_imports_are_automated() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        let (mut runtime, root, project_id) = pipeline_runtime_with_steward(false);
+        import_pull_request_task(&mut runtime, &root, &project_id, None);
+        let routine_id = runtime
+            .store
+            .playbook_for_project(&project_id)
+            .unwrap()
+            .milestones[0]
+            .routine_id
+            .clone();
+        assert!(matches!(
+            runtime.run_task_routine_now(&routine_id, "task-1", NOW),
+            Err(crate::CoreError::PlaybookStepIdle)
+        ));
+        // An unknown head commit changes nothing about who is checked.
+        let claims = runtime.admit_due_playbook_steps(NOW);
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claimed_task(&claims[0]), "pr-task");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn an_enabled_steward_still_checks_every_task_beside_a_pull_request_source() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            HEAD_A, import_pull_request_task, pipeline_runtime,
+        };
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        import_pull_request_task(&mut runtime, &root, &project_id, Some(HEAD_A));
+        assert!(runtime.playbook_automation_covers_task(&project_id, "task-1"));
+        assert!(!runtime.playbook_task_left_out(&project_id, "task-1"));
+        let mut tasks = runtime
+            .admit_due_playbook_steps(NOW)
+            .iter()
+            .map(claimed_task)
+            .collect::<Vec<_>>();
+        tasks.sort();
+        assert_eq!(tasks, vec!["pr-task", "task-1", "task-2"]);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]
