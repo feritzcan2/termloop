@@ -7,7 +7,7 @@
     - `#/projects/<projectId>/changes/<taskId>`  one change's path */
 export type Route =
   | Readonly<{ view: "overview" }>
-  | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean }>
+  | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>;
 
 function decode(segment: string): string | null {
@@ -27,7 +27,13 @@ export function parseRoute(hash: string): Route {
   const projectId = decode(segments[1]);
   if (!projectId) return { view: "overview" };
   if (segments.length === 2) {
-    return { view: "board", projectId, attentionOnly: query.split("&").includes("attention") };
+    const flags = query.split("&");
+    return {
+      view: "board",
+      projectId,
+      attentionOnly: flags.includes("attention"),
+      ...(flags.includes("list") ? { layout: "list" as const } : {}),
+    };
   }
   if (segments[2] === "changes" && segments[3] && segments.length === 4) {
     const taskId = decode(segments[3]);
@@ -40,8 +46,10 @@ export function routeHref(route: Route): string {
   switch (route.view) {
     case "overview":
       return "#/";
-    case "board":
-      return `#/projects/${encodeURIComponent(route.projectId)}${route.attentionOnly ? "?attention" : ""}`;
+    case "board": {
+      const flags = [route.attentionOnly ? "attention" : "", route.layout === "list" ? "list" : ""].filter(Boolean);
+      return `#/projects/${encodeURIComponent(route.projectId)}${flags.length ? `?${flags.join("&")}` : ""}`;
+    }
     case "change":
       return `#/projects/${encodeURIComponent(route.projectId)}/changes/${encodeURIComponent(route.taskId)}`;
   }

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Attention, CurrentVerdict, GateKind, PullRequestView, StepState } from "../model/change-model.js";
 import { formatElapsed, formatTimestamp, isAging } from "../model/duration.js";
+import { GateIcon, Glyph, StatusIcon } from "./icons.js";
 
 const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   passed: "Passed",
@@ -25,36 +26,30 @@ const GATE_LABELS: Record<GateKind, string> = {
   deterministic: "Deterministic check",
 };
 
-export function VerdictBadge(props: { verdict: CurrentVerdict }) {
-  return <span className={`verdict verdict-${props.verdict}`}>
-    <span className="verdict-dot" aria-hidden="true" />{VERDICT_LABELS[props.verdict]}
+export function verdictLabel(verdict: CurrentVerdict): string {
+  return VERDICT_LABELS[verdict];
+}
+
+/** A status chip: a ring glyph that carries the colour, and a text label. */
+export function VerdictBadge(props: { verdict: CurrentVerdict; bare?: boolean }) {
+  return <span className={`status-chip status-${props.verdict}${props.bare ? " bare" : ""}`} title={props.bare ? VERDICT_LABELS[props.verdict] : undefined}>
+    <StatusIcon tone={props.verdict} />
+    {props.bare ? <span className="visually-hidden">{VERDICT_LABELS[props.verdict]}</span> : VERDICT_LABELS[props.verdict]}
   </span>;
 }
 
 export function StepStateBadge(props: { state: StepState }) {
-  return <span className={`verdict verdict-${props.state}`}>
-    <span className="verdict-dot" aria-hidden="true" />{STEP_LABELS[props.state]}
+  return <span className={`status-chip status-${props.state}`}>
+    <StatusIcon tone={props.state} />{STEP_LABELS[props.state]}
   </span>;
 }
 
 export function GateBadge(props: { gate: GateKind; compact?: boolean }) {
   const label = GATE_LABELS[props.gate];
-  return <span className={`gate gate-${props.gate}`} title={`Gate: ${label}`}>
-    <GateGlyph gate={props.gate} />
+  return <span className={`gate gate-${props.gate}${props.compact ? " compact" : ""}`} title={`Gate: ${label}`}>
+    <GateIcon gate={props.gate} />
     {props.compact ? <span className="visually-hidden">{label}</span> : <span>{label}</span>}
   </span>;
-}
-
-function GateGlyph(props: { gate: GateKind }) {
-  const common = { width: 12, height: 12, viewBox: "0 0 12 12", "aria-hidden": true, focusable: false } as const;
-  switch (props.gate) {
-    case "human":
-      return <svg {...common}><circle cx="6" cy="3.6" r="2.1" fill="currentColor" /><path d="M1.8 11c.3-2.6 2-4 4.2-4s3.9 1.4 4.2 4" fill="currentColor" /></svg>;
-    case "deterministic":
-      return <svg {...common}><path d="M2 6.3 4.7 9 10 3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>;
-    default:
-      return <svg {...common}><path d="M6 1 7.2 4.8 11 6 7.2 7.2 6 11 4.8 7.2 1 6 4.8 4.8Z" fill="currentColor" /></svg>;
-  }
 }
 
 /** Elapsed time with the exact timestamp on hover; marked when aging. */
@@ -78,7 +73,7 @@ export function PullRequestRef(props: { pullRequest: PullRequestView }) {
 
 export function AttentionNote(props: { attention: Attention }) {
   return <p className={`attention attention-${props.attention.kind}`}>
-    <span className="attention-mark" aria-hidden="true">!</span>
+    <span className="attention-mark" aria-hidden="true"><Glyph name="attention" /></span>
     <span><span className="visually-hidden">Needs a person: </span>{props.attention.label}</span>
   </p>;
 }
@@ -89,4 +84,23 @@ export function StatePanel(props: { tone?: "neutral" | "error"; title: string; c
     <h2>{props.title}</h2>
     {props.children}
   </section>;
+}
+
+export type Crumb = Readonly<{ label: string; href?: string }>;
+
+/** The bar at the top of every page: where you are, and the view's tools. */
+export function PageHead(props: { crumbs: readonly Crumb[]; children?: ReactNode }) {
+  const last = props.crumbs.length - 1;
+  return <header className="page-head">
+    <nav className="crumbs" aria-label="Breadcrumb">
+      <ol>
+        {props.crumbs.map((crumb, index) => <li key={`${index}:${crumb.label}`}>
+          {index === last || !crumb.href
+            ? <span aria-current={index === last ? "page" : undefined}>{crumb.label}</span>
+            : <a href={crumb.href}>{crumb.label}</a>}
+        </li>)}
+      </ol>
+    </nav>
+    {props.children ? <div className="page-tools">{props.children}</div> : null}
+  </header>;
 }

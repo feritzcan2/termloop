@@ -19,9 +19,10 @@ describe("untrusted text in rendered views", () => {
   const change = findChange(snapshot, "proj-storefront", "task-xss")!;
   const detail = renderToStaticMarkup(createElement(ChangeDetailView, { change, now: NOW }));
   const board = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(storefront), attentionOnly: false, now: NOW }));
+  const list = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(storefront), attentionOnly: false, layout: "list", now: NOW }));
 
   it("renders markup in titles, branches and evidence as escaped text", () => {
-    for (const markup of [detail, board]) {
+    for (const markup of [detail, board, list]) {
       expect(markup).not.toMatch(/<img/i);
       expect(markup).not.toMatch(/<script/i);
       expect(markup).toContain("&lt;img src=x onerror=alert(1)&gt;");
@@ -31,7 +32,7 @@ describe("untrusted text in rendered views", () => {
   });
 
   it("links only to https URLs or in-app hash routes", () => {
-    for (const markup of [detail, board]) {
+    for (const markup of [detail, board, list]) {
       const links = hrefs(markup);
       expect(links.length).toBeGreaterThan(0);
       for (const href of links) expect(href.startsWith("https://") || href.startsWith("#/")).toBe(true);
@@ -59,6 +60,15 @@ describe("views render the fixture", () => {
     const markup = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(storefront), attentionOnly: true, now: NOW }));
     expect(markup).toContain("Move checkout to the new cart service");
     expect(markup).not.toContain("Lazy-load hero images");
+  });
+
+  it("shows the list layout grouped by step, keeping the filter and layout in its links", () => {
+    const markup = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(storefront), attentionOnly: true, layout: "list", now: NOW }));
+    expect(markup).toContain("Move checkout to the new cart service");
+    expect(markup).not.toContain("Lazy-load hero images");
+    expect(markup).toContain('href="#/projects/proj-storefront?list"');
+    expect(markup).toContain('href="#/projects/proj-storefront?attention"');
+    expect(markup).toMatch(/aria-current="true"[^>]*>.*List/);
   });
 
   it("shows the empty state for a Project without changes", () => {
