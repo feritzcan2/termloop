@@ -1,0 +1,38 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { ProjectionState } from "../state/projection-store.js";
+import { parseRoute, type Route } from "../state/route.js";
+
+/** What the views need from the projection: the store shape, not the store
+    class, so tests can hand in a fixed state. */
+export type ProjectionSource = Readonly<{
+  getState(): ProjectionState;
+  subscribe(listener: () => void): () => void;
+}>;
+
+export function useProjection(source: ProjectionSource): ProjectionState {
+  return useSyncExternalStore(source.subscribe, source.getState, source.getState);
+}
+
+function subscribeHash(listener: () => void): () => void {
+  window.addEventListener("hashchange", listener);
+  return () => window.removeEventListener("hashchange", listener);
+}
+
+function currentHash(): string {
+  return window.location.hash;
+}
+
+export function useRoute(): Route {
+  const hash = useSyncExternalStore(subscribeHash, currentHash, () => "");
+  return parseRoute(hash);
+}
+
+/** The dashboard clock, ticking often enough for minute-resolution ages. */
+export function useNow(intervalMs = 15_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+  return now;
+}

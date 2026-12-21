@@ -1,0 +1,78 @@
+/* Design tokens copied from clients/desktop/src/app.css so the dashboard reads
+   as the same product. Keep values in step by hand; this package must not
+   import from the desktop client. Dashboard-only tokens sit at the end. */
+:root {
+  color-scheme: dark;
+  --font-ui: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, monospace;
+  --bg-app: #1e2325;
+  --bg-sidebar: #303537;
+  --bg-toolbar: #1e2325;
+  --bg-raised: #2b3032;
+  --bg-hover: #353a3c;
+  --border: #353a3c;
+  --border-strong: #434749;
+  --text: #dededf;
+  --text-secondary: #9aa0a1;
+  --text-muted: #868c8e;
+  --accent: #66b3ff;
+  --accent-strong: #8ec8ff;
+  --accent-wash: rgba(102, 179, 255, .12);
+  --success: #5cc995;
+  --warning: #d9aa5f;
+  --danger: #e1757e;
+  --rule: rgba(255, 255, 255, .08);
+  --hover: rgba(255, 255, 255, .05);
+  --state-running: #e67a14;
+  --state-attention: #c29414;
+  --state-done: #0d8547;
+  --state-error: #c93d36;
+  --radius: 8px;
+  --shadow-menu: 0 18px 52px rgba(0, 0, 0, .58), 0 0 0 1px rgba(255, 255, 255, .025);
+
+  /* Dashboard-only */
+  --bg-column: #252a2c;
+  --bg-card: #2b3032;
+  --success-wash: rgba(92, 201, 149, .14);
+  --warning-wash: rgba(217, 170, 95, .16);
+  --danger-wash: rgba(225, 117, 126, .16);
+  --attention: #ff8f6b;
+  --attention-wash: rgba(255, 143, 107, .14);
+  --focus: #8ec8ff;
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+  --bg-app: #eef2f7;
+  --bg-sidebar: #f8fafc;
+  --bg-toolbar: #ffffff;
+  --bg-raised: #ffffff;
+  --bg-hover: #eef2f7;
+  --border: #d9e0e8;
+  --border-strong: #c4ced9;
+  --text: #182235;
+  --text-secondary: #475569;
+  --text-muted: #5f6b7e;
+  --accent: #1468a8;
+  --accent-strong: #0f5b94;
+  --accent-wash: rgba(20, 104, 168, .1);
+  --success: #18794e;
+  --warning: #8a5a00;
+  --danger: #b42331;
+  --rule: rgba(15, 23, 42, .1);
+  --hover: rgba(15, 23, 42, .055);
+  --state-running: #a84f00;
+  --state-attention: #8a6500;
+  --state-done: #087443;
+  --state-error: #b42331;
+  --shadow-menu: 0 18px 52px rgba(15, 23, 42, .18), 0 0 0 1px rgba(15, 23, 42, .04);
+
+  --bg-column: #e4e9f0;
+  --bg-card: #ffffff;
+  --success-wash: rgba(24, 121, 78, .1);
+  --warning-wash: rgba(138, 90, 0, .1);
+  --danger-wash: rgba(180, 35, 49, .09);
+  --attention: #b44725;
+  --attention-wash: rgba(180, 71, 37, .09);
+  --focus: #1468a8;
+}
