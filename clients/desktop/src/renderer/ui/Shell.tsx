@@ -79,7 +79,8 @@ import { ProviderHistoryRepairDialog } from "./ProviderHistoryRepairDialog.js";
 import { WorkflowCloseDialog, type WorkflowCloseTarget } from "./WorkflowCloseDialog.js";
 import { SidebarSessionDndProvider, isProjectRelocationDragCandidate, isTaskRelocationDragCandidate, useOptionalSidebarSessionDnd } from "./SidebarSessionDnd.js";
 import { ActiveAgentRail, type ActiveAgentTaskIdentity } from "./ActiveAgentRail.js";
-import { AllProjectsRail, agentsWaitingInOtherProjects } from "./AllProjectsRail.js";
+import { AllProjectsRail, agentsWaitingInOtherProjects, allProjectsAgentCounts } from "./AllProjectsRail.js";
+import { AllProjectsMenuItem, AllProjectsTriggerCopy, allProjectsScopeSummary } from "./AllProjectsScope.js";
 import { activeAgentWorkflows, workflowAgentGroups, workflowAgentLabels } from "./active-agent-workflows.js";
 import { HistoryRail } from "./HistoryRail.js";
 import { playbookBuilderSession } from "../prompt-improver-session-link.js";
@@ -728,11 +729,11 @@ export function Shell(props: ShellProps) {
   }, []);
   const [contextBankRefreshToken, setContextBankRefreshToken] = useState(0);
   const [workspaceViewMemory, setWorkspaceViewMemory] = useState(readWorkspaceViewMemory);
-  /// The cross-Project agent view is one window-wide choice laid over each
-  /// Project's remembered rail. It is a place to look, not a second Project
-  /// switcher: choosing a Project rail or choosing another Project in the
-  /// switcher closes it. Opening one of its rows selects that row's Project
-  /// but keeps the view open, so the user can move from agent to agent.
+  /// The cross-Project agent view is one window-wide scope laid over each
+  /// Project's remembered rail, chosen as "All Projects" in the Project
+  /// switcher. Choosing a Project there, or a Project rail, leaves it. Opening
+  /// one of its rows selects that row's Project but keeps the scope, so the
+  /// user can move from agent to agent.
   const [allProjectsMemory, setAllProjectsMemory] = useState(readAllProjectsViewMemory);
   const updateAllProjectsMemory = useCallback((update: (current: AllProjectsViewMemory) => AllProjectsViewMemory) => {
     setAllProjectsMemory((current) => {
@@ -752,6 +753,12 @@ export function Shell(props: ShellProps) {
       setWorkspaceViewMemory((current) => rememberWorkspaceView(current, props.selectedProject?.id, view));
     }
   }, [props.selectedProject?.id, updateAllProjectsMemory]);
+  /// Choosing a Project in the switcher leaves the all-Projects scope even
+  /// when it is the Project already selected underneath, which no Project
+  /// change would report.
+  const leaveAllProjects = useCallback(() => {
+    updateAllProjectsMemory((current) => current.open ? { ...current, open: false } : current);
+  }, [updateAllProjectsMemory]);
   const allProjectsSelectedProjectId = useRef(props.selectedProject?.id);
   /// The Project the view itself switched to, so that switch does not close it.
   const allProjectsOpenedProjectId = useRef<string | undefined>(undefined);
@@ -870,6 +877,13 @@ export function Shell(props: ShellProps) {
       ? agentsWaitingInOtherProjects(props.allSessions ?? [], props.selectedProject?.id, statusesById, props.reviewReadySessionIds)
       : 0,
     [allProjectsAvailable, props.allSessions, props.reviewReadySessionIds, props.selectedProject?.id, statusesById],
+  );
+  const allProjectsScope = workspaceView === "allProjects";
+  const allProjectsSummary = useMemo(
+    () => allProjectsScope
+      ? allProjectsScopeSummary(allProjectsAgentCounts(props.allSessions ?? [], statusesById, props.reviewReadySessionIds))
+      : "",
+    [allProjectsScope, props.allSessions, props.reviewReadySessionIds, statusesById],
   );
   /// Favorites and remembered activity are kept per Project; across Projects
   /// they only order rows, so the cross-Project view reads them merged.
@@ -1808,7 +1822,8 @@ export function Shell(props: ShellProps) {
             <div className="brand-actions"><button className="icon-button quiet" title="Command palette" aria-label="Open command palette" aria-keyshortcuts="Control+Shift+P Meta+Shift+P" onClick={openCommandPalette}><Icon name="search" /></button><button className="icon-button quiet" title="Add Project" aria-label="Add Project" onClick={props.openProjectDialog}><Icon name="add" /></button></div>
           </header>
           <ProjectCheckoutHeader
-            {...(props.selectedProject
+            allProjects={allProjectsScope}
+            {...(props.selectedProject && !allProjectsScope
               ? { changes: { summary: props.projectWorktreeSummary, open: () => setChangesPresentation({ kind: "project" }) } }
               : {})}
           >
@@ -1821,7 +1836,8 @@ export function Shell(props: ShellProps) {
                 aria-label="Current Project"
                 aria-haspopup="menu"
                 aria-expanded={projectMenuOpen}
-                data-selected-project-id={props.selectedProject?.id ?? ""}
+                data-selected-project-id={allProjectsScope ? "" : props.selectedProject?.id ?? ""}
+                data-all-projects-scope={allProjectsScope ? "true" : undefined}
                 disabled={orderedProjects.length === 0}
                 onClick={() => setProjectMenuOpen((open) => !open)}
                 onKeyDown={(event) => {
@@ -1830,16 +1846,21 @@ export function Shell(props: ShellProps) {
                   setProjectMenuOpen(true);
                 }}
               >
-                <span className="project-avatar" aria-hidden="true">{props.selectedProject?.name.slice(0, 1).toUpperCase() ?? "–"}</span>
-                <span className="project-trigger-copy">
-                  <strong id="project-title">{props.selectedProject?.name ?? "No Project"}</strong>
-                  {showSettingsScope
-                    ? <small>{scopeName}{selectedConnectionProfileId !== "local" ? " · Remote" : ""}{connectionStatusSuffix(props.selectedProject?.connectionState, props.selectedProject?.connectionMessage)}</small>
-                    : null}
-                </span>
+                {allProjectsScope ? <AllProjectsTriggerCopy summary={allProjectsSummary} /> : <>
+                  <span className="project-avatar" aria-hidden="true">{props.selectedProject?.name.slice(0, 1).toUpperCase() ?? "–"}</span>
+                  <span className="project-trigger-copy">
+                    <strong id="project-title">{props.selectedProject?.name ?? "No Project"}</strong>
+                    {showSettingsScope
+                      ? <small>{scopeName}{selectedConnectionProfileId !== "local" ? " · Remote" : ""}{connectionStatusSuffix(props.selectedProject?.connectionState, props.selectedProject?.connectionMessage)}</small>
+                      : null}
+                  </span>
+                </>}
+                {!allProjectsScope && otherProjectsAttentionCount > 0
+                  ? <span className="workspace-view-attention project-trigger-attention" role="img" aria-label={`${otherProjectsAttentionCount} agents in other Projects need you`} />
+                  : null}
                 <Icon name="chevronDown" />
               </button>
-              {selectedSourceOffline && props.selectedProject ? (
+              {selectedSourceOffline && props.selectedProject && !allProjectsScope ? (
                 <ProjectSourceRefreshButton
                   sourceName={props.selectedProject.connectionProfileName ?? props.selectedProject.name}
                   refresh={() => props.reconnectSource(selectedConnectionProfileId)}
@@ -1886,8 +1907,8 @@ export function Shell(props: ShellProps) {
                 return { agentLabel: agentName(session), stateLabel: state.label ?? (state.id === "idle" ? "Idle" : state.id === "live" ? "Running" : "No status"), tone: state.tone };
               }}
             /> : undefined}
-            setupDevServer={props.selectedProject && !devServerRun ? () => setRunEditor("new") : undefined}
-            runDevServer={props.selectedProject && devServerRun ? {
+            setupDevServer={props.selectedProject && !devServerRun && !allProjectsScope ? () => setRunEditor("new") : undefined}
+            runDevServer={props.selectedProject && devServerRun && !allProjectsScope ? {
               name: devServerRun.name,
               running: projectRunLive,
               edit: () => setRunEditor(devServerRun),
@@ -1901,8 +1922,11 @@ export function Shell(props: ShellProps) {
             } : undefined}
             attentionCount={activeAgentAttentionCount}
             taskAttentionCount={taskAttentionCount}
-            showAllProjects={allProjectsAvailable}
-            otherProjectsAttentionCount={otherProjectsAttentionCount}
+            allProjectsGrouping={allProjectsScope ? {
+              groupBy: allProjectsMemory.groupBy,
+              select: (groupBy) => updateAllProjectsMemory((current) => setAllProjectsGrouping(current, groupBy)),
+            } : undefined}
+            launchProjectName={allProjectsScope ? props.selectedProject?.name : undefined}
             viewAction={workspaceView === "overview"
                 ? { label: "Create Task", icon: "add", disabled, run: () => setTaskCreateRequested(true) }
                 : workspaceView === "agents" || workspaceView === "allProjects"
@@ -2048,7 +2072,6 @@ export function Shell(props: ShellProps) {
             favoriteSessionIds={allProjectsFavoriteSessionIds}
             rememberedActivityBySessionId={allProjectsRememberedActivity}
             groupBy={allProjectsMemory.groupBy}
-            setGroupBy={(groupBy) => updateAllProjectsMemory((current) => setAllProjectsGrouping(current, groupBy))}
             collapsedProjectIds={allProjectsMemory.collapsedProjectIds}
             toggleProjectGroup={(projectId) => updateAllProjectsMemory((current) => toggleAllProjectsGroup(current, projectId))}
             collapsedSections={allProjectsMemory.collapsedSections}
@@ -2533,19 +2556,29 @@ export function Shell(props: ShellProps) {
         <>
           <button className="project-menu-backdrop" type="button" tabIndex={-1} aria-hidden="true" onClick={() => closeProjectMenu()} />
           <div ref={projectMenuRef} className="project-menu" style={projectMenuStyle} role="menu" aria-label="Project menu" onKeyDown={handleProjectMenuKeyDown}>
+            {allProjectsAvailable ? <>
+              <AllProjectsMenuItem
+                selected={allProjectsScope}
+                waitingCount={otherProjectsAttentionCount}
+                select={() => { setWorkspaceView("allProjects"); closeProjectMenu(true); }}
+              />
+              <div className="project-menu-divider" role="separator" />
+            </> : null}
             <ProjectMenuList
               projects={orderedProjects}
               groups={projectSourceGroups}
               showGroups={showProjectSourceGroups}
-              selectedProjectId={props.selectedProject?.id}
+              selectedProjectId={allProjectsScope ? undefined : props.selectedProject?.id}
               platform={platform}
-              select={(projectId) => { selectProject(projectId); closeProjectMenu(true); }}
+              select={(projectId) => { leaveAllProjects(); selectProject(projectId); closeProjectMenu(true); }}
               reorder={reorderProject}
             />
-            <div className="project-menu-divider" role="separator" />
-            <button type="button" role="menuitem" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); openStagePage({ kind: "taskSettings" }); }}><Icon name="settings" /><span className="project-menu-label">Task Settings</span></button>
-            <button type="button" role="menuitem" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); setEditProjectOpen(true); }}><Icon name="edit" /><span className="project-menu-label">Edit Project</span></button>
-            <button type="button" role="menuitem" className="danger" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); setDeleteProjectOpen(true); }}><Icon name="trash" /><span className="project-menu-label">Delete Project</span></button>
+            {allProjectsScope ? null : <>
+              <div className="project-menu-divider" role="separator" />
+              <button type="button" role="menuitem" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); openStagePage({ kind: "taskSettings" }); }}><Icon name="settings" /><span className="project-menu-label">Task Settings</span></button>
+              <button type="button" role="menuitem" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); setEditProjectOpen(true); }}><Icon name="edit" /><span className="project-menu-label">Edit Project</span></button>
+              <button type="button" role="menuitem" className="danger" disabled={projectActionDisabled} onClick={() => { closeProjectMenu(); setDeleteProjectOpen(true); }}><Icon name="trash" /><span className="project-menu-label">Delete Project</span></button>
+            </>}
           </div>
         </>
       ) : null}
