@@ -17,6 +17,7 @@ mod observer;
 mod projection;
 mod proposal;
 mod pull_request;
+mod pull_request_landing;
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
@@ -32,6 +33,7 @@ pub use pull_request::{
     TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
     TaskSourceRefreshRequest,
 };
+pub use pull_request_landing::{FollowedTaskChange, PullRequestLandingObservation};
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -649,8 +651,10 @@ impl CoreRuntime {
         entry.refresh_started_at_epoch_ms = None;
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
         entry.observation_sequence = sequence;
+        let mut landings = None;
         match outcome.into_observation() {
             Ok(result) => {
+                landings = result.landings;
                 let mut truncated = result.truncated || result.candidates.len() > 50;
                 let mut current_ids = HashSet::new();
                 let mut candidates = Vec::with_capacity(result.candidates.len().min(50));
@@ -694,6 +698,40 @@ impl CoreRuntime {
         let candidate_count = entry.candidates.len();
         let truncated = entry.truncated;
         self.apply_remote_task_updates(&source, sequence, now_epoch_ms)?;
+        let open_external_ids = self
+            .task_source_runtime
+            .entries
+            .get(&source.id)
+            .map(|entry| {
+                entry
+                    .candidates
+                    .iter()
+                    .filter(|observation| {
+                        observation.matches_scope && observation.observation_sequence == sequence
+                    })
+                    .map(|observation| observation.candidate.external_id.clone())
+                    .collect::<HashSet<_>>()
+            })
+            .unwrap_or_default();
+        // A failed refresh observed nothing open, so it clears no marker.
+        let refreshed = self
+            .task_source_runtime
+            .entries
+            .get(&source.id)
+            .is_some_and(|entry| entry.failure.is_none());
+        if refreshed {
+            let landing_failure = landings.as_ref().and_then(|landings| landings.failure);
+            // What the pass did learn is kept even when part of it failed.
+            self.apply_pull_request_landings(&source, landings, &open_external_ids)?;
+            // Candidates were observed; landing tracking was not complete.
+            // The source asks for attention until a pass has no such
+            // failure, and it never delays the next candidate refresh.
+            if let Some(failure) = landing_failure
+                && let Some(entry) = self.task_source_runtime.entries.get_mut(&source.id)
+            {
+                entry.failure = Some(failure);
+            }
+        }
         Ok(TaskSourceRefreshApply {
             source_id: plan.source_id,
             candidate_count,
@@ -927,6 +965,7 @@ impl CoreRuntime {
             url: Some(candidate.candidate.url),
             sync_authority: IssueLinkSyncAuthority::None,
             head_oid,
+            pull_request_closed_unmerged: false,
         };
         self.store
             .insert_task_from_source(&self.write_authority, task.clone(), link)
@@ -1721,6 +1760,7 @@ mod tests {
                 &fixture.runtime.write_authority,
                 IssueLink {
                     head_oid: None,
+                    pull_request_closed_unmerged: false,
                     task_id: other_task["id"].as_str().unwrap().to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "TERM-42".into(),
@@ -1780,6 +1820,7 @@ mod tests {
                 &fixture.runtime.write_authority,
                 IssueLink {
                     head_oid: None,
+                    pull_request_closed_unmerged: false,
                     task_id: task_id.clone(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "term-42".into(),

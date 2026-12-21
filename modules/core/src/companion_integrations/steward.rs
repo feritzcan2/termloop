@@ -828,6 +828,7 @@ impl CoreRuntime {
                 &self.write_authority,
                 IssueLink {
                     head_oid: None,
+                    pull_request_closed_unmerged: false,
                     task_id: task_id.to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: normalized.external_ref,

@@ -154,6 +154,12 @@ impl Store {
             .issue_links
             .retain(|link| !task_ids.contains(&link.task_id));
         self.state
+            .task_landings
+            .retain(|landing| !task_ids.contains(&landing.task_id));
+        self.state
+            .pull_request_carrier_decisions
+            .retain(|decision| !task_ids.contains(&decision.task_id));
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         self.state

@@ -486,6 +486,12 @@ impl Store {
         self.state
             .issue_links
             .retain(|link| link.task_id != task_id);
+        self.state
+            .task_landings
+            .retain(|landing| landing.task_id != task_id);
+        self.state
+            .pull_request_carrier_decisions
+            .retain(|decision| decision.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress
@@ -613,6 +619,12 @@ impl Store {
         self.state
             .issue_links
             .retain(|link| link.task_id != task_id);
+        self.state
+            .task_landings
+            .retain(|landing| landing.task_id != task_id);
+        self.state
+            .pull_request_carrier_decisions
+            .retain(|decision| decision.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress

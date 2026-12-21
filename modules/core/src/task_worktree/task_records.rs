@@ -716,6 +716,31 @@ impl CoreRuntime {
             .and_then(|link| link.url.as_ref())
             .map_or(Value::Null, |url| json!(url));
         value["branches"] = self.task_branches_json(task);
+        // Optional for TermLoop Teams: where a pull-request Task's change
+        // landed, oldest first, and whether its pull request was closed
+        // without merging. Absent for every other Task.
+        let landings = self.task_landings(&task.id);
+        if !landings.is_empty() {
+            value["pull_request_landings"] = landings
+                .iter()
+                .map(|landing| {
+                    json!({
+                        "branch": landing.branch,
+                        "commit_oid": landing.commit_oid,
+                        "short_oid": termloop_domain::short_commit_oid(&landing.commit_oid),
+                        "pull_request_number": landing.pull_request_number,
+                        "landed_at_epoch_ms": landing.landed_at_epoch_ms,
+                    })
+                })
+                .collect();
+        }
+        if self.store.issue_links().iter().any(|link| {
+            link.task_id == task.id
+                && link.provider == IssueLinkProvider::PullRequest
+                && link.pull_request_closed_unmerged
+        }) {
+            value["pull_request_closed_unmerged"] = json!(true);
+        }
         // Current protocol always emits the durable generation. It remains optional in
         // the schema only so a new client can safely detect an older daemon.
         if let Some(operation) = self

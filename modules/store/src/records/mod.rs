@@ -19,6 +19,7 @@ mod session_admission;
 mod steward;
 mod task;
 pub(crate) mod task_branch;
+pub(crate) mod task_landing;
 mod task_source;
 mod terminal_restore;
 mod tracker;
@@ -26,4 +27,5 @@ mod workflow;
 
 pub use playbook::PlaybookApply;
 pub use steward::ProjectAssistantReset;
+pub use task_landing::PullRequestLandingUpdate;
 pub use task_source::TaskSourceRemoteUpdate;

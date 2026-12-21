@@ -10,6 +10,7 @@ mod jira_browse;
 mod jira_write;
 mod openai_voice;
 mod pull_request_changes;
+mod pull_request_landings;
 mod pull_request_people;
 mod repository_pull_requests;
 mod tracked_branch_pull_requests;
@@ -62,6 +63,11 @@ pub use repository_pull_requests::{
 pub use tracked_branch_pull_requests::{
     MAX_TRACKED_BASE_BRANCHES, MAX_TRACKED_BRANCH_PULL_REQUESTS, PullRequestAuthorAssociation,
     TrackedBranchPullRequest, TrackedBranchPullRequestList, valid_tracked_base_branch,
+};
+
+pub use pull_request_landings::{
+    CommitComparison, FollowedPullRequestState, MAX_FOLLOWED_PULL_REQUESTS,
+    MAX_MERGED_PULL_REQUESTS_PER_BRANCH, MergedPullRequest, TrackedBranchMerges,
 };
 
 pub use pull_request_changes::{

@@ -7,6 +7,7 @@
 //! or collaborator becomes a candidate; the import policy then turns
 //! candidates into Open Tasks bound to the head branch, with no worktree.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,6 +21,9 @@ use termloop_providers::{
     PullRequestAuthorAssociation, PullRequestState, TrackedBranchPullRequestList,
 };
 
+use super::pull_request_landing::{
+    FollowedTaskChange, PullRequestLandingObservation, is_carrier_branch, observe_landings,
+};
 use super::{
     TaskSourceCandidateSnapshot, TaskSourceConfiguration, TaskSourceFailure, TaskSourceMutation,
     TaskSourceRefreshOutcome, next_updated_at, normalized_name, refresh_request, same_jira_site,
@@ -45,6 +49,8 @@ pub struct TaskSourcePullRequestRefresh {
     project_folder: PathBuf,
     tracked_branches: Vec<String>,
     github: Option<GitHubClient>,
+    /// The Tasks this source imported, followed across tracked branches.
+    followed: Vec<FollowedTaskChange>,
 }
 
 impl std::fmt::Debug for TaskSourcePullRequestRefresh {
@@ -53,6 +59,7 @@ impl std::fmt::Debug for TaskSourcePullRequestRefresh {
             .debug_struct("TaskSourcePullRequestRefresh")
             .field("tracked_branches", &self.tracked_branches)
             .field("github", &self.github.is_some())
+            .field("followed", &self.followed.len())
             .finish_non_exhaustive()
     }
 }
@@ -62,6 +69,9 @@ impl std::fmt::Debug for TaskSourcePullRequestRefresh {
 pub struct TaskSourceObservation {
     pub candidates: Vec<TaskSourceCandidateSnapshot>,
     pub truncated: bool,
+    /// Where the source's Tasks' changes landed; `None` when nothing was
+    /// asked (no followed Tasks, or a Jira source).
+    pub landings: Option<PullRequestLandingObservation>,
 }
 
 /// Pull-request facts a candidate carries beyond the provider-neutral shape.
@@ -88,6 +98,7 @@ impl TaskSourceRefreshOutcome {
             Self::Success(result) => Ok(TaskSourceObservation {
                 truncated: result.truncated,
                 candidates: result.issues.into_iter().map(Into::into).collect(),
+                landings: None,
             }),
             Self::Observed(observation) => Ok(observation),
             Self::Failure {
@@ -136,21 +147,39 @@ impl TaskSourcePullRequestRefresh {
             .into_os_string()
             .into_string()
             .map_err(|_| scope_invalid)?;
-        let list = self
+        let github = self
             .github
             .as_ref()
-            .ok_or((TaskSourceFailure::ProviderUnavailable, None))?
+            .ok_or((TaskSourceFailure::ProviderUnavailable, None))?;
+        let list = github
             .list_tracked_branch_pull_requests(
                 &repository,
                 &self.tracked_branches,
                 PROVIDER_DEADLINE,
             )
             .map_err(|failure| (provider_failure(failure), retry_after(failure)))?;
-        Ok(pull_request_candidates(&repository, &repository_root, list))
+        let open_numbers = list
+            .pull_requests
+            .iter()
+            .map(|pull_request| pull_request.summary.number)
+            .collect::<HashSet<_>>();
+        let mut observation =
+            pull_request_candidates(&repository, &repository_root, &self.tracked_branches, list);
+        if !self.followed.is_empty() {
+            observation.landings = Some(observe_landings(
+                github,
+                &repository,
+                &self.tracked_branches,
+                &self.followed,
+                &open_numbers,
+                (termloop_platform::current_epoch_ms() / 60_000) as usize,
+            ));
+        }
+        Ok(observation)
     }
 }
 
-fn provider_failure(failure: ProviderFailure) -> TaskSourceFailure {
+pub(super) fn provider_failure(failure: ProviderFailure) -> TaskSourceFailure {
     match failure {
         ProviderFailure::Unauthorized => TaskSourceFailure::CredentialsInvalid,
         ProviderFailure::RateLimited => TaskSourceFailure::RateLimited,
@@ -198,12 +227,18 @@ pub(super) fn trusted_pull_request(
 pub(super) fn pull_request_candidates(
     repository: &GitHubRepository,
     repository_root: &str,
+    tracked_branches: &[String],
     list: TrackedBranchPullRequestList,
 ) -> TaskSourceObservation {
     let candidates = list
         .pull_requests
         .into_iter()
         .filter(|pull_request| trusted_pull_request(repository, pull_request))
+        // A promotion between tracked branches carries changes; it is never
+        // a change of its own.
+        .filter(|pull_request| {
+            !is_carrier_branch(&pull_request.summary.head_branch, tracked_branches)
+        })
         .filter_map(|pull_request| {
             let summary = pull_request.summary;
             let mut full_ref = b"refs/heads/".to_vec();
@@ -246,6 +281,7 @@ pub(super) fn pull_request_candidates(
     TaskSourceObservation {
         candidates,
         truncated: list.truncated,
+        landings: None,
     }
 }
 
@@ -439,6 +475,7 @@ impl CoreRuntime {
                     project_folder: self.task_source_project_folder(&source.project_id)?,
                     tracked_branches: source.tracked_branches.clone(),
                     github: self.github_client.clone(),
+                    followed: self.followed_task_changes(source),
                 })
             }
         })
@@ -550,7 +587,7 @@ fn tracked_branch_list(branches: Vec<String>) -> Result<Vec<String>, CoreError> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use termloop_domain::TaskStatus;
@@ -615,6 +652,7 @@ mod tests {
         pull_request_candidates(
             &repository(),
             root,
+            &["main".to_string(), "develop".to_string()],
             TrackedBranchPullRequestList {
                 pull_requests,
                 truncated: false,

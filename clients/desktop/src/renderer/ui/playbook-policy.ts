@@ -596,6 +596,7 @@ export function playbookCheckKindLabel(kind: PlaybookDeterministicCheckKind): st
     case "pullRequestChecksPassing": return "PR checks passing";
     case "pullRequestMerged": return "PR merged";
     case "branchCommitted": return "Committed";
+    case "changeReachedBranch": return "Change reached";
   }
 }
 
@@ -619,6 +620,7 @@ export function playbookCheckDescription(check: PlaybookDeterministicCheckDto): 
     case "pullRequestChecksPassing": return `Passes when the Task branch pull request${target} reports all build checks passing.`;
     case "pullRequestMerged": return `Passes when the Task branch pull request${target} is merged.`;
     case "branchCommitted": return "Passes when the Task branch has at least one commit of its own. Pushing is not required.";
+    case "changeReachedBranch": return `Passes when the Task's change has reached${check.baseBranch ? ` ${check.baseBranch}` : " the branch"}.`;
   }
 }
 

@@ -79,6 +79,7 @@ pub use playbook_waiting::{
     PlaybookWatchRefusal, builtin_watch_command, playbook_watches_are_valid,
     playbook_watches_in_use, watch_command_arguments,
 };
+mod task_landing;
 mod task_source;
 pub use playbook::{
     MINUTES_PER_DAY, PLAYBOOK_APPROVER_MAX_BYTES, PLAYBOOK_BASE_BRANCH_MAX_BYTES,
@@ -93,6 +94,10 @@ pub use playbook::{
     PlaybookPosition, PlaybookStepEvaluator, PlaybookStepEvaluatorModels, PlaybookStepProgress,
     PlaybookStepRewind, PlaybookStepVerdict, PlaybookStewardDelivery, PlaybookStewardRequest,
     PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
+};
+pub use task_landing::{
+    PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,
+    TASK_LANDINGS_PER_TASK_MAX, TaskLanding, short_commit_oid,
 };
 pub use task_source::{
     GITHUB_PULL_REQUEST_SITE_BASE_URL, TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
@@ -593,6 +598,11 @@ pub struct IssueLink {
     /// unknown, so a link without it serializes as it always has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_oid: Option<String>,
+    /// A pull-request link's source saw the pull request closed without
+    /// merging. Cleared when it is seen open again; omitted when false, so a
+    /// link without it serializes as it always has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pull_request_closed_unmerged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

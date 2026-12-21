@@ -187,6 +187,7 @@ mod tests {
                 },
                 IssueLink {
                     head_oid: None,
+                    pull_request_closed_unmerged: false,
                     task_id: "pr-task".into(),
                     provider: IssueLinkProvider::PullRequest,
                     external_ref: "acme/widgets#7".into(),

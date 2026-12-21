@@ -1629,6 +1629,7 @@ pub(crate) mod tests {
                 }),
             }],
             truncated: false,
+            landings: None,
         }
     }
 

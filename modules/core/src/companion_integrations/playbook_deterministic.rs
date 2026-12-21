@@ -69,6 +69,9 @@ pub struct DeterministicStepObservation {
 pub(crate) enum StepRead {
     PullRequests(PullRequestRead),
     Commits(CommitRead),
+    /// Nothing was read from outside: the check is answered from the
+    /// landings Core already holds.
+    Landings,
 }
 
 /// The Task branch's own commits, as one fresh local Git read counted them.
@@ -159,6 +162,10 @@ impl CoreRuntime {
         let commit_check = check
             .as_ref()
             .is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::BranchCommitted);
+        // A landing check reads nothing from the host; only a restart watch
+        // on the same step still needs the pull request read.
+        let landing_only = landing_check(check.as_ref()) && watch.is_none();
+        let host_read = !(commit_check || landing_only);
         Some(DeterministicStepPlan {
             capability: capability.clone(),
             milestone_id,
@@ -172,10 +179,8 @@ impl CoreRuntime {
                 snapshot.recorded_branches = self.recorded_task_branches(task);
                 snapshot
             },
-            github: (!commit_check)
-                .then(|| self.github_client.clone())
-                .flatten(),
-            azure: (!commit_check)
+            github: host_read.then(|| self.github_client.clone()).flatten(),
+            azure: host_read
                 .then(|| self.azure_devops_client.clone())
                 .flatten(),
         })
@@ -244,7 +249,12 @@ impl CoreRuntime {
         let Some(check) = observation.check else {
             return Ok(DeterministicStepOutcome::Routine);
         };
-        let (verdict, evidence) = match decide_step(&check, &observation.read, focus) {
+        let decision = if check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch {
+            self.change_reached_decision(&task_id, check.base_branch.as_deref())
+        } else {
+            decide_step(&check, &observation.read, focus)
+        };
+        let (verdict, evidence) = match decision {
             DeterministicDecision::Fallback(reason) => {
                 self.mark_step_evaluation(
                     &capability,
@@ -300,6 +310,9 @@ impl DeterministicStepPlan {
     /// Runs the fresh Git and provider read. Blocking; call without the core
     /// lock.
     pub fn observe(self) -> DeterministicStepObservation {
+        if self.is_landing_only() {
+            return self.observed(StepRead::Landings);
+        }
         let read = if self.is_commit_check() {
             StepRead::Commits(read_task_branch_commits(
                 &self.snapshot,
@@ -339,7 +352,15 @@ impl DeterministicStepPlan {
             .is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::BranchCommitted)
     }
 
+    /// A landing check with no restart watch reads nothing from outside.
+    fn is_landing_only(&self) -> bool {
+        landing_check(self.check.as_ref()) && self.watch.is_none()
+    }
+
     fn unavailable(self, reason: Fallback) -> DeterministicStepObservation {
+        if self.is_landing_only() {
+            return self.observed(StepRead::Landings);
+        }
         let read = if self.is_commit_check() {
             StepRead::Commits(CommitRead::Unavailable(reason))
         } else {
@@ -690,7 +711,13 @@ fn decide_step(
     match read {
         StepRead::PullRequests(read) => decide_focused(check, read, focus),
         StepRead::Commits(read) => decide_commits(read),
+        // A landing check is decided from Core's landings, never a read.
+        StepRead::Landings => DeterministicDecision::Fallback(Fallback::ProviderFailure),
     }
+}
+
+fn landing_check(check: Option<&PlaybookDeterministicCheck>) -> bool {
+    check.is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch)
 }
 
 /// A commit check passes on the first commit of the Task branch's own. Pure.
@@ -777,6 +804,10 @@ pub(crate) fn decide_focused(
         // Never planned as a pull request read.
         PlaybookDeterministicCheckKind::BranchCommitted => {
             return DeterministicDecision::Fallback(Fallback::CommitsUnavailable);
+        }
+        // Decided from Core's landings, never from a pull request read.
+        PlaybookDeterministicCheckKind::ChangeReachedBranch => {
+            return DeterministicDecision::Fallback(Fallback::ProviderFailure);
         }
     };
     let matching = in_state(wanted);
@@ -886,6 +917,9 @@ pub(crate) fn decide_focused(
         PlaybookDeterministicCheckKind::BranchCommitted => {
             DeterministicDecision::Fallback(Fallback::CommitsUnavailable)
         }
+        PlaybookDeterministicCheckKind::ChangeReachedBranch => {
+            DeterministicDecision::Fallback(Fallback::ProviderFailure)
+        }
         PlaybookDeterministicCheckKind::PullRequestChecksPassing => match found.checks {
             CheckState::Passing => DeterministicDecision::Passed(bounded_evidence(format!(
                 "{described}, checks passing."
@@ -918,5 +952,6 @@ fn bounded_evidence(mut evidence: String) -> String {
     evidence
 }
 
+mod change_reached;
 #[cfg(test)]
 mod tests;

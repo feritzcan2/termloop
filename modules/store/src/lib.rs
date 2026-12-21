@@ -5,7 +5,9 @@ mod migration;
 mod provider_cache;
 mod records;
 
-pub use records::{PlaybookApply, ProjectAssistantReset, TaskSourceRemoteUpdate};
+pub use records::{
+    PlaybookApply, ProjectAssistantReset, PullRequestLandingUpdate, TaskSourceRemoteUpdate,
+};
 mod validation;
 
 pub use provider_cache::{
@@ -114,6 +116,12 @@ struct CurrentState {
     issue_links: Vec<IssueLink>,
     #[serde(default)]
     task_source_configurations: Vec<TaskSourceConfiguration>,
+    /// Where pull-request Tasks' changes landed. Omitted when empty, so
+    /// state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_landings: Vec<termloop_domain::TaskLanding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
     #[serde(default)]
     project_task_automation_configurations: Vec<ProjectTaskAutomationConfiguration>,
     #[serde(default)]
@@ -198,6 +206,8 @@ impl Default for CurrentState {
             session_relocation_receipts: vec![],
             issue_links: vec![],
             task_source_configurations: vec![],
+            task_landings: vec![],
+            pull_request_carrier_decisions: vec![],
             project_task_automation_configurations: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],

@@ -24,6 +24,7 @@ fn task(id: &str) -> TaskRecord {
 fn jira_link(task_id: &str, key: &str) -> IssueLink {
     IssueLink {
         head_oid: None,
+        pull_request_closed_unmerged: false,
         task_id: task_id.into(),
         provider: IssueLinkProvider::Jira,
         external_ref: key.into(),

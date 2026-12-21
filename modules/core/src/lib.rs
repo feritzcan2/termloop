@@ -68,18 +68,18 @@ pub use session_launch::{
 pub use settings_improvement::{SettingsImproverEntry, settings_entry_kind};
 pub use skills::{SkillCatalogPlan, SkillDeploymentAgent, SkillDeploymentPlan};
 pub use task_source::{
-    JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver, TaskSourceBoard,
-    TaskSourceBoardList, TaskSourceBoardObserver, TaskSourceBoardSelection,
-    TaskSourceCandidateSnapshot, TaskSourceCandidateView, TaskSourceConfiguration,
-    TaskSourceDelete, TaskSourceFailure, TaskSourceImport, TaskSourceImportPolicy,
-    TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation, TaskSourceObservation,
-    TaskSourceProvider, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
-    TaskSourceRefreshApply, TaskSourceRefreshObserver, TaskSourceRefreshOutcome,
-    TaskSourceRefreshPlan, TaskSourceRefreshRequest, TaskSourceRuntimeStatus, TaskSourceStatus,
-    TaskSourceStatusList, TaskSourceStatusSelection, TaskSourceView,
-    UnavailableTaskSourceRefreshObserver, task_source_candidate_json, task_source_failure_wire,
-    task_source_pull_request_candidate_json, task_source_pull_request_view_json,
-    task_source_view_json,
+    FollowedTaskChange, JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver,
+    PullRequestLandingObservation, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
+    TaskSourceBoardSelection, TaskSourceCandidateSnapshot, TaskSourceCandidateView,
+    TaskSourceConfiguration, TaskSourceDelete, TaskSourceFailure, TaskSourceImport,
+    TaskSourceImportPolicy, TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation,
+    TaskSourceObservation, TaskSourceProvider, TaskSourcePullRequestFacts,
+    TaskSourcePullRequestRefresh, TaskSourceRefreshApply, TaskSourceRefreshObserver,
+    TaskSourceRefreshOutcome, TaskSourceRefreshPlan, TaskSourceRefreshRequest,
+    TaskSourceRuntimeStatus, TaskSourceStatus, TaskSourceStatusList, TaskSourceStatusSelection,
+    TaskSourceView, UnavailableTaskSourceRefreshObserver, task_source_candidate_json,
+    task_source_failure_wire, task_source_pull_request_candidate_json,
+    task_source_pull_request_view_json, task_source_view_json,
 };
 pub use task_worktree::archive::TaskArchiveRetirementPlan;
 pub use task_worktree::{

@@ -5959,6 +5959,57 @@
         },
         "worktree_stale_resolution": {
           "$ref": "#/$defs/taskWorktreeStaleResolutionOperationDto"
+        },
+        "pull_request_landings": {
+          "description": "Where a pull-request Task's change has landed, oldest first: its own pull request's base branch, then each tracked branch a promotion pull request carried it to. Absent when the change has landed nowhere yet.",
+          "type": "array",
+          "maxItems": 11,
+          "items": { "$ref": "#/$defs/taskPullRequestLandingDto" }
+        },
+        "pull_request_closed_unmerged": {
+          "description": "The Task's pull request was closed without merging. Present only when true; a person decides what happens to the Task.",
+          "type": "boolean"
+        }
+      }
+    },
+    "taskPullRequestLandingDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskPullRequestLandingDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "commit_oid",
+        "short_oid",
+        "pull_request_number",
+        "landed_at_epoch_ms"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "x-utf8-max-bytes": 255
+        },
+        "commit_oid": {
+          "description": "The merge result on the branch: merge commit, squash commit, or last rebased commit.",
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "short_oid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7}$"
+        },
+        "pull_request_number": {
+          "description": "The pull request whose merge put the change on this branch: the Task's own or a promotion pull request.",
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u64"
+        },
+        "landed_at_epoch_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
         }
       }
     },
@@ -20022,7 +20073,8 @@
         "pullRequestOpen",
         "pullRequestChecksPassing",
         "pullRequestMerged",
-        "branchCommitted"
+        "branchCommitted",
+        "changeReachedBranch"
       ]
     },
     "playbookDeterministicCheckDto": {

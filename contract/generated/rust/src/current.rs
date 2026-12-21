@@ -54,117 +54,120 @@ static CONTRACT_PATTERN_11: std::sync::LazyLock<regex::Regex> = std::sync::LazyL
     regex::Regex::new("^[0-9a-f]{64}$").expect("generated contract pattern")
 });
 static CONTRACT_PATTERN_12: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new("^[0-9a-f]{7}$").expect("generated contract pattern")
+});
+static CONTRACT_PATTERN_13: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_13: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_14: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_14: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_15: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_15: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_16: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_16: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_17: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_17: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_18: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Z2-9]{4}-[A-Z2-9]{4}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_18: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_19: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Z][A-Z0-9_]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_19: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_20: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Z][A-Z0-9_]*-[1-9][0-9]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_20: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_21: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9/_+-]{1,64}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_21: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_22: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9][A-Za-z0-9._:/-]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_22: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_23: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9_-]+$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_23: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_24: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9_-]{1,64}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_24: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_25: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9_-]{43}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_25: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_26: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z0-9_-]{86}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_26: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_27: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_27: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_28: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[A-Za-z_][A-Za-z0-9_]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_28: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_29: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[^-\\s][^\\s]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_29: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_30: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[^\\s\\x00-\\x1f\\x7f]+$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_30: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_31: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_31: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_32: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_32: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_33: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[a-z](?:[a-z0-9]|-[a-z0-9])*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_33: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_34: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://(?:github\\.com|dev\\.azure\\.com)/")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_34: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_35: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_35: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https?://").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/heads/").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/remotes/[^/]+/.+").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sha256:[0-9a-f]{64}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_47: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sk-\\S+$").expect("generated contract pattern")
 });
 
@@ -190,63 +193,64 @@ fn contract_pattern_matches(pattern: &str, text: &str) -> bool {
         "^[0-9a-f]{40,64}$" => CONTRACT_PATTERN_9.is_match(text),
         "^[0-9a-f]{40}([0-9a-f]{24})?$" => CONTRACT_PATTERN_10.is_match(text),
         "^[0-9a-f]{64}$" => CONTRACT_PATTERN_11.is_match(text),
-        "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" => CONTRACT_PATTERN_12.is_match(text),
+        "^[0-9a-f]{7}$" => CONTRACT_PATTERN_12.is_match(text),
+        "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" => CONTRACT_PATTERN_13.is_match(text),
         "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" => {
-            CONTRACT_PATTERN_13.is_match(text)
-        }
-        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" => {
             CONTRACT_PATTERN_14.is_match(text)
         }
-        "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" => {
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" => {
             CONTRACT_PATTERN_15.is_match(text)
         }
-        "^[1-9][0-9]{0,19}$" => CONTRACT_PATTERN_16.is_match(text),
-        "^[A-Z2-9]{4}-[A-Z2-9]{4}$" => CONTRACT_PATTERN_17.is_match(text),
-        "^[A-Z][A-Z0-9_]*$" => CONTRACT_PATTERN_18.is_match(text),
-        "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$" => CONTRACT_PATTERN_19.is_match(text),
-        "^[A-Za-z0-9/_+-]{1,64}$" => CONTRACT_PATTERN_20.is_match(text),
-        "^[A-Za-z0-9][A-Za-z0-9._:/-]*$" => CONTRACT_PATTERN_21.is_match(text),
-        "^[A-Za-z0-9_-]+$" => CONTRACT_PATTERN_22.is_match(text),
-        "^[A-Za-z0-9_-]{1,64}$" => CONTRACT_PATTERN_23.is_match(text),
-        "^[A-Za-z0-9_-]{43}$" => CONTRACT_PATTERN_24.is_match(text),
-        "^[A-Za-z0-9_-]{86}$" => CONTRACT_PATTERN_25.is_match(text),
-        "^[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => CONTRACT_PATTERN_26.is_match(text),
-        "^[A-Za-z_][A-Za-z0-9_]*$" => CONTRACT_PATTERN_27.is_match(text),
-        "^[^-\\s][^\\s]*$" => CONTRACT_PATTERN_28.is_match(text),
-        "^[^\\s\\x00-\\x1f\\x7f]+$" => CONTRACT_PATTERN_29.is_match(text),
-        "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$" => CONTRACT_PATTERN_30.is_match(text),
-        "^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$" => CONTRACT_PATTERN_31.is_match(text),
-        "^[a-z](?:[a-z0-9]|-[a-z0-9])*$" => CONTRACT_PATTERN_32.is_match(text),
-        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_33.is_match(text),
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$" => {
-            CONTRACT_PATTERN_34.is_match(text)
+        "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" => {
+            CONTRACT_PATTERN_16.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
+        "^[1-9][0-9]{0,19}$" => CONTRACT_PATTERN_17.is_match(text),
+        "^[A-Z2-9]{4}-[A-Z2-9]{4}$" => CONTRACT_PATTERN_18.is_match(text),
+        "^[A-Z][A-Z0-9_]*$" => CONTRACT_PATTERN_19.is_match(text),
+        "^[A-Z][A-Z0-9_]*-[1-9][0-9]*$" => CONTRACT_PATTERN_20.is_match(text),
+        "^[A-Za-z0-9/_+-]{1,64}$" => CONTRACT_PATTERN_21.is_match(text),
+        "^[A-Za-z0-9][A-Za-z0-9._:/-]*$" => CONTRACT_PATTERN_22.is_match(text),
+        "^[A-Za-z0-9_-]+$" => CONTRACT_PATTERN_23.is_match(text),
+        "^[A-Za-z0-9_-]{1,64}$" => CONTRACT_PATTERN_24.is_match(text),
+        "^[A-Za-z0-9_-]{43}$" => CONTRACT_PATTERN_25.is_match(text),
+        "^[A-Za-z0-9_-]{86}$" => CONTRACT_PATTERN_26.is_match(text),
+        "^[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => CONTRACT_PATTERN_27.is_match(text),
+        "^[A-Za-z_][A-Za-z0-9_]*$" => CONTRACT_PATTERN_28.is_match(text),
+        "^[^-\\s][^\\s]*$" => CONTRACT_PATTERN_29.is_match(text),
+        "^[^\\s\\x00-\\x1f\\x7f]+$" => CONTRACT_PATTERN_30.is_match(text),
+        "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$" => CONTRACT_PATTERN_31.is_match(text),
+        "^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$" => CONTRACT_PATTERN_32.is_match(text),
+        "^[a-z](?:[a-z0-9]|-[a-z0-9])*$" => CONTRACT_PATTERN_33.is_match(text),
+        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_34.is_match(text),
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_35.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_36.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_37.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
             CONTRACT_PATTERN_38.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
             CONTRACT_PATTERN_39.is_match(text)
         }
-        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_40.is_match(text)
         }
-        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
             CONTRACT_PATTERN_41.is_match(text)
         }
-        "^https?://" => CONTRACT_PATTERN_42.is_match(text),
-        "^refs/heads/" => CONTRACT_PATTERN_43.is_match(text),
-        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_44.is_match(text),
-        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_45.is_match(text),
-        "^sk-\\S+$" => CONTRACT_PATTERN_46.is_match(text),
+        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+            CONTRACT_PATTERN_42.is_match(text)
+        }
+        "^https?://" => CONTRACT_PATTERN_43.is_match(text),
+        "^refs/heads/" => CONTRACT_PATTERN_44.is_match(text),
+        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_45.is_match(text),
+        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_46.is_match(text),
+        "^sk-\\S+$" => CONTRACT_PATTERN_47.is_match(text),
         _ => false,
     }
 }
@@ -255,7 +259,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:f386708a9f1caecbb7a6333bc81aca0d2fa24857001b8bfc8b2557d2376901b5";
+    "sha256:94c89005a2dfc82695f3ff4379bc833e5df7d9843eb9ceaa834d67bea1c7e56a";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2615,6 +2619,20 @@ pub struct TaskDto {
     pub worktree_repair: Option<TaskWorktreeRepairOperationDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree_stale_resolution: Option<TaskWorktreeStaleResolutionOperationDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request_landings: Option<Vec<TaskPullRequestLandingDto>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request_closed_unmerged: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskPullRequestLandingDto {
+    pub branch: String,
+    pub commit_oid: String,
+    pub short_oid: String,
+    pub pull_request_number: u64,
+    pub landed_at_epoch_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9166,6 +9184,8 @@ pub enum PlaybookDeterministicCheckKind {
     PullRequestMerged,
     #[serde(rename = "branchCommitted")]
     BranchCommitted,
+    #[serde(rename = "changeReachedBranch")]
+    ChangeReachedBranch,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -15722,7 +15742,53 @@ fn validate_task_branch_set_dto(value: &Value) -> bool {
     clippy::redundant_closure
 )]
 fn validate_task_dto(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| object.get("id").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1)) && object.get("project_id").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1)) && object.get("title").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 160)) && object.get("brief").is_some_and(|field| (field.as_str().is_some_and(|text| text.chars().count() <= 8000) || field.is_null())) && object.get("developer_notes").is_none_or(|field| field.as_array().is_some_and(|items| items.len() <= 50 && items.iter().all(|item| validate_task_developer_note_dto(item)))) && object.get("jira_url").is_some_and(|field| (field.as_str().is_some_and(|text| text.chars().count() <= 2048 && contract_pattern_matches("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$", text)) || field.is_null())) && object.get("status").is_some_and(|field| validate_task_status(field)) && object.get("archived_at_epoch_ms").is_some_and(|field| (field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64))) || field.is_null())) && object.get("branch").is_some_and(|field| (validate_task_branch_dto(field) || field.is_null())) && object.get("branches").is_none_or(|field| validate_task_branch_set_dto(field)) && object.get("worktree").is_some_and(|field| (validate_task_worktree_dto(field) || field.is_null())) && object.get("worktree_provisioning").is_none_or(|field| validate_task_worktree_provisioning_dto(field)) && object.get("rank").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("created_at_epoch_ms").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("updated_at_epoch_ms").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("worktree_generation").is_none_or(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("steward_brief_markdown").is_none_or(|field| field.as_str().is_some_and(|text| text.chars().count() <= 8000 && text.len() <= 8192)) && object.get("steward_brief_revision").is_none_or(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 1_u64)))) && object.get("worktree_health").is_none_or(|field| validate_task_worktree_health_dto(field)) && object.get("worktree_presence").is_none_or(|field| validate_task_worktree_presence_dto(field)) && object.get("worktree_cleanup").is_none_or(|field| validate_task_worktree_cleanup_operation_dto(field)) && object.get("worktree_repair").is_none_or(|field| validate_task_worktree_repair_operation_dto(field)) && object.get("worktree_stale_resolution").is_none_or(|field| validate_task_worktree_stale_resolution_operation_dto(field)) && object.keys().all(|key| ["id", "project_id", "title", "brief", "developer_notes", "jira_url", "status", "archived_at_epoch_ms", "branch", "branches", "worktree", "worktree_provisioning", "rank", "created_at_epoch_ms", "updated_at_epoch_ms", "worktree_generation", "steward_brief_markdown", "steward_brief_revision", "worktree_health", "worktree_presence", "worktree_cleanup", "worktree_repair", "worktree_stale_resolution"].contains(&key.as_str())))
+    value.as_object().is_some_and(|object| object.get("id").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1)) && object.get("project_id").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1)) && object.get("title").is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 160)) && object.get("brief").is_some_and(|field| (field.as_str().is_some_and(|text| text.chars().count() <= 8000) || field.is_null())) && object.get("developer_notes").is_none_or(|field| field.as_array().is_some_and(|items| items.len() <= 50 && items.iter().all(|item| validate_task_developer_note_dto(item)))) && object.get("jira_url").is_some_and(|field| (field.as_str().is_some_and(|text| text.chars().count() <= 2048 && contract_pattern_matches("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$", text)) || field.is_null())) && object.get("status").is_some_and(|field| validate_task_status(field)) && object.get("archived_at_epoch_ms").is_some_and(|field| (field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64))) || field.is_null())) && object.get("branch").is_some_and(|field| (validate_task_branch_dto(field) || field.is_null())) && object.get("branches").is_none_or(|field| validate_task_branch_set_dto(field)) && object.get("worktree").is_some_and(|field| (validate_task_worktree_dto(field) || field.is_null())) && object.get("worktree_provisioning").is_none_or(|field| validate_task_worktree_provisioning_dto(field)) && object.get("rank").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("created_at_epoch_ms").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("updated_at_epoch_ms").is_some_and(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("worktree_generation").is_none_or(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 0_u64)))) && object.get("steward_brief_markdown").is_none_or(|field| field.as_str().is_some_and(|text| text.chars().count() <= 8000 && text.len() <= 8192)) && object.get("steward_brief_revision").is_none_or(|field| field.as_number().is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()) && (number.as_u64().is_some_and(|number| number >= 1_u64)))) && object.get("worktree_health").is_none_or(|field| validate_task_worktree_health_dto(field)) && object.get("worktree_presence").is_none_or(|field| validate_task_worktree_presence_dto(field)) && object.get("worktree_cleanup").is_none_or(|field| validate_task_worktree_cleanup_operation_dto(field)) && object.get("worktree_repair").is_none_or(|field| validate_task_worktree_repair_operation_dto(field)) && object.get("worktree_stale_resolution").is_none_or(|field| validate_task_worktree_stale_resolution_operation_dto(field)) && object.get("pull_request_landings").is_none_or(|field| field.as_array().is_some_and(|items| items.len() <= 11 && items.iter().all(|item| validate_task_pull_request_landing_dto(item)))) && object.get("pull_request_closed_unmerged").is_none_or(|field| field.is_boolean()) && object.keys().all(|key| ["id", "project_id", "title", "brief", "developer_notes", "jira_url", "status", "archived_at_epoch_ms", "branch", "branches", "worktree", "worktree_provisioning", "rank", "created_at_epoch_ms", "updated_at_epoch_ms", "worktree_generation", "steward_brief_markdown", "steward_brief_revision", "worktree_health", "worktree_presence", "worktree_cleanup", "worktree_repair", "worktree_stale_resolution", "pull_request_landings", "pull_request_closed_unmerged"].contains(&key.as_str())))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_pull_request_landing_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("branch").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 255 && text.len() <= 255
+            })
+        }) && object.get("commit_oid").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                contract_pattern_matches("^(?:[0-9a-f]{40}|[0-9a-f]{64})$", text)
+            })
+        }) && object.get("short_oid").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{7}$", text))
+        }) && object.get("pull_request_number").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+            })
+        }) && object.get("landed_at_epoch_ms").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            [
+                "branch",
+                "commit_oid",
+                "short_oid",
+                "pull_request_number",
+                "landed_at_epoch_ms",
+            ]
+            .contains(&key.as_str())
+        })
+    })
 }
 
 #[allow(
@@ -34168,6 +34234,7 @@ fn validate_playbook_deterministic_check_kind(value: &Value) -> bool {
             "pullRequestChecksPassing",
             "pullRequestMerged",
             "branchCommitted",
+            "changeReachedBranch",
         ]
         .contains(&text)
     })

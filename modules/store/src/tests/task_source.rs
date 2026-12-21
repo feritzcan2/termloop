@@ -52,6 +52,7 @@ fn task(id: &str) -> TaskRecord {
 fn link(task_id: &str, source_id: &str) -> IssueLink {
     IssueLink {
         head_oid: None,
+        pull_request_closed_unmerged: false,
         task_id: task_id.into(),
         provider: IssueLinkProvider::Jira,
         external_ref: "TERM-42".into(),
@@ -411,6 +412,7 @@ fn pull_request_source(id: &str) -> TaskSourceConfiguration {
 fn pull_request_link(task_id: &str, source_id: &str, repository: &str, number: u64) -> IssueLink {
     IssueLink {
         head_oid: None,
+        pull_request_closed_unmerged: false,
         task_id: task_id.into(),
         provider: IssueLinkProvider::PullRequest,
         external_ref: format!("{repository}#{number}"),
@@ -573,6 +575,9 @@ fn state_without_pull_request_sources_keeps_its_exact_serialized_shape() {
     assert!(!text.contains("pullRequest"));
     assert!(!text.contains("headOid"));
     assert!(!text.contains("HeadOid"));
+    assert!(!text.contains("landing"));
+    assert!(!text.contains("carrier"));
+    assert!(!text.contains("closedUnmerged"));
 
     // A forced rewrite of the same state reproduces the same bytes apart
     // from the revision counter, so nothing new leaks into a Jira-only or
@@ -676,5 +681,248 @@ fn a_pull_request_link_carries_only_a_valid_head_commit_and_refresh_replaces_it(
     assert_eq!(text.matches("\"headOid\"").count(), 1);
     assert!(reopened.issue_links().contains(&jira));
     drop(reopened);
+    let _ = std::fs::remove_file(path);
+}
+
+const LANDED_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const LANDED_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn landing(task_id: &str, branch: &str, oid: &str, number: u64) -> termloop_domain::TaskLanding {
+    termloop_domain::TaskLanding {
+        task_id: task_id.into(),
+        branch: branch.into(),
+        commit_oid: oid.into(),
+        pull_request_number: number,
+        landed_at_epoch_ms: 5_000,
+    }
+}
+
+fn carrier_decision(
+    task_id: &str,
+    branch: &str,
+    number: u64,
+) -> termloop_domain::PullRequestCarrierDecision {
+    termloop_domain::PullRequestCarrierDecision {
+        task_id: task_id.into(),
+        base_branch: branch.into(),
+        carrier_number: number,
+    }
+}
+
+#[test]
+fn landings_are_recorded_once_per_branch_durably_and_idempotently() {
+    let path = temp_state_path("pull-request-landings");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_source_configuration(&authority, source("jira-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    store
+        .insert_task_from_source(&authority, task("task-2"), link("task-2", "jira-source"))
+        .unwrap();
+
+    // A Task without a pull-request link, or an invalid landing, writes
+    // nothing at all.
+    let revision = store.revision();
+    for update in [
+        PullRequestLandingUpdate {
+            landings: vec![landing("task-2", "main", LANDED_A, 7)],
+            ..Default::default()
+        },
+        PullRequestLandingUpdate {
+            landings: vec![
+                landing("task-1", "main", LANDED_A, 7),
+                landing("task-1", "master", "not-a-commit", 9),
+            ],
+            ..Default::default()
+        },
+    ] {
+        assert!(matches!(
+            store.apply_pull_request_landing_update(&authority, update),
+            Err(StoreError::ConstraintViolation)
+        ));
+    }
+    assert_eq!(store.revision(), revision);
+    assert!(store.task_landings().is_empty());
+
+    let update = PullRequestLandingUpdate {
+        landings: vec![landing("task-1", "main", LANDED_A, 7)],
+        carrier_decisions: vec![carrier_decision("task-1", "master", 11)],
+        closed_unmerged: vec![],
+    };
+    let first = store
+        .apply_pull_request_landing_update(&authority, update.clone())
+        .unwrap();
+    assert_eq!(first, revision + 1);
+    // The same update again, or a second landing on the same branch,
+    // changes nothing and does not advance the revision.
+    assert_eq!(
+        store
+            .apply_pull_request_landing_update(&authority, update)
+            .unwrap(),
+        first
+    );
+    assert_eq!(
+        store
+            .apply_pull_request_landing_update(
+                &authority,
+                PullRequestLandingUpdate {
+                    landings: vec![landing("task-1", "main", LANDED_B, 8)],
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        first
+    );
+    // Reaching master retires the carrier answers about master.
+    store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings: vec![landing("task-1", "master", LANDED_B, 12)],
+                closed_unmerged: vec![("task-1".into(), true)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(store.pull_request_carrier_decisions().is_empty());
+    drop(store);
+
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened.task_landings(),
+        &[
+            landing("task-1", "main", LANDED_A, 7),
+            landing("task-1", "master", LANDED_B, 12)
+        ]
+    );
+    let link = reopened
+        .issue_links()
+        .iter()
+        .find(|link| link.task_id == "task-1")
+        .unwrap();
+    // A landed Task is never marked closed.
+    assert!(!link.pull_request_closed_unmerged);
+    drop(reopened);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn carrier_answers_are_bounded_per_task_and_go_with_the_task() {
+    let path = temp_state_path("pull-request-carrier-decisions");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    let max = termloop_domain::PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX as u64;
+    store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings: vec![landing("task-1", "main", LANDED_A, 7)],
+                carrier_decisions: (1..=max + 2)
+                    .map(|number| carrier_decision("task-1", "master", number))
+                    .collect(),
+                closed_unmerged: vec![],
+            },
+        )
+        .unwrap();
+    let numbers = store
+        .pull_request_carrier_decisions()
+        .iter()
+        .map(|decision| decision.carrier_number)
+        .collect::<Vec<_>>();
+    assert_eq!(numbers.len() as u64, max);
+    assert_eq!(numbers[0], 3);
+    assert_eq!(*numbers.last().unwrap(), max + 2);
+
+    store
+        .delete_task(&authority, "task-1")
+        .expect("delete the Task");
+    assert!(store.task_landings().is_empty());
+    assert!(store.pull_request_carrier_decisions().is_empty());
+    drop(store);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_task_whose_change_landed_never_keeps_the_closed_marker() {
+    let path = temp_state_path("pull-request-landing-marker");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    let marked = |store: &Store| {
+        store
+            .issue_links()
+            .iter()
+            .find(|link| link.task_id == "task-1")
+            .unwrap()
+            .pull_request_closed_unmerged
+    };
+    store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                closed_unmerged: vec![("task-1".into(), true)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(marked(&store));
+
+    // Landing clears the marker in the same update.
+    let revision = store.revision();
+    let landed = store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings: vec![landing("task-1", "main", LANDED_A, 7)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(landed, revision + 1);
+    assert!(!marked(&store));
+
+    // Marking a landed Task writes nothing.
+    assert_eq!(
+        store
+            .apply_pull_request_landing_update(
+                &authority,
+                PullRequestLandingUpdate {
+                    closed_unmerged: vec![("task-1".into(), true)],
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        landed
+    );
+    assert!(!marked(&store));
+    drop(store);
+    assert!(!marked(&Store::open(&path).unwrap()));
     let _ = std::fs::remove_file(path);
 }

@@ -1038,6 +1038,7 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
             crate::TaskSourceRefreshOutcome::Observed(crate::TaskSourceObservation {
                 candidates: vec![candidate],
                 truncated: false,
+                landings: None,
             }),
             20,
         )

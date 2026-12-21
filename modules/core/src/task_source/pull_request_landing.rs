@@ -1,0 +1,453 @@
+//! Following a pull-request Task's change across tracked branches.
+//!
+//! A Task is one change. When its own pull request merges, the change lands
+//! on that pull request's base branch at the host's merge result. A carrier
+//! (a merged pull request whose head branch is itself a tracked branch, such
+//! as `development` → `master`) then lands every change it carried on its base
+//! branch at its own merge result. A change was carried when its landing
+//! commit on the carrier's head branch is contained in the carrier's head
+//! commit at merge time; the host decides that, so it holds for merge, squash,
+//! and rebase merges alike, and needs nothing fetched locally.
+//!
+//! Everything here runs inside the source's refresh. What was decided is
+//! durable (landings and "not carried" answers), so a repeated refresh asks
+//! nothing it already knows, and a provider failure records nothing: the
+//! next refresh asks again.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use termloop_domain::{
+    IssueLinkProvider, PullRequestCarrierDecision, TaskLanding, TaskSourceConfiguration,
+    TaskSourceProvider, github_pull_request_repository,
+};
+use termloop_providers::{
+    CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
+    MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, TrackedBranchMerges,
+};
+use termloop_store::PullRequestLandingUpdate;
+
+use super::TaskSourceFailure;
+use crate::{CoreError, CoreRuntime, store_error};
+
+/// Most containment questions one refresh asks the host.
+pub(crate) const MAX_CONTAINMENT_CHECKS_PER_REFRESH: usize = 20;
+/// Places in the followed window kept for pull requests marked closed, so a
+/// reopened one is noticed even while many unmarked ones wait.
+pub(crate) const MARKED_FOLLOWED_SLOTS_MIN: usize = 4;
+const PROVIDER_DEADLINE: Duration = Duration::from_secs(8);
+
+/// One Task the source follows, planned under the core lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowedTaskChange {
+    pub task_id: String,
+    /// The Task's own pull request.
+    pub number: u64,
+    /// `owner/name` as the Task's link spells it.
+    pub repository: String,
+    pub closed_unmerged: bool,
+    pub landings: Vec<TaskLanding>,
+    /// `(base branch, carrier number)` pairs already answered "not carried".
+    pub not_carried: Vec<(String, u64)>,
+}
+
+impl FollowedTaskChange {
+    fn own_landed(&self) -> bool {
+        self.landings
+            .iter()
+            .any(|landing| landing.pull_request_number == self.number)
+    }
+}
+
+/// What one refresh learned about where its Tasks' changes are.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestLandingObservation {
+    pub landings: Vec<TaskLanding>,
+    pub carrier_decisions: Vec<PullRequestCarrierDecision>,
+    /// Tasks whose own pull request is closed without merging.
+    pub closed_unmerged: Vec<String>,
+    /// Tasks marked closed whose own pull request is open again.
+    pub reopened: Vec<String>,
+    /// The first provider failure. Whatever it left undecided is asked again
+    /// on the next refresh; it never counts as "not carried".
+    pub failure: Option<TaskSourceFailure>,
+}
+
+/// The host questions a refresh asks. `GitHubClient` answers them; tests use
+/// a fake.
+pub(crate) trait PullRequestLandingHost {
+    fn merges(
+        &self,
+        repository: &GitHubRepository,
+        base_branches: &[String],
+        numbers: &[u64],
+    ) -> Result<TrackedBranchMerges, ProviderFailure>;
+
+    fn compare(
+        &self,
+        repository: &GitHubRepository,
+        base: &str,
+        head: &str,
+    ) -> Result<CommitComparison, ProviderFailure>;
+}
+
+impl PullRequestLandingHost for GitHubClient {
+    fn merges(
+        &self,
+        repository: &GitHubRepository,
+        base_branches: &[String],
+        numbers: &[u64],
+    ) -> Result<TrackedBranchMerges, ProviderFailure> {
+        self.list_tracked_branch_merges(repository, base_branches, numbers, PROVIDER_DEADLINE)
+    }
+
+    fn compare(
+        &self,
+        repository: &GitHubRepository,
+        base: &str,
+        head: &str,
+    ) -> Result<CommitComparison, ProviderFailure> {
+        self.compare_commits(repository, base, head, PROVIDER_DEADLINE)
+    }
+}
+
+/// A pull request between two tracked branches promotes changes; it is never
+/// a change of its own.
+pub(super) fn is_carrier_branch(head_branch: &str, tracked_branches: &[String]) -> bool {
+    tracked_branches.iter().any(|branch| branch == head_branch)
+}
+
+/// Blocking: asks the host. Never call under the core lock.
+///
+/// `open_numbers` are the pull requests this refresh saw open; they have not
+/// merged. `rotation` picks which followed pull requests are asked when more
+/// than one request's worth are waiting.
+pub(crate) fn observe_landings(
+    host: &dyn PullRequestLandingHost,
+    repository: &GitHubRepository,
+    tracked_branches: &[String],
+    followed: &[FollowedTaskChange],
+    open_numbers: &HashSet<u64>,
+    rotation: usize,
+) -> PullRequestLandingObservation {
+    let mut observation = PullRequestLandingObservation::default();
+    let repository_name = format!("{}/{}", repository.owner, repository.name);
+    let followed = followed
+        .iter()
+        .filter(|task| task.repository.eq_ignore_ascii_case(&repository_name))
+        .collect::<Vec<_>>();
+    let waiting = followed_window(&followed, open_numbers, rotation);
+    if waiting.is_empty() && followed.iter().all(|task| task.landings.is_empty()) {
+        return observation;
+    }
+    let merges = match host.merges(repository, tracked_branches, &waiting) {
+        Ok(merges) => merges,
+        Err(failure) => {
+            observation.failure = Some(super::pull_request::provider_failure(failure));
+            return observation;
+        }
+    };
+    let mut landings: HashMap<&str, Vec<TaskLanding>> = followed
+        .iter()
+        .map(|task| (task.task_id.as_str(), task.landings.clone()))
+        .collect();
+
+    // Rule 1: a Task's own merged pull request lands it on its base branch.
+    for (number, state) in &merges.followed {
+        for task in followed.iter().filter(|task| task.number == *number) {
+            match state {
+                FollowedPullRequestState::Merged(merged) => {
+                    let landing = TaskLanding {
+                        task_id: task.task_id.clone(),
+                        branch: merged.base_branch.clone(),
+                        commit_oid: merged.merge_commit_oid.clone(),
+                        pull_request_number: merged.number,
+                        landed_at_epoch_ms: merged.merged_at_epoch_ms,
+                    };
+                    let known = landings.entry(task.task_id.as_str()).or_default();
+                    if !known.iter().any(|known| known.branch == landing.branch) {
+                        known.push(landing.clone());
+                        observation.landings.push(landing);
+                    }
+                }
+                FollowedPullRequestState::ClosedUnmerged if !task.closed_unmerged => {
+                    observation.closed_unmerged.push(task.task_id.clone());
+                }
+                FollowedPullRequestState::Open if task.closed_unmerged => {
+                    observation.reopened.push(task.task_id.clone());
+                }
+                FollowedPullRequestState::ClosedUnmerged
+                | FollowedPullRequestState::Open
+                | FollowedPullRequestState::Unknown => {}
+            }
+        }
+    }
+
+    // Rule 2: carriers, oldest merge first, so a change carried twice lands
+    // at the first carrier and a second hop sees the first hop's landing.
+    let mut carriers = merges
+        .merged
+        .iter()
+        .filter(|merged| carrier(merged, &repository_name, tracked_branches))
+        .collect::<Vec<_>>();
+    carriers.sort_by_key(|merged| (merged.merged_at_epoch_ms, merged.number));
+    let mut budget = MAX_CONTAINMENT_CHECKS_PER_REFRESH;
+    // A Task and target branch whose earlier carrier went unanswered: a
+    // later carrier must not land it first.
+    let mut held = HashSet::<(&str, &str)>::new();
+    for merged in carriers {
+        for task in &followed {
+            let task_id = task.task_id.as_str();
+            let known = landings.get(task_id).map(Vec::as_slice).unwrap_or_default();
+            if known
+                .iter()
+                .any(|landing| landing.branch == merged.base_branch)
+                || held.contains(&(task_id, merged.base_branch.as_str()))
+                || task.not_carried.iter().any(|(branch, number)| {
+                    *branch == merged.base_branch && *number == merged.number
+                })
+            {
+                continue;
+            }
+            let Some(source) = known
+                .iter()
+                .find(|landing| landing.branch == merged.head_branch)
+            else {
+                continue;
+            };
+            // A commit that landed after the carrier merged cannot be in
+            // the carrier's head.
+            if source.landed_at_epoch_ms > merged.merged_at_epoch_ms {
+                continue;
+            }
+            if budget == 0 {
+                held.insert((task_id, merged.base_branch.as_str()));
+                continue;
+            }
+            budget -= 1;
+            match host.compare(repository, &source.commit_oid, &merged.head_oid) {
+                Ok(comparison) if comparison.contains_base() => {
+                    let landing = TaskLanding {
+                        task_id: task.task_id.clone(),
+                        branch: merged.base_branch.clone(),
+                        commit_oid: merged.merge_commit_oid.clone(),
+                        pull_request_number: merged.number,
+                        landed_at_epoch_ms: merged.merged_at_epoch_ms,
+                    };
+                    landings.entry(task_id).or_default().push(landing.clone());
+                    observation.landings.push(landing);
+                }
+                Ok(_) => observation
+                    .carrier_decisions
+                    .push(PullRequestCarrierDecision {
+                        task_id: task.task_id.clone(),
+                        base_branch: merged.base_branch.clone(),
+                        carrier_number: merged.number,
+                    }),
+                Err(failure) => {
+                    observation
+                        .failure
+                        .get_or_insert(super::pull_request::provider_failure(failure));
+                    held.insert((task_id, merged.base_branch.as_str()));
+                }
+            }
+        }
+    }
+    observation
+}
+
+/// The pull requests asked about by number: every followed one that has not
+/// merged and was not seen open, at most one request's worth. Unmarked ones
+/// come first; a few places stay for ones marked closed, so a reopened (and
+/// perhaps already merged) pull request is never starved. Each group rotates
+/// on its own so every pull request is asked in turn.
+fn followed_window(
+    followed: &[&FollowedTaskChange],
+    open_numbers: &HashSet<u64>,
+    rotation: usize,
+) -> Vec<u64> {
+    let group = |marked: bool| {
+        let mut numbers = followed
+            .iter()
+            .filter(|task| {
+                task.closed_unmerged == marked
+                    && !task.own_landed()
+                    && !open_numbers.contains(&task.number)
+            })
+            .map(|task| task.number)
+            .collect::<Vec<_>>();
+        numbers.sort_unstable();
+        numbers.dedup();
+        numbers
+    };
+    let take = |mut numbers: Vec<u64>, places: usize| {
+        if numbers.len() > places {
+            let start = rotation % numbers.len();
+            numbers.rotate_left(start);
+            numbers.truncate(places);
+        }
+        numbers
+    };
+    let unmarked = group(false);
+    let marked = group(true);
+    let unmarked_places = unmarked
+        .len()
+        .min(MAX_FOLLOWED_PULL_REQUESTS - marked.len().min(MARKED_FOLLOWED_SLOTS_MIN));
+    let marked_places = MAX_FOLLOWED_PULL_REQUESTS - unmarked_places;
+    let mut window = take(unmarked, unmarked_places);
+    window.extend(take(marked, marked_places));
+    window
+}
+
+/// A merged pull request from one tracked branch into another, whose head
+/// branch lives in the source's own repository. A fork is never a carrier.
+fn carrier(merged: &MergedPullRequest, repository: &str, tracked_branches: &[String]) -> bool {
+    !merged.cross_repository
+        && merged.head_repository.eq_ignore_ascii_case(repository)
+        && merged.head_branch != merged.base_branch
+        && is_carrier_branch(&merged.head_branch, tracked_branches)
+        && is_carrier_branch(&merged.base_branch, tracked_branches)
+}
+
+impl CoreRuntime {
+    /// The Tasks `source` imported from pull requests, with what is already
+    /// known about where their changes are. Archived Tasks are not followed.
+    pub(super) fn followed_task_changes(
+        &self,
+        source: &TaskSourceConfiguration,
+    ) -> Vec<FollowedTaskChange> {
+        if source.provider != TaskSourceProvider::GithubPullRequests {
+            return Vec::new();
+        }
+        self.store
+            .issue_links()
+            .iter()
+            .filter(|link| {
+                link.provider == IssueLinkProvider::PullRequest
+                    && link.source_id.as_deref() == Some(source.id.as_str())
+            })
+            .filter(|link| {
+                self.store.tasks().iter().any(|task| {
+                    task.id == link.task_id
+                        && task.project_id == source.project_id
+                        && task.archived_at_epoch_ms.is_none()
+                })
+            })
+            .filter_map(|link| {
+                Some(FollowedTaskChange {
+                    task_id: link.task_id.clone(),
+                    number: link.external_id.as_deref()?.parse().ok()?,
+                    repository: github_pull_request_repository(link.url.as_deref()?)?.to_owned(),
+                    closed_unmerged: link.pull_request_closed_unmerged,
+                    landings: self
+                        .store
+                        .task_landings()
+                        .iter()
+                        .filter(|landing| landing.task_id == link.task_id)
+                        .cloned()
+                        .collect(),
+                    not_carried: self
+                        .store
+                        .pull_request_carrier_decisions()
+                        .iter()
+                        .filter(|decision| decision.task_id == link.task_id)
+                        .map(|decision| (decision.base_branch.clone(), decision.carrier_number))
+                        .collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Records what a refresh learned, revalidated against the Tasks the
+    /// source still links. `open_external_ids` are the source's pull requests
+    /// this refresh saw open: a closed marker on one of them is cleared.
+    pub(super) fn apply_pull_request_landings(
+        &mut self,
+        source: &TaskSourceConfiguration,
+        observation: Option<PullRequestLandingObservation>,
+        open_external_ids: &HashSet<String>,
+    ) -> Result<(), CoreError> {
+        if source.provider != TaskSourceProvider::GithubPullRequests {
+            return Ok(());
+        }
+        let linked = |task_id: &str| {
+            self.store.issue_links().iter().find(|link| {
+                link.task_id == task_id
+                    && link.provider == IssueLinkProvider::PullRequest
+                    && link.source_id.as_deref() == Some(source.id.as_str())
+            })
+        };
+        let mut update = PullRequestLandingUpdate::default();
+        if let Some(observation) = observation {
+            update.landings = observation
+                .landings
+                .into_iter()
+                .filter(|landing| linked(&landing.task_id).is_some())
+                .collect();
+            update.carrier_decisions = observation
+                .carrier_decisions
+                .into_iter()
+                .filter(|decision| linked(&decision.task_id).is_some())
+                .collect();
+            for task_id in observation.reopened {
+                if linked(&task_id).is_some_and(|link| link.pull_request_closed_unmerged) {
+                    update.closed_unmerged.push((task_id, false));
+                }
+            }
+            for task_id in observation.closed_unmerged {
+                let unlanded = !self
+                    .store
+                    .task_landings()
+                    .iter()
+                    .any(|landing| landing.task_id == task_id);
+                if linked(&task_id).is_some_and(|link| !link.pull_request_closed_unmerged)
+                    && unlanded
+                    && !update
+                        .closed_unmerged
+                        .iter()
+                        .any(|(known, _)| *known == task_id)
+                {
+                    update.closed_unmerged.push((task_id, true));
+                }
+            }
+        }
+        for link in self.store.issue_links() {
+            if link.pull_request_closed_unmerged
+                && !update
+                    .closed_unmerged
+                    .iter()
+                    .any(|(known, _)| *known == link.task_id)
+                && link.source_id.as_deref() == Some(source.id.as_str())
+                && link
+                    .external_id
+                    .as_ref()
+                    .is_some_and(|id| open_external_ids.contains(id))
+            {
+                update.closed_unmerged.push((link.task_id.clone(), false));
+            }
+        }
+        if update == PullRequestLandingUpdate::default() {
+            return Ok(());
+        }
+        self.store
+            .apply_pull_request_landing_update(&self.write_authority, update)
+            .map_err(store_error)?;
+        Ok(())
+    }
+
+    /// The branches a Task's change has reached, oldest landing first.
+    pub fn task_landings(&self, task_id: &str) -> Vec<TaskLanding> {
+        let mut landings = self
+            .store
+            .task_landings()
+            .iter()
+            .filter(|landing| landing.task_id == task_id)
+            .cloned()
+            .collect::<Vec<_>>();
+        landings.sort_by_key(|landing| landing.landed_at_epoch_ms);
+        landings
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1075,6 +1075,7 @@ mod tests {
                                 .map(pull_request_candidate)
                                 .collect(),
                             truncated: false,
+                            landings: None,
                         },
                     ),
                     now,

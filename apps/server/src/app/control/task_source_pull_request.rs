@@ -188,6 +188,7 @@ mod tests {
                     }),
                 }],
                 truncated: false,
+                landings: None,
             }),
             20,
         )

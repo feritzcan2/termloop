@@ -360,6 +360,7 @@ impl CoreRuntime {
         };
         let link = IssueLink {
             head_oid: None,
+            pull_request_closed_unmerged: false,
             task_id: task.id.clone(),
             provider: IssueLinkProvider::Jira,
             external_ref: created.key.clone(),
@@ -408,6 +409,7 @@ impl CoreRuntime {
                 &self.write_authority,
                 IssueLink {
                     head_oid: None,
+                    pull_request_closed_unmerged: false,
                     task_id: task_id.to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: created.key.clone(),
