@@ -253,6 +253,23 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
   const projectsById = useMemo(() => new Map(props.projects.map((project) => [project.id, project])), [props.projects]);
   /// Arrow keys move focus only. Selecting on every step, as the Project rail
   /// does, would switch Projects under the user while they are still reading.
+  /// From the search field, Enter opens the top match and ArrowDown moves
+  /// focus onto it, so the arrows and Enter take it from there.
+  const searchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      props.setSearchOpen(false);
+      setQuery("");
+      return;
+    }
+    if ((event.key !== "Enter" && event.key !== "ArrowDown") || event.nativeEvent.isComposing) return;
+    const first = event.currentTarget.closest(".all-projects-rail")?.querySelector<HTMLElement>("[data-session-id]");
+    const sessionId = first?.dataset.sessionId;
+    if (!first || !sessionId) return;
+    event.preventDefault();
+    if (event.key === "Enter") props.openSession(sessionId);
+    else first.focus();
+  };
   const moveFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest(".active-agent-search")) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -313,16 +330,12 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
             value={query}
             placeholder="Search agents and Projects"
             aria-label="Search agents across all Projects"
+            title="Enter opens the first match · ↓ steps through the matches"
             ref={searchInputRef}
             autoFocus
             spellCheck={false}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              props.setSearchOpen(false);
-              setQuery("");
-            }}
+            onKeyDown={searchKeyDown}
           />
         </div>
       ) : null}

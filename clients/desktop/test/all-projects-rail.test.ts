@@ -405,6 +405,28 @@ describe("All Projects rail", () => {
     await act(async () => root.unmount());
   });
 
+  it("opens the first match on Enter and moves focus onto it with ArrowDown from the search field", async () => {
+    const openSession = vi.fn();
+    const { container, root } = await renderRail(railProps({ openSession, searchOpen: true }));
+    const input = container.querySelector<HTMLInputElement>(".active-agent-search input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "gamma");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const first = container.querySelector("[data-session-id]")?.getAttribute("data-session-id");
+    expect(first).toBe("reviewing");
+    const press = (key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+
+    await press("Enter");
+    expect(openSession).toHaveBeenCalledExactlyOnceWith("reviewing");
+    await press("ArrowDown");
+    expect(document.activeElement?.getAttribute("data-session-id")).toBe("reviewing");
+    expect(openSession).toHaveBeenCalledOnce();
+    await act(async () => root.unmount());
+  });
+
   it("moves focus with the arrow keys without opening anything", async () => {
     const openSession = vi.fn();
     const { container, root } = await renderRail(railProps({ openSession, collapsedProjectIds: ["gamma"] }));
