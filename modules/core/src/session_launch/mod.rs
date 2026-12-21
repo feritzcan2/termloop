@@ -1971,20 +1971,11 @@ impl CoreRuntime {
                 }
             })
         });
-        let conversation = match plan.fork_source_ref.as_ref() {
-            Some(source_ref) => termloop_invocation::AgentConversationLaunch::Fork { source_ref },
-            None if plan.history_source_ref.is_some() => {
-                termloop_invocation::AgentConversationLaunch::Resume {
-                    resume_ref: plan
-                        .history_source_ref
-                        .as_ref()
-                        .expect("history source checked above"),
-                }
-            }
-            None => termloop_invocation::AgentConversationLaunch::Fresh {
-                resume_ref: plan.resume_ref.as_ref(),
-            },
-        };
+        let conversation = launch_conversation(
+            plan.fork_source_ref.as_ref(),
+            plan.history_source_ref.as_ref(),
+            plan.resume_ref.as_ref(),
+        );
         let managed_worktree = plan.has_observed_managed_worktree();
         let launch = if let Some(launch) = plan.prepared_launch.take() {
             Ok(launch)
@@ -2611,6 +2602,23 @@ fn interactive_agent_options(
             Ok(Some(selection))
         }
         _ => Err(CoreError::InvalidParams("agent launch options".into())),
+    }
+}
+
+/// The conversation a launch starts: a fork of its source, a resume of the
+/// discovered history, or a fresh conversation, which for Claude already
+/// carries the Session id Core assigned it.
+fn launch_conversation<'a>(
+    fork_source_ref: Option<&'a ResumeRef>,
+    history_source_ref: Option<&'a ResumeRef>,
+    resume_ref: Option<&'a ResumeRef>,
+) -> termloop_invocation::AgentConversationLaunch<'a> {
+    match (fork_source_ref, history_source_ref) {
+        (Some(source_ref), _) => termloop_invocation::AgentConversationLaunch::Fork { source_ref },
+        (None, Some(resume_ref)) => {
+            termloop_invocation::AgentConversationLaunch::Resume { resume_ref }
+        }
+        (None, None) => termloop_invocation::AgentConversationLaunch::Fresh { resume_ref },
     }
 }
 

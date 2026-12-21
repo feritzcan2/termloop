@@ -60,15 +60,14 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
+    // A fresh print run may carry the Session id Core assigned it
+    // (`--session-id`); it never resumes or forks a conversation.
     if claude_print.is_some()
         && (agent_id != "claude"
             || permission != "plan"
             || read_only_workspace
             || execution.is_some()
-            || !matches!(
-                conversation,
-                AgentConversationLaunch::Fresh { resume_ref: None }
-            ))
+            || !matches!(conversation, AgentConversationLaunch::Fresh { .. }))
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
@@ -102,20 +101,18 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             )
         });
     let interactive_template = mcp.as_ref().and_then(|mcp| mcp.instructions);
-    let interactive_provider_instructions =
-        interactive_template.map(|template| template.body());
+    let interactive_provider_instructions = interactive_template.map(|template| template.body());
     let base_provider_instructions =
         explicit_provider_instructions.or(interactive_provider_instructions);
     // A managed Task worktree adds its visible instructions after whatever the
     // launch already delivers, through the same provider channel.
     let task_worktree_instructions =
         task_worktree_instructions.filter(|_| matches!(agent_id, "claude" | "codex"));
-    let composed_instructions = task_worktree_instructions.map(|task_worktree| {
-        match base_provider_instructions {
+    let composed_instructions =
+        task_worktree_instructions.map(|task_worktree| match base_provider_instructions {
             Some(base) => format!("{}\n\n{}", base.trim_end(), task_worktree.body()),
             None => task_worktree.body().to_owned(),
-        }
-    });
+        });
     if composed_instructions
         .as_ref()
         .is_some_and(|instructions| instructions.len() > 64 * 1024)
@@ -369,7 +366,10 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         );
     }
     if let Some(context) = session_start_context {
-        environment = environment.with_explicit(termloop_agents::CLAUDE_SESSION_START_CONTEXT_VARIABLE, context);
+        environment = environment.with_explicit(
+            termloop_agents::CLAUDE_SESSION_START_CONTEXT_VARIABLE,
+            context,
+        );
     }
 
     // One resolution against the exact launch environment feeds both
@@ -389,19 +389,28 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         }
     }
     if agent_id == "opencode" {
-        configure_opencode_launch(&target, &mut arguments, &mut environment, model, permission, reasoning);
+        configure_opencode_launch(
+            &target,
+            &mut arguments,
+            &mut environment,
+            model,
+            permission,
+            reasoning,
+        );
     }
 
     // OpenCode accepts its first message through --prompt. Codex submits image
     // prompts through argv too. Neither should receive a second terminal turn.
-    let prompt_argument = agent_id == "opencode"
-        || (agent_id == "codex" && !attachments.is_empty());
+    let prompt_argument =
+        agent_id == "opencode" || (agent_id == "codex" && !attachments.is_empty());
     let prompt_delivery = if prompt_argument {
         "providerPromptArgument"
     } else {
         "terminalInput"
     };
-    if agent_id == "opencode" && let Some(prompt) = prompt {
+    if agent_id == "opencode"
+        && let Some(prompt) = prompt
+    {
         arguments.push(ResolvedArgument::exact(
             format!("--prompt={prompt}"),
             "initial prompt",
@@ -513,7 +522,11 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         transport: if prompt.is_some() {
             transport(
                 prompt_delivery,
-                if prompt_argument { &delivered } else { &terminal_delivery },
+                if prompt_argument {
+                    &delivered
+                } else {
+                    &terminal_delivery
+                },
             )
         } else if let Some(instructions) = delivered_provider_instructions {
             transport(

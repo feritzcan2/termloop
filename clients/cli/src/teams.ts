@@ -452,7 +452,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
 
 const EVALUATION_REASONS: Record<string, string> = {
   noEvaluatorAgent: "no evaluator agent is configured, or the configured one cannot run here",
-  evaluatorUnavailable: "the evaluator could not start for this Task",
+  evaluatorUnavailable: "the evaluator could not start for this Task; the daemon log has the reason (Task Playbook evaluator unavailable)",
   evaluationCapacity: "all evaluator slots are busy; it starts when one finishes",
   noUnambiguousTaskAgent: "the Task has no single Task Agent to fork",
   forkUnsupported: "the Task Agent cannot be forked",

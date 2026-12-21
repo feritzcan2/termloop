@@ -541,6 +541,8 @@ mod tests {
             Some(PlaybookWaitingOnKind::Other)
         );
         assert!(answer.evidence.contains("could not start"));
+        // The cause stays in the server log; the evidence says where it is.
+        assert!(answer.evidence.contains("The server log says why"));
         assert!(answer.evidence.contains("A person should look at it"));
         let record = &runtime.store.playbook_evaluations()[0];
         assert_eq!(record.outcome, PlaybookEvaluationOutcome::Blocked);
@@ -890,5 +892,106 @@ mod tests {
             .retire_playbook_evaluator_descriptor(&plan.session_id)
             .unwrap();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Resolves the evaluator launch from `plan` the way the daemon does:
+    /// prepared runtime, Core's own conversation (for Claude, the Session id
+    /// Core assigned), the plan's account, and the plan's worktree.
+    fn daemon_evaluator_launch(
+        plan: &mut AgentLaunchPlan,
+        prepare: bool,
+    ) -> Result<termloop_invocation::LaunchPayload, termloop_invocation::InvocationError> {
+        if prepare {
+            plan.prepare_runtime();
+        }
+        let plan = &*plan;
+        let (observation, mcp) = super::super::preview_transport_bindings(plan);
+        let conversation = super::super::launch_conversation(
+            plan.fork_source_ref.as_ref(),
+            plan.history_source_ref.as_ref(),
+            plan.resume_ref.as_ref(),
+        );
+        super::super::playbook_evaluation::playbook_evaluator_launch(
+            plan,
+            conversation,
+            observation,
+            mcp.unwrap(),
+            plan.has_observed_managed_worktree(),
+        )
+    }
+
+    #[test]
+    fn the_daemon_launch_of_an_unattended_evaluator_resolves_headless_for_both_providers() {
+        for agent_id in ["claude", "codex"] {
+            let (mut runtime, root, project) = pull_request_runtime();
+            let revision = runtime.state_revision();
+            runtime
+                .store
+                .set_project_task_automation_configuration(
+                    &runtime.write_authority,
+                    termloop_domain::ProjectTaskAutomationConfiguration {
+                        project_id: project.clone(),
+                        create_worktree: true,
+                        worktree_prefix: "termloop".into(),
+                        base_ref: Some("refs/remotes/origin/development".into()),
+                        agent_id: Some(agent_id.into()),
+                        workflow_id: None,
+                        model: Some(
+                            if agent_id == "claude" {
+                                "sonnet"
+                            } else {
+                                "default"
+                            }
+                            .into(),
+                        ),
+                        permission: Some("plan".into()),
+                        reasoning: Some("default".into()),
+                        kickoff_message: None,
+                    },
+                    revision,
+                )
+                .unwrap();
+            let claim = claim_at(
+                &mut runtime,
+                &project,
+                termloop_platform::current_epoch_ms(),
+            );
+            let (mut plan, ..) = fresh_plan(&mut runtime, &claim);
+            assert_eq!(plan.agent_id, agent_id);
+            assert!(plan.runs_headless_playbook_evaluator());
+            if agent_id == "claude" {
+                // Core assigns a fresh Claude conversation its Session id.
+                assert!(plan.resume_ref.is_some());
+            }
+            let launch = daemon_evaluator_launch(&mut plan, true)
+                .unwrap_or_else(|error| panic!("{agent_id}: {error:?}"));
+            let args = launch.args();
+            if agent_id == "claude" {
+                assert!(args.iter().any(|arg| arg == "-p"));
+                let id = &plan.resume_ref.as_ref().unwrap().native_session_id;
+                assert!(
+                    args.windows(2)
+                        .any(|pair| pair[0] == "--session-id" && pair[1] == *id)
+                );
+            } else {
+                assert_eq!(args[0], "exec");
+                // `codex exec` never gets an App Server bridge.
+                assert!(plan.provider_runtime.codex().is_none());
+            }
+            // The same launch in a selected agent account.
+            plan.account = Some(termloop_agents::AgentAccountContext {
+                agent_id: agent_id.into(),
+                account_id: "c3dcf1a0-2548-420c-b662-2a2143a567da".into(),
+                name: "Work".into(),
+                config_directory: Some(root.join("account")),
+            });
+            let launch = daemon_evaluator_launch(&mut plan, false)
+                .unwrap_or_else(|error| panic!("{agent_id} in an account: {error:?}"));
+            assert!(
+                launch.args().iter().any(|arg| arg == "-p" || arg == "exec"),
+                "{agent_id}"
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 }

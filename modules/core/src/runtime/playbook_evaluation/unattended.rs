@@ -11,7 +11,7 @@ use crate::CoreRuntime;
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use termloop_domain::{PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind};
 
-pub(super) const EVALUATOR_DID_NOT_START: &str = "The Playbook evaluator could not start, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
+pub(super) const EVALUATOR_DID_NOT_START: &str = "The Playbook evaluator could not start, so nobody checked this step. The server log says why. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_EXITED: &str = "The Playbook evaluator exited without reporting a verdict, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_MISSED_DEADLINE: &str = "The Playbook evaluator reported no verdict before its deadline and was stopped, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
 /// Published as is, possibly to a public pull request, so it names no
