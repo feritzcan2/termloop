@@ -49,18 +49,6 @@ const modelLabel = (agentId: AgentId, model: string) => agentId === "claude" ? (
   opus: "Opus",
 }[model] ?? model) : model;
 
-// The legacy panel truncates the run folder in the middle so the project root
-// and the leaf directory both stay readable. The budget is the widest path the
-// header keeps on one line at 11px monospaced.
-// The tail keeps the leaf directory whole; the head takes whatever the budget
-// has left once the ellipsis is paid for, so the result always fits the budget.
-const PATH_BUDGET = 38;
-const PATH_TAIL = 15;
-const middleTruncate = (path: string) => path.length <= PATH_BUDGET
-  ? path
-  : `${path.slice(0, PATH_BUDGET - PATH_TAIL - 1)}…${path.slice(-PATH_TAIL)}`;
-
-const FolderGlyph = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.9 4.3c0-.6.4-1 1-1h3l1.3 1.5h5c.5 0 1 .4 1 1v6c0 .6-.5 1-1 1H2.9c-.6 0-1-.4-1-1V4.3Z" /></svg>;
 const PuzzleGlyph = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 2.7a1.7 1.7 0 0 1 3.4 0v1h2.3c.4 0 .7.3.7.7v2.3h1a1.7 1.7 0 0 1 0 3.4h-1v2.3c0 .4-.3.7-.7.7H9.5v-1a1.7 1.7 0 0 0-3.4 0v1H3.8a.7.7 0 0 1-.7-.7V4.4c0-.4.3-.7.7-.7h2.3v-1Z" /></svg>;
 
 const profileSupportsCapability = (profile: AgentProfileDto, capability: AgentCapabilityDto) =>
@@ -427,12 +415,12 @@ export function QuickActionComposer({ projects, selectedProject, confirmProject 
             <QuickActionProjectPicker
               projects={projects}
               projectId={projectId}
+              location={(target === "worktree" ? worktreeTask?.worktree?.path : undefined) ?? projects.find((project) => project.id === projectId)?.folder_path}
               select={(next) => { setProjectChosen(true); setProjectId(next); }}
               confirm={confirmProject && !projectChosen}
               platform={platform}
               selectRef={projectSelectRef}
             />
-            <code><FolderGlyph />{middleTruncate((target === "worktree" ? worktreeTask?.worktree?.path : undefined) ?? projects.find((project) => project.id === projectId)?.folder_path ?? "")}</code>
           </div>
         </header>
         <div className="quick-action-target">

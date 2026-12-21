@@ -56,7 +56,7 @@ describe("Quick Action run target", () => {
     await act(async () => root.render(createElement(QuickActionComposer, composerProps(NUCLEUS))));
 
     expect(runTarget(container)).toBe(NUCLEUS.id);
-    expect(container.querySelector(".quick-action-header code")?.textContent).toContain(NUCLEUS.folder_path);
+    expect(container.querySelector<HTMLElement>(".quick-action-project")?.title).toContain(NUCLEUS.folder_path);
   });
 
   it("falls back to the last run Project when no Project is selected", async () => {
@@ -87,7 +87,7 @@ describe("Quick Action run target", () => {
 
     const choices = container.querySelector<HTMLSelectElement>('select[aria-label="Task worktree"]')!;
     expect([...choices.options].map((option) => option.value)).toEqual(["a"]);
-    expect(container.querySelector(".quick-action-header code")?.textContent).toContain("/tmp/wt-a");
+    expect(container.querySelector<HTMLElement>(".quick-action-project")?.title).toContain("/tmp/wt-a");
 
     const textarea = container.querySelector<HTMLTextAreaElement>("#quick-action-prompt")!;
     await act(async () => {
@@ -105,6 +105,8 @@ describe("Quick Action run target", () => {
     const chip = container.querySelector<HTMLElement>(".quick-action-project")!;
     expect(chip.querySelector("strong")?.textContent).toBe(NUCLEUS.name);
     expect(chip.dataset.quickActionProjectConfirm).toBe("true");
+    // Only the name: no folder, connection, or shortcut text competing for its width.
+    expect(chip.textContent).toBe(`${NUCLEUS.name.slice(0, 1)}${NUCLEUS.name}${NUCLEUS.name}${TERMLOOP.name}`);
 
     const select = container.querySelector<HTMLSelectElement>('select[aria-label="Run in Project"]')!;
     await act(async () => {

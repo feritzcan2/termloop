@@ -5,7 +5,9 @@ import type { Project } from "../model.js";
 /// The Project a Quick Action runs in, shown as a chip like the Agent profile
 /// beside it rather than as a line of header text: when the sidebar shows every
 /// Project, the Project selected underneath is only a guess, so the choice has
-/// to look like one. The native select stays laid over the chip for keyboard,
+/// to look like one. The chip carries the Project's name and nothing else, so
+/// the name is what fits; where it runs (folder, worktree, shortcut) is in its
+/// tooltip. The native select stays laid over the chip for keyboard,
 /// accessibility, and the themed picker popup.
 
 type KeyShape = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
@@ -28,9 +30,11 @@ export function openQuickActionProjectPicker(select: HTMLSelectElement | null): 
   try { select.showPicker?.(); } catch { /* not user-activated or unsupported: focus is enough */ }
 }
 
-export function QuickActionProjectPicker({ projects, projectId, select, confirm, platform, selectRef }: {
+export function QuickActionProjectPicker({ projects, projectId, location, select, confirm, platform, selectRef }: {
   projects: readonly Project[];
   projectId: string;
+  /// The folder the Agent starts in: the Project's, or a Task worktree's.
+  location?: string | undefined;
   select(projectId: string): void;
   /// The Project was not chosen by looking at it (the sidebar shows every
   /// Project), so the chip asks to be checked until the user picks one.
@@ -43,13 +47,11 @@ export function QuickActionProjectPicker({ projects, projectId, select, confirm,
   return (
     <div
       className={`quick-action-project${confirm ? " confirm" : ""}`}
-      title={confirm ? `Check the Project this runs in (${shortcut})` : `Change Project (${shortcut})`}
+      title={[location, confirm ? `Check the Project this runs in (${shortcut})` : `Change Project (${shortcut})`].filter(Boolean).join("\n")}
       data-quick-action-project-confirm={confirm ? "true" : undefined}
     >
       <span className="project-avatar" aria-hidden="true">{project?.name.slice(0, 1).toUpperCase() ?? "–"}</span>
       <strong>{project?.name ?? "No Project"}</strong>
-      {project?.connectionProfileName ? <small>{project.connectionProfileName}</small> : null}
-      <kbd aria-hidden="true">{shortcut}</kbd>
       <b aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg></b>
       <select
         ref={selectRef}
@@ -59,7 +61,7 @@ export function QuickActionProjectPicker({ projects, projectId, select, confirm,
         disabled={projects.length === 0}
         onChange={(event) => select(event.target.value)}
       >
-        {projects.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}{candidate.connectionProfileName ? ` · ${candidate.connectionProfileName}` : ""}</option>)}
+        {projects.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
       </select>
     </div>
   );
