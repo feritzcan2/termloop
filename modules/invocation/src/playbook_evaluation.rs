@@ -22,6 +22,80 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
     ),
 };
 
+pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-evaluator-headless",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
+    ),
+};
+
+/// The evaluator's own TermLoop MCP tools, the only MCP tools an unattended
+/// run may call. Both act only on this evaluator's own check.
+pub const PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS: [&str; 2] =
+    ["playbook_evaluation_read", "playbook_evaluation_complete"];
+
+/// The built-in Claude tools an unattended evaluator has at all. Editing,
+/// web, notebook, and agent tools are not among them.
+pub const PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS: [&str; 4] = ["Read", "Grep", "Glob", "Bash"];
+
+/// The only shell commands an unattended Claude evaluator runs without being
+/// refused. File reads need no rule: print mode allows them inside the
+/// working directory only, and a rule naming `Read` would open every path.
+/// Each command reads: the repository's history and the pull request's
+/// state. `sleep 5` is the evaluator prompt's wait for its MCP server.
+pub const PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED: [&str; 12] = [
+    "Bash(git log *)",
+    "Bash(git show *)",
+    "Bash(git diff *)",
+    "Bash(git status)",
+    "Bash(git status *)",
+    "Bash(git rev-parse *)",
+    "Bash(git merge-base *)",
+    "Bash(gh pr view *)",
+    "Bash(gh pr diff *)",
+    "Bash(gh pr checks *)",
+    "Bash(sleep 5)",
+    "Bash(git ls-files *)",
+];
+
+/// Refused even where an allowed rule or print mode's own read-only command
+/// list would match. `--output` (which Git also accepts abbreviated) writes a
+/// file and `--no-index` reads files outside the repository; `--web` opens a
+/// browser and `--watch` waits until the deadline; the environment commands
+/// print the run's credentials. `gh` reads only the checkout's own pull
+/// requests: the server's GitHub account may read private repositories, and
+/// the evidence is published on a possibly public pull request. Every way to
+/// name another repository (`-R`/`--repo`, a URL, `OWNER/REPO#N`, a
+/// `HOST/OWNER/REPO`) contains a `/`, so any `gh` argument with one is
+/// refused, a slashed branch name included; the number needs none. A leading
+/// `GH_REPO=`/`GH_HOST=` (or any `GH_`/`GITHUB_` variable) selects a
+/// repository, host, or token too, and is refused wherever it appears.
+pub const PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED: [&str; 22] = [
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "Bash(git *--ou*)",
+    "Bash(git *--no-index*)",
+    "Bash(gh *--web*)",
+    "Bash(gh * -w*)",
+    "Bash(gh *--watch*)",
+    "Bash(gh */*)",
+    "Bash(gh *-R*)",
+    "Bash(gh *--repo*)",
+    "Bash(gh *://*)",
+    "Bash(*GH_*)",
+    "Bash(*GITHUB_*)",
+    "Bash(env*)",
+    "Bash(printenv*)",
+    "Bash(export*)",
+    "Bash(set*)",
+    "Bash(echo *)",
+    "Bash(printf *)",
+];
+
 /// The Task brief is shown up to this many bytes; the scoped read carries the
 /// whole Task.
 pub const PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES: usize = 4 * 1024;
@@ -125,6 +199,102 @@ pub fn playbook_evaluator_with_task_context(
         "contextTemplateVersion",
         context_template.version.to_string(),
     );
+    resolved.set_provenance_content(&delivered);
+    Ok(resolved.into_payload())
+}
+
+/// The unattended evaluator of a Task without its own Agent, run once and
+/// non-interactively: Claude in print mode, Codex through `codex exec`. It
+/// gets the same instructions and Task context as
+/// [`playbook_evaluator_with_task_context`], plus how such a run works. Only
+/// the read-only `plan` selection runs this way; Claude may read the checkout,
+/// run the read-only commands above, and call its two TermLoop tools, and
+/// Codex runs in its read-only sandbox with those two tools approved.
+/// Neither run asks anyone anything: whatever is not allowed is refused.
+#[allow(clippy::too_many_arguments)]
+pub fn playbook_evaluator_headless(
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    managed_worktree: bool,
+    context: &PlaybookEvaluatorTaskContext,
+) -> Result<LaunchPayload, InvocationError> {
+    if selection.permission != "plan" {
+        return Err(InvocationError::UnsupportedPermission {
+            agent_id: agent_id.to_owned(),
+            permission: selection.permission.clone(),
+        });
+    }
+    let (bindings, rendered) = bind_task_context(context)?;
+    let template = &PLAYBOOK_EVALUATOR_TEMPLATE;
+    let headless_template = &PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE;
+    assistant::validate_template_asset(headless_template)?;
+    let delivered = format!(
+        "{}\n\n{rendered}\n\n{}",
+        template.body().trim_end(),
+        headless_template.body().trim()
+    );
+    let codex_project_trust = if managed_worktree {
+        CodexProjectTrust::ManagedWorkspace
+    } else {
+        CodexProjectTrust::Inherit
+    };
+    let base = termloop_launch::LaunchRequest {
+        model: &selection.model,
+        reasoning: &selection.reasoning,
+        conversation,
+        mcp: Some(mcp.connection()),
+        task_worktree_instructions: (codex_project_trust == CodexProjectTrust::ManagedWorkspace)
+            .then_some(&TASK_WORKTREE_AGENT_TEMPLATE),
+        codex_project_trust,
+        approved_tools: &PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
+        ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)
+    };
+    let mut resolved = match agent_id {
+        "claude" => termloop_launch::resolve(termloop_launch::LaunchRequest {
+            permission: &selection.permission,
+            observation,
+            claude_print: Some(termloop_launch::ClaudePrintPolicy {
+                tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
+                allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
+                denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
+            }),
+            ..base
+        })?,
+        // `codex exec` ignores the user's configuration and rules, runs every
+        // command in the read-only sandbox without network access, and never
+        // asks for approval. It reports no hook or App Server status, so it
+        // takes no observation transport.
+        "codex" => termloop_launch::resolve(termloop_launch::LaunchRequest {
+            execution: Some(termloop_launch::CodexExecutionPolicy {
+                sandbox: termloop_launch::CodexSandbox::ReadOnly,
+                network: false,
+                web_search: false,
+            }),
+            ..base
+        })?,
+        _ => return Err(InvocationError::UnsupportedAgent(agent_id.to_owned())),
+    };
+    let context_template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
+    resolved.positional_message(
+        &delivered,
+        format!(
+            "resources/prompts/{}.md + resources/prompts/{}.md + resources/prompts/{}.md",
+            template.id, context_template.id, headless_template.id
+        ),
+        "Task Playbook evaluation",
+    )?;
+    resolved.set_bindings(bindings);
+    resolved.add_binding("contextTemplateRef", context_template.id);
+    resolved.add_binding(
+        "contextTemplateVersion",
+        context_template.version.to_string(),
+    );
+    resolved.add_binding("runTemplateRef", headless_template.id);
+    resolved.add_binding("runTemplateVersion", headless_template.version.to_string());
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())
 }

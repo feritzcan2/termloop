@@ -361,7 +361,8 @@ fn an_update_without_the_setting_keeps_it_on_and_turning_it_on_bumps_the_generat
 fn each_verdict_maps_to_its_state_on_the_commit_it_is_about() {
     let mut fixture = Fixture::new(true);
     let host = FakeHost::default();
-    // Unanswered, the step the Task stands at is being checked.
+    // Unanswered, the step the Task stands at is not checked yet; nothing
+    // says a check is running, which may not be the case.
     fixture.pass(&host, NOW);
     assert_eq!(
         host.statuses(),
@@ -374,11 +375,11 @@ fn each_verdict_maps_to_its_state_on_the_commit_it_is_about() {
     let Call::Status { description, .. } = &host.calls()[0] else {
         panic!("status first");
     };
-    assert_eq!(description, "Being checked");
+    assert_eq!(description, "Not checked yet");
     assert!(matches!(
         &host.calls()[1],
         Call::Create { repository, number: 7, body }
-            if repository == "acme/widgets" && body.contains("Being checked")
+            if repository == "acme/widgets" && body.contains("Not checked yet")
     ));
 
     // An agent's wait stays pending: nothing to write for the status.
@@ -432,7 +433,7 @@ fn each_verdict_maps_to_its_state_on_the_commit_it_is_about() {
     assert!(body.contains(
         "**1. `pr-open completed`**: Passed by an evaluator agent, for commit `aaaaaaa`"
     ));
-    assert!(body.contains("**2. `deployed completed`**: Being checked"));
+    assert!(body.contains("**2. `deployed completed`**: Not checked yet"));
     let record = fixture.record().unwrap();
     assert_eq!(record.comment_id, Some(9_001));
     assert_eq!(

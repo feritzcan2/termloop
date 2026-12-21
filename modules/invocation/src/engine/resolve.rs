@@ -226,6 +226,6 @@ fn resolve_launch_manifest_with_environment(
         attachments, codex_project_trust, executable_directory,
         explicit_configuration: template.id == QUICK_ACTION_FREE_PROMPT_TEMPLATE_REF,
         execution: None, workspace_network: None, approved_tools: &[], approved_external_tools: &[],
-        read_only_workspace: false, auto_compaction,
+        read_only_workspace: false, auto_compaction, claude_print: None,
     })
 }

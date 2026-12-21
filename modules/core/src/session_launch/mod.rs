@@ -397,7 +397,12 @@ impl AgentLaunchPlan {
             cwd: &self.cwd,
             managed_worktree,
             account: self.account.as_ref(),
-            transport: self.observation_transport.as_ref(),
+            // A headless Codex evaluator runs `codex exec`, which never
+            // connects to an App Server bridge.
+            transport: self
+                .observation_transport
+                .as_ref()
+                .filter(|_| !(self.agent_id == "codex" && self.runs_headless_playbook_evaluator())),
             mode: ProviderRuntimeMode::OptionalObservation,
             authorizer: &self.mcp_authorizer,
             mcp: self

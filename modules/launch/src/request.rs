@@ -34,6 +34,25 @@ pub struct LaunchRequest<'a> {
     /// When the provider compacts its conversation; None keeps the provider's
     /// own configuration. Only Claude and Codex accept it.
     pub auto_compaction: Option<termloop_domain::AutoCompactionSettings>,
+    /// Runs Claude once in print mode for a run nobody attends, replacing the
+    /// permission selection with exactly this policy. Claude only, fresh,
+    /// with the read-only `plan` selection.
+    pub claude_print: Option<ClaudePrintPolicy<'a>>,
+}
+
+/// What a Claude print-mode run may do. Nothing else is available or
+/// approved: a call no rule allows is denied without asking, and no settings
+/// file or MCP configuration in the folder or the user's account can widen
+/// it. The launch's own MCP tools are approved through `approved_tools`.
+#[derive(Clone, Copy)]
+pub struct ClaudePrintPolicy<'a> {
+    /// The built-in tools the run has at all.
+    pub tools: &'a [&'a str],
+    /// Permission rules that run without asking.
+    pub allowed_rules: &'a [&'a str],
+    /// Permission rules that are always denied, even when an allowed rule
+    /// matches.
+    pub denied_rules: &'a [&'a str],
 }
 
 impl<'a> LaunchRequest<'a> {
@@ -62,6 +81,7 @@ impl<'a> LaunchRequest<'a> {
             approved_external_tools: &[],
             read_only_workspace: false,
             auto_compaction: None,
+            claude_print: None,
         }
     }
 }

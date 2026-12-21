@@ -287,3 +287,155 @@ fn a_task_context_bounds_the_brief_and_refuses_an_empty_rule() {
         .is_err()
     );
 }
+
+fn headless_launch(
+    provider: &str,
+    permission: &str,
+) -> Result<termloop_invocation::LaunchPayload, termloop_invocation::InvocationError> {
+    termloop_invocation::playbook_evaluator_headless(
+        provider,
+        "/tmp/project",
+        &AgentLaunchSelection {
+            model: "default".into(),
+            permission: permission.into(),
+            ..Default::default()
+        },
+        AgentConversationLaunch::Fresh { resume_ref: None },
+        None,
+        AgentMcpLaunch {
+            endpoint: "http://127.0.0.1:4567/mcp",
+            token: "private-test-token",
+            claude_config_path: "/tmp/agent-mcp.json",
+            profile: AgentMcpProfile::PlaybookEvaluator,
+        },
+        false,
+        &task_context(),
+    )
+}
+
+fn value_after<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
+    args.windows(2)
+        .filter(|pair| pair[0] == flag)
+        .map(|pair| pair[1].as_str())
+        .collect()
+}
+
+#[test]
+fn an_unattended_claude_evaluator_runs_once_in_print_mode_with_read_only_tools() {
+    let launch = headless_launch("claude", "plan").unwrap();
+    let args = launch.args();
+    for flag in ["-p", "--verbose", "--restricted", "--strict-mcp-config"] {
+        assert!(args.iter().any(|arg| arg == flag), "{flag}");
+    }
+    assert_eq!(value_after(args, "--output-format"), ["stream-json"]);
+    // Nothing prompts: what no rule allows is refused, and the plan-mode
+    // approval dialog that stalled the interactive evaluator never exists.
+    assert_eq!(value_after(args, "--permission-mode"), ["dontAsk"]);
+    assert_eq!(value_after(args, "--permission-prompts"), ["none"]);
+    assert_eq!(value_after(args, "--tools"), ["Read,Grep,Glob,Bash"]);
+    let allowed = value_after(args, "--allowedTools");
+    assert_eq!(allowed.len(), 1);
+    let allowed: Vec<_> = allowed[0].split(',').collect();
+    assert!(allowed.contains(&"mcp__termloop_next__playbook_evaluation_read"));
+    assert!(allowed.contains(&"mcp__termloop_next__playbook_evaluation_complete"));
+    for rule in &allowed {
+        // Only named read commands and the evaluator's own tools; never a
+        // whole tool, which would open every path or command.
+        assert!(
+            rule.starts_with("Bash(git ")
+                || rule.starts_with("Bash(gh pr ")
+                || *rule == "Bash(sleep 5)"
+                || rule.starts_with("mcp__termloop_next__playbook_evaluation_"),
+            "{rule}"
+        );
+    }
+    let denied = value_after(args, "--disallowedTools");
+    assert_eq!(denied.len(), 1);
+    for rule in [
+        "Edit",
+        "Write",
+        "WebFetch",
+        "Bash(git *--ou*)",
+        "Bash(git *--no-index*)",
+        // `gh` never reads another repository than the checkout's own.
+        "Bash(gh */*)",
+        "Bash(gh *-R*)",
+        "Bash(gh *--repo*)",
+        "Bash(gh *://*)",
+        "Bash(*GH_*)",
+        "Bash(*GITHUB_*)",
+    ] {
+        assert!(denied[0].split(',').any(|denied| denied == rule), "{rule}");
+    }
+    assert!(
+        !args
+            .iter()
+            .any(|arg| arg == "plan" || arg.contains("dangerously"))
+    );
+    // The MCP configuration is followed by a flag, so its variadic value
+    // cannot swallow the policy, and the prompt comes last after `--`.
+    let mcp = args.iter().position(|arg| arg == "--mcp-config").unwrap();
+    assert!(args[mcp + 2].starts_with('-'));
+    assert_eq!(args[args.len() - 2], "--");
+    let prompt = launch.delivered_prompt().unwrap();
+    assert_eq!(args.last().unwrap(), prompt);
+    let instructions = asset_body(include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator.md"
+    ));
+    assert!(prompt.starts_with(instructions.trim_end()));
+    assert!(prompt.contains("- Pull request: \"acme/widgets#7\""));
+    assert!(
+        prompt.ends_with(
+            asset_body(include_str!(
+                "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
+            ))
+            .trim()
+        )
+    );
+    // Core still recognizes the Session as an evaluator.
+    assert_eq!(
+        launch.provenance().template_ref,
+        "builtin.agent.playbook-evaluator"
+    );
+    let manifest = format!("{:?}", launch.inspectable_manifest());
+    assert!(!manifest.contains("private-test-token"));
+    assert!(manifest.contains("builtin.agent.playbook-evaluator-headless"));
+}
+
+#[test]
+fn an_unattended_codex_evaluator_runs_codex_exec_in_the_read_only_sandbox() {
+    let launch = headless_launch("codex", "plan").unwrap();
+    let args = launch.args();
+    assert_eq!(args[0], "exec");
+    assert_eq!(value_after(args, "--sandbox"), ["read-only"]);
+    for flag in [
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+    ] {
+        assert!(args.iter().any(|arg| arg == flag), "{flag}");
+    }
+    let config = value_after(args, "-c");
+    assert!(config.contains(&r#"approval_policy="never""#));
+    // Its own two tools run without the approval `exec` cannot ask for.
+    for tool in termloop_invocation::PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS {
+        assert!(config.contains(
+            &format!(r#"mcp_servers.termloop_next.tools.{tool}.approval_mode="approve""#).as_str()
+        ));
+    }
+    assert!(!config.iter().any(|value| value.contains("network_access")));
+    assert!(!args.iter().any(|arg| arg == "--ask-for-approval"
+        || arg == "--remote"
+        || arg.contains("dangerously")));
+    assert_eq!(args.last().unwrap(), launch.delivered_prompt().unwrap());
+}
+
+#[test]
+fn only_the_read_only_selection_runs_headless() {
+    for permission in ["default", "acceptEdits", "bypassPermissions"] {
+        for provider in ["claude", "codex"] {
+            assert!(headless_launch(provider, permission).is_err());
+        }
+    }
+    assert!(headless_launch("gemini", "plan").is_err());
+}

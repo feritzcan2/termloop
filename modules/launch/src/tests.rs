@@ -1108,3 +1108,91 @@ fn template_body_drops_only_the_leading_provenance_header() {
     // Text without an identifying header is delivered unchanged.
     assert_eq!(body("# Heading\n\nBody\n"), "# Heading\n\nBody\n");
 }
+
+#[test]
+fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
+    let template = PromptTemplate {
+        id: "builtin.test.print",
+        version: 1,
+        authored_body: "Check it.",
+    };
+    let policy = ClaudePrintPolicy {
+        tools: &["Read", "Bash"],
+        allowed_rules: &["Bash(git log *)"],
+        denied_rules: &["Edit", "Bash(git *--ou*)"],
+    };
+    let request = |agent_id| LaunchRequest {
+        permission: "plan",
+        claude_print: Some(policy),
+        ..LaunchRequest::interactive(agent_id, "/tmp/example", &template)
+    };
+    let payload = resolve(request("claude")).unwrap().into_payload();
+    assert_eq!(
+        payload.args(),
+        [
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--restricted",
+            "--strict-mcp-config",
+            "--permission-mode",
+            "dontAsk",
+            "--permission-prompts",
+            "none",
+            "--tools",
+            "Read,Bash",
+            "--allowedTools",
+            "Bash(git log *)",
+            "--disallowedTools",
+            "Edit,Bash(git *--ou*)",
+        ]
+    );
+    // Never another provider, a wider permission, a resumed or forked
+    // conversation, or the Codex execution policy at the same time.
+    assert!(resolve(request("codex")).is_err());
+    assert!(
+        resolve(LaunchRequest {
+            permission: "default",
+            ..request("claude")
+        })
+        .is_err()
+    );
+    let handle =
+        ConversationHandle::from_native("claude", "123e4567-e89b-42d3-a456-426614174000".into())
+            .unwrap();
+    assert!(
+        resolve(LaunchRequest {
+            conversation: handle.resume(),
+            ..request("claude")
+        })
+        .is_err()
+    );
+    // A rule that could smuggle another rule or flag in is refused.
+    for rule in ["", "Bash(a),Bash(b)", "Bash(a\nb)"] {
+        let allowed = [rule];
+        assert!(
+            resolve(LaunchRequest {
+                claude_print: Some(ClaudePrintPolicy {
+                    allowed_rules: &allowed,
+                    ..policy
+                }),
+                ..request("claude")
+            })
+            .is_err()
+        );
+    }
+    for tool in ["", "Bash(*)", "Read,Write"] {
+        let tools = [tool];
+        assert!(
+            resolve(LaunchRequest {
+                claude_print: Some(ClaudePrintPolicy {
+                    tools: &tools,
+                    ..policy
+                }),
+                ..request("claude")
+            })
+            .is_err()
+        );
+    }
+}

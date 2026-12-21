@@ -693,7 +693,7 @@ impl CoreRuntime {
                     milestone_id: milestone.id.clone(),
                     status: current_head
                         .clone()
-                        .map(|head| (PublishedVerdictState::Pending, head, "Being checked")),
+                        .map(|head| (PublishedVerdictState::Pending, head, "Not checked yet")),
                     comment: Some(VerdictCommentStep {
                         title: milestone.title.clone(),
                         verdict: VerdictCommentVerdict::NotCheckedYet,

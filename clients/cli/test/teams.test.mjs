@@ -293,17 +293,25 @@ test("teams status on a fresh daemon says no, and what to run next, for every mi
   assert.equal(output.json.checks.filter((check) => check.ok === false).length, 7);
 });
 
-test("teams status reminds that the evaluator agent must already trust the Project folder, and that signed in is not usable", async () => {
-  const responses = statusResponses({
+test("teams status names no folder trust for a headless evaluator, keeps the reminder for a wider permission, and says signed in is not usable", async () => {
+  const codex = {
     "project.taskAutomationGet": automation({ createWorktree: true, baseRef: "refs/remotes/origin/main", agentId: "codex", model: "gpt-5", permission: "plan", reasoning: "high" }),
     "agent.capabilityList": [{ ...claudeCapability, agent_id: "codex", label: "Codex" }],
     "agent.authStatusList": [{ agentId: "codex", label: "Codex", installed: true, version: "1", authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" }],
-  });
-  const output = await runTeams(fakeClient(responses), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
-  assert.match(output.human, /\[ok\] Evaluator agent sign-in: signed in\. Plan or subscription: not checked; signed in does not mean the account can run the agent\./);
-  const trust = output.json.checks.find((check) => check.check === "Evaluator folder trust");
+  };
+  // The default `plan` permission runs `codex exec`, which asks about no trust.
+  const headless = await runTeams(fakeClient(statusResponses(codex)), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
+  assert.match(headless.human, /\[ok\] Evaluator agent sign-in: signed in\. Plan or subscription: not checked; signed in does not mean the account can run the agent\./);
+  assert.ok(!headless.human.includes("Evaluator folder trust"));
+  assert.ok(!headless.json.checks.some((check) => check.check === "Evaluator folder trust"));
+  // A Steward setting wider than plan keeps the terminal interface, and the reminder.
+  const wider = await runTeams(fakeClient(statusResponses({
+    ...codex,
+    "steward.configurationGet": { configuration: { agentId: "codex", model: "gpt-5", reasoning: "high", enabled: true, playbookEvaluator: { permission: "default", claudeModel: null, codexModel: null } } },
+  })), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
+  const trust = wider.json.checks.find((check) => check.check === "Evaluator folder trust");
   assert.equal(trust.ok, null);
-  assert.match(output.human, /\[\?\?\] Evaluator folder trust: unknown: the daemon cannot tell whether codex already trusts \/srv\/pilot for the OS user the daemon runs as\..*blocked\. Next: as the OS user the daemon runs as, run codex once in \/srv\/pilot, choose "Trust and continue"/);
+  assert.match(wider.human, /\[\?\?\] Evaluator folder trust: unknown: the evaluator runs with permission default, so codex starts in its terminal interface, and the daemon cannot tell whether it already trusts \/srv\/pilot for the OS user the daemon runs as\..*blocked\. Next: as the OS user the daemon runs as, run codex once in \/srv\/pilot, choose "Trust and continue".*permission plan, which needs no trust/);
   // No evaluator agent, no trust reminder.
   const none = await runTeams(fakeClient(statusResponses()), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
   assert.ok(!none.human.includes("Evaluator folder trust"));

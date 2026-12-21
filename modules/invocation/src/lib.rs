@@ -8,9 +8,11 @@ mod personal_agent;
 mod playbook_evaluation;
 mod profiles;
 pub use playbook_evaluation::{
+    PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
+    PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
     PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES, PlaybookEvaluatorTaskContext,
-    playbook_evaluator_for_conversation, playbook_evaluator_retry_prompt,
-    playbook_evaluator_with_task_context,
+    playbook_evaluator_for_conversation, playbook_evaluator_headless,
+    playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
 };
 mod project_workflow;
 pub use agent_fork::{
@@ -296,6 +298,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
+        playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,
         ASK_TO_REPLY_TEMPLATE,
         ASK_TO_RESUME_TEMPLATE,

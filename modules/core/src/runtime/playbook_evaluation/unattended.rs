@@ -17,6 +17,10 @@ const EVALUATOR_MISSED_DEADLINE: &str = "The Playbook evaluator reported no verd
 /// Published as is, possibly to a public pull request, so it names no
 /// terminal contents, path, or account.
 const EVALUATOR_NEVER_STARTED: &str = "The Playbook evaluator agent did not start working and was stopped, so nobody checked this step. It is probably waiting at a prompt nobody can answer, such as folder trust, sign-in, subscription, or approval. An admin should run termloopctl agent status and check that the agent trusts the Project folder on the server; TermLoop checks it again later.";
+/// A headless evaluator asks nobody anything, folder trust included; what
+/// still stops it before work is the agent account.
+const HEADLESS_EVALUATOR_NEVER_STARTED: &str = "The Playbook evaluator agent did not start working and was stopped, so nobody checked this step. Its agent account is probably not signed in or has no usable subscription. An admin should run termloopctl agent status on the server; TermLoop checks it again later.";
+const HEADLESS_EVALUATOR_FAILED: &str = "The Playbook evaluator agent stopped with an error before reporting a verdict, so nobody checked this step. This is usually a sign-in or subscription problem with the agent account the server uses. An admin should run termloopctl agent status on the server; TermLoop checks it again later.";
 
 /// How long an unattended evaluator may take from its claim to its first
 /// sign of work: a turn observed running, or its read of the step. Startup
@@ -62,9 +66,25 @@ impl CoreRuntime {
             .min()
     }
 
-    pub(crate) fn mark_unattended_playbook_evaluation(&mut self, check_id: &str) {
+    pub(crate) fn mark_unattended_playbook_evaluation(&mut self, check_id: &str, headless: bool) {
         if let Some(evaluation) = self.playbook_evaluation.evaluations.get_mut(check_id) {
             evaluation.unattended = true;
+            evaluation.headless = headless;
+        }
+    }
+
+    /// Keeps how an evaluator's process ended, so a headless run that failed
+    /// can say so instead of only that it ended.
+    pub(crate) fn note_playbook_evaluator_exit(
+        &mut self,
+        session_id: &str,
+        runtime_epoch: u64,
+        exit_code: u32,
+    ) {
+        for evaluation in self.playbook_evaluation.evaluations.values_mut() {
+            if evaluation.session_id == session_id && evaluation.runtime_epoch == runtime_epoch {
+                evaluation.exit_code = Some(exit_code);
+            }
         }
     }
 
@@ -96,9 +116,25 @@ impl CoreRuntime {
                     .claimed_at_epoch_ms
                     .saturating_add(EVALUATOR_START_BOUND_MS);
                 if exited {
-                    Some((id.clone(), EVALUATOR_EXITED))
+                    let failed =
+                        evaluation.headless && evaluation.exit_code.is_some_and(|code| code != 0);
+                    Some((
+                        id.clone(),
+                        if failed {
+                            HEADLESS_EVALUATOR_FAILED
+                        } else {
+                            EVALUATOR_EXITED
+                        },
+                    ))
                 } else if !evaluation.has_started() && now >= start_bound {
-                    Some((id.clone(), EVALUATOR_NEVER_STARTED))
+                    Some((
+                        id.clone(),
+                        if evaluation.headless {
+                            HEADLESS_EVALUATOR_NEVER_STARTED
+                        } else {
+                            EVALUATOR_NEVER_STARTED
+                        },
+                    ))
                 } else if now >= evaluation.capability.deadline_epoch_ms {
                     Some((id.clone(), EVALUATOR_MISSED_DEADLINE))
                 } else {

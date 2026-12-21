@@ -23,6 +23,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         approved_external_tools,
         read_only_workspace,
         auto_compaction,
+        claude_print,
     } = request;
     if let Some(settings) = auto_compaction
         && (!settings.is_valid() || !matches!(agent_id, "claude" | "codex"))
@@ -37,16 +38,6 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     {
         return Err(InvocationError::InvalidDeveloperInstructions);
     }
-    if execution.is_some()
-        && (permission != "default"
-            || !matches!(
-                conversation,
-                AgentConversationLaunch::Fresh { resume_ref: None }
-            )
-            || observation.is_some())
-    {
-        return Err(InvocationError::InvalidPromptBinding);
-    }
     let (account, conversation) = match conversation {
         AgentConversationLaunch::WithAccount {
             account,
@@ -57,6 +48,30 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         }
         conversation => (None, conversation),
     };
+    // Checked on the conversation itself, so a run in a selected account
+    // qualifies as well.
+    if execution.is_some()
+        && (permission != "default"
+            || !matches!(
+                conversation,
+                AgentConversationLaunch::Fresh { resume_ref: None }
+            )
+            || observation.is_some())
+    {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
+    if claude_print.is_some()
+        && (agent_id != "claude"
+            || permission != "plan"
+            || read_only_workspace
+            || execution.is_some()
+            || !matches!(
+                conversation,
+                AgentConversationLaunch::Fresh { resume_ref: None }
+            ))
+    {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
     if template.id.trim().is_empty() {
         return Err(InvocationError::UnprovenancedPrompt);
     }
@@ -161,7 +176,8 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         // selection through the App Server preparation carried by this payload.
         let permission_arguments =
             workspace_permission_args(agent_id, permission, read_only_workspace)?;
-        if !inherits_codex_permissions {
+        // A print-mode run replaces the selection with its own policy below.
+        if !inherits_codex_permissions && claude_print.is_none() {
             arguments.extend(
                 permission_arguments
                     .into_iter()
@@ -290,7 +306,15 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
                 .map(|argument| ResolvedArgument::exact(argument, "read-only workspace")),
         );
     }
-    if let Some(mcp) = mcp.as_ref() {
+    if let Some(print) = claude_print {
+        apply_claude_print_policy(
+            &mut arguments,
+            print,
+            mcp.as_ref().map(|mcp| mcp.server_name),
+            approved_tools,
+            approved_external_tools,
+        )?;
+    } else if let Some(mcp) = mcp.as_ref() {
         apply_tool_approvals(
             agent_id,
             &mut arguments,

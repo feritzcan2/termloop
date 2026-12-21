@@ -136,7 +136,10 @@ impl CoreRuntime {
             Err(error) => return Err(error),
         }
         if unattended {
-            self.mark_unattended_playbook_evaluation(&capability.check_id);
+            self.mark_unattended_playbook_evaluation(
+                &capability.check_id,
+                plan.runs_headless_playbook_evaluator(),
+            );
         }
         if let Err(error) = self.record_playbook_evaluation_start(&plan, &capability.check_id) {
             self.playbook_evaluation
@@ -351,9 +354,27 @@ impl CoreRuntime {
     }
 }
 
+impl AgentLaunchPlan {
+    /// An unattended evaluator, a fresh one for a Task without its own Agent,
+    /// that runs once and non-interactively instead of in the provider's
+    /// terminal interface: nobody could answer a prompt there. Only the
+    /// read-only `plan` selection runs this way; a Project that set a wider
+    /// evaluator permission keeps its interactive launch.
+    pub(super) fn runs_headless_playbook_evaluator(&self) -> bool {
+        self.playbook_evaluator_context.is_some()
+            && self.fork_source_ref.is_none()
+            && matches!(self.agent_id.as_str(), "claude" | "codex")
+            && self
+                .interactive_options
+                .as_ref()
+                .is_some_and(|selection| selection.permission == "plan")
+    }
+}
+
 /// The evaluator launch for `plan`. Only a fresh evaluator of a Task without
-/// its own Agent carries Task context; every other evaluator, forks included,
-/// gets the evaluator prompt alone.
+/// its own Agent carries Task context, and runs headless under the read-only
+/// selection; every other evaluator, forks included, gets the evaluator
+/// prompt alone in the provider's terminal interface.
 pub(super) fn playbook_evaluator_launch(
     plan: &AgentLaunchPlan,
     conversation: termloop_invocation::AgentConversationLaunch<'_>,
@@ -364,6 +385,19 @@ pub(super) fn playbook_evaluator_launch(
     let selection = plan.interactive_options.clone().unwrap_or_default();
     let conversation = conversation.in_account(plan.account.as_ref());
     match plan.playbook_evaluator_context.as_ref() {
+        Some(context) if plan.runs_headless_playbook_evaluator() => {
+            termloop_invocation::playbook_evaluator_headless(
+                &plan.agent_id,
+                &plan.cwd,
+                &selection,
+                conversation,
+                // Codex exec reports through neither hooks nor an App Server.
+                observation.filter(|_| plan.agent_id == "claude"),
+                mcp,
+                managed_worktree,
+                context,
+            )
+        }
         Some(context) if plan.fork_source_ref.is_none() => {
             termloop_invocation::playbook_evaluator_with_task_context(
                 &plan.agent_id,

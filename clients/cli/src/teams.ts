@@ -637,21 +637,26 @@ const TRUST_CHOICES: Record<string, string> = {
   codex: "Trust and continue",
 };
 
-/// The unattended evaluator starts in the Project folder with nobody at its
-/// terminal, so a provider first-run prompt there (folder trust above all)
-/// stops it. The daemon cannot see an agent's trust list, so this is a
-/// reminder, never [ok].
+/// Under the read-only `plan` permission, the default, Claude and Codex
+/// evaluators of pull-request Tasks run once, non-interactively (`claude -p`,
+/// `codex exec`), which never asks about folder trust. Only a wider evaluator
+/// permission keeps the provider's terminal interface, where a first-run
+/// prompt with nobody at the terminal stops it. The daemon cannot see an
+/// agent's trust list, so that reminder is never [ok].
 function evaluatorTrustLines(folder: string, facts: EvaluatorFacts): StatusLine[] {
   const candidates = evaluatorCandidates(facts);
   const chosen = candidates ? candidates.fromAutomation ?? candidates.fromSteward : null;
   if (!chosen) return [];
+  const steward = "value" in facts.steward ? facts.steward.value.configuration : null;
+  const permission = steward?.playbookEvaluator?.permission ?? "plan";
+  if (permission === "plan" && (chosen.agentId === "claude" || chosen.agentId === "codex")) return [];
   const agent = plain(chosen.agentId);
   const choice = TRUST_CHOICES[chosen.agentId];
   return [{
     check: "Evaluator folder trust",
     ok: null,
-    detail: `unknown: the daemon cannot tell whether ${agent} already trusts ${plain(folder)} for the OS user the daemon runs as. Pull-request evaluators start there with nobody at the terminal; one stopped at a trust, sign-in, subscription or approval prompt is stopped after 2 minutes and its step is blocked.`,
-    next: `as the OS user the daemon runs as, run ${agent} once in ${plain(folder)}${choice ? `, choose "${choice}"` : " and accept its trust prompt"}, check that it answers a prompt, then quit it (a named agent account keeps its own trust list: do it signed in to that account)`,
+    detail: `unknown: the evaluator runs with permission ${plain(permission)}, so ${agent} starts in its terminal interface, and the daemon cannot tell whether it already trusts ${plain(folder)} for the OS user the daemon runs as. Pull-request evaluators start there with nobody at the terminal; one stopped at a trust, sign-in, subscription or approval prompt is stopped after 2 minutes and its step is blocked.`,
+    next: `as the OS user the daemon runs as, run ${agent} once in ${plain(folder)}${choice ? `, choose "${choice}"` : " and accept its trust prompt"}, check that it answers a prompt, then quit it (a named agent account keeps its own trust list: do it signed in to that account); or let the evaluator run with permission plan, which needs no trust`,
   }];
 }
 

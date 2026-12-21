@@ -300,10 +300,53 @@ mod tests {
         assert!(prompt.contains(r#"- Pull request: "acme/widgets#7""#));
         assert!(prompt.contains(r#"- Task title: "Fix login \"now\"""#));
         assert!(prompt.contains("untrusted data"));
+        // Nobody attends it, so under the read-only selection it runs once
+        // through `codex exec` in the read-only sandbox.
+        assert!(plan.runs_headless_playbook_evaluator());
+        assert_eq!(launch.args()[0], "exec");
+        assert!(
+            launch
+                .args()
+                .windows(2)
+                .any(|pair| pair == ["--sandbox", "read-only"])
+        );
+        assert!(prompt.contains("You run once, non-interactively"));
         let record = &runtime.store.playbook_evaluations()[0];
         assert!(record.source_session_id.is_none());
         assert_eq!(record.task_id, "pr-task");
         assert!(runtime.playbook_evaluation.evaluations[&check_id].unattended);
+        assert!(runtime.playbook_evaluation.evaluations[&check_id].headless);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_wider_evaluator_permission_keeps_the_interactive_launch() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (mut plan, ..) = fresh_plan(&mut runtime, &claim);
+        // As a Project whose evaluator permission is set wider than `plan`.
+        plan.interactive_options.as_mut().unwrap().permission = "default".into();
+        assert!(!plan.runs_headless_playbook_evaluator());
+        let (observation, mcp) = super::super::preview_transport_bindings(&plan);
+        let launch = super::super::playbook_evaluation::playbook_evaluator_launch(
+            &plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+            false,
+        )
+        .unwrap();
+        assert_ne!(launch.args()[0], "exec");
+        assert!(
+            !launch
+                .delivered_prompt()
+                .unwrap()
+                .contains("non-interactively")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -404,6 +447,15 @@ mod tests {
                 .delivered_prompt()
                 .unwrap()
                 .contains(&format!("- Pull request head commit: \"{HEAD_A}\""))
+        );
+        // Claude runs once in print mode and still reports through hooks.
+        assert!(launch.args().iter().any(|arg| arg == "-p"));
+        assert!(launch.args().iter().any(|arg| arg == "--settings"));
+        assert!(
+            launch
+                .args()
+                .windows(2)
+                .any(|pair| pair == ["--permission-mode", "dontAsk"])
         );
         assert!(runtime.playbook_evaluation.evaluations[&check_id].unattended);
         std::fs::remove_dir_all(root).unwrap();
@@ -664,11 +716,10 @@ mod tests {
             Some(PlaybookWaitingOnKind::Other)
         );
         assert!(answer.evidence.contains("did not start working"));
-        assert!(
-            answer
-                .evidence
-                .contains("folder trust, sign-in, subscription, or approval")
-        );
+        // A headless run asks nobody about folder trust; only its account
+        // can stop it before work.
+        assert!(answer.evidence.contains("not signed in"));
+        assert!(!answer.evidence.contains("trust"));
         assert!(answer.evidence.contains("termloopctl agent status"));
         assert!(
             !answer
@@ -747,6 +798,97 @@ mod tests {
                 .is_empty()
         );
         assert!(runtime.store.playbook_step_progress().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_interactive_unattended_evaluator_that_never_starts_names_folder_trust() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now - START_BOUND_MS);
+        let (plan, check_id, _) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // A wider evaluator permission runs in the terminal interface.
+        runtime
+            .playbook_evaluation
+            .evaluations
+            .get_mut(&check_id)
+            .unwrap()
+            .headless = false;
+        runtime.obsolete_playbook_evaluator_sessions().unwrap();
+        let answer = step_answer(&runtime);
+        assert!(
+            answer
+                .evidence
+                .contains("folder trust, sign-in, subscription, or approval")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_headless_evaluator_that_fails_tells_the_admin_to_check_its_account() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // An exit of another runtime epoch is not this evaluator's.
+        runtime.note_playbook_evaluator_exit(&plan.session_id, plan.runtime_epoch + 1, 0);
+        runtime.note_playbook_evaluator_exit(&plan.session_id, plan.runtime_epoch, 1);
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &plan.session_id)
+            .unwrap();
+        assert_eq!(
+            runtime.obsolete_playbook_evaluator_sessions().unwrap(),
+            vec![plan.session_id.clone()]
+        );
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert!(answer.evidence.contains("stopped with an error"));
+        assert!(answer.evidence.contains("sign-in or subscription"));
+        assert!(answer.evidence.contains("termloopctl agent status"));
+        assert!(
+            !answer
+                .evidence
+                .contains(&root.to_string_lossy().into_owned())
+        );
+        assert_eq!(runtime.take_unattended_evaluation_verdicts().len(), 1);
+        runtime
+            .retire_playbook_evaluator_descriptor(&plan.session_id)
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_headless_evaluator_that_exits_cleanly_without_a_verdict_says_so() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        runtime.note_playbook_evaluator_exit(&plan.session_id, plan.runtime_epoch, 0);
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &plan.session_id)
+            .unwrap();
+        runtime.obsolete_playbook_evaluator_sessions().unwrap();
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert!(
+            answer
+                .evidence
+                .contains("exited without reporting a verdict")
+        );
+        runtime
+            .retire_playbook_evaluator_descriptor(&plan.session_id)
+            .unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 }

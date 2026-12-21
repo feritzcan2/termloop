@@ -41,7 +41,7 @@ impl VerdictCommentVerdict {
             Self::Passed => "Passed",
             Self::Blocked => "Blocked",
             Self::Waiting => "Waiting",
-            Self::NotCheckedYet => "Being checked",
+            Self::NotCheckedYet => "Not checked yet",
         }
     }
 }

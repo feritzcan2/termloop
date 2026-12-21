@@ -75,6 +75,11 @@ pub(crate) struct PlaybookEvaluation {
     /// it ends without a verdict, the step is recorded as blocked for a
     /// person instead of waiting to start another evaluator.
     pub(crate) unattended: bool,
+    /// An unattended evaluator that runs once, non-interactively: it exits
+    /// when its turn ends and takes no further input.
+    pub(crate) headless: bool,
+    /// How the evaluator process ended, once it did.
+    pub(crate) exit_code: Option<u32>,
     /// The per-criterion findings of the report being applied, read when its
     /// receipt is finished.
     pub(crate) criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
@@ -466,6 +471,8 @@ impl CoreRuntime {
                 report_rejected: false,
                 retried: false,
                 unattended: false,
+                headless: false,
+                exit_code: None,
                 criteria: Vec::new(),
             },
         );
@@ -588,7 +595,9 @@ impl CoreRuntime {
             .evaluations
             .values()
             .find(|e| e.session_id == session_id && e.runtime_epoch == runtime_epoch)
-            .filter(|e| !e.retried && !e.report_rejected)
+            // A headless evaluator's process ends with its turn; anything
+            // typed after that would reach the shell that replaces it.
+            .filter(|e| !e.retried && !e.report_rejected && !e.headless)
             .cloned()
         else {
             return;
