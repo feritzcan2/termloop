@@ -61,6 +61,7 @@ fn followed(task_id: &str, number: u64, landings: Vec<TaskLanding>) -> FollowedT
         number,
         repository: "acme/widgets".into(),
         closed_unmerged: false,
+        head_oid: None,
         landings,
         not_carried: vec![],
     }
@@ -193,6 +194,86 @@ fn an_own_merge_lands_at_the_hosts_merge_result_for_every_merge_type() {
     );
     assert!(host.compare_calls.borrow().is_empty());
     assert_eq!(observed.failure, None);
+}
+
+#[test]
+fn an_own_merge_reports_a_head_other_than_the_one_the_task_records() {
+    let reviewed = |task_id: &str, number: u64, head: char| FollowedTaskChange {
+        head_oid: Some(oid(head)),
+        ..followed(task_id, number, vec![])
+    };
+    let host = FakeHost {
+        followed: vec![
+            (
+                1,
+                FollowedPullRequestState::Merged(merged(
+                    1,
+                    "development",
+                    "feature/1",
+                    'a',
+                    'm',
+                    10,
+                )),
+            ),
+            (
+                2,
+                FollowedPullRequestState::Merged(merged(
+                    2,
+                    "development",
+                    "feature/2",
+                    'c',
+                    'n',
+                    20,
+                )),
+            ),
+            (
+                3,
+                FollowedPullRequestState::Merged(merged(
+                    3,
+                    "development",
+                    "feature/3",
+                    'e',
+                    'o',
+                    30,
+                )),
+            ),
+        ],
+        // A carrier promotes the change; its head is never the Task's head.
+        merged: vec![merged(9, "master", "development", 'z', 'p', 40)],
+        ..Default::default()
+    }
+    .contains('m', 'z', CommitComparison::Ahead)
+    .contains('n', 'z', CommitComparison::Diverged)
+    .contains('o', 'z', CommitComparison::Diverged);
+    let observed = observe(
+        &host,
+        &["development", "master"],
+        &[
+            // Merged at the head it was reviewed at.
+            reviewed("task-same", 1, 'a'),
+            // A commit pushed and merged between two refreshes.
+            reviewed("task-moved", 2, 'b'),
+            // No head was ever known.
+            followed("task-unknown", 3, vec![]),
+        ],
+    );
+    assert_eq!(
+        observed.merged_heads,
+        vec![
+            ("task-moved".to_owned(), oid('c')),
+            ("task-unknown".to_owned(), oid('e')),
+        ]
+    );
+    // Every merge still lands, whatever its head.
+    assert_eq!(
+        observed.landings,
+        vec![
+            landing("task-same", "development", 'm', 1, 10),
+            landing("task-moved", "development", 'n', 2, 20),
+            landing("task-unknown", "development", 'o', 3, 30),
+            landing("task-same", "master", 'p', 9, 40),
+        ]
+    );
 }
 
 #[test]
@@ -753,8 +834,9 @@ fn a_pull_request_reopened_and_merged_between_refreshes_lands_and_loses_its_mark
         vec![landing("task-3", "develop", 'c', 3, 300)]
     );
     assert!(!marked_link(&fixture, "task-3"));
-    // One store update did both.
-    assert_eq!(fixture.runtime.state_revision(), revision + 1);
+    // One store update did both; the merged head, unknown until now, is
+    // the one write before it.
+    assert_eq!(fixture.runtime.state_revision(), revision + 2);
 
     // A landed Task is never marked again, whatever is reported.
     refresh_with(&mut fixture, &closed, vec![], 60);

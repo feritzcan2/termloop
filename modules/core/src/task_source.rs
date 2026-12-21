@@ -734,7 +734,7 @@ impl CoreRuntime {
         if refreshed {
             let landing_failure = landings.as_ref().and_then(|landings| landings.failure);
             // What the pass did learn is kept even when part of it failed.
-            self.apply_pull_request_landings(&source, landings, &open_external_ids)?;
+            self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
             // Candidates were observed; landing tracking was not complete.
             // The source asks for attention until a pass has no such
             // failure, and it never delays the next candidate refresh.

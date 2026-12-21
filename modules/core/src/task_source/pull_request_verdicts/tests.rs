@@ -886,3 +886,217 @@ fn retry_delays_grow_and_are_bounded() {
         RETRY_RATE_LIMITED_MS
     );
 }
+
+// A pull request merged before a refresh saw its last commit.
+
+const MERGE_RESULT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+/// The landing host of a refresh that finds pull request 7 merged into
+/// `main` with `head` as its final head commit.
+struct MergedSeven {
+    head: &'static str,
+}
+
+impl crate::task_source::pull_request_landing::PullRequestLandingHost for MergedSeven {
+    fn merges(
+        &self,
+        _repository: &GitHubRepository,
+        _base_branches: &[String],
+        numbers: &[u64],
+    ) -> Result<termloop_providers::TrackedBranchMerges, termloop_providers::ProviderFailure> {
+        let merged = termloop_providers::MergedPullRequest {
+            number: 7,
+            base_branch: "main".into(),
+            head_branch: "feature/7".into(),
+            cross_repository: false,
+            head_repository: "acme/widgets".into(),
+            merge_commit_oid: MERGE_RESULT.into(),
+            head_oid: self.head.into(),
+            merged_at_epoch_ms: NOW + 50,
+        };
+        Ok(termloop_providers::TrackedBranchMerges {
+            merged: vec![merged.clone()],
+            followed: numbers
+                .iter()
+                .filter(|number| **number == 7)
+                .map(|number| {
+                    (
+                        *number,
+                        termloop_providers::FollowedPullRequestState::Merged(merged.clone()),
+                    )
+                })
+                .collect(),
+        })
+    }
+
+    fn compare(
+        &self,
+        _repository: &GitHubRepository,
+        _base: &str,
+        _head: &str,
+    ) -> Result<termloop_providers::CommitComparison, termloop_providers::ProviderFailure> {
+        Err(termloop_providers::ProviderFailure::Offline)
+    }
+}
+
+impl Fixture {
+    /// A refresh that no longer sees pull request 7 open and finds it merged
+    /// at `head`.
+    fn refresh_merged(&mut self, head: &'static str, at: u64) {
+        let source = self
+            .runtime
+            .store
+            .task_source_configurations()
+            .iter()
+            .find(|source| source.id == "pr-source")
+            .unwrap()
+            .clone();
+        let followed = self.runtime.followed_task_changes(&source);
+        let landings = crate::task_source::pull_request_landing::observe_landings(
+            &MergedSeven { head },
+            &GitHubRepository {
+                owner: "acme".into(),
+                name: "widgets".into(),
+            },
+            &source.tracked_branches,
+            &followed,
+            &std::collections::HashSet::new(),
+            0,
+        );
+        let plan = self
+            .runtime
+            .prepare_task_source_refresh("pr-source", source.generation, at)
+            .unwrap();
+        self.runtime
+            .apply_task_source_refresh(
+                plan,
+                crate::TaskSourceRefreshOutcome::Observed(crate::TaskSourceObservation {
+                    candidates: vec![],
+                    truncated: false,
+                    landings: Some(landings),
+                }),
+                at,
+            )
+            .unwrap();
+    }
+
+    fn link_head(&self) -> Option<String> {
+        self.runtime
+            .store
+            .issue_links()
+            .iter()
+            .find(|link| link.task_id == "pr-task")
+            .unwrap()
+            .head_oid
+            .clone()
+    }
+
+    fn landed_on_main(&self) -> bool {
+        self.runtime
+            .task_landings("pr-task")
+            .iter()
+            .any(|landing| landing.branch == "main" && landing.commit_oid == MERGE_RESULT)
+    }
+
+    fn position(&self) -> termloop_domain::PlaybookPosition {
+        self.runtime.task_playbook_position("pr-task").unwrap().0
+    }
+}
+
+#[test]
+fn a_merge_at_the_reviewed_head_keeps_the_pass_and_lands() {
+    let mut fixture = Fixture::new(true);
+    fixture.agent_verdict(PlaybookStepVerdict::Passed, "Looks right.", NOW);
+    let passed = fixture.first_step();
+    fixture.refresh_merged(HEAD_A, NOW + 100);
+    assert!(fixture.landed_on_main());
+    assert_eq!(fixture.link_head().as_deref(), Some(HEAD_A));
+    assert_eq!(fixture.first_step(), passed);
+    assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(1));
+    let host = FakeHost::default();
+    fixture.pass(&host, NOW + 200);
+    assert!(host.statuses().contains(&(
+        "termloop/pr-open".into(),
+        HEAD_A.into(),
+        CommitStatusState::Success
+    )));
+}
+
+#[test]
+fn a_commit_merged_before_any_refresh_saw_it_is_checked_again() {
+    let mut fixture = Fixture::new(true);
+    // Commit A is reviewed and passes; its success status is published.
+    fixture.agent_verdict(PlaybookStepVerdict::Passed, "Looks right.", NOW);
+    assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(1));
+    let host = FakeHost::default();
+    fixture.pass(&host, NOW + 10);
+
+    // Commit B is pushed and merged before the next refresh.
+    let at = NOW + 100;
+    fixture.refresh_merged(HEAD_B, at);
+    // The change did reach main.
+    assert!(fixture.landed_on_main());
+    // The Task now records the merged head; A's pass no longer counts.
+    assert_eq!(fixture.link_head().as_deref(), Some(HEAD_B));
+    let released = fixture.first_step();
+    assert_eq!(released.verdict, PlaybookStepVerdict::Waiting);
+    assert_eq!(released.reviewed_head_oid, None);
+    assert_eq!(released.next_attempt_at_epoch_ms, Some(at));
+    assert!(released.evidence.contains("aaaaaaa"));
+    assert!(released.evidence.contains("bbbbbbb"));
+    assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(0));
+
+    // GitHub shows the review step pending on the merged head, never a pass.
+    let host = FakeHost::default();
+    fixture.pass(&host, at + 10);
+    let statuses = host.statuses();
+    assert!(statuses.contains(&(
+        "termloop/pr-open".into(),
+        HEAD_B.into(),
+        CommitStatusState::Pending
+    )));
+    assert!(
+        !statuses
+            .iter()
+            .any(|(_, commit, state)| commit == HEAD_B && *state == CommitStatusState::Success)
+    );
+
+    // A later refresh asks nothing more and keeps the head.
+    fixture.refresh_merged(HEAD_B, at + 20);
+    assert_eq!(fixture.first_step(), released);
+    assert_eq!(fixture.link_head().as_deref(), Some(HEAD_B));
+
+    // The step is checked for the merged head and the Task walks on.
+    let claim = fixture
+        .runtime
+        .claim_next_playbook_step_or_idle(&fixture.project_id, "merged".into(), at + 30)
+        .unwrap();
+    let capability = claim.capability.expect("the review step is due again");
+    assert_eq!(
+        fixture
+            .runtime
+            .claimed_step_head_oid(&capability)
+            .as_deref(),
+        Some(HEAD_B)
+    );
+    fixture
+        .runtime
+        .report_steward_step_verdicts(
+            &capability,
+            vec![StewardStepVerdict {
+                task_id: "pr-task".into(),
+                verdict: PlaybookStepVerdict::Passed,
+                evidence: "B is fine.".into(),
+                due_in_seconds: None,
+                waiting_on: None,
+            }],
+            "merged-report".into(),
+            at + 40,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.first_step().reviewed_head_oid.as_deref(),
+        Some(HEAD_B)
+    );
+    assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(1));
+}

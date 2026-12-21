@@ -9,6 +9,13 @@
 //! commit at merge time; the host decides that, so it holds for merge, squash,
 //! and rebase merges alike, and needs nothing fetched locally.
 //!
+//! A Task's own merge also settles which commit its change is: the pull
+//! request's head at merge time. When that differs from the head the Task
+//! records (a commit pushed and merged between two refreshes), the merged
+//! head becomes the Task's head exactly as a new commit on an open pull
+//! request would, so a verdict given for the older head stops counting and
+//! its step is checked again for the commit that actually landed.
+//!
 //! Everything here runs inside the source's refresh. What was decided is
 //! durable (landings and "not carried" answers), so a repeated refresh asks
 //! nothing it already knows, and a provider failure records nothing: the
@@ -19,13 +26,13 @@ use std::time::Duration;
 
 use termloop_domain::{
     IssueLinkProvider, PullRequestCarrierDecision, TaskLanding, TaskSourceConfiguration,
-    TaskSourceProvider, github_pull_request_repository,
+    TaskSourceProvider, github_pull_request_repository, valid_commit_oid,
 };
 use termloop_providers::{
     CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
     MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, TrackedBranchMerges,
 };
-use termloop_store::PullRequestLandingUpdate;
+use termloop_store::{PullRequestLandingUpdate, TaskSourceRemoteUpdate};
 
 use super::TaskSourceFailure;
 use crate::{CoreError, CoreRuntime, store_error};
@@ -46,6 +53,8 @@ pub struct FollowedTaskChange {
     /// `owner/name` as the Task's link spells it.
     pub repository: String,
     pub closed_unmerged: bool,
+    /// The head commit the Task records, the one its verdicts are bound to.
+    pub head_oid: Option<String>,
     pub landings: Vec<TaskLanding>,
     /// `(base branch, carrier number)` pairs already answered "not carried".
     pub not_carried: Vec<(String, u64)>,
@@ -64,6 +73,9 @@ impl FollowedTaskChange {
 pub struct PullRequestLandingObservation {
     pub landings: Vec<TaskLanding>,
     pub carrier_decisions: Vec<PullRequestCarrierDecision>,
+    /// `(task_id, head)` for Tasks whose own pull request merged at a head
+    /// other than the one the Task records.
+    pub merged_heads: Vec<(String, String)>,
     /// Tasks whose own pull request is closed without merging.
     pub closed_unmerged: Vec<String>,
     /// Tasks marked closed whose own pull request is open again.
@@ -157,6 +169,13 @@ pub(crate) fn observe_landings(
         for task in followed.iter().filter(|task| task.number == *number) {
             match state {
                 FollowedPullRequestState::Merged(merged) => {
+                    if valid_commit_oid(&merged.head_oid)
+                        && task.head_oid.as_deref() != Some(merged.head_oid.as_str())
+                    {
+                        observation
+                            .merged_heads
+                            .push((task.task_id.clone(), merged.head_oid.clone()));
+                    }
                     let landing = TaskLanding {
                         task_id: task.task_id.clone(),
                         branch: merged.base_branch.clone(),
@@ -339,6 +358,7 @@ impl CoreRuntime {
                     number: link.external_id.as_deref()?.parse().ok()?,
                     repository: github_pull_request_repository(link.url.as_deref()?)?.to_owned(),
                     closed_unmerged: link.pull_request_closed_unmerged,
+                    head_oid: link.head_oid.clone(),
                     landings: self
                         .store
                         .task_landings()
@@ -364,11 +384,19 @@ impl CoreRuntime {
     pub(super) fn apply_pull_request_landings(
         &mut self,
         source: &TaskSourceConfiguration,
-        observation: Option<PullRequestLandingObservation>,
+        mut observation: Option<PullRequestLandingObservation>,
         open_external_ids: &HashSet<String>,
+        now_epoch_ms: u64,
     ) -> Result<(), CoreError> {
         if source.provider != TaskSourceProvider::GithubPullRequests {
             return Ok(());
+        }
+        // The merged head first: should recording the landing fail, the
+        // verdict for the older head is already released, never left
+        // standing for a commit nobody checked.
+        if let Some(observation) = observation.as_mut() {
+            let merged_heads = std::mem::take(&mut observation.merged_heads);
+            self.apply_merged_pull_request_heads(source, merged_heads, now_epoch_ms)?;
         }
         let linked = |task_id: &str| {
             self.store.issue_links().iter().find(|link| {
@@ -433,6 +461,49 @@ impl CoreRuntime {
             .apply_pull_request_landing_update(&self.write_authority, update)
             .map_err(store_error)?;
         Ok(())
+    }
+
+    /// Moves each Task to the head its own pull request merged at, through
+    /// the same write and verdict release a new commit on an open pull
+    /// request takes. Title and brief stay as they are.
+    fn apply_merged_pull_request_heads(
+        &mut self,
+        source: &TaskSourceConfiguration,
+        merged_heads: Vec<(String, String)>,
+        now_epoch_ms: u64,
+    ) -> Result<(), CoreError> {
+        let updates = merged_heads
+            .into_iter()
+            .filter_map(|(task_id, head_oid)| {
+                let link = self.store.issue_links().iter().find(|link| {
+                    link.task_id == task_id
+                        && link.provider == IssueLinkProvider::PullRequest
+                        && link.source_id.as_deref() == Some(source.id.as_str())
+                })?;
+                if link.head_oid.as_deref() == Some(head_oid.as_str()) {
+                    return None;
+                }
+                let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
+                Some(TaskSourceRemoteUpdate {
+                    task_id,
+                    title: task.title.clone(),
+                    brief: task.brief.clone(),
+                    external_updated_at: link.external_updated_at.clone()?,
+                    head_oid: Some(head_oid),
+                })
+            })
+            .collect::<Vec<_>>();
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let task_ids = updates
+            .iter()
+            .map(|update| update.task_id.clone())
+            .collect::<Vec<_>>();
+        self.store
+            .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
+            .map_err(store_error)?;
+        self.release_superseded_head_verdicts(&task_ids, now_epoch_ms)
     }
 
     /// The branches a Task's change has reached, oldest landing first.
