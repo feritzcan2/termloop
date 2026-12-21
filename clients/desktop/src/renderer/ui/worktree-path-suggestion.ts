@@ -10,9 +10,8 @@ function trimTrailingSeparators(path: string): string {
 }
 
 /// The folder leaf derived from a branch name. Branch separators flatten to
-/// dashes so a suggested destination is always exactly one directory under an
-/// existing parent: a nested `task/…_worktree` suggestion fails provisioning
-/// whenever the intermediate folder does not exist on disk.
+/// dashes so a suggested destination is always exactly one directory under the
+/// chosen parent, keeping the suggestion a single predictable folder name.
 function branchLeaf(branchName: string): string {
   return branchName.trim().replace(/[\\/]+/g, "-");
 }

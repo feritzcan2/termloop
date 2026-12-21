@@ -257,6 +257,45 @@ fn fresh_existing_destination_is_rejected_before_journaling() {
 }
 
 #[test]
+fn provisioning_creates_absent_parent_folders_for_a_grouped_destination() {
+    let mut fixture = Fixture::new();
+    let runner = GitRunner::discover().unwrap();
+    termloop_gitio::test_support::initialize_repository(&runner, &fixture.project_directory)
+        .unwrap();
+    let task = fixture.create_task("Grouped destination", Value::Null);
+    // A destination under a not-yet-created grouping folder (for example
+    // `C:\Projects\_worktrees\<name>_worktree`) must provision: Git creates
+    // the leading directories itself, and reporting it as a path conflict left
+    // users with a remembered parent path that failed on every attempt.
+    let group = fixture
+        .project_directory
+        .with_file_name(format!("_worktrees-{}", Uuid::new_v4()));
+    let destination = group.join("grouped_worktree");
+    assert!(!group.exists());
+    let result = fixture
+        .runtime
+        .provision_task_worktree(json!({
+            "operationId": Uuid::new_v4().to_string(),
+            "taskId": task["id"],
+            "repositoryPath": fixture.project_directory,
+            "destinationPath": destination,
+            "branchName": "feature/grouped-destination",
+            "branchMode": "create",
+            "baseRef": "refs/remotes/origin/main",
+        }))
+        .unwrap();
+    let canonical_destination =
+        termloop_platform::canonical_existing_directory_path(&destination).unwrap();
+    assert_eq!(
+        result["task"]["worktree"]["path"],
+        canonical_destination.to_string_lossy().as_ref()
+    );
+    assert!(result["provisioning"].is_null());
+    assert_eq!(fixture.runtime.store.managed_worktrees().len(), 1);
+    let _ = std::fs::remove_dir_all(group);
+}
+
+#[test]
 fn fresh_branch_creation_rejects_a_local_base_ref_before_journaling() {
     let mut fixture = Fixture::new();
     let runner = GitRunner::discover().unwrap();
