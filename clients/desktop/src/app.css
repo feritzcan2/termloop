@@ -1989,10 +1989,21 @@ button.changes-branch-current:hover:not(:disabled) { border-color: rgba(102,179,
 .quick-action-kind small { overflow: hidden; color: var(--qa-secondary); font: 10px var(--qa-mono); text-overflow: ellipsis; white-space: nowrap; }
 .quick-action-kind b { flex: none; color: var(--qa-secondary); }
 .quick-action-kind b svg { width: 8px; height: 8px; stroke-width: 2.2; }
-.quick-action-header > label { display: flex; flex: 1; align-items: center; gap: 6px; min-width: 0; color: var(--qa-secondary); font-size: 11px; }
-.quick-action-header > label > b { flex: none; color: var(--qa-secondary); }
-.quick-action-header > label > b svg { width: 9px; height: 9px; stroke-width: 2.2; }
-.quick-action-header select { flex: 0 1 auto; white-space: nowrap; }
+.quick-action-run-in { display: flex; flex: 1; align-items: center; gap: 7px; min-width: 0; color: var(--qa-secondary); font-size: 11px; }
+.quick-action-run-in > span { flex: none; }
+/* The Project is a choice like the Agent profile, so it gets the same chip;
+   the select laid over it keeps keyboard, a11y, and the themed popup. */
+.quick-action-project { position: relative; display: inline-flex; flex: 0 1 auto; align-items: center; gap: 7px; min-width: 0; max-width: 260px; height: 30px; padding: 0 9px 0 6px; border: 1px solid var(--qa-rule); border-radius: 8px; background: var(--qa-fill); color: var(--qa-text); cursor: pointer; }
+.quick-action-project:hover { border-color: light-dark(rgba(15,23,42,.2), rgba(255,255,255,.2)); }
+.quick-action-project:has(select:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.quick-action-project.confirm { border-color: var(--accent); background: var(--accent-wash); }
+.quick-action-project > .project-avatar { flex: none; }
+.quick-action-project strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.quick-action-project small { flex: none; color: var(--qa-secondary); font: 10px var(--qa-mono); }
+.quick-action-project kbd { flex: none; color: var(--qa-secondary); font: 10px var(--qa-mono); }
+.quick-action-project b { flex: none; color: var(--qa-secondary); }
+.quick-action-project b svg { width: 8px; height: 8px; stroke-width: 2.2; }
+.quick-action .quick-action-project > select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .quick-action-header code { min-width: 0; overflow: hidden; color: var(--qa-secondary); font: 11px var(--qa-mono); text-overflow: ellipsis; white-space: nowrap; }
 .quick-action-header code svg { display: inline-block; width: 10px; height: 10px; margin-right: 4px; vertical-align: -1px; }
 

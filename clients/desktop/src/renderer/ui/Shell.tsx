@@ -381,6 +381,8 @@ export type ShellProps = {
   jiraTaskSourceAvailable?(projectId: string): Promise<boolean>;
   jiraTaskProposals?: JiraTaskProposalActions | undefined;
   reportMessage?(message: string): void;
+  /** Tasks of any Project, for a Quick Action run in a Project other than the selected one. */
+  loadProjectTasks?(projectId: string): Promise<readonly Task[]>;
   previewQuickAction(projectId: string, agentId: string, model: string, permission: "default" | "acceptEdits" | "plan" | "bypassPermissions", reasoning: QuickActionParams["reasoning"], templateRef: QuickActionParams["templateRef"], prompt: string, attachmentIds: string[], accountId?: string, taskId?: string, jiraTaskIntake?: boolean): Promise<QuickActionPreviewResult>;
   launchQuickAction(projectId: string, agentId: string, model: string, permission: "default" | "acceptEdits" | "plan" | "bypassPermissions", reasoning: QuickActionParams["reasoning"], templateRef: QuickActionParams["templateRef"], prompt: string, attachmentIds: string[], launchTicket: string, accountId?: string, taskId?: string, jiraTaskIntake?: boolean): Promise<string | undefined>;
   launchTaskTerminal(taskId: string): Promise<string | undefined>;
@@ -2636,7 +2638,9 @@ export function Shell(props: ShellProps) {
           project.connectionProfileId === props.selectedProject?.connectionProfileId
         ))}
         selectedProject={props.selectedProject}
+        confirmProject={workspaceView === "allProjects"}
         tasks={props.projectTasks}
+        loadTasks={props.loadProjectTasks}
         capabilities={props.agentCapabilities}
         profiles={props.agentLibrary?.value?.profiles ?? props.agentProfiles}
         libraryProfiles={props.agentLibrary?.value?.profiles ?? []}

@@ -29,6 +29,8 @@ import { quickActionShortcutUnavailable, type QuickActionShortcutDraft } from ".
 import { QuickActionShortcutEditor } from "./QuickActionShortcutEditor.js";
 import { Icon } from "./Icon.js";
 import { QuickActionJiraImport, type QuickActionJiraImportActions } from "./QuickActionJiraImport.js";
+import { QuickActionProjectPicker, matchesQuickActionProjectShortcut, openQuickActionProjectPicker } from "./QuickActionProjectPicker.js";
+import { keyboardPlatform } from "../command-surface.js";
 import { agentCliProblem, launchErrorMessage, type AgentCliProblem } from "../control-error.js";
 
 const IMAGE_LIMIT_MESSAGE = `Quick Action supports up to ${QUICK_ACTION_IMAGE_LIMIT} image attachments.`;
@@ -58,17 +60,21 @@ const middleTruncate = (path: string) => path.length <= PATH_BUDGET
   ? path
   : `${path.slice(0, PATH_BUDGET - PATH_TAIL - 1)}…${path.slice(-PATH_TAIL)}`;
 
-const ChevronDown = () => <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg>;
 const FolderGlyph = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.9 4.3c0-.6.4-1 1-1h3l1.3 1.5h5c.5 0 1 .4 1 1v6c0 .6-.5 1-1 1H2.9c-.6 0-1-.4-1-1V4.3Z" /></svg>;
 const PuzzleGlyph = () => <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.1 2.7a1.7 1.7 0 0 1 3.4 0v1h2.3c.4 0 .7.3.7.7v2.3h1a1.7 1.7 0 0 1 0 3.4h-1v2.3c0 .4-.3.7-.7.7H9.5v-1a1.7 1.7 0 0 0-3.4 0v1H3.8a.7.7 0 0 1-.7-.7V4.4c0-.4.3-.7.7-.7h2.3v-1Z" /></svg>;
 
 const profileSupportsCapability = (profile: AgentProfileDto, capability: AgentCapabilityDto) =>
   profile.agent_ids.includes(capability.agent_id) && capability.permissions.length > 0;
 
-export function QuickActionComposer({ projects, selectedProject, tasks = [], capabilities, profiles, libraryProfiles = [], initialTemplateRef, manageAgents, openAgentAccounts, initialAgent, loadAccounts, jiraTaskSourceAvailable, jiraImport, droppedFilePath, pasteImage, restoreImage, discardImage, preview, launch, createShortcut, close }: {
+export function QuickActionComposer({ projects, selectedProject, confirmProject = false, tasks = [], loadTasks, capabilities, profiles, libraryProfiles = [], initialTemplateRef, manageAgents, openAgentAccounts, initialAgent, loadAccounts, jiraTaskSourceAvailable, jiraImport, droppedFilePath, pasteImage, restoreImage, discardImage, preview, launch, createShortcut, close }: {
   projects: readonly Project[];
   selectedProject: Project | undefined;
+  /** Opened while the sidebar shows every Project: the selected Project is only
+   *  where the user last looked, so the picker asks to be checked. */
+  confirmProject?: boolean | undefined;
+  /** Tasks of the selected Project; another Project's come from loadTasks. */
   tasks?: readonly Task[];
+  loadTasks?: ((projectId: string) => Promise<readonly Task[]>) | undefined;
   capabilities: readonly AgentCapabilityDto[];
   profiles: readonly AgentProfileDto[];
   libraryProfiles?: readonly AgentLibraryEntry[];
@@ -127,6 +133,9 @@ export function QuickActionComposer({ projects, selectedProject, tasks = [], cap
   const [projectId, setProjectId] = useState(() => selectedProject?.id
     ?? (projects.some((project) => project.id === memory.projectId) ? memory.projectId : undefined)
     ?? projects[0]?.id ?? "");
+  const [projectChosen, setProjectChosen] = useState(false);
+  const projectSelectRef = useRef<HTMLSelectElement>(null);
+  const platform = useMemo(() => keyboardPlatform(typeof navigator === "undefined" ? "" : navigator.userAgent), []);
   const [agentId, setAgentId] = useState<AgentId>(initialAgentId);
   const [requestedTarget, setTarget] = useState<"run" | "worktree" | "jira">("run");
   const [jiraSource, setJiraSource] = useState<{ projectId: string; available: boolean }>();
@@ -143,7 +152,20 @@ export function QuickActionComposer({ projects, selectedProject, tasks = [], cap
     return () => { live = false; };
   }, [jiraTaskSourceAvailable, projectId]);
   const [selectedTaskId, setSelectedTaskId] = useState<string>();
-  const worktreeTasks = useMemo(() => tasks.filter((task) => task.project_id === projectId && task.worktree && task.archived_at_epoch_ms === null), [projectId, tasks]);
+  // The Tasks handed in are the selected Project's; a Project chosen here
+  // loads its own so its worktrees can be picked too.
+  const [otherProjectTasks, setOtherProjectTasks] = useState<{ projectId: string; tasks: readonly Task[] }>();
+  const projectTasks = projectId === selectedProject?.id || !loadTasks ? tasks
+    : otherProjectTasks?.projectId === projectId ? otherProjectTasks.tasks : undefined;
+  useEffect(() => {
+    if (!loadTasks || !projectId || projectId === selectedProject?.id) return;
+    let live = true;
+    void loadTasks(projectId)
+      .then((loaded) => { if (live) setOtherProjectTasks({ projectId, tasks: loaded }); })
+      .catch(() => { if (live) setOtherProjectTasks({ projectId, tasks: [] }); });
+    return () => { live = false; };
+  }, [loadTasks, projectId, selectedProject?.id]);
+  const worktreeTasks = useMemo(() => (projectTasks ?? []).filter((task) => task.project_id === projectId && task.worktree && task.archived_at_epoch_ms === null), [projectId, projectTasks]);
   const worktreeTask = worktreeTasks.find((task) => task.id === selectedTaskId) ?? worktreeTasks[0];
   // Run mode launches in the Project folder; Worktree mode launches in the
   // selected Task's managed worktree, resolved again by the main process.
@@ -308,6 +330,7 @@ export function QuickActionComposer({ projects, selectedProject, tasks = [], cap
   };
   const keyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
+    if (matchesQuickActionProjectShortcut(event, platform)) { event.preventDefault(); openQuickActionProjectPicker(projectSelectRef.current); }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && target !== "jira") { event.preventDefault(); setAdvancedOpen((open) => !open); }
   };
   const acceptsDroppedFiles = (event: DragEvent<HTMLTextAreaElement>) => (
@@ -399,13 +422,18 @@ export function QuickActionComposer({ projects, selectedProject, tasks = [], cap
           <div className="quick-action-kind-slot">
             <AgentProfilePicker profiles={launchableProfiles} entries={libraryProfiles} value={templateRef} select={selectTemplate} manage={manageAgents} />
           </div>
-          <label>Run in:
-            <select aria-label="Run in Project" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-              {projects.map((project) => <option key={project.id} value={project.id}>{project.name}{project.connectionProfileName ? ` · ${project.connectionProfileName}` : ""}</option>)}
-            </select>
-            <b><ChevronDown /></b>
-            <span>·</span><code><FolderGlyph />{middleTruncate((target === "worktree" ? worktreeTask?.worktree?.path : undefined) ?? projects.find((project) => project.id === projectId)?.folder_path ?? "")}</code>
-          </label>
+          <div className="quick-action-run-in">
+            <span>Run in</span>
+            <QuickActionProjectPicker
+              projects={projects}
+              projectId={projectId}
+              select={(next) => { setProjectChosen(true); setProjectId(next); }}
+              confirm={confirmProject && !projectChosen}
+              platform={platform}
+              selectRef={projectSelectRef}
+            />
+            <code><FolderGlyph />{middleTruncate((target === "worktree" ? worktreeTask?.worktree?.path : undefined) ?? projects.find((project) => project.id === projectId)?.folder_path ?? "")}</code>
+          </div>
         </header>
         <div className="quick-action-target">
           <div className="quick-action-segmented">
@@ -417,7 +445,7 @@ export function QuickActionComposer({ projects, selectedProject, tasks = [], cap
             ? <select className="quick-action-worktree" aria-label="Task worktree" value={worktreeTask?.id ?? ""} disabled={running} onChange={(event) => setSelectedTaskId(event.target.value)}>
               {worktreeTasks.map((task) => <option key={task.id} value={task.id}>{task.title}{task.branch ? ` · ${task.branch.name}` : ""}</option>)}
             </select>
-            : <span className="quick-action-worktree-empty" role="status">No Task worktree in this Project</span> : null}
+            : <span className="quick-action-worktree-empty" role="status">{projectTasks ? "No Task worktree in this Project" : "Loading Task worktrees…"}</span> : null}
           {shortcutCreated ? <span className="shortcut-created" role="status">Shortcut created</span> : null}
           {createShortcut && target !== "jira" ? <button ref={shortcutTriggerRef} className="create-shortcut" type="button" disabled={shortcutDisabled} aria-expanded={shortcutOpen} onClick={() => { setShortcutCreated(false); setShortcutOpen((open) => !open); }}><Icon name="star" />Create shortcut</button> : null}
         </div>

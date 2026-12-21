@@ -594,6 +594,11 @@ const profileProjectionRefresh = new ProfileProjectionRefresh(
   },
 );
 
+/// Module-level so its identity is stable: the Quick Action reloads on change.
+function loadProjectTasks(projectId: string): Promise<readonly Task[]> {
+  return sourceApiForProject(projectId).taskList(projectId);
+}
+
 function sourceApiForProject(projectId: string): SourceDesktopApi {
   const project = projectionStore.getSnapshot().projects.find((candidate) => candidate.id === projectId);
   return project ? desktopApi.source(connectionProfileIdOf(project)) : sourceApiForEntityId(projectId);
@@ -2724,6 +2729,7 @@ export function DesktopApp() {
       jiraTaskSourceAvailable={jiraTaskSourceAvailable}
       jiraTaskProposals={jiraTaskProposals}
       reportMessage={(message) => projectionStore.setMessage(message)}
+      loadProjectTasks={loadProjectTasks}
       previewQuickAction={(projectId, agentId, model, permission, reasoning, templateRef, prompt, attachmentIds, accountId, taskId, jiraTaskIntake) => sourceApiForProject(projectId).quickActionPreview(projectId, agentId, model, permission, reasoning, templateRef, prompt, attachmentIds, accountId, taskId, jiraTaskIntake)}
       droppedFilePath={(file) => desktopApi.droppedFilePath(file)}
       pasteQuickActionImage={(projectId) => sourceApiForProject(projectId).quickActionPasteImage()}
