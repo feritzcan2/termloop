@@ -495,5 +495,8 @@ describe("All Projects scope in the Project switcher", () => {
     const quiet = renderToStaticMarkup(createElement(AllProjectsMenuItem, { selected: false, waitingCount: 0, select: () => {} }));
     expect(quiet).not.toContain("aria-current");
     expect(quiet).not.toContain("workspace-view-attention");
+    const hinted = renderToStaticMarkup(createElement(AllProjectsMenuItem, { selected: false, waitingCount: 1, shortcut: "⌘`", select: () => {} }));
+    expect(hinted).toContain('<kbd class="project-shortcut-hint">⌘`</kbd>');
+    expect(hinted).toContain("workspace-view-attention");
   });
 });

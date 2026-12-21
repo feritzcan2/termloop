@@ -26,10 +26,12 @@ export function AllProjectsTriggerCopy({ summary }: { summary: string }) {
 
 /// The switcher menu's first entry. It carries the same waiting dot as the
 /// trigger, so the menu still says where someone waits once it is open.
-export function AllProjectsMenuItem({ selected, waitingCount, select }: {
+export function AllProjectsMenuItem({ selected, waitingCount, shortcut, select }: {
   selected: boolean;
   /// Agents waiting in Projects other than the one selected.
   waitingCount: number;
+  /// Shown like the Projects' Cmd+1…Cmd+9 hints below it.
+  shortcut?: string;
   select(): void;
 }) {
   return <button
@@ -43,9 +45,12 @@ export function AllProjectsMenuItem({ selected, waitingCount, select }: {
   >
     <span className="project-avatar all-projects-avatar" aria-hidden="true"><Icon name="layers" /></span>
     <span className="project-menu-project-copy"><strong>All Projects</strong></span>
-    {waitingCount > 0
-      ? <span className="workspace-view-attention" role="img" aria-label={`${waitingCount} agents in other Projects need you`} />
-      : <span aria-hidden="true" />}
+    <span className="all-projects-menu-trailing">
+      {waitingCount > 0
+        ? <span className="workspace-view-attention" role="img" aria-label={`${waitingCount} agents in other Projects need you`} />
+        : null}
+      {shortcut ? <kbd className="project-shortcut-hint">{shortcut}</kbd> : null}
+    </span>
     <span className="project-selected-mark" aria-hidden="true">{selected ? "✓" : ""}</span>
   </button>;
 }

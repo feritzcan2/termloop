@@ -12,7 +12,8 @@ export type ShellShortcutId =
   | "agentsView"
   | "tasksView"
   | "sourceControl"
-  | "steward";
+  | "steward"
+  | "allProjects";
 
 export type ShellCommandGroup = "Project" | "Launch" | "Session" | "Layout" | "Settings";
 
@@ -59,6 +60,8 @@ type KeyboardEventShape = Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "m
 
 type Shortcut = {
   code: string;
+  /// Another physical key that means the same position on some keyboards.
+  alternateCode?: string;
   alt?: boolean;
   shift?: boolean;
 };
@@ -76,9 +79,16 @@ const SHORTCUTS: Record<ShellShortcutId, Shortcut> = {
   tasksView: { code: "KeyW" },
   sourceControl: { code: "KeyG" },
   steward: { code: "KeyS" },
+  // The key left of 1, beside the Cmd+1…Cmd+9 Project family. Apple ISO
+  // keyboards report that key as IntlBackslash and their Backquote sits by
+  // the left Shift, so on macOS either code selects All Projects.
+  allProjects: { code: "Backquote", alternateCode: "IntlBackslash" },
 };
 
 function shortcutFor(id: ShellShortcutId, platform: KeyboardPlatform): Shortcut {
+  // Elsewhere IntlBackslash is the extra key beside the left Shift, not the
+  // key left of 1.
+  if (id === "allProjects" && platform !== "mac") return { code: SHORTCUTS[id].code };
   // Preserve Ctrl+R history search, Ctrl+F cursor movement, Ctrl+G bell/abort
   // and Ctrl+S flow control in terminals.
   return (id === "renameSession" || id === "forkSession" || id === "sourceControl" || id === "steward") && platform !== "mac"
@@ -109,6 +119,7 @@ export function shortcutLabel(id: ShellShortcutId, platform: KeyboardPlatform): 
             : shortcut.code === "KeyW" ? "W"
               : shortcut.code === "KeyG" ? "G"
               : shortcut.code === "KeyS" ? "S"
+              : shortcut.code === "Backquote" ? "`"
               : shortcut.code === "ArrowLeft" ? "←"
                 : "→";
   if (platform === "mac") {
@@ -125,7 +136,7 @@ export function matchesShellShortcut(
   const shortcut = shortcutFor(id, platform);
   const primary = platform === "mac" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   return primary
-    && event.code === shortcut.code
+    && (event.code === shortcut.code || (shortcut.alternateCode !== undefined && event.code === shortcut.alternateCode))
     && event.altKey === Boolean(shortcut.alt)
     && event.shiftKey === Boolean(shortcut.shift);
 }
@@ -165,6 +176,7 @@ export function nativeShellCommandId(shortcut: GhosttyShellShortcut): ShellShort
     || shortcut === "tasksView"
     || shortcut === "sourceControl"
     || shortcut === "steward"
+    || shortcut === "allProjects"
     ? shortcut
     : undefined;
 }
