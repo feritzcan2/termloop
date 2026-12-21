@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./ghostty-font.css";
 import type { TerminalBufferProbe, TerminalSurface } from "../surface.js";
-import { clipboardKeyDecision } from "./clipboard.js";
+import { clipboardKeyDecision, osc52ClipboardText } from "./clipboard.js";
 import { sgrWheelReports, wheelToArrowLines } from "./wheel.js";
 import type { AppearanceTheme } from "../surface.js";
 
@@ -184,6 +184,11 @@ export class XtermSurface implements TerminalSurface {
         void navigator.clipboard.writeText(this.#terminal.getSelection()).catch(() => {});
       }
       return false;
+    });
+    this.#terminal.parser.registerOscHandler(52, (data) => {
+      const text = osc52ClipboardText(data);
+      if (text !== null) void navigator.clipboard.writeText(text).catch(() => {});
+      return true;
     });
     this.#terminal.onData(onInput);
     this.#terminal.onResize(({ rows, cols }) => onResize(rows, cols));

@@ -49,3 +49,22 @@ export function clipboardKeyDecision(
   }
   return passthrough;
 }
+
+// OSC 52 clipboard writes (`ESC ] 52 ; Pc ; Pd BEL`). Full-screen TUIs that
+// track the mouse — Claude Code among them — run their own drag selection and
+// hand the copied text to the terminal this way, so without it their copies
+// vanish. Every selection target maps to the one system clipboard. Reads
+// (`Pd` of `?`) are refused so a program can never pull clipboard contents
+// back over the PTY, and an empty payload never clears the clipboard.
+export function osc52ClipboardText(data: string): string | null {
+  const separator = data.indexOf(";");
+  if (separator < 0) return null;
+  const payload = data.slice(separator + 1);
+  if (payload.length === 0 || payload === "?") return null;
+  try {
+    const bytes = Uint8Array.from(atob(payload), (char) => char.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
