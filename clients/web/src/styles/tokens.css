@@ -1,0 +1,95 @@
+/* Dashboard design tokens. A calm, neutral workspace look: a recessed app
+   shell around one raised page, cool-gray neutrals, hairline borders, a
+   compact type scale and colour used only for status. Dark is the default;
+   `[data-appearance="light"]` overrides. Text pairs are chosen for WCAG AA
+   contrast on the surfaces they sit on. */
+:root {
+  color-scheme: dark;
+  --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Type scale (1rem = body). */
+  --text-micro: .786rem;   /* counters, badges */
+  --text-caption: .857rem; /* chips, identifiers, timestamps */
+  --text-label: .929rem;   /* property rows, metadata, nav */
+  --text-body: 1rem;
+  --text-title: 1.5rem;
+
+  /* Radius ladder. */
+  --radius: .5rem;
+  --radius-xs: .1875rem;
+  --radius-sm: .25rem;
+  --radius-md: .375rem;
+  --radius-lg: .5rem;
+  --radius-xl: .75rem;
+  --radius-full: 999px;
+
+  /* Surfaces. */
+  --app-shell: #101012;
+  --page-canvas: #161619;
+  --surface: #1d1d21;
+  --surface-hover: #26262b;
+  --surface-selected: #2c2c32;
+  --muted: #232328;
+  --surface-border: rgba(255, 255, 255, .09);
+  --border: rgba(255, 255, 255, .065);
+  --border-strong: rgba(255, 255, 255, .14);
+  --surface-shadow: 0 1px 2px rgba(0, 0, 0, .28);
+  --page-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+  --menu-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+
+  /* Text. */
+  --foreground: #f4f4f5;
+  --muted-foreground: #a3a3ad;
+  --faint-foreground: #9696a0;
+  --link: #8fb8ff;
+
+  /* Roles. */
+  --brand: #5b8def;
+  --brand-foreground: #ffffff;
+  --status-pending: #8c8c96;
+  --status-waiting: #e3b341;
+  --status-evaluating: #6e9bf5;
+  --status-passed: #4fb874;
+  --status-blocked: #f0716b;
+  --status-done: #8b8ff0;
+  --danger-text: #ff8f88;
+  --danger-wash: rgba(240, 113, 107, .13);
+  --warning-text: #e8c06a;
+  --warning-wash: rgba(227, 179, 65, .12);
+  --focus: #8fb8ff;
+}
+
+:root[data-appearance="light"] {
+  color-scheme: light;
+  --app-shell: #f3f3f5;
+  --page-canvas: #fcfcfd;
+  --surface: #ffffff;
+  --surface-hover: #f4f4f6;
+  --surface-selected: #ececef;
+  --muted: #f1f1f3;
+  --surface-border: #e4e4e8;
+  --border: #ececef;
+  --border-strong: #d6d6dc;
+  --surface-shadow: 0 1px 2px rgba(15, 23, 42, .045), 0 1px 1px rgba(15, 23, 42, .03);
+  --page-shadow: 0 1px 2px rgba(15, 23, 42, .05);
+  --menu-shadow: 0 10px 30px rgba(15, 23, 42, .14);
+
+  --foreground: #18181b;
+  --muted-foreground: #63636e;
+  --faint-foreground: #676772;
+  --link: #2459c4;
+
+  --brand: #2f6be0;
+  --status-pending: #8a8a95;
+  --status-waiting: #d29a12;
+  --status-evaluating: #2f6be0;
+  --status-passed: #22914d;
+  --status-blocked: #dc3b34;
+  --status-done: #5e5ce6;
+  --danger-text: #b42620;
+  --danger-wash: rgba(220, 59, 52, .08);
+  --warning-text: #8a5b00;
+  --warning-wash: rgba(210, 154, 18, .1);
+  --focus: #2f6be0;
+}

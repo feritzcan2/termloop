@@ -1,0 +1,105 @@
+import type { ChangeView, StepView } from "../model/change-model.js";
+import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
+import { shortCommit } from "../model/untrusted.js";
+import { routeHref } from "../state/route.js";
+import { StatusIcon } from "./icons.js";
+import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
+
+const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
+  deterministic: "deterministic check",
+  routine: "routine",
+  agent: "evaluator agent",
+  user: "a person",
+};
+
+export function ChangeDetailView(props: { change: ChangeView; now: number }) {
+  const { change, now } = props;
+  const pr = change.pullRequest;
+  const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
+  return <article className="detail" aria-labelledby="change-title">
+    <PageHead crumbs={[
+      { label: "Overview", href: routeHref({ view: "overview" }) },
+      { label: change.projectName, href: boardHref },
+      { label: pr ? pr.ref : "Change" },
+    ]} />
+    <div className="detail-layout">
+      <div className="detail-main">
+        <header className="detail-head">
+          <h2 id="change-title">{change.title}</h2>
+          {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
+          {change.attention ? <AttentionNote attention={change.attention} /> : null}
+          {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
+        </header>
+
+        <section className="detail-section" aria-labelledby="path-heading">
+          <h3 id="path-heading" className="section-title">Path through the Playbook</h3>
+          {change.steps.length === 0
+            ? <p className="quiet">This Project has no Playbook milestones.</p>
+            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} now={now} />)}</ol>}
+        </section>
+
+        <section className="detail-section" aria-labelledby="landings-heading">
+          <h3 id="landings-heading" className="section-title">Branches reached</h3>
+          {change.landings === null
+            ? <p className="quiet">This server does not report which branches a change has reached yet.</p>
+            : change.landings.length === 0
+              ? <p className="quiet">Not on any tracked branch yet.</p>
+              : <table className="landings">
+                <thead><tr><th scope="col">Branch</th><th scope="col">Commit</th><th scope="col">Carried by</th><th scope="col">Reached</th></tr></thead>
+                <tbody>{change.landings.map((landing) => <tr key={landing.branch}>
+                  <th scope="row" className="mono">{landing.branch}</th>
+                  <td className="mono">{shortCommit(landing.commitOid) ?? "unknown"}</td>
+                  <td>{landing.pullRequestNumber !== null ? `#${landing.pullRequestNumber}` : "direct push"}</td>
+                  <td><time dateTime={new Date(landing.landedAtEpochMs).toISOString()} title={formatTimestamp(landing.landedAtEpochMs)}>{formatAgo(landing.landedAtEpochMs, now)}</time></td>
+                </tr>)}</tbody>
+              </table>}
+        </section>
+      </div>
+
+      <aside className="properties" aria-labelledby="properties-heading">
+        <h3 id="properties-heading" className="properties-title">Properties</h3>
+        <dl>
+          <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />Closed</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
+          <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>
+          <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>
+          {pr ? <>
+            <div><dt>Pull request</dt><dd><PullRequestRef pullRequest={pr} />{pr.draft ? <span className="draft-tag">Draft</span> : null}</dd></div>
+            <div><dt>Author</dt><dd>{pr.authorLogin ? `@${pr.authorLogin}` : "unknown"}</dd></div>
+            <div><dt>Branch</dt><dd className="mono wrap">{pr.headBranch} → {pr.baseBranch}</dd></div>
+          </> : <div><dt>Pull request</dt><dd className="quiet">No pull request is linked to this change.</dd></div>}
+          <div><dt>Head commit</dt><dd className="mono">{change.headCommit ?? "not reported"}</dd></div>
+          <div><dt>Project</dt><dd><a href={boardHref}>{change.projectName}</a></dd></div>
+        </dl>
+      </aside>
+    </div>
+  </article>;
+}
+
+function StepItem(props: { step: StepView; index: number; now: number }) {
+  const { step, now } = props;
+  return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
+    <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
+    <div className="path-body">
+      <header className="path-head">
+        <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
+        <StepStateBadge state={step.state} />
+        <GateBadge gate={step.gate} />
+        {step.isCurrent ? <span className="current-tag">Current step</span> : null}
+      </header>
+      <dl className="path-facts">
+        {step.checkLabel ? <div><dt>Check</dt><dd>{step.checkLabel}</dd></div> : null}
+        {step.gate === "human" ? <div><dt>Approver</dt><dd>{step.approver ?? "any person"}</dd></div> : null}
+        {step.evaluator ? <div><dt>Decided by</dt><dd>{EVALUATOR_LABELS[step.evaluator]}</dd></div> : null}
+        {step.decidedAtEpochMs !== null ? <div><dt>When</dt><dd><time dateTime={new Date(step.decidedAtEpochMs).toISOString()}>{formatTimestamp(step.decidedAtEpochMs)}</time> ({formatAgo(step.decidedAtEpochMs, now)})</dd></div> : null}
+        {step.reviewedCommit ? <div><dt>Reviewed commit</dt><dd className="mono">{step.reviewedCommit}{step.reviewedOlderCommit ? <span className="stale-note inline">older than the pull request head</span> : null}</dd></div> : null}
+        {step.waitingOn ? <div><dt>Waiting on</dt><dd>{step.waitingOn}</dd></div> : null}
+        {step.state === "waiting" && step.nextAttemptAtEpochMs !== null ? <div><dt>Next check</dt><dd>{formatUntil(step.nextAttemptAtEpochMs, now)}</dd></div> : null}
+        {step.fallback ? <div><dt>Check fallback</dt><dd>{step.fallback}</dd></div> : null}
+        {step.rewindCount > 0 ? <div><dt>Sent back</dt><dd>{step.rewindCount} {step.rewindCount === 1 ? "time" : "times"}</dd></div> : null}
+      </dl>
+      {step.evidence
+        ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
+        : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
+    </div>
+  </li>;
+}

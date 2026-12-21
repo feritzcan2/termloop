@@ -1,0 +1,302 @@
+import type {
+  PlaybookDeterministicFallbackReason,
+  PlaybookEvaluationDto,
+  PlaybookMilestoneDto,
+  PlaybookStepEvaluator,
+  PlaybookStepProgressDto,
+  PlaybookWaitingOnDto,
+  PlaybookWatchDto,
+  TaskDto,
+  TaskSourcePullRequestCandidateDto,
+} from "@termloop/contract/current";
+import type { ChangeLanding, TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
+
+/** How a step's gate is decided, as people talk about it. */
+export type GateKind = "automatic" | "human" | "deterministic";
+
+/** Where a change stands at one step of its path. `notRecorded` is a step the
+    change is past but for which the server kept no answer. */
+export type StepState = "passed" | "waiting" | "blocked" | "notReached" | "notRecorded";
+
+/** The verdict shown on a card for the step the change stands at. */
+export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done";
+
+export type AttentionKind = "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
+
+export type Attention = Readonly<{ kind: AttentionKind; label: string }>;
+
+export type PullRequestView = Readonly<{
+  ref: string;
+  number: number;
+  url: string | null;
+  title: string;
+  authorLogin: string | null;
+  headBranch: string;
+  baseBranch: string;
+  draft: boolean;
+}>;
+
+export type StepView = Readonly<{
+  milestoneId: string;
+  title: string;
+  gate: GateKind;
+  approver: string | null;
+  checkLabel: string | null;
+  state: StepState;
+  isCurrent: boolean;
+  evaluator: PlaybookStepEvaluator | null;
+  evidence: string;
+  reviewedCommit: string | null;
+  /** The answer was given for a commit other than the pull request's head. */
+  reviewedOlderCommit: boolean;
+  decidedAtEpochMs: number | null;
+  waitingSinceEpochMs: number | null;
+  nextAttemptAtEpochMs: number | null;
+  waitingOn: string | null;
+  fallback: string | null;
+  rewindCount: number;
+}>;
+
+export type ChangePosition =
+  | Readonly<{ kind: "step"; milestoneId: string; index: number }>
+  | Readonly<{ kind: "done" }>
+  | Readonly<{ kind: "unplaced" }>;
+
+export type ChangeView = Readonly<{
+  projectId: string;
+  projectName: string;
+  taskId: string;
+  title: string;
+  /** The Task is closed (or archived): the change has left the board. */
+  closed: boolean;
+  pullRequest: PullRequestView | null;
+  headCommit: string | null;
+  position: ChangePosition;
+  positionTitle: string;
+  verdict: CurrentVerdict;
+  /** When the change arrived at (or was last re-asked at) its current step. */
+  sinceEpochMs: number;
+  attention: Attention | null;
+  /** The current step's answer was given for an older commit. */
+  verdictOnOlderCommit: boolean;
+  steps: readonly StepView[];
+  /** Null when the transport does not report landings yet. */
+  landings: readonly ChangeLanding[] | null;
+}>;
+
+const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
+  noTaskBranch: "the Task has no branch",
+  unsupportedRepository: "the repository host is not supported",
+  providerUnavailable: "the Git host is unavailable",
+  unauthorized: "the Git host refused the server's credentials",
+  offline: "the server is offline",
+  rateLimited: "the Git host rate-limited the server",
+  timeout: "the Git host timed out",
+  providerFailure: "the Git host returned an error",
+  multipleMatches: "more than one pull request matches",
+  checksUnsupported: "checks are not supported for this repository",
+  commitsUnavailable: "commits could not be read",
+};
+
+/** Fallbacks that will not clear without someone changing configuration. */
+const STUCK_FALLBACKS: ReadonlySet<PlaybookDeterministicFallbackReason> = new Set([
+  "unauthorized",
+  "unsupportedRepository",
+  "noTaskBranch",
+  "multipleMatches",
+]);
+
+const NO_EVALUATOR_REASONS: ReadonlySet<NonNullable<PlaybookEvaluationDto["reason"]>> = new Set([
+  "noEvaluatorAgent",
+  "evaluatorUnavailable",
+]);
+
+export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
+  if (milestone.deterministicCheck) return "deterministic";
+  return milestone.gate === "human" ? "human" : "automatic";
+}
+
+export function checkLabel(milestone: PlaybookMilestoneDto): string | null {
+  const check = milestone.deterministicCheck;
+  if (!check) return null;
+  const base = check.baseBranch ? cleanLine(check.baseBranch, 120) : null;
+  switch (check.kind) {
+    case "pullRequestOpen": return "Pull request is open";
+    case "pullRequestChecksPassing": return "Pull request checks pass";
+    case "pullRequestMerged": return base ? `Pull request merged into ${base}` : "Pull request merged";
+    case "branchCommitted": return base ? `Commit reached ${base}` : "Branch has commits";
+    default: return "Deterministic check";
+  }
+}
+
+export function waitingOnLabel(waitingOn: PlaybookWaitingOnDto | undefined, watches: readonly PlaybookWatchDto[]): string | null {
+  if (!waitingOn) return null;
+  const reference = waitingOn.reference ? cleanLine(waitingOn.reference, 160) : "";
+  const suffix = reference ? ` ${reference}` : "";
+  switch (waitingOn.kind) {
+    case "githubRun": return `GitHub run${suffix}`;
+    case "pullRequest": return `Pull request${suffix}`;
+    case "jiraIssue": return `Jira${suffix}`;
+    case "agentWork": return "Agent work on the Task";
+    case "connector": return `Connector${suffix} (unavailable)`;
+    case "watch": {
+      const watch = watches.find((value) => value.id === waitingOn.watchId);
+      return `Watch: ${cleanLine(watch?.title ?? waitingOn.watchId ?? "unnamed", 160)}`;
+    }
+    default: return reference || "Something outside TermLoop";
+  }
+}
+
+/** Pull request candidate for each Task, by Task id. A Task may be linked
+    from several sources; the most recently updated candidate wins. */
+export function candidatesByTask(candidates: readonly TaskSourcePullRequestCandidateDto[]): Map<string, TaskSourcePullRequestCandidateDto> {
+  const byTask = new Map<string, TaskSourcePullRequestCandidateDto>();
+  for (const candidate of candidates) {
+    if (!candidate.taskId) continue;
+    const existing = byTask.get(candidate.taskId);
+    if (!existing || existing.updatedAtEpochMs < candidate.updatedAtEpochMs) byTask.set(candidate.taskId, candidate);
+  }
+  return byTask;
+}
+
+function pullRequestView(candidate: TaskSourcePullRequestCandidateDto): PullRequestView {
+  return {
+    ref: pullRequestRef(candidate.repositoryOwner, candidate.repositoryName, candidate.number),
+    number: candidate.number,
+    url: httpsUrl(candidate.url),
+    title: cleanLine(candidate.title, 300),
+    authorLogin: candidate.authorLogin ? cleanLine(candidate.authorLogin, 80) : null,
+    headBranch: cleanLine(candidate.headBranch, 200),
+    baseBranch: cleanLine(candidate.baseBranch, 200),
+    draft: candidate.draft,
+  };
+}
+
+/** The runtime is the authority for a Task's position: the first step that
+    lists it as waiting, else done, else not placed yet. */
+export function positionOf(taskId: string, snapshot: TeamsProjectSnapshot): ChangePosition {
+  const milestones = snapshot.playbook?.milestones ?? [];
+  for (const step of snapshot.runtime?.steps ?? []) {
+    if (!step.waitingTaskIds.includes(taskId)) continue;
+    const index = milestones.findIndex((milestone) => milestone.id === step.milestoneId);
+    if (index >= 0) return { kind: "step", milestoneId: step.milestoneId, index };
+  }
+  if (snapshot.runtime?.doneTaskIds.includes(taskId)) return { kind: "done" };
+  return { kind: "unplaced" };
+}
+
+function progressFor(snapshot: TeamsProjectSnapshot, milestoneId: string, taskId: string): PlaybookStepProgressDto | undefined {
+  return snapshot.runtime?.steps
+    .find((step) => step.milestoneId === milestoneId)
+    ?.progress.find((progress) => progress.taskId === taskId);
+}
+
+function attentionFor(
+  milestone: PlaybookMilestoneDto,
+  progress: PlaybookStepProgressDto | undefined,
+  evaluation: PlaybookEvaluationDto | undefined,
+): Attention | null {
+  const title = cleanLine(milestone.title, 120);
+  if (progress?.verdict === "blocked") return { kind: "blocked", label: `Blocked at ${title}` };
+  if (evaluation?.reason && NO_EVALUATOR_REASONS.has(evaluation.reason)) {
+    return { kind: "noEvaluator", label: `No evaluator agent can check ${title}` };
+  }
+  if (progress?.waitingOn?.kind === "connector") {
+    return { kind: "cannotEvaluate", label: `Cannot check ${title}: a connector is unavailable` };
+  }
+  if (progress?.deterministicFallback && STUCK_FALLBACKS.has(progress.deterministicFallback)) {
+    return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${FALLBACK_LABELS[progress.deterministicFallback]}` };
+  }
+  if (gateKind(milestone) === "human" && progress?.verdict !== "passed") {
+    const approver = milestone.approver ? cleanLine(milestone.approver, 80) : "a person";
+    return { kind: "humanGate", label: `Waiting for ${approver} to approve ${title}` };
+  }
+  return null;
+}
+
+/** One change (a pull-request Task) as the dashboard shows it. Closed Tasks
+    are not changes on the board; callers filter them out first. */
+export function changeView(
+  task: TaskDto,
+  snapshot: TeamsProjectSnapshot,
+  candidate: TaskSourcePullRequestCandidateDto | undefined,
+): ChangeView {
+  const milestones = snapshot.playbook?.milestones ?? [];
+  const watches = snapshot.playbook?.watches ?? [];
+  const facts = snapshot.changeFacts?.[task.id];
+  const headOid = facts?.headOid ?? null;
+  const position = positionOf(task.id, snapshot);
+  const currentIndex = position.kind === "step" ? position.index : position.kind === "done" ? milestones.length : -1;
+
+  const steps: StepView[] = milestones.map((milestone, index) => {
+    const progress = progressFor(snapshot, milestone.id, task.id);
+    const reached = index <= currentIndex;
+    const state: StepState = !reached ? "notReached" : progress ? progress.verdict : index < currentIndex ? "notRecorded" : "waiting";
+    const reviewed = progress?.reviewedHeadOid ?? null;
+    return {
+      milestoneId: milestone.id,
+      title: cleanLine(milestone.title, 120),
+      gate: gateKind(milestone),
+      approver: milestone.approver ? cleanLine(milestone.approver, 80) : null,
+      checkLabel: checkLabel(milestone),
+      state,
+      isCurrent: index === currentIndex,
+      evaluator: progress?.evaluator ?? null,
+      evidence: cleanText(progress?.evidence ?? ""),
+      reviewedCommit: shortCommit(reviewed),
+      reviewedOlderCommit: Boolean(reviewed && headOid && reviewed.toLowerCase() !== headOid.toLowerCase()),
+      decidedAtEpochMs: progress?.decidedAtEpochMs ?? null,
+      waitingSinceEpochMs: progress?.waitingSinceEpochMs ?? null,
+      nextAttemptAtEpochMs: progress?.nextAttemptAtEpochMs ?? null,
+      waitingOn: progress?.verdict === "passed" ? null : waitingOnLabel(progress?.waitingOn, watches),
+      fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
+      rewindCount: progress?.rewindCount ?? 0,
+    };
+  });
+
+  const current = position.kind === "step" ? steps[position.index] : undefined;
+  const currentMilestone = position.kind === "step" ? milestones[position.index] : undefined;
+  const currentProgress = currentMilestone ? progressFor(snapshot, currentMilestone.id, task.id) : undefined;
+  const evaluation = snapshot.runtime?.evaluations.find((value) => value.taskId === task.id);
+  const evaluating = Boolean(snapshot.runtime?.processingTaskIds.includes(task.id)) && !evaluation?.reason;
+
+  const verdict: CurrentVerdict = position.kind === "done" ? "done"
+    : currentProgress?.verdict === "blocked" ? "blocked"
+    : evaluating ? "evaluating"
+    : currentProgress ? currentProgress.verdict
+    : "pending";
+
+  const sinceEpochMs = position.kind === "done"
+    ? Math.max(task.updated_at_epoch_ms, ...steps.map((step) => step.decidedAtEpochMs ?? 0))
+    : currentProgress?.waitingSinceEpochMs ?? currentProgress?.decidedAtEpochMs ?? task.created_at_epoch_ms;
+
+  return {
+    projectId: snapshot.project.id,
+    projectName: cleanLine(snapshot.project.name, 120),
+    taskId: task.id,
+    title: cleanLine(task.title, 300) || "Untitled change",
+    closed: task.status === "closed" || task.archived_at_epoch_ms !== null,
+    pullRequest: candidate ? pullRequestView(candidate) : null,
+    headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
+    position,
+    positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : "Not placed yet",
+    verdict,
+    sinceEpochMs,
+    attention: currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
+    verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
+    steps,
+    landings: facts?.landings ? facts.landings.map((landing) => ({
+      ...landing,
+      branch: cleanLine(landing.branch, 200),
+    })) : null,
+  };
+}
+
+/** Every open change in a Project, in the runtime's order within each step. */
+export function projectChanges(snapshot: TeamsProjectSnapshot): ChangeView[] {
+  const candidates = candidatesByTask(snapshot.pullRequestCandidates);
+  return snapshot.tasks
+    .filter((task) => task.status === "open" && task.archived_at_epoch_ms === null)
+    .map((task) => changeView(task, snapshot, candidates.get(task.id)));
+}

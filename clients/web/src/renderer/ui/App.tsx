@@ -1,0 +1,152 @@
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { findChange, overview, projectBoard } from "../model/board-model.js";
+import type { ProjectionState } from "../state/projection-store.js";
+import { cleanLine } from "../model/untrusted.js";
+import { routeHref, type Route } from "../state/route.js";
+import type { TeamsSnapshot } from "../state/teams-snapshot.js";
+import { useAppearance, type AppearancePreference } from "./appearance.js";
+import { BoardView } from "./Board.js";
+import { ChangeDetailView } from "./ChangeDetail.js";
+import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
+import { OverviewView } from "./Overview.js";
+import { Glyph } from "./icons.js";
+import { PageHead, StatePanel, type Crumb } from "./parts.js";
+
+export function App(props: { source: ProjectionSource }) {
+  const state = useProjection(props.source);
+  const route = useRoute();
+  const now = useNow();
+  const [appearance, cycleAppearance] = useAppearance();
+  const mainRef = useRef<HTMLElement>(null);
+  const routeKey = routeHref(route);
+  const firstRoute = useRef(true);
+
+  // Move focus to the content on navigation so keyboard and screen-reader
+  // users land on the new view, not at the top of the page.
+  useEffect(() => {
+    if (firstRoute.current) { firstRoute.current = false; return; }
+    mainRef.current?.focus({ preventScroll: false });
+  }, [routeKey]);
+
+  // Escape walks back up: change → board → overview.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (route.view === "change") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [route]);
+
+  return <div className="shell">
+    <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
+    <Sidebar state={state} route={route} appearance={appearance} cycleAppearance={cycleAppearance} />
+    <div className="page">
+      {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
+        Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
+      </div> : null}
+      <main id="content" ref={mainRef} tabIndex={-1}>
+        <Content state={state} route={route} now={now} />
+      </main>
+    </div>
+  </div>;
+}
+
+/** A page that only holds a state panel (loading, error, not found). */
+function PanelPage(props: { crumbs: readonly Crumb[]; children: ReactNode }) {
+  return <>
+    <PageHead crumbs={props.crumbs} />
+    <div className="page-body">{props.children}</div>
+  </>;
+}
+
+const OVERVIEW_CRUMBS: readonly Crumb[] = [{ label: "Overview" }];
+
+function Content(props: { state: ProjectionState; route: Route; now: number }) {
+  const { state, route, now } = props;
+  if (!state.snapshot) {
+    if (state.phase === "unavailable") {
+      return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel tone="error" title="Can't reach the TermLoop server">
+        <p>{state.message}</p>
+        <p className="quiet">{state.retrying ? "Trying again automatically." : "Reload the page to try again."}</p>
+      </StatePanel></PanelPage>;
+    }
+    return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
+  }
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} />;
+}
+
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number }) {
+  const { snapshot, route, now } = props;
+  const model = useMemo(() => overview(snapshot), [snapshot]);
+  if (route.view === "overview") return <OverviewView overview={model} now={now} />;
+  const project = snapshot.projects.find((value) => value.project.id === route.projectId);
+  if (!project) {
+    return <PanelPage crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Project not found" }]}><StatePanel title="Project not found">
+      <p>This server has no Project with that link. It may have been removed.</p>
+      <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
+    </StatePanel></PanelPage>;
+  }
+  if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
+  const change = findChange(snapshot, route.projectId, route.taskId);
+  if (!change) {
+    const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+    return <PanelPage crumbs={[{ label: cleanLine(project.project.name, 120) || "Unnamed Project", href: boardHref }, { label: "Change not found" }]}><StatePanel title="Change not found">
+      <p>This Project has no change with that link. It may have been deleted.</p>
+      <p><a href={boardHref}>Back to the board</a></p>
+    </StatePanel></PanelPage>;
+  }
+  return <ChangeDetailView change={change} now={now} />;
+}
+
+const APPEARANCE_LABELS: Record<AppearancePreference, string> = { system: "System", light: "Light", dark: "Dark" };
+const APPEARANCE_GLYPHS: Record<AppearancePreference, "auto" | "sun" | "moon"> = { system: "auto", light: "sun", dark: "moon" };
+
+function Sidebar(props: { state: ProjectionState; route: Route; appearance: AppearancePreference; cycleAppearance: () => void }) {
+  const { state, route } = props;
+  const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
+  const projects = model?.projects ?? [];
+  const currentProjectId = route.view === "overview" ? null : route.projectId;
+  return <aside className="sidebar">
+    <a className="brand" href={routeHref({ view: "overview" })}>
+      <span className="brand-mark" aria-hidden="true">T</span>
+      <span className="brand-name">TermLoop Teams</span>
+    </a>
+    <nav className="side-nav" aria-label="Projects">
+      <ul className="nav-list">
+        <li><a className="nav-item" href={routeHref({ view: "overview" })} aria-current={route.view === "overview" ? "page" : undefined}>
+          <Glyph name="overview" /><span className="nav-label">Overview</span>
+          {model?.needsPerson.length ? <span className="nav-count hot" title={`${model.needsPerson.length} need a person`}>{model.needsPerson.length}<span className="visually-hidden"> need a person</span></span> : null}
+        </a></li>
+      </ul>
+      <h2 className="nav-section">Projects</h2>
+      {projects.length === 0
+        ? <p className="nav-empty">{state.snapshot ? "No Projects yet" : "Loading…"}</p>
+        : <ul className="nav-list">
+          {projects.map((project) => <li key={project.projectId}>
+            <a className="nav-item" href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} aria-current={currentProjectId === project.projectId ? "page" : undefined}>
+              <Glyph name="project" /><span className="nav-label">{project.name}</span>
+              {project.attentionCount
+                ? <span className="nav-count hot" title={`${project.attentionCount} need a person`}>{project.attentionCount}<span className="visually-hidden"> need a person</span></span>
+                : <span className="nav-count">{project.changeCount}<span className="visually-hidden"> open</span></span>}
+            </a>
+          </li>)}
+        </ul>}
+    </nav>
+    <div className="sidebar-foot">
+      <ConnectionPill state={state} />
+      <button type="button" className="appearance-toggle" onClick={props.cycleAppearance} title="Change appearance">
+        <Glyph name={APPEARANCE_GLYPHS[props.appearance]} />Theme: {APPEARANCE_LABELS[props.appearance]}
+      </button>
+    </div>
+  </aside>;
+}
+
+function ConnectionPill(props: { state: ProjectionState }) {
+  const { phase, snapshot } = props.state;
+  const label = phase === "live" ? "Live" : phase === "connecting" ? "Connecting" : snapshot ? "Stale" : "Offline";
+  return <span className={`connection connection-${phase}`} role="status" aria-live="polite">
+    <span className="connection-dot" aria-hidden="true" />{label}
+  </span>;
+}

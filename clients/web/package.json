@@ -1,0 +1,25 @@
+{
+  "name": "@termloop/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TermLoop Teams web dashboard (read-only, fixture-fed)",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node build.mjs --serve",
+    "check": "tsc --noEmit",
+    "test": "vitest run && node build.mjs && node test/build-output.check.mjs"
+  },
+  "dependencies": {
+    "@termloop/contract": "workspace:*",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.10",
+    "@types/react-dom": "19.1.7",
+    "esbuild": "0.28.1",
+    "typescript": "7.0.2",
+    "vitest": "3.2.4"
+  }
+}
