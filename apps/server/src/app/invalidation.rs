@@ -98,6 +98,35 @@ impl CommitImpact {
             Self::Workflow => vec![ProjectionTopic::Workflow],
         }
     }
+
+    /// Whether a write of this kind can change when the Routine loop next has
+    /// work. Playbook step due times are derived from the Tasks standing at a
+    /// step and from whether the Project's automation is on (an enabled
+    /// Steward or an enabled pull-request Task Source), so every Task, Task
+    /// Source, Playbook, Steward, Routine, or Project write may move them. The
+    /// loop parks until told, so these writes must wake it; a spurious wake
+    /// only recomputes the next due time.
+    pub(super) fn moves_tracker_schedule(self) -> bool {
+        matches!(
+            self,
+            Self::Project
+                | Self::Task
+                | Self::StewardTask
+                | Self::TaskSessionAgent
+                | Self::Steward
+                | Self::Routine
+                | Self::TaskSource
+                | Self::TaskSourceImport
+                | Self::Playbook
+        )
+    }
+}
+
+/// Wakes the Routine loop after a committed write that may move its schedule.
+pub(super) fn wake_tracker_runtime_after(wake: &tokio::sync::Notify, impact: CommitImpact) {
+    if impact.moves_tracker_schedule() {
+        wake.notify_one();
+    }
 }
 
 pub(super) fn commit_invalidation(
@@ -133,6 +162,7 @@ pub(super) async fn queue_commit_invalidation(
         commit_invalidation(impact, state_revision, observation_sequence),
     )
     .await;
+    wake_tracker_runtime_after(&state.tracker_runtime_wake, impact);
 }
 
 /// Await backpressure so a full queue cannot silently lose a committed
@@ -173,6 +203,7 @@ pub(super) async fn queue_changed_commit_invalidation(
         state.observation_sequence.load(Ordering::Relaxed),
     ) {
         queue_invalidation(&state.invalidation_requests, invalidation).await;
+        wake_tracker_runtime_after(&state.tracker_runtime_wake, impact);
     }
 }
 
@@ -470,6 +501,45 @@ mod tests {
             commit_invalidation(CommitImpact::TaskSourceImport, 12, 14).topics,
             vec![ProjectionTopic::TaskSource, ProjectionTopic::Task]
         );
+    }
+
+    #[tokio::test]
+    async fn task_source_and_task_writes_wake_the_parked_routine_loop() {
+        let signalled = |wake: &tokio::sync::Notify| {
+            let notified = wake.notified();
+            tokio::pin!(notified);
+            // A stored permit completes the first poll.
+            notified.as_mut().enable()
+        };
+        // Task Source create, update, delete, and refresh; imports; Task
+        // close, archive, restore, reopen, delete; position and Playbook edits.
+        for impact in [
+            CommitImpact::TaskSource,
+            CommitImpact::TaskSourceImport,
+            CommitImpact::Task,
+            CommitImpact::StewardTask,
+            CommitImpact::TaskSessionAgent,
+            CommitImpact::Playbook,
+            CommitImpact::Steward,
+            CommitImpact::Routine,
+            CommitImpact::Project,
+        ] {
+            let wake = tokio::sync::Notify::new();
+            wake_tracker_runtime_after(&wake, impact);
+            assert!(signalled(&wake), "{impact:?} left the loop parked");
+        }
+        // Session and status chatter never touches the schedule.
+        for impact in [
+            CommitImpact::Session,
+            CommitImpact::SessionAgent,
+            CommitImpact::AgentStatus,
+            CommitImpact::AgentLibrary,
+            CommitImpact::Run,
+        ] {
+            let wake = tokio::sync::Notify::new();
+            wake_tracker_runtime_after(&wake, impact);
+            assert!(!signalled(&wake), "{impact:?} woke the loop");
+        }
     }
 
     #[test]

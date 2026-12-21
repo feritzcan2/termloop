@@ -12,6 +12,7 @@ use tokio::time::{Duration, Instant};
 use super::AppState;
 use super::invalidation::{
     CommitImpact, InvalidationRequest, commit_invalidation, queue_invalidation,
+    wake_tracker_runtime_after,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +159,7 @@ impl<T> TaskCreationOutcome<T> {
     ) -> Result<T, CoreError> {
         self.finish_with_dispatch(
             &state.invalidation_requests,
+            &state.tracker_runtime_wake,
             observation_sequence,
             |actions| {
                 let state = state.clone();
@@ -170,6 +172,7 @@ impl<T> TaskCreationOutcome<T> {
     async fn finish_with_dispatch(
         self,
         sender: &mpsc::Sender<InvalidationRequest>,
+        tracker_wake: &tokio::sync::Notify,
         observation_sequence: u64,
         dispatch: impl FnOnce(Vec<TaskAutomationAction>),
     ) -> Result<T, CoreError> {
@@ -179,6 +182,9 @@ impl<T> TaskCreationOutcome<T> {
                 commit_invalidation(self.committed.impact, revision, observation_sequence),
             )
             .await;
+            // A new Task may stand at a Playbook step; the Routine loop is
+            // parked until told.
+            wake_tracker_runtime_after(tracker_wake, self.committed.impact);
         }
         if !self.committed.actions.is_empty() {
             dispatch(self.committed.actions);
@@ -1100,6 +1106,115 @@ mod tests {
         // ...but the open Tasks it created never block the next refresh.
         assert_eq!(refresh(&mut core, &[1, 2, 3], 200_000), 1);
         assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 3);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The live-trial regression: a Teams Project (Playbook, no Steward) whose
+    /// pull-request source imports a Task. Before the source exists nothing is
+    /// scheduled, so the Routine loop parks; the import must leave a step due
+    /// and wake the parked loop to evaluate it.
+    #[tokio::test]
+    async fn a_pull_request_import_schedules_its_step_and_wakes_the_parked_loop() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-server-pr-step-wake-{}",
+            termloop_platform::generate_uuid_v4()
+        ));
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        let mut core = CoreRuntime::open(
+            root.join("state.json"),
+            termloop_terminal::TerminalService::default(),
+            1,
+        )
+        .unwrap();
+        let project_id = core
+            .handle(
+                "project.create",
+                json!({"name":"Project","folderPath":root.join("project")}),
+            )
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let revision = core.state_revision();
+        core.update_playbook(
+            json!({
+                "projectId": project_id,
+                "activePipelineName": "Delivery",
+                "milestones": [{
+                    "id": "reviewed",
+                    "title": "Reviewed",
+                    "gate": "automatic",
+                    "completeWhen": "The pull request has an approving review.",
+                    "whileWaiting": {"mode": "off", "instructions": ""},
+                    "retryDelaySeconds": 600,
+                    "approver": null
+                }],
+                "savedPipelines": [],
+                "expectedPlaybookRevision": 0,
+                "expectedRevision": revision,
+            }),
+            vec!["step-routine".into()],
+            10,
+        )
+        .unwrap();
+        // With no Steward and no source, the loop has nothing to wait for.
+        assert_eq!(core.next_tracker_schedule_epoch_ms(), None);
+
+        let revision = core.state_revision();
+        core.create_pull_request_task_source(
+            "pr-source".into(),
+            &project_id,
+            "PRs".into(),
+            vec!["main".into()],
+            "autoAdd",
+            5,
+            300,
+            revision,
+            20,
+            false,
+        )
+        .unwrap();
+        let generation = core
+            .task_source_view_by_id("pr-source")
+            .unwrap()
+            .configuration
+            .generation;
+        let plan = core
+            .prepare_task_source_refresh("pr-source", generation, 30)
+            .unwrap();
+        let applied = core
+            .apply_task_source_refresh(
+                plan,
+                termloop_core::TaskSourceRefreshOutcome::Observed(
+                    termloop_core::TaskSourceObservation {
+                        candidates: vec![pull_request_candidate(7)],
+                        truncated: false,
+                        landings: None,
+                    },
+                ),
+                30,
+            )
+            .unwrap();
+        let outcome =
+            auto_import_after_refresh(&mut core, "pr-source", applied.observation_sequence);
+        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 1);
+        // The imported Task stands at the step, so a step check is due.
+        assert!(core.next_tracker_schedule_epoch_ms().is_some());
+
+        let (sender, mut receiver) = mpsc::channel(1);
+        let wake = tokio::sync::Notify::new();
+        outcome
+            .finish_with_dispatch(&sender, &wake, applied.observation_sequence, |_| {})
+            .await
+            .unwrap();
+        assert!(receiver.try_recv().is_ok());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), wake.notified())
+                .await
+                .is_ok(),
+            "the parked Routine loop was not woken"
+        );
         drop(core);
         let _ = std::fs::remove_dir_all(root);
     }
