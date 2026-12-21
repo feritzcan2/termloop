@@ -314,6 +314,9 @@ importers:
       '@termloop/contract':
         specifier: workspace:*
         version: link:../../contract/generated/typescript
+      '@xterm/xterm':
+        specifier: 6.0.0
+        version: 6.0.0
       react:
         specifier: 19.1.1
         version: 19.1.1

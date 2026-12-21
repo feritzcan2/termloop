@@ -23,11 +23,15 @@ import { accessProofTranscript, asAccessError, asAuthenticated, asChallenge, asP
 
 /** The two access-plane WebSockets the dashboard opens, both on the origin
     that served it (the daemon serves the bundle behind its HTTPS proxy). */
-export type AccessEndpoints = Readonly<{ pairUrl: string; controlUrl: string }>;
+export type AccessEndpoints = Readonly<{ pairUrl: string; controlUrl: string; terminalUrl: string }>;
 
 export function sameOriginEndpoints(location: Readonly<{ protocol: string; host: string }>): AccessEndpoints {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  return { pairUrl: `${scheme}//${location.host}/pair`, controlUrl: `${scheme}//${location.host}/control` };
+  return {
+    pairUrl: `${scheme}//${location.host}/pair`,
+    controlUrl: `${scheme}//${location.host}/control`,
+    terminalUrl: `${scheme}//${location.host}/terminal`,
+  };
 }
 
 /** Why pairing or authentication did not complete. `retryable` failures are
@@ -204,7 +208,7 @@ export async function pairWithCode(options: Readonly<{
   }
 }
 
-function authenticationFailure(error: AccessProtocolError): AccessFailure {
+export function authenticationFailure(error: AccessProtocolError): AccessFailure {
   if (error.code === "revoked") return new AccessFailure("credentialRejected", "The server revoked this browser's access.");
   if (error.code === "unsupportedVersion" || error.code === "invalidMessage") {
     return new AccessFailure("versionMismatch", "The server did not accept this dashboard's sign-in message. Reload the page.");

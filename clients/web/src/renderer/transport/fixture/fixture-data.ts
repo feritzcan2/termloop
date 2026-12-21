@@ -60,6 +60,7 @@ function payments(now: number): ProjectSpec {
         createdAtEpochMs: now - 38 * M,
         at: "pr-review",
         evaluating: true,
+        agentAt: "pr-review",
         headOid: OID.refundsHead,
         pullRequest: { ...repo, number: 418, headBranch: "feat/refund-idempotency", baseBranch: "development", author: "mira-k" },
         answers: {},

@@ -2,7 +2,9 @@ import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
+import type { TerminalViewerPort } from "../terminal-watch.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
+import { TerminalsSection } from "./TerminalPanel.js";
 import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
 
 export type { DecisionControls } from "./DecisionPanel.js";
@@ -15,8 +17,9 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
 };
 
 /** One change. `decide` is present only for a session the server reported
-    as full scope; everyone sees who decided what. */
-export function ChangeDetailView(props: { change: ChangeView; now: number; decide?: DecisionControls | null }) {
+    as full scope; everyone sees who decided what. `terminals` lets anyone
+    signed in watch (never type into) the change's terminals. */
+export function ChangeDetailView(props: { change: ChangeView; now: number; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -45,6 +48,8 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
         </section>
 
         {props.decide ? <DecisionPanel key={change.taskId} change={change} controls={props.decide} /> : null}
+
+        <TerminalsSection key={change.taskId} sessions={change.sessions} source={props.terminals} />
 
         <section className="detail-section" aria-labelledby="landings-heading">
           <h3 id="landings-heading" className="section-title">Where this change is</h3>

@@ -1,0 +1,70 @@
+/* Watch-only terminals. Colours inside the screen are the terminal's own
+   (set per span through the CSSOM); everything else uses the tokens. */
+
+.terminal-notice {
+  margin: 0 0 .75rem;
+  padding: .55rem .75rem;
+  border: 1px solid color-mix(in srgb, var(--status-waiting) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--warning-wash);
+  color: var(--foreground);
+  font-size: var(--text-caption);
+  line-height: 1.45;
+}
+
+.terminal-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .4rem; }
+.terminal-item {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.terminal-item.selected { border-color: var(--brand); }
+.terminal-item-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; min-width: 0; font-size: var(--text-label); }
+.terminal-role { font-size: var(--text-micro); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted-foreground); }
+.terminal-label { font-weight: 600; overflow-wrap: anywhere; }
+.terminal-item .button { flex: none; height: 1.75rem; padding: 0 .7rem; font-size: var(--text-caption); }
+
+.terminal-viewer { margin-top: .5rem; border: 1px solid var(--surface-border); border-radius: var(--radius-lg); background: var(--surface); padding: .75rem; }
+.terminal-viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin-bottom: .6rem; font-size: var(--text-label); }
+.terminal-viewer-head .button { margin-left: auto; height: 1.75rem; padding: 0 .7rem; font-size: var(--text-caption); }
+.terminal-viewer-title { font-weight: 600; overflow-wrap: anywhere; }
+.terminal-watch-tag {
+  padding: .1rem .45rem; border-radius: var(--radius-full);
+  background: var(--muted); color: var(--muted-foreground);
+  font-size: var(--text-micro); font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
+}
+.terminal-status { color: var(--muted-foreground); font-size: var(--text-caption); }
+.terminal-status-live { color: var(--status-passed); }
+.terminal-status-reconnecting, .terminal-status-paused { color: var(--warning-text); }
+.terminal-status-ended, .terminal-status-notFound { color: var(--muted-foreground); }
+.terminal-status-revoked, .terminal-status-denied, .terminal-status-failed { color: var(--danger-text); }
+
+/* The session's grid at its own size: scaled to the width (font size set by
+   the viewer), scrolled sideways when it cannot shrink further. */
+.terminal-frame { position: relative; overflow-x: auto; border-radius: var(--radius-md); background: #282c34; padding: .5rem; }
+.terminal-screen {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.2;
+  color: #d8dce3;
+  background: #282c34;
+  white-space: pre;
+  width: max-content;
+  min-width: 100%;
+  font-variant-ligatures: none;
+  cursor: text;
+}
+.terminal-screen:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tw-row { height: 1.2em; overflow: hidden; }
+.tw-bold { font-weight: 700; }
+.tw-italic { font-style: italic; }
+.tw-underline { text-decoration: underline; }
+.tw-strike { text-decoration: line-through; }
+.tw-underline.tw-strike { text-decoration: underline line-through; }
+.tw-dim { opacity: .6; }
+.tw-probe { position: absolute; visibility: hidden; white-space: pre; font-family: var(--font-mono); font-size: 100px; font-variant-ligatures: none; }
+
+.terminal-scrollback { margin: .5rem 0 0; font-size: var(--text-caption); color: var(--muted-foreground); }
+.link-button { border: 0; padding: 0; background: none; color: var(--link); font: inherit; cursor: pointer; text-decoration: underline; }

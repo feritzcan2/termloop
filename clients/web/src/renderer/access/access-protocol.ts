@@ -82,11 +82,12 @@ export function asPaired(value: unknown): AccessPaired | null {
 
 /** A challenge carries `protocolVersion` (the access protocol) and
     `controlProtocolVersion` (the control contract); callers compare the
-    latter themselves so they can report a version mismatch. */
-export function asChallenge(value: unknown): AccessChallenge | null {
+    latter themselves so they can report a version mismatch. The challenge
+    must name the channel the caller opened (`/control` or `/terminal`). */
+export function asChallenge(value: unknown, channel: AccessChannel = "control"): AccessChallenge | null {
   const message = record(value);
   if (!message || message["kind"] !== "challenge" || !sameProtocol(message)) return null;
-  if (message["channel"] !== "control" || typeof message["nonce"] !== "string" || !NONCE.test(message["nonce"])) return null;
+  if (message["channel"] !== channel || typeof message["nonce"] !== "string" || !NONCE.test(message["nonce"])) return null;
   if (!isServerFingerprint(message["serverFingerprint"]) || typeof message["controlProtocolVersion"] !== "string") return null;
   return message as unknown as AccessChallenge;
 }

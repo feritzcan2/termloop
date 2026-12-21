@@ -45,7 +45,7 @@ function connect(server: FakeAccessServer, credential: DeviceCredential) {
 
 describe("same-origin endpoints", () => {
   it("uses wss on an https page and ws on http", () => {
-    expect(ENDPOINTS).toEqual({ pairUrl: "wss://teams.example.com/pair", controlUrl: "wss://teams.example.com/control" });
+    expect(ENDPOINTS).toEqual({ pairUrl: "wss://teams.example.com/pair", controlUrl: "wss://teams.example.com/control", terminalUrl: "wss://teams.example.com/terminal" });
     expect(sameOriginEndpoints({ protocol: "http:", host: "127.0.0.1:5173" }).controlUrl).toBe("ws://127.0.0.1:5173/control");
   });
 });

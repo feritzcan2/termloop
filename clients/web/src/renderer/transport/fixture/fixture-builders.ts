@@ -7,6 +7,7 @@ import type {
   PlaybookMilestoneDto,
   PlaybookRuntimeResult,
   PlaybookStepProgressDto,
+  SessionDto,
   TaskDto,
   TaskPullRequestLandingDto,
   TaskSourcePullRequestCandidateDto,
@@ -63,6 +64,8 @@ export type ChangeSpec = Readonly<{
   landings?: readonly LandingSpec[];
   /** The pull request was closed without merging (`pull_request_closed_unmerged`). */
   closedUnmerged?: boolean;
+  /** A Task Agent reported on this milestone and is still running. */
+  agentAt?: string;
   /** The last hand-given move the server keeps for this Task. */
   manualMove?: Readonly<Omit<PlaybookManualMoveDto, "taskId" | "playbookRevision">>;
 }>;
@@ -161,6 +164,40 @@ function progress(taskId: string, answer: AnswerSpec, gate: PlaybookMilestoneDto
 
 export const FIXTURE_PLAYBOOK_REVISION = 3;
 
+/** A stable Session id (a UUID, as the daemon's) for a fixture Task. */
+export function fixtureSessionId(taskId: string, role: "evaluator" | "agent"): string {
+  let hash = 0x811c9dc5;
+  for (const char of `${role}:${taskId}`) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0;
+  const hex = hash.toString(16).padStart(8, "0");
+  return `${hex}-0000-4000-8000-${role === "evaluator" ? "00000000e7a1" : "00000000a9e7"}`;
+}
+
+function fixtureSession(project: ProjectSpec, change: ChangeSpec, role: "evaluator" | "agent"): SessionDto {
+  return {
+    id: fixtureSessionId(change.taskId, role),
+    project_id: project.id,
+    name: role === "evaluator" ? "Playbook evaluator" : `Agent: ${change.title}`,
+    kind: "Agent",
+    process: {
+      program: role === "evaluator" ? "claude" : "codex",
+      args: [],
+      cwd: project.folder,
+      agent_id: null,
+      template_ref: role === "evaluator" ? "builtin.agent.playbook-evaluator" : null,
+      template_version: null,
+    },
+    lifecycle_state: "running",
+    runtime_epoch: 1,
+    archived_at_epoch_ms: null,
+    resume_failure_reason: null,
+    retryable: false,
+    closable: true,
+    forkable: false,
+    ask_to_source_session_id: null,
+    run_configuration_id: null,
+  };
+}
+
 export function projectSnapshot(project: ProjectSpec, now: number): TeamsProjectSnapshot {
   const milestones = project.milestones.map(milestone);
   const sourceId = `source-${project.id}`;
@@ -180,7 +217,7 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       routineId: `routine-${change.at}`,
       taskId: change.taskId,
       mode: change.evaluationReason ? "waitingForTaskAgent" : "freshEvaluator",
-      sessionId: change.evaluationReason ? null : `session-eval-${change.taskId}`,
+      sessionId: change.evaluationReason ? null : fixtureSessionId(change.taskId, "evaluator"),
       sourceSessionId: null,
       reason: change.evaluationReason ?? null,
     })),
@@ -195,7 +232,13 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
         const answer = change.answers[value.id];
         return answer ? [progress(change.taskId, answer, value)] : [];
       }),
-      agentReports: [],
+      agentReports: open.filter((change) => change.agentAt === value.id).map((change) => ({
+        taskId: change.taskId,
+        sessionId: fixtureSessionId(change.taskId, "agent"),
+        status: "reached" as const,
+        evidence: "Tests pass locally; asking for the step to be checked.",
+        reportedAtEpochMs: now - 20 * 60_000,
+      })),
       nextAttemptAtEpochMs: null,
     })),
     doneTaskIds: open.filter((change) => change.at === "done").map((change) => change.taskId),
@@ -241,5 +284,9 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     pullRequestSources: [source],
     pullRequestCandidates: candidates,
     changeFacts,
+    sessions: open.flatMap((change) => [
+      ...(change.evaluating && !change.evaluationReason ? [fixtureSession(project, change, "evaluator")] : []),
+      ...(change.agentAt ? [fixtureSession(project, change, "agent")] : []),
+    ]),
   };
 }

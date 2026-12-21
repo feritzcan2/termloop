@@ -4,6 +4,7 @@ import type { ProjectionState } from "../state/projection-store.js";
 import { cleanLine } from "../model/untrusted.js";
 import { routeHref, type Route } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
+import type { TerminalViewerPort } from "../terminal-watch.js";
 import { useAppearance, type AppearancePreference } from "./appearance.js";
 import { BoardView } from "./Board.js";
 import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
@@ -15,8 +16,9 @@ import { PageHead, StatePanel, type Crumb } from "./parts.js";
 
 /** The dashboard. `account` is present for a daemon-fed build (this
     browser's sign-in); the fixture build has none unless its scenario
-    reports an identity. */
-export function App(props: { source: ProjectionSource; account?: AccountInfo }) {
+    reports an identity. `terminals` watches a change's terminals; without
+    it the change lists them but offers no viewer. */
+export function App(props: { source: ProjectionSource; account?: AccountInfo; terminals?: TerminalViewerPort | null }) {
   const state = useProjection(props.source);
   const route = useRoute();
   const now = useNow();
@@ -52,7 +54,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo }) 
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -76,7 +78,7 @@ export function decisionControlsFor(source: ProjectionSource, state: ProjectionS
   return { decide: source.decide, connected: state.phase === "live" };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
@@ -87,10 +89,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     }
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number; decide: DecisionControls | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number; decide: DecisionControls | null; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} />;
@@ -110,7 +112,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number;
       <p><a href={boardHref}>Back to the board</a></p>
     </StatePanel></PanelPage>;
   }
-  return <ChangeDetailView change={change} now={now} decide={props.decide} />;
+  return <ChangeDetailView change={change} now={now} decide={props.decide} terminals={props.terminals} />;
 }
 
 const APPEARANCE_LABELS: Record<AppearancePreference, string> = { system: "System", light: "Light", dark: "Dark" };

@@ -1,6 +1,10 @@
 import type { AccessDeviceScope, SocketFactory } from "@termloop/contract/current";
 import type { TeamsTransport } from "../transport/teams-transport.js";
+import { createTerminalViewers } from "../terminal/terminal-viewer.js";
+import type { TerminalViewerPort } from "../terminal-watch.js";
 import { createDaemonTransport } from "../transport/daemon/daemon-transport.js";
+import { createDaemonTerminalSource } from "../transport/terminal/daemon-terminal-source.js";
+import { openTerminalWatch, type WatchSocketFactory } from "../transport/terminal/watch-connection.js";
 import { AccessFailure, openControlConnection, pairWithCode, type AccessEndpoints } from "./access-connection.js";
 import { normalizePairingCode } from "./access-protocol.js";
 import type { CredentialStore, DeviceCredential } from "./credential-store.js";
@@ -21,12 +25,20 @@ export interface BrowserAccess {
     onScope: (scope: AccessDeviceScope) => void;
     onAccessProblem: (failure: AccessFailure) => void;
   }>): TeamsTransport;
+  /** Watch-only terminals for this credential, over `/terminal`. Absent
+      when no terminal socket factory was given. */
+  terminals?(credential: DeviceCredential, callbacks: Readonly<{
+    onAccessProblem: (failure: AccessFailure) => void;
+  }>): TerminalViewerPort;
 }
 
 export function createBrowserAccess(options: Readonly<{
   environment: BrowserEnvironment;
   store: CredentialStore;
   socketFactory: SocketFactory;
+  /** Binary-capable sockets for `/terminal`; without one there are no
+      terminal views. */
+  terminalSocketFactory?: WatchSocketFactory;
   endpoints: AccessEndpoints;
   now?: () => number;
 }>): BrowserAccess {
@@ -35,7 +47,25 @@ export function createBrowserAccess(options: Readonly<{
     if (!options.environment.subtle) throw new AccessFailure("protocol", "This browser has no WebCrypto.");
     return options.environment.subtle;
   };
+  const terminalSocketFactory = options.terminalSocketFactory;
   return {
+    ...(terminalSocketFactory ? {
+      terminals(credential: DeviceCredential, callbacks: Readonly<{ onAccessProblem: (failure: AccessFailure) => void }>): TerminalViewerPort {
+        return createTerminalViewers(createDaemonTerminalSource({
+          open: (target, onFrame) => openTerminalWatch({
+            socketFactory: terminalSocketFactory,
+            url: options.endpoints.terminalUrl,
+            deviceId: credential.deviceId,
+            serverFingerprint: credential.serverFingerprint,
+            sign: (transcript) => signWithDeviceKey(subtle(), credential.privateKey, transcript),
+            sessionId: target.sessionId,
+            epoch: target.epoch,
+            onFrame,
+          }),
+          onAccessProblem: callbacks.onAccessProblem,
+        }));
+      },
+    } : {}),
     problem: () => browserProblem(options.environment),
     loadCredential: () => options.store.load(),
     async pair(input) {

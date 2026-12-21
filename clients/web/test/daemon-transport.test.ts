@@ -38,6 +38,7 @@ function serve(server: FakeAccessServer, snapshot: TeamsSnapshot): void {
   const project = (params: Record<string, unknown>) => byProject.get(String(params["projectId"]))!;
   server.handle("control.subscribe", (params) => ({ topics: params["topics"], stateRevision: 1, observationSequence: 1, runtimeEpoch: 1 }));
   server.handle("project.list", () => snapshot.projects.map((value) => value.project));
+  server.handle("session.list", () => snapshot.projects.flatMap((value) => value.sessions ?? []));
   server.handle("task.list", (params) => {
     const tasks = project(params).tasks;
     const start = params["cursor"] ? Number(params["cursor"]) : 0;
@@ -123,6 +124,7 @@ describe("snapshot assembly", () => {
       expect(project.runtime).toEqual(expected.runtime);
       expect(project.pullRequestSources).toEqual(expected.pullRequestSources);
       expect(project.pullRequestCandidates).toEqual(expected.pullRequestCandidates);
+      expect(project.sessions).toEqual(expected.sessions);
       // No daemon source for a pull request's head commit yet.
       expect(project.changeFacts).toBeUndefined();
     }

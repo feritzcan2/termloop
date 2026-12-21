@@ -2,6 +2,7 @@ import type {
   PlaybookDto,
   PlaybookRuntimeResult,
   ProjectDto,
+  SessionDto,
   TaskDto,
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
@@ -31,6 +32,9 @@ export type TeamsProjectSnapshot = Readonly<{
   pullRequestSources: readonly TaskSourcePullRequestDto[];
   pullRequestCandidates: readonly TaskSourcePullRequestCandidateDto[];
   changeFacts?: Readonly<Record<string, ChangeFacts>>;
+  /** This Project's current Sessions (`session.list`), for the terminals a
+      change shows. Absent when the source lists none or refused the read. */
+  sessions?: readonly SessionDto[];
 }>;
 
 /** A part of the snapshot the source could not read (for example a method

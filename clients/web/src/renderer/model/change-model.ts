@@ -13,6 +13,7 @@ import type {
   TaskSourcePullRequestCandidateDto,
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
 /** How a step's gate is decided, as people talk about it. */
@@ -135,6 +136,8 @@ export type ChangeView = Readonly<{
       and how many steps the change has passed. Null when there is no
       Playbook or the change is not placed on it. */
   decisionBasis: Readonly<{ playbookRevision: number; passedMilestoneCount: number }> | null;
+  /** The Sessions whose terminals belong to this change (see session-model). */
+  sessions: readonly ChangeSessionView[];
 }>;
 
 /** Who decided, as display text. The name is the one the server's owner gave
@@ -408,6 +411,7 @@ export function changeView(
     decisionBasis: snapshot.playbook && snapshot.runtime && position.kind !== "unplaced"
       ? { playbookRevision: snapshot.playbook.revision, passedMilestoneCount: currentIndex }
       : null,
+    sessions: changeSessions(snapshot, task.id),
   };
 }
 

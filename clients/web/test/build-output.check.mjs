@@ -12,7 +12,10 @@ import { fileURLToPath } from "node:url";
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const failures = [];
 const EXPECTED_FILES = ["dashboard.css", "dashboard.js", "index.html"];
-const ALWAYS_FORBIDDEN = ["fetch(", "XMLHttpRequest", "sendBeacon", "EventSource", "importScripts"];
+// `importScripts` is matched as a call: xterm.js (the terminal emulator)
+// probes `typeof globalThis.importScripts` to detect a worker, which loads
+// nothing; any call, and workers themselves (default-src 'none'), stay out.
+const ALWAYS_FORBIDDEN = ["fetch(", "XMLHttpRequest", "sendBeacon", "EventSource", "importScripts(", "new Worker", "new SharedWorker"];
 
 function policy(html) {
   const csp = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)?.[1] ?? "";

@@ -133,5 +133,8 @@ function SignedIn(props: {
     store.start();
     return () => store.stop();
   }, [store]);
-  return <App source={store} account={{ role: roleOfScope(props.scope), onSignOut: props.onSignOut }} />;
+  const terminals = useMemo(() => access.terminals?.(credential, {
+    onAccessProblem: (failure) => latest.current.onAccessProblem(failure),
+  }) ?? null, [access, credential, latest]);
+  return <App source={store} terminals={terminals} account={{ role: roleOfScope(props.scope), onSignOut: props.onSignOut }} />;
 }

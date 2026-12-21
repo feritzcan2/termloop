@@ -5,6 +5,7 @@ import {
   type PlaybookRuntimeResult,
   type ProjectDto,
   type ResultFor,
+  type SessionDto,
   type TaskDto,
   type TaskSourcePullRequestCandidateDto,
   type TaskSourcePullRequestDto,
@@ -23,6 +24,7 @@ export const DASHBOARD_METHODS = [
   "playbook.runtime",
   "taskSource.list",
   "taskSource.candidateList",
+  "session.list",
   "control.subscribe",
 ] as const;
 
@@ -106,7 +108,7 @@ async function loadPullRequests(reads: DashboardReads, unavailable: Unavailable,
   return { sources, candidates: candidateLists.flatMap((list) => list?.pullRequestCandidates ?? []) };
 }
 
-async function loadProject(reads: DashboardReads, unavailable: Unavailable, project: ProjectDto): Promise<TeamsProjectSnapshot> {
+async function loadProject(reads: DashboardReads, unavailable: Unavailable, project: ProjectDto, sessions: readonly SessionDto[] | null): Promise<TeamsProjectSnapshot> {
   const projectId = project.id;
   const [playbook, runtime, tasks, pullRequests] = await Promise.all([
     part<PlaybookDto | null>(unavailable, "playbook.get", projectId, async () => (await reads.call("playbook.get", { projectId })).playbook, null),
@@ -123,6 +125,7 @@ async function loadProject(reads: DashboardReads, unavailable: Unavailable, proj
     tasks,
     pullRequestSources: pullRequests.sources,
     pullRequestCandidates: pullRequests.candidates,
+    ...(sessions ? { sessions: sessions.filter((session) => session.project_id === projectId) } : {}),
   };
 }
 
@@ -134,8 +137,11 @@ async function loadProject(reads: DashboardReads, unavailable: Unavailable, proj
 export async function loadDaemonSnapshot(reads: DashboardReads, now: () => number): Promise<TeamsSnapshot> {
   const projects = await reads.call("project.list", {});
   const unavailable = new Unavailable();
+  // Sessions are listed once for every Project; the dashboard keeps only
+  // their identity, kind and lifecycle to offer watching their terminals.
+  const sessions = projects.length ? await part<SessionDto[] | null>(unavailable, "session.list", null, () => reads.call("session.list", {}), null) : null;
   const snapshots: TeamsProjectSnapshot[] = [];
-  for (const project of projects) snapshots.push(await loadProject(reads, unavailable, project));
+  for (const project of projects) snapshots.push(await loadProject(reads, unavailable, project, sessions));
   const parts = unavailable.parts();
   return { observedAtEpochMs: now(), projects: snapshots, ...(parts.length ? { unavailable: parts } : {}) };
 }
