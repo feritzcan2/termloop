@@ -26,13 +26,14 @@ export function reduceProjection(state: ProjectionState, event: TeamsTransportEv
       const projects = state.snapshot.projects.some((value) => value.project.id === event.project.project.id)
         ? state.snapshot.projects.map((value) => value.project.id === event.project.project.id ? event.project : value)
         : [...state.snapshot.projects, event.project];
-      return { ...state, snapshot: { observedAtEpochMs: event.observedAtEpochMs, projects } };
+      return { ...state, snapshot: { ...state.snapshot, observedAtEpochMs: event.observedAtEpochMs, projects } };
     }
     case "projectRemoved": {
       if (!state.snapshot) return state;
       return {
         ...state,
         snapshot: {
+          ...state.snapshot,
           observedAtEpochMs: event.observedAtEpochMs,
           projects: state.snapshot.projects.filter((value) => value.project.id !== event.projectId),
         },

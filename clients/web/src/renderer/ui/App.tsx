@@ -7,12 +7,15 @@ import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { useAppearance, type AppearancePreference } from "./appearance.js";
 import { BoardView } from "./Board.js";
 import { ChangeDetailView } from "./ChangeDetail.js";
+import { AccountPanel, UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
 import { OverviewView } from "./Overview.js";
 import { Glyph } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
 
-export function App(props: { source: ProjectionSource }) {
+/** The dashboard. `account` is present for a daemon-fed build (who is
+    signed in on this browser); the fixture build has none. */
+export function App(props: { source: ProjectionSource; account?: AccountInfo }) {
   const state = useProjection(props.source);
   const route = useRoute();
   const now = useNow();
@@ -41,11 +44,12 @@ export function App(props: { source: ProjectionSource }) {
 
   return <div className="shell">
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Sidebar state={state} route={route} appearance={appearance} cycleAppearance={cycleAppearance} />
+    <Sidebar state={state} route={route} appearance={appearance} cycleAppearance={cycleAppearance} account={props.account} />
     <div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
+      <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
         <Content state={state} route={route} now={now} />
       </main>
@@ -103,7 +107,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number 
 const APPEARANCE_LABELS: Record<AppearancePreference, string> = { system: "System", light: "Light", dark: "Dark" };
 const APPEARANCE_GLYPHS: Record<AppearancePreference, "auto" | "sun" | "moon"> = { system: "auto", light: "sun", dark: "moon" };
 
-function Sidebar(props: { state: ProjectionState; route: Route; appearance: AppearancePreference; cycleAppearance: () => void }) {
+function Sidebar(props: { state: ProjectionState; route: Route; appearance: AppearancePreference; cycleAppearance: () => void; account: AccountInfo | undefined }) {
   const { state, route } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const projects = model?.projects ?? [];
@@ -135,6 +139,7 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
         </ul>}
     </nav>
     <div className="sidebar-foot">
+      {props.account ? <AccountPanel account={props.account} /> : null}
       <ConnectionPill state={state} />
       <button type="button" className="appearance-toggle" onClick={props.cycleAppearance} title="Change appearance">
         <Glyph name={APPEARANCE_GLYPHS[props.appearance]} />Theme: {APPEARANCE_LABELS[props.appearance]}

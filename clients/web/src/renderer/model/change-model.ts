@@ -87,7 +87,12 @@ export type ChangeView = Readonly<{
   /** The Task is closed (or archived): the change has left the board. */
   closed: boolean;
   pullRequest: PullRequestView | null;
+  /** The pull request's head commit when the source reports it, otherwise
+      the commit the current step last reviewed (see `headCommitReported`). */
   headCommit: string | null;
+  /** False when the source carries no head commit (the daemon does not yet),
+      so `headCommit` is only the last reviewed one. */
+  headCommitReported: boolean;
   position: ChangePosition;
   positionTitle: string;
   verdict: CurrentVerdict;
@@ -331,6 +336,7 @@ export function changeView(
     closed,
     pullRequest: candidate ? pullRequestView(candidate) : null,
     headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
+    headCommitReported: shortCommit(headOid) !== null,
     position,
     positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : "Not placed yet",
     verdict,
