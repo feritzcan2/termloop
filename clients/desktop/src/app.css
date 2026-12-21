@@ -3082,6 +3082,7 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 button.all-projects-group-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 10px 13px 4px; border: 0; background: transparent; color: var(--sidebar-dim); font: 650 10.5px/1.2 var(--font-ui); text-align: left; }
 button.all-projects-group-head:hover, button.all-projects-group-head:focus-visible { outline: 0; color: var(--sidebar-text); }
 .all-projects-group[data-selected-project="true"] .all-projects-group-head { color: var(--accent-strong); }
+.all-projects-current .all-projects-group-head { display: flex; align-items: center; gap: 6px; padding: 10px 13px 4px; color: var(--accent-strong); font: 650 10.5px/1.2 var(--font-ui); }
 .all-projects-group-head i { flex: none; width: 0; height: 0; border-top: 3.5px solid transparent; border-bottom: 3.5px solid transparent; border-left: 5px solid currentColor; opacity: .7; transform: rotate(90deg); transition: transform 120ms ease; }
 .all-projects-group-head[aria-expanded="false"] i { transform: rotate(0deg); }
 .all-projects-group-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
