@@ -2,7 +2,7 @@ import type { AccessDeviceScope, SocketFactory } from "@termloop/contract/curren
 import type { TeamsTransport } from "../transport/teams-transport.js";
 import { createDaemonTransport } from "../transport/daemon/daemon-transport.js";
 import { AccessFailure, openControlConnection, pairWithCode, type AccessEndpoints } from "./access-connection.js";
-import { normalizeDeviceName, normalizePairingCode } from "./access-protocol.js";
+import { normalizePairingCode } from "./access-protocol.js";
 import type { CredentialStore, DeviceCredential } from "./credential-store.js";
 import { browserProblem, generateDeviceKey, signWithDeviceKey, type BrowserEnvironment, type BrowserProblem } from "./device-key.js";
 
@@ -13,7 +13,7 @@ export interface BrowserAccess {
   loadCredential(): Promise<DeviceCredential | null>;
   /** Makes a fresh device key, pairs it with the code, and saves the
       credential. Nothing is saved when pairing fails. */
-  pair(input: Readonly<{ deviceName: string; pairingCode: string }>): Promise<DeviceCredential>;
+  pair(input: Readonly<{ pairingCode: string }>): Promise<DeviceCredential>;
   /** Deletes the key and device id from this browser. It cannot revoke the
       device on the server. */
   forget(): Promise<void>;
@@ -39,8 +39,6 @@ export function createBrowserAccess(options: Readonly<{
     problem: () => browserProblem(options.environment),
     loadCredential: () => options.store.load(),
     async pair(input) {
-      const deviceName = normalizeDeviceName(input.deviceName);
-      if (!deviceName) throw new AccessFailure("invalidInput", "Enter your name (1 to 80 characters).");
       const pairingCode = normalizePairingCode(input.pairingCode);
       if (!pairingCode) throw new AccessFailure("invalidInput", "A pairing code is 8 letters and digits, like ABCD-EF23.");
       const key = await generateDeviceKey(subtle());
@@ -50,7 +48,6 @@ export function createBrowserAccess(options: Readonly<{
         publicKey: key.publicKey,
         deviceId: paired.deviceId,
         serverFingerprint: paired.serverFingerprint,
-        deviceName,
         scope: paired.scope,
         pairedAtEpochMs: now(),
       };

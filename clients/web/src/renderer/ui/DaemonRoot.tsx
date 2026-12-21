@@ -73,7 +73,7 @@ export function DaemonRoot(props: { access: BrowserAccess; initial?: GateState }
     setGate({ kind: "pairing", notice });
   }, [access]);
 
-  const onPair = useCallback(async (input: { deviceName: string; pairingCode: string }): Promise<string | null> => {
+  const onPair = useCallback(async (input: { pairingCode: string }): Promise<string | null> => {
     try {
       const credential = await access.pair(input);
       setScope(credential.scope);
@@ -133,5 +133,5 @@ function SignedIn(props: {
     store.start();
     return () => store.stop();
   }, [store]);
-  return <App source={store} account={{ name: credential.deviceName, role: roleOfScope(props.scope), onSignOut: props.onSignOut }} />;
+  return <App source={store} account={{ role: roleOfScope(props.scope), onSignOut: props.onSignOut }} />;
 }

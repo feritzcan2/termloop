@@ -428,3 +428,36 @@ a.pr-ref:hover { color: var(--link); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Hand-given decisions and who made them ---------- */
+.attribution { font-size: var(--text-label); overflow-wrap: anywhere; }
+.attribution strong { font-weight: 600; }
+.attribution-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+.manual-move {
+  display: grid; gap: .3rem; margin-bottom: 1rem; padding: .6rem .8rem; font-size: var(--text-label);
+  border: 1px solid var(--surface-border); border-left: 3px solid var(--warning-text); border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.manual-move p { overflow-wrap: anywhere; }
+.decide-intro { font-size: var(--text-label); margin-bottom: .6rem; }
+.decide-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.decide-sendback { display: inline-flex; gap: .4rem; align-items: center; }
+.decide-sendback select, .decide-reason {
+  font: inherit; font-size: var(--text-label); color: var(--foreground);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.decide-sendback select { height: 2rem; padding: 0 .5rem; max-width: 16rem; }
+.decide-sendback select:focus-visible, .decide-reason:focus-visible, .decide .button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.decide-done { margin-top: .6rem; font-size: var(--text-label); color: var(--muted-foreground); }
+.decide-dialog {
+  display: grid; gap: .55rem; margin-top: .85rem; padding: .9rem 1rem 1rem; max-width: 40rem;
+  background: var(--page-canvas); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  box-shadow: var(--surface-shadow);
+}
+.decide-dialog h4 { font-size: var(--text-body); font-weight: 600; overflow-wrap: anywhere; }
+.decide-effects { margin: 0; padding-left: 1.1rem; display: grid; gap: .2rem; font-size: var(--text-label); color: var(--muted-foreground); }
+.decide-label { font-size: var(--text-label); font-weight: 500; }
+.decide-reason { padding: .45rem .6rem; resize: vertical; min-height: 4.5rem; line-height: 1.45; }
+.decide-reason[aria-invalid="true"] { border-color: color-mix(in srgb, var(--status-blocked) 60%, transparent); }
+.field-hint.over { color: var(--danger-text); }
+.decide-buttons { display: flex; flex-wrap: wrap; gap: .5rem; }

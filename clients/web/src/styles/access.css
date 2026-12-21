@@ -57,6 +57,8 @@
 }
 .account-who svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.account-label { font-weight: 400; color: var(--muted-foreground); }
+.account-note { padding: 0 .55rem .25rem; font-size: var(--text-caption); color: var(--faint-foreground); }
 .role-chip {
   flex: none; padding: 0 .4rem; height: 1.15rem; display: inline-grid; place-items: center;
   border-radius: var(--radius-full); background: var(--muted); color: var(--muted-foreground);

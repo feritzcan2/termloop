@@ -1,7 +1,17 @@
 import { TermLoopControlError, type AccessDeviceScope, type ProjectionTopic } from "@termloop/contract/current";
 import { AccessFailure, type ControlConnection } from "../../access/access-connection.js";
+import { cleanLine } from "../../model/untrusted.js";
+import {
+  normalizeReason,
+  passedMilestoneCount,
+  reasonProblem,
+  type ConnectionIdentity,
+  type DecisionOutcome,
+  type PositionDecision,
+} from "../../state/decision.js";
 import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from "../teams-transport.js";
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
+import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
 
 /** The topics whose `projection.invalidated` events can change what the
     dashboard shows. */
@@ -40,6 +50,34 @@ function dashboardReads(connection: ControlConnection): DashboardReads {
   };
 }
 
+/** Asks the server who this connection is. An older daemon without the
+    method, or one that refuses it, leaves the identity unreported. */
+async function readIdentity(connection: ControlConnection): Promise<ConnectionIdentity | null> {
+  try {
+    return await dashboardReads(connection).call("system.connectionIdentity", {});
+  } catch (error) {
+    if (error instanceof TermLoopControlError && error.code !== undefined && error.code !== "serviceBusy") return null;
+    throw error;
+  }
+}
+
+const NOT_SENT = "Nothing was changed.";
+
+/** What a failed decision means for the person who sent it. */
+function decisionFailure(error: unknown): DecisionOutcome {
+  if (error instanceof WriteRefused) return { kind: "refused", message: `This device can only view. ${NOT_SENT}` };
+  if (error instanceof TermLoopControlError) {
+    const detail = cleanLine(error.message, 300);
+    if (error.code === "conflict") return { kind: "conflict", message: `The change moved since you looked. ${NOT_SENT} Review it again.` };
+    if (error.code === "capabilityDenied") return { kind: "refused", message: `The server does not allow this device to decide. ${NOT_SENT}` };
+    if (error.code === undefined || error.code === "serviceBusy") {
+      return { kind: "disconnected", message: "The server did not answer. The decision may or may not have been recorded; check the change once it refreshes." };
+    }
+    return { kind: "refused", message: `The server refused the decision${detail ? `: ${detail}` : ""}. ${NOT_SENT}` };
+  }
+  return { kind: "disconnected", message: "The decision could not be sent. It may or may not have been recorded; check the change once it refreshes." };
+}
+
 function subscriptionRefused(error: unknown): boolean {
   return error instanceof TermLoopControlError && (error.code === "capabilityDenied" || error.code === "methodNotFound");
 }
@@ -59,6 +97,7 @@ class DaemonSession {
   #again = false;
   #subscribedKey: string | null = null;
   #subscriptionRefused = false;
+  #identity: ConnectionIdentity | null = null;
 
   constructor(
     private readonly options: ResolvedOptions,
@@ -99,6 +138,7 @@ class DaemonSession {
       this.#connection = connection;
       this.#subscribedKey = null;
       this.#subscriptionRefused = false;
+      this.#identity = null;
       this.options.onAuthenticated?.(connection.scope);
       connection.onClose(() => {
         if (this.#connection === connection) this.#lost("Lost the connection to the TermLoop server.");
@@ -106,7 +146,12 @@ class DaemonSession {
       connection.onInvalidation((payload) => {
         if (this.#connection === connection && payload.topics.some((topic) => DASHBOARD_TOPICS.includes(topic))) this.#scheduleRefresh(this.options.refreshDebounceMs);
       });
-      this.#subscribe(connection, []).then(() => this.#refresh(), (error: unknown) => {
+      readIdentity(connection).then((identity) => {
+        if (this.#connection !== connection) return;
+        this.#identity = identity;
+        this.#emit({ kind: "identity", identity: identity ? { kind: "reported", identity } : { kind: "unreported" } });
+        return this.#subscribe(connection, []);
+      }).then(() => this.#refresh(), (error: unknown) => {
         if (this.#connection === connection) this.#lost(this.#describe(error));
       });
     }, (error: unknown) => {
@@ -180,6 +225,48 @@ class DaemonSession {
     });
   }
 
+  /** Sends one hand-given decision on the live connection. It re-reads the
+      Task's position first and sends nothing when the pipeline or the Task
+      moved since the person looked; the server checks both again. */
+  async decide(decision: PositionDecision): Promise<DecisionOutcome> {
+    const connection = this.#connection;
+    if (!connection) return { kind: "disconnected", message: `Not connected to the TermLoop server. ${NOT_SENT}` };
+    if (!writeAllowed("playbook.taskPositionSet", connection.scope, this.#identity)) return decisionFailure(new WriteRefused("playbook.taskPositionSet"));
+    const problem = reasonProblem(decision.reason);
+    if (problem) return { kind: "refused", message: `${problem} ${NOT_SENT}` };
+    try {
+      const reads = dashboardReads(connection);
+      const [{ playbook }, runtime] = await Promise.all([
+        reads.call("playbook.get", { projectId: decision.projectId }),
+        reads.call("playbook.runtime", { projectId: decision.projectId }),
+      ]);
+      const milestoneIds = playbook?.milestones.map((milestone) => milestone.id) ?? [];
+      if (
+        !playbook
+        || playbook.revision !== decision.expectedPlaybookRevision
+        || passedMilestoneCount(decision.taskId, milestoneIds, runtime) !== decision.fromPassedMilestoneCount
+        || decision.toPassedMilestoneCount < 0
+        || decision.toPassedMilestoneCount > milestoneIds.length
+      ) {
+        this.#scheduleRefresh(0);
+        return { kind: "conflict", message: `The change moved since you looked. ${NOT_SENT} Review it again.` };
+      }
+      await dashboardWrites(connection, this.#identity).call("playbook.taskPositionSet", {
+        projectId: decision.projectId,
+        taskId: decision.taskId,
+        passedMilestoneCount: decision.toPassedMilestoneCount,
+        expectedPlaybookRevision: decision.expectedPlaybookRevision,
+        expectedRevision: runtime.stateRevision,
+        reason: normalizeReason(decision.reason),
+      });
+      if (this.#connection === connection) this.#scheduleRefresh(0);
+      return { kind: "recorded" };
+    } catch (error) {
+      if (this.#connection === connection) this.#scheduleRefresh(0);
+      return decisionFailure(error);
+    }
+  }
+
   #describe(error: unknown): string {
     if (error instanceof TermLoopControlError && (error.code === "serviceBusy" || error.code === undefined)) {
       return "The TermLoop server stopped answering.";
@@ -207,8 +294,10 @@ class DaemonSession {
     snapshot from read methods, keeps it fresh from the control channel's
     `projection.invalidated` notifications (debounced full reloads, plus a
     slow safety reload; interval polling if the subscription is refused),
-    and reconnects with jittered exponential backoff. It never sends a
-    command that changes anything. Each subscriber gets its own connection. */
+    and reconnects with jittered exponential backoff. The only command it
+    can send that changes anything is a hand-given Playbook decision
+    (`decide`), on a connection the server reported as full scope. Each
+    subscriber gets its own connection; `decide` uses the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
   const resolved: ResolvedOptions = {
     connect: options.connect,
@@ -224,10 +313,21 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     safetyRefreshMs: options.safetyRefreshMs ?? 60_000,
     pollIntervalMs: options.pollIntervalMs ?? 15_000,
   };
+  const sessions = new Set<DaemonSession>();
   return {
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);
-      return () => session.stop();
+      sessions.add(session);
+      return () => {
+        sessions.delete(session);
+        session.stop();
+      };
+    },
+    decide(decision) {
+      const session = [...sessions].at(-1);
+      return session
+        ? session.decide(decision)
+        : Promise.resolve({ kind: "disconnected", message: `Not connected to the TermLoop server. ${NOT_SENT}` });
     },
   };
 }

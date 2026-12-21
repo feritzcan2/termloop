@@ -495,6 +495,9 @@ impl Store {
         self.state
             .pull_request_verdict_publications
             .retain(|publication| publication.task_id != task_id);
+        self.state
+            .playbook_manual_moves
+            .retain(|manual_move| manual_move.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress
@@ -631,6 +634,9 @@ impl Store {
         self.state
             .pull_request_verdict_publications
             .retain(|publication| publication.task_id != task_id);
+        self.state
+            .playbook_manual_moves
+            .retain(|manual_move| manual_move.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress

@@ -476,6 +476,16 @@ try {
   const viewerToken = browserViewer.response.connectionToken;
   const viewerProjects = await remoteCall(browserViewer.socket, viewerToken, "project.list");
   assert.equal(viewerProjects.ok, true);
+  // A viewer learns its own id, name and scope, and nothing about others.
+  const viewerIdentity = await remoteCall(browserViewer.socket, viewerToken, "system.connectionIdentity");
+  assert.equal(viewerIdentity.ok, true);
+  assert.deepEqual(viewerIdentity.result, {
+    origin: "device",
+    scope: "readOnly",
+    device: { deviceId: secondDevice.deviceId, deviceName: "Persistent laptop" },
+  });
+  const localIdentity = await localCall(runtime, "system.connectionIdentity");
+  assert.deepEqual(localIdentity, { origin: "local", scope: "full" });
   for (const [method, params] of [
     ["task.list", { projectId: project.id }],
     ["taskSource.list", { projectId: project.id }],
@@ -515,6 +525,59 @@ try {
   // A paired admin's hand decision must carry a reason.
   const browserAdmin = await authenticate(`${accessWs}/control`, browserPaired.deviceId, adminKeys.privateKey, "control", undefined, teamsOrigin);
   assert.equal(browserAdmin.response.kind, "authenticated");
+  const adminToken = browserAdmin.response.connectionToken;
+  const adminIdentity = await remoteCall(browserAdmin.socket, adminToken, "system.connectionIdentity");
+  assert.deepEqual(adminIdentity.result, {
+    origin: "device",
+    scope: "full",
+    device: { deviceId: browserPaired.deviceId, deviceName: "Ayşe" },
+  });
+  assert.equal(JSON.stringify(adminIdentity.result).includes(secondDevice.deviceId), false);
+
+  // A hand-given move backward leaves a last-manual-move record that a
+  // viewer reads from the runtime view.
+  const decided = await localCall(runtime, "task.create", { projectId: project.id, title: "Decide by hand", worktreeIntent: "none", worktreePrefix: null, baseRef: null, agentId: null, model: null, permission: null, reasoning: null, kickoffMessage: null });
+  const before = await localCall(runtime, "playbook.get", { projectId: project.id });
+  const humanStep = (id, title) => ({ id, title, gate: "human", completeWhen: `${title} is confirmed by a person.`, whileWaiting: { mode: "off", instructions: "" }, retryDelaySeconds: 3600, approver: "Release captain", deterministicCheck: null });
+  const playbook = await localCall(runtime, "playbook.update", {
+    projectId: project.id,
+    activePipelineName: "Delivery",
+    milestones: [humanStep("review", "Review"), humanStep("release", "Release")],
+    savedPipelines: [],
+    expectedPlaybookRevision: before.playbook?.revision ?? 0,
+    expectedRevision: before.stateRevision,
+  });
+  const forwardRuntime = await localCall(runtime, "playbook.runtime", { projectId: project.id });
+  const forward = await remoteCall(browserAdmin.socket, adminToken, "playbook.taskPositionSet", {
+    projectId: project.id, taskId: decided.id, passedMilestoneCount: 2,
+    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: forwardRuntime.stateRevision, reason: "Shipped.",
+  });
+  assert.equal(forward.ok, true, JSON.stringify(forward.error));
+  const backward = await remoteCall(browserAdmin.socket, adminToken, "playbook.taskPositionSet", {
+    projectId: project.id, taskId: decided.id, passedMilestoneCount: 1,
+    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: forward.result.stateRevision, reason: "Release <b>failed</b>.",
+  });
+  assert.equal(backward.ok, true, JSON.stringify(backward.error));
+  const viewerAgain = await authenticate(`${accessWs}/control`, secondDevice.deviceId, secondKeys.privateKey, "control", undefined, teamsOrigin);
+  const viewerRuntime = await remoteCall(viewerAgain.socket, viewerAgain.response.connectionToken, "playbook.runtime", { projectId: project.id });
+  assert.equal(viewerRuntime.ok, true);
+  assert.deepEqual(viewerRuntime.result.lastManualMoves.find((entry) => entry.taskId === decided.id), {
+    taskId: decided.id,
+    movedBy: { kind: "device", deviceId: browserPaired.deviceId, deviceName: "Ayşe" },
+    reason: "Release <b>failed</b>.",
+    fromPassedMilestoneCount: 2,
+    toPassedMilestoneCount: 1,
+    playbookRevision: playbook.playbook.revision,
+    movedAtEpochMs: viewerRuntime.result.lastManualMoves.find((entry) => entry.taskId === decided.id).movedAtEpochMs,
+  });
+  const reviewRow = viewerRuntime.result.steps[0].progress.find((row) => row.taskId === decided.id);
+  assert.equal(reviewRow.decisionReason, "Shipped.");
+  const viewerWrite = await remoteCall(viewerAgain.socket, viewerAgain.response.connectionToken, "playbook.taskPositionSet", {
+    projectId: project.id, taskId: decided.id, passedMilestoneCount: 0,
+    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: viewerRuntime.result.stateRevision, reason: "Not mine to decide.",
+  });
+  assert.equal(viewerWrite.error?.code, "capabilityDenied");
+  viewerAgain.socket.close();
   const positionParams = { projectId: project.id, taskId: "missing-task", passedMilestoneCount: 1, expectedPlaybookRevision: 0, expectedRevision: 0 };
   const reasonless = await remoteCall(browserAdmin.socket, browserAdmin.response.connectionToken, "playbook.taskPositionSet", positionParams);
   assert.equal(reasonless.ok, false);
@@ -586,7 +649,7 @@ async function localCall(runtime, method, params = {}) {
     const id = randomUUID();
     socket.send(JSON.stringify({ id, protocolVersion: CONTRACT_IDENTITY, token: runtime.token, method, params }));
     const response = await bounded(nextJson(socket), 12_000, `${method} timed out`);
-    if (!response.ok) throw new Error(`${method} failed: ${response.error?.code ?? "unknown"}`);
+    if (!response.ok) throw new Error(`${method} failed: ${response.error?.code ?? "unknown"} ${response.error?.message ?? ""}`);
     return response.result;
   } finally {
     socket.close();

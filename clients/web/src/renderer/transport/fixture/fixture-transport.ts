@@ -1,5 +1,8 @@
+import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
+import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
-import { demoAdvance, demoSnapshot, emptySnapshot } from "./fixture-data.js";
+import { applyFixtureDecision } from "./fixture-decide.js";
+import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
 /** Which canned situation the fixture plays, chosen with `?fixture=` when
     opening the bundle locally:
@@ -7,12 +10,19 @@ import { demoAdvance, demoSnapshot, emptySnapshot } from "./fixture-data.js";
     - `empty`: a server with no Projects.
     - `error`: the source fails before any snapshot.
     - `stale`: data arrives, then the source drops (stale banner).
-    - `loading`: never delivers a snapshot. */
-export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading";
+    - `loading`: never delivers a snapshot.
+    - `admin`: the demo data, signed in as a full-scope device that can
+      decide by hand; decisions apply in memory.
+    - `viewer`: the demo data, signed in as a read-only device. */
+export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
+
+const SCENARIOS: readonly FixtureScenario[] = ["empty", "error", "stale", "loading", "admin", "viewer"];
 
 export function parseFixtureScenario(value: string | null): FixtureScenario {
-  return value === "empty" || value === "error" || value === "stale" || value === "loading" ? value : "demo";
+  return SCENARIOS.find((scenario) => scenario === value) ?? "demo";
 }
+
+const VIEWER = { kind: "device", deviceId: "c".repeat(32), deviceName: "Persistent laptop" } as const;
 
 export type FixtureTransportOptions = Readonly<{
   scenario?: FixtureScenario;
@@ -36,9 +46,26 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const latencyMs = options.latencyMs ?? 350;
   const advanceAfterMs = options.advanceAfterMs === undefined ? 20_000 : options.advanceAfterMs;
 
+  const listeners = new Set<TeamsTransportListener>();
+  let current: TeamsSnapshot | null = null;
+
+  const decide = async (decision: PositionDecision): Promise<DecisionOutcome> => {
+    const project = current?.projects.find((value) => value.project.id === decision.projectId);
+    if (!current || !project) return { kind: "disconnected", message: "Not connected to the TermLoop server. Nothing was changed." };
+    const at = now();
+    const result = applyFixtureDecision(project, decision, FIXTURE_ADMIN, at);
+    if (result.outcome.kind === "recorded") {
+      current = { ...current, projects: current.projects.map((value) => value === project ? result.project : value) };
+      for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project: result.project });
+    }
+    return result.outcome;
+  };
+
   return {
+    ...(scenario === "admin" ? { decide } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
+      listeners.add(listener);
       const timers: unknown[] = [];
       const later = (delayMs: number, run: () => void) => {
         timers.push(setTimer(() => { if (active) run(); }, delayMs));
@@ -57,6 +84,16 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
           later(latencyMs, () => listener({ kind: "snapshot", snapshot: demoSnapshot(now()) }));
           later(latencyMs * 2, () => listener({ kind: "unavailable", message: "Lost the connection to the server.", retrying: true }));
           break;
+        case "admin":
+        case "viewer": {
+          const device = scenario === "admin" ? FIXTURE_ADMIN : VIEWER;
+          later(latencyMs, () => {
+            listener({ kind: "identity", identity: { kind: "reported", identity: { origin: "device", scope: scenario === "admin" ? "full" : "readOnly", device: { deviceId: device.deviceId, deviceName: device.deviceName } } } });
+            current = demoSnapshot(now());
+            listener({ kind: "snapshot", snapshot: current });
+          });
+          break;
+        }
         case "demo": {
           const startedAt = now();
           later(latencyMs, () => listener({ kind: "snapshot", snapshot: demoSnapshot(startedAt) }));
@@ -71,6 +108,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       }
       return () => {
         active = false;
+        listeners.delete(listener);
         for (const timer of timers) clearTimer(timer);
       };
     },

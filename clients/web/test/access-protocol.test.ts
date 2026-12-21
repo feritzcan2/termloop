@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessProofTranscript, base64UrlEncode, normalizeDeviceName, normalizePairingCode, roleOfScope } from "../src/renderer/access/access-protocol.js";
+import { accessProofTranscript, base64UrlEncode, normalizePairingCode, roleOfScope } from "../src/renderer/access/access-protocol.js";
 import { browserProblem, generateDeviceKey, signWithDeviceKey } from "../src/renderer/access/device-key.js";
 import { fromBase64Url } from "./fake-access-server.js";
 
@@ -55,14 +55,6 @@ describe("pairing input", () => {
     expect(normalizePairingCode("ABCD-EF2311")).toBeNull();
     expect(normalizePairingCode("ABCD-EF01")).toBeNull();
     expect(normalizePairingCode("ABCD_EF23")).toBeNull();
-  });
-
-  it("keeps a one-line display name of 1 to 80 characters", () => {
-    expect(normalizeDeviceName("  Ada   Lovelace ")).toBe("Ada Lovelace");
-    expect(normalizeDeviceName("Ada\u202E\nLovelace")).toBe("AdaLovelace");
-    expect(normalizeDeviceName("   ")).toBeNull();
-    expect(normalizeDeviceName("x".repeat(81))).toBeNull();
-    expect(normalizeDeviceName("x".repeat(80))).toBe("x".repeat(80));
   });
 
   it("names scopes as roles", () => {

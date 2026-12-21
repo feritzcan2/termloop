@@ -24,6 +24,39 @@ pub struct PlaybookApply {
     pub progress_inserts: Vec<PlaybookStepProgress>,
 }
 
+/// Replaces every current answer of one Task in `next`, and drops every
+/// on-demand finding about it. The caller validates and commits.
+pub(crate) fn replace_task_answers(
+    next: &mut CurrentState,
+    project_id: &str,
+    task_id: &str,
+    answers: &[PlaybookStepProgress],
+) -> Result<(), StoreError> {
+    if !next
+        .tasks
+        .iter()
+        .any(|task| task.id == task_id && task.project_id == project_id)
+        || !next
+            .playbook_configurations
+            .iter()
+            .any(|configuration| configuration.project_id == project_id)
+        || answers.iter().any(|answer| answer.task_id != task_id)
+    {
+        return Err(StoreError::ConstraintViolation);
+    }
+    next.playbook_step_progress
+        .retain(|progress| progress.task_id != task_id);
+    next.playbook_step_progress.extend(answers.iter().cloned());
+    for routine in &mut next.tracker_configurations {
+        if !routine.trigger_mode.is_scheduled() {
+            routine
+                .pending_routine_findings
+                .retain(|finding| !finding.related_task_ids.iter().any(|id| id == task_id));
+        }
+    }
+    Ok(())
+}
+
 /// Whether one answer contradicts the state it is stored in.
 ///
 /// The same rule decides a write and a load: an answer belongs to exactly one
@@ -440,28 +473,8 @@ impl Store {
         if expected_revision != self.state.revision {
             return Err(StoreError::RevisionConflict);
         }
-        if !self
-            .state
-            .tasks
-            .iter()
-            .any(|task| task.id == task_id && task.project_id == project_id)
-            || self.playbook_for_project(project_id).is_none()
-            || answers.iter().any(|answer| answer.task_id != task_id)
-        {
-            return Err(StoreError::ConstraintViolation);
-        }
-
         let mut next = self.state.clone();
-        next.playbook_step_progress
-            .retain(|progress| progress.task_id != task_id);
-        next.playbook_step_progress.extend(answers.iter().cloned());
-        for routine in &mut next.tracker_configurations {
-            if !routine.trigger_mode.is_scheduled() {
-                routine
-                    .pending_routine_findings
-                    .retain(|finding| !finding.related_task_ids.iter().any(|id| id == task_id));
-            }
-        }
+        replace_task_answers(&mut next, project_id, task_id, &answers)?;
         if crate::validation::validate_current_state(&next).is_err() {
             return Err(StoreError::ConstraintViolation);
         }

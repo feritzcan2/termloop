@@ -277,13 +277,25 @@ impl CoreRuntime {
                     })
             })
             .collect::<Vec<_>>();
+        // Answers keep attribution only on the steps this decision newly
+        // passes; the Task's last manual move records every hand-given move,
+        // backward and same-position ones included.
+        let manual_move = hand_decision::manual_move(
+            task_id,
+            decision,
+            previous_position,
+            passed_milestone_count,
+            &playbook,
+            decided_at_epoch_ms,
+        );
 
         self.store
-            .replace_task_playbook_progress(
+            .set_task_playbook_position_by_hand(
                 &self.write_authority,
                 project_id,
                 task_id,
                 answers,
+                manual_move,
                 expected_revision,
             )
             .map_err(crate::store_error)?;
@@ -1191,9 +1203,16 @@ impl CoreRuntime {
             .flat_map(|milestone| self.playbook_evaluation_projections(&milestone.routine_id))
             .collect::<Vec<_>>();
         evaluations.sort_by_key(|value| value["mode"] == "waitingForTaskAgent");
+        let last_manual_moves = self
+            .store
+            .playbook_manual_moves()
+            .iter()
+            .filter(|manual_move| project_task_ids.contains(manual_move.task_id.as_str()))
+            .map(hand_decision::project_manual_move)
+            .collect::<Vec<_>>();
         // A pipeline that asks nothing has nobody standing on it; every open
         // Task is reported as done rather than invented into a first step.
-        Ok(json!({
+        let mut view = json!({
             "activePipelineName": playbook.active_pipeline_name,
             "processingTaskId": processing_task_ids.first(),
             "processingTaskIds": processing_task_ids,
@@ -1202,7 +1221,12 @@ impl CoreRuntime {
             "steps": steps,
             "doneTaskIds": done_task_ids,
             "stateRevision": self.store.revision(),
-        }))
+        });
+        // Omitted when no Task was moved by hand, so the view reads as before.
+        if !last_manual_moves.is_empty() {
+            view["lastManualMoves"] = json!(last_manual_moves);
+        }
+        Ok(view)
     }
 }
 

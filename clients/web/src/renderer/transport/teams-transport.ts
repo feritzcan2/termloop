@@ -1,3 +1,4 @@
+import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 
 /** What a transport tells the dashboard. A transport always starts with
@@ -10,6 +11,8 @@ export type TeamsTransportEvent =
   /** Replaces one Project's whole snapshot, or adds it when unknown. */
   | Readonly<{ kind: "projectChanged"; observedAtEpochMs: number; project: TeamsProjectSnapshot }>
   | Readonly<{ kind: "projectRemoved"; observedAtEpochMs: number; projectId: string }>
+  /** Who this connection is, as the server reports it after sign-in. */
+  | Readonly<{ kind: "identity"; identity: IdentityState }>
   /** The transport lost its source. The last snapshot stays on screen marked
       stale; `retrying` says whether the transport will try again by itself. */
   | Readonly<{ kind: "unavailable"; message: string; retrying: boolean }>;
@@ -26,7 +29,11 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
     - A transport may be subscribed to more than once; each subscriber gets its
       own `connecting` → `snapshot` sequence.
     - After unsubscribe, no further events reach that listener.
-    - The transport is read-only: the dashboard never sends commands. */
+    - Reading never changes anything. The one exception is `decide`, which
+      a transport offers only when it can send a hand-given Playbook
+      decision, and which sends only for a connection the server reported
+      as full scope. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
+  decide?(decision: PositionDecision): Promise<DecisionOutcome>;
 }

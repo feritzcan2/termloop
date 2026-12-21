@@ -1,8 +1,11 @@
-import type { ChangeView, LandingView, StepView } from "../model/change-model.js";
+import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
+import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
+
+export type { DecisionControls } from "./DecisionPanel.js";
 
 const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
   deterministic: "deterministic check",
@@ -11,7 +14,9 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
   user: "a person",
 };
 
-export function ChangeDetailView(props: { change: ChangeView; now: number }) {
+/** One change. `decide` is present only for a session the server reported
+    as full scope; everyone sees who decided what. */
+export function ChangeDetailView(props: { change: ChangeView; now: number; decide?: DecisionControls | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -33,10 +38,13 @@ export function ChangeDetailView(props: { change: ChangeView; now: number }) {
 
         <section className="detail-section" aria-labelledby="path-heading">
           <h3 id="path-heading" className="section-title">Path through the Playbook</h3>
+          {change.lastManualMove ? <ManualMoveNote move={change.lastManualMove} now={now} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook milestones.</p>
             : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} now={now} />)}</ol>}
         </section>
+
+        {props.decide ? <DecisionPanel key={change.taskId} change={change} controls={props.decide} /> : null}
 
         <section className="detail-section" aria-labelledby="landings-heading">
           <h3 id="landings-heading" className="section-title">Where this change is</h3>
@@ -104,6 +112,26 @@ function LandingStop(props: { landing: LandingView; index: number; furthest: boo
   </li>;
 }
 
+const VERDICT_WORDS: Partial<Record<StepView["state"], string>> = { passed: "Passed", blocked: "Blocked", waiting: "Answered" };
+
+const DIRECTION_WORDS: Record<ManualMoveView["direction"], string> = {
+  forward: "moved it forward",
+  backward: "sent it back",
+  same: "had it checked again",
+};
+
+/** The last hand-given move, as the server keeps it. Names and reason are
+    untrusted text and render as text. */
+function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
+  const { move, now } = props;
+  const where = move.direction === "same" ? `at ${move.from}` : `from ${move.from} to ${move.to}`;
+  return <div className="manual-move" role="note" aria-label="Last moved by hand">
+    <p><strong>Last moved by hand:</strong> {move.by} {DIRECTION_WORDS[move.direction]} {where}, <time dateTime={new Date(move.atEpochMs).toISOString()}>{formatTimestamp(move.atEpochMs)}</time> ({formatAgo(move.atEpochMs, now)}).</p>
+    {move.reason ? <p className="attribution-reason">{move.reason}</p> : <p className="quiet">No reason was recorded.</p>}
+    {move.earlierPipeline ? <p className="stale-note">Made on an earlier version of this Playbook; the step names may have changed since.</p> : null}
+  </div>;
+}
+
 function StepItem(props: { step: StepView; index: number; now: number }) {
   const { step, now } = props;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
@@ -118,7 +146,9 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
       <dl className="path-facts">
         {step.checkLabel ? <div><dt>Check</dt><dd>{step.checkLabel}</dd></div> : null}
         {step.gate === "human" ? <div><dt>Approver</dt><dd>{step.approver ?? "any person"}</dd></div> : null}
-        {step.evaluator ? <div><dt>Decided by</dt><dd>{EVALUATOR_LABELS[step.evaluator]}</dd></div> : null}
+        {step.decidedBy
+          ? <div><dt>Decided by</dt><dd>{step.decidedBy} (by hand)</dd></div>
+          : step.evaluator ? <div><dt>Decided by</dt><dd>{EVALUATOR_LABELS[step.evaluator]}</dd></div> : null}
         {step.decidedAtEpochMs !== null ? <div><dt>When</dt><dd><time dateTime={new Date(step.decidedAtEpochMs).toISOString()}>{formatTimestamp(step.decidedAtEpochMs)}</time> ({formatAgo(step.decidedAtEpochMs, now)})</dd></div> : null}
         {step.reviewedCommit ? <div><dt>Reviewed commit</dt><dd className="mono">{step.reviewedCommit}{step.reviewedOlderCommit ? <span className="stale-note inline">older than the pull request head</span> : null}</dd></div> : null}
         {step.waitingOn ? <div><dt>Waiting on</dt><dd>{step.waitingOn}</dd></div> : null}
@@ -126,6 +156,9 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
         {step.fallback ? <div><dt>Check fallback</dt><dd>{step.fallback}</dd></div> : null}
         {step.rewindCount > 0 ? <div><dt>Sent back</dt><dd>{step.rewindCount} {step.rewindCount === 1 ? "time" : "times"}</dd></div> : null}
       </dl>
+      {step.decidedBy && step.state !== "notReached"
+        ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
+        : null}
       {step.evidence
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
         : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}

@@ -59,20 +59,18 @@ export function StorageProblemScreen(props: { onRetry: () => void }) {
   </AccessFrame>;
 }
 
-/** The pairing form: the person's name and the one-time code. Submitting
-    never navigates (the CSP forbids form targets); the code is held only in
-    this component's state and dropped once used. */
+/** The pairing form: the one-time code only. The name this device is known
+    by is the one the server's owner gave the code; the dashboard shows it
+    from the server after sign-in. Submitting never navigates (the CSP
+    forbids form targets); the code is held only in this component's state
+    and dropped once used. */
 export function PairingScreen(props: {
   notice: string | null;
-  initialName?: string;
-  onPair: (input: { deviceName: string; pairingCode: string }) => Promise<string | null>;
+  onPair: (input: { pairingCode: string }) => Promise<string | null>;
 }) {
-  const nameId = useId();
   const codeId = useId();
   const hintId = useId();
-  const nameHintId = useId();
   const errorId = useId();
-  const [name, setName] = useState(props.initialName ?? "");
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,7 +81,7 @@ export function PairingScreen(props: {
     if (busy) return;
     setBusy(true);
     setError(null);
-    void props.onPair({ deviceName: name, pairingCode: code }).then((failure) => {
+    void props.onPair({ pairingCode: code }).then((failure) => {
       setBusy(false);
       if (failure) {
         setError(failure);
@@ -97,15 +95,11 @@ export function PairingScreen(props: {
     {props.notice ? <p className="access-notice" role="status">{props.notice}</p> : null}
     <p className="access-text">Ask the server's owner for a pairing code. It looks like <span className="mono">ABCD-EF23</span> and works once, for two minutes.</p>
     <form className="access-form" onSubmit={submit} noValidate aria-describedby={error ? errorId : undefined}>
-      <label htmlFor={nameId}>Your name</label>
-      <input id={nameId} name="name" type="text" autoComplete="name" maxLength={80} required value={name}
-        aria-describedby={nameHintId} onChange={(event) => setName(event.target.value)} disabled={busy} />
-      <p id={nameHintId} className="field-hint">Shown on this browser while you're signed in. The server lists the device under the name its owner gave the code.</p>
       <label htmlFor={codeId}>Pairing code</label>
       <input id={codeId} ref={codeRef} name="pairing-code" type="text" className="mono code-input" autoComplete="one-time-code"
         autoCapitalize="characters" autoCorrect="off" spellCheck={false} inputMode="text" maxLength={12} required value={code}
         aria-describedby={hintId} aria-invalid={error ? true : undefined} onChange={(event) => setCode(event.target.value)} disabled={busy} />
-      <p id={hintId} className="field-hint">Letters and digits; the dash is optional.</p>
+      <p id={hintId} className="field-hint">Letters and digits; the dash is optional. You will be signed in under the name the server's owner gave this code.</p>
       {error ? <p id={errorId} className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={busy} aria-busy={busy || undefined}>

@@ -1002,6 +1002,144 @@ fn one_tasks_pipeline_answers_are_replaced_atomically() {
     let _ = std::fs::remove_file(path);
 }
 
+fn manual_move(task_id: &str, from: u32, to: u32, at: u64) -> termloop_domain::PlaybookManualMove {
+    termloop_domain::PlaybookManualMove {
+        task_id: task_id.into(),
+        decision: termloop_domain::PlaybookHandDecision {
+            actor: termloop_domain::PlaybookDecisionActor::Device {
+                device_id: "0123456789abcdef0123456789abcdef".into(),
+                device_name: "Ayşe".into(),
+            },
+            reason: Some("Checked by hand.".into()),
+        },
+        from_passed_milestone_count: from,
+        to_passed_milestone_count: to,
+        playbook_revision: 1,
+        moved_at_epoch_ms: at,
+    }
+}
+
+#[test]
+fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
+    let (path, mut store, authority) = project_with_pipeline("manual-move");
+    store
+        .insert_task(&authority, task("task-2", "project-a"))
+        .unwrap();
+    let before = std::fs::read_to_string(&path).unwrap();
+    // State without any record serialises without the field.
+    assert!(!before.contains("playbook_manual_moves"));
+
+    let revision = store.revision();
+    let passed = answer("task-1", PlaybookStepVerdict::Passed);
+    store
+        .set_task_playbook_position_by_hand(
+            &authority,
+            "project-a",
+            "task-1",
+            vec![passed.clone()],
+            manual_move("task-1", 0, 1, 10),
+            revision,
+        )
+        .unwrap();
+    assert_eq!(
+        store.playbook_step_progress(),
+        std::slice::from_ref(&passed)
+    );
+    assert_eq!(
+        store.playbook_manual_move("task-1"),
+        Some(&manual_move("task-1", 0, 1, 10))
+    );
+
+    // Re-setting the same position changes no answer but still records it,
+    // replacing the earlier record rather than adding one.
+    let revision = store.revision();
+    store
+        .set_task_playbook_position_by_hand(
+            &authority,
+            "project-a",
+            "task-1",
+            vec![passed.clone()],
+            manual_move("task-1", 1, 1, 20),
+            revision,
+        )
+        .unwrap();
+    assert!(store.revision() > revision);
+    assert_eq!(
+        store.playbook_manual_moves(),
+        &[manual_move("task-1", 1, 1, 20)]
+    );
+
+    // A stale revision and a record for another Task change nothing.
+    let stale = store.revision().saturating_sub(1);
+    assert!(matches!(
+        store.set_task_playbook_position_by_hand(
+            &authority,
+            "project-a",
+            "task-1",
+            Vec::new(),
+            manual_move("task-1", 1, 0, 30),
+            stale,
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    let revision = store.revision();
+    assert!(matches!(
+        store.set_task_playbook_position_by_hand(
+            &authority,
+            "project-a",
+            "task-1",
+            Vec::new(),
+            manual_move("task-2", 1, 0, 30),
+            revision,
+        ),
+        Err(StoreError::ConstraintViolation)
+    ));
+    assert_eq!(
+        store.playbook_manual_moves(),
+        &[manual_move("task-1", 1, 1, 20)]
+    );
+
+    store
+        .set_task_playbook_position_by_hand(
+            &authority,
+            "project-a",
+            "task-2",
+            Vec::new(),
+            manual_move("task-2", 1, 0, 40),
+            revision,
+        )
+        .unwrap();
+
+    // Both survive a restart.
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.playbook_manual_moves(),
+        &[
+            manual_move("task-1", 1, 1, 20),
+            manual_move("task-2", 1, 0, 40)
+        ]
+    );
+
+    // Deleting a Task removes its record; deleting the Project removes the
+    // rest, and the file again carries no field.
+    store.delete_task(&authority, "task-2").unwrap();
+    assert_eq!(
+        store.playbook_manual_moves(),
+        &[manual_move("task-1", 1, 1, 20)]
+    );
+    store
+        .delete_project_and_related_records(&authority, "project-a")
+        .unwrap();
+    assert!(store.playbook_manual_moves().is_empty());
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("playbook_manual_moves")
+    );
+    let _ = std::fs::remove_file(path);
+}
+
 #[test]
 fn a_verdict_must_answer_a_question_this_project_is_asking() {
     let (path, mut store, authority) = project_with_pipeline("verdict-guards");

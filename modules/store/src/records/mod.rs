@@ -11,6 +11,7 @@ mod keep_awake;
 mod mcp_settings;
 pub(crate) mod playbook;
 pub(crate) mod playbook_evaluation;
+pub(crate) mod playbook_manual_move;
 mod project;
 mod project_task_automation;
 mod run_configuration;

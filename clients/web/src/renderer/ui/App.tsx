@@ -6,15 +6,16 @@ import { routeHref, type Route } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { useAppearance, type AppearancePreference } from "./appearance.js";
 import { BoardView } from "./Board.js";
-import { ChangeDetailView } from "./ChangeDetail.js";
+import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
 import { AccountPanel, UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
 import { OverviewView } from "./Overview.js";
 import { Glyph } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
 
-/** The dashboard. `account` is present for a daemon-fed build (who is
-    signed in on this browser); the fixture build has none. */
+/** The dashboard. `account` is present for a daemon-fed build (this
+    browser's sign-in); the fixture build has none unless its scenario
+    reports an identity. */
 export function App(props: { source: ProjectionSource; account?: AccountInfo }) {
   const state = useProjection(props.source);
   const route = useRoute();
@@ -51,7 +52,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo }) 
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} />
       </main>
     </div>
   </div>;
@@ -67,7 +68,15 @@ function PanelPage(props: { crumbs: readonly Crumb[]; children: ReactNode }) {
 
 const OVERVIEW_CRUMBS: readonly Crumb[] = [{ label: "Overview" }];
 
-function Content(props: { state: ProjectionState; route: Route; now: number }) {
+/** Whether this view may offer hand-given decisions: only when the source
+    can send them and the server reported this connection as full scope.
+    The transport checks again before sending anything. */
+export function decisionControlsFor(source: ProjectionSource, state: ProjectionState): DecisionControls | null {
+  if (!source.decide || state.identity.kind !== "reported" || state.identity.identity.scope !== "full") return null;
+  return { decide: source.decide, connected: state.phase === "live" };
+}
+
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null }) {
   const { state, route, now } = props;
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
@@ -78,10 +87,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number }) {
     }
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number; decide: DecisionControls | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} />;
@@ -101,7 +110,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number 
       <p><a href={boardHref}>Back to the board</a></p>
     </StatePanel></PanelPage>;
   }
-  return <ChangeDetailView change={change} now={now} />;
+  return <ChangeDetailView change={change} now={now} decide={props.decide} />;
 }
 
 const APPEARANCE_LABELS: Record<AppearancePreference, string> = { system: "System", light: "Light", dark: "Dark" };
@@ -139,7 +148,9 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
         </ul>}
     </nav>
     <div className="sidebar-foot">
-      {props.account ? <AccountPanel account={props.account} /> : null}
+      {props.account || props.state.identity.kind === "reported"
+        ? <AccountPanel account={props.account ?? { role: null }} identity={props.state.identity} />
+        : null}
       <ConnectionPill state={state} />
       <button type="button" className="appearance-toggle" onClick={props.cycleAppearance} title="Change appearance">
         <Glyph name={APPEARANCE_GLYPHS[props.appearance]} />Theme: {APPEARANCE_LABELS[props.appearance]}

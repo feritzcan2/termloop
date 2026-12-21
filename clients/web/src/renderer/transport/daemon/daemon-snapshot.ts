@@ -11,10 +11,12 @@ import {
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot, TeamsSnapshot, UnavailablePart } from "../../state/teams-snapshot.js";
 
-/** Every control method the dashboard ever sends. All are reads (or the
-    change subscription); the transport refuses to send anything else, so the
-    dashboard cannot change server state even by mistake. */
+/** Every read the dashboard sends (and the change subscription). The
+    transport refuses to send anything else through the read path; the only
+    writes it can send are the separate `DASHBOARD_WRITE_METHODS`, and only on
+    a connection the server reported as full scope. */
 export const DASHBOARD_METHODS = [
+  "system.connectionIdentity",
   "project.list",
   "task.list",
   "playbook.get",

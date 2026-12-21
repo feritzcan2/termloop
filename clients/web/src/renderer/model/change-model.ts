@@ -1,5 +1,7 @@
 import type {
+  PlaybookDecisionActorDto,
   PlaybookDeterministicFallbackReason,
+  PlaybookManualMoveDto,
   PlaybookEvaluationDto,
   PlaybookMilestoneDto,
   PlaybookStepEvaluator,
@@ -59,6 +61,25 @@ export type StepView = Readonly<{
   waitingOn: string | null;
   fallback: string | null;
   rewindCount: number;
+  /** Who gave this answer by hand (cleaned display text), or null when an
+      evaluator, check or routine gave it. */
+  decidedBy: string | null;
+  /** The reason given with a hand-given answer (cleaned), or "". */
+  decisionReason: string;
+}>;
+
+/** The last time a person moved the change by hand, as the server keeps it
+    (current state only, not a history). */
+export type ManualMoveView = Readonly<{
+  by: string;
+  reason: string;
+  direction: "forward" | "backward" | "same";
+  from: string;
+  to: string;
+  atEpochMs: number;
+  /** The move was made on an earlier version of the Playbook, so the step
+      names may not match the positions it recorded. */
+  earlierPipeline: boolean;
 }>;
 
 /** One tracked branch the change reached, as the server reported it. */
@@ -109,7 +130,39 @@ export type ChangeView = Readonly<{
   furthestBranch: string | null;
   /** The Task's pull request was closed without merging; the Task stays open. */
   closedUnmerged: boolean;
+  lastManualMove: ManualMoveView | null;
+  /** What a hand-given decision is checked against: the Playbook's revision
+      and how many steps the change has passed. Null when there is no
+      Playbook or the change is not placed on it. */
+  decisionBasis: Readonly<{ playbookRevision: number; passedMilestoneCount: number }> | null;
 }>;
+
+/** Who decided, as display text. The name is the one the server's owner gave
+    the device's pairing code: untrusted, cleaned to one line. */
+export function actorLabel(actor: PlaybookDecisionActorDto): string {
+  if (actor.kind === "local") return "the server's owner";
+  return cleanLine(actor.deviceName ?? "", 80) || "a paired device";
+}
+
+function positionLabel(passed: number, milestones: readonly PlaybookMilestoneDto[]): string {
+  const milestone = milestones[passed];
+  if (!milestone) return passed >= milestones.length ? "Done" : `step ${passed + 1}`;
+  return `${passed + 1}. ${cleanLine(milestone.title, 120) || "Untitled step"}`;
+}
+
+function manualMoveView(move: PlaybookManualMoveDto, milestones: readonly PlaybookMilestoneDto[], playbookRevision: number | null): ManualMoveView {
+  const from = move.fromPassedMilestoneCount;
+  const to = move.toPassedMilestoneCount;
+  return {
+    by: actorLabel(move.movedBy),
+    reason: cleanText(move.reason ?? ""),
+    direction: to > from ? "forward" : to < from ? "backward" : "same",
+    from: positionLabel(from, milestones),
+    to: positionLabel(to, milestones),
+    atEpochMs: move.movedAtEpochMs,
+    earlierPipeline: playbookRevision !== null && move.playbookRevision !== playbookRevision,
+  };
+}
 
 const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
   noTaskBranch: "the Task has no branch",
@@ -304,6 +357,8 @@ export function changeView(
       waitingOn: progress?.verdict === "passed" ? null : waitingOnLabel(progress?.waitingOn, watches),
       fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
       rewindCount: progress?.rewindCount ?? 0,
+      decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
+      decisionReason: cleanText(progress?.decisionReason ?? ""),
     };
   });
 
@@ -316,6 +371,7 @@ export function changeView(
   const closed = task.status === "closed" || task.archived_at_epoch_ms !== null;
   const closedUnmerged = task.pull_request_closed_unmerged === true;
   const landings = landingViews(task.pull_request_landings, candidate?.number ?? null);
+  const manualMove = snapshot.runtime?.lastManualMoves?.find((move) => move.taskId === task.id);
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
     : position.kind === "done" ? "done"
@@ -348,6 +404,10 @@ export function changeView(
     landings,
     furthestBranch: landings.at(-1)?.branch ?? null,
     closedUnmerged,
+    lastManualMove: manualMove ? manualMoveView(manualMove, milestones, snapshot.playbook?.revision ?? null) : null,
+    decisionBasis: snapshot.playbook && snapshot.runtime && position.kind !== "unplaced"
+      ? { playbookRevision: snapshot.playbook.revision, passedMilestoneCount: currentIndex }
+      : null,
   };
 }
 

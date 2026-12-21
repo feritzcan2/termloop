@@ -3,6 +3,7 @@ import type {
   PlaybookDto,
   PlaybookEvaluationDto,
   PlaybookGateKind,
+  PlaybookManualMoveDto,
   PlaybookMilestoneDto,
   PlaybookRuntimeResult,
   PlaybookStepProgressDto,
@@ -62,6 +63,8 @@ export type ChangeSpec = Readonly<{
   landings?: readonly LandingSpec[];
   /** The pull request was closed without merging (`pull_request_closed_unmerged`). */
   closedUnmerged?: boolean;
+  /** The last hand-given move the server keeps for this Task. */
+  manualMove?: Readonly<Omit<PlaybookManualMoveDto, "taskId" | "playbookRevision">>;
 }>;
 
 export type ProjectSpec = Readonly<{
@@ -151,15 +154,19 @@ function progress(taskId: string, answer: AnswerSpec, gate: PlaybookMilestoneDto
     ...(answer.waitingSinceEpochMs !== undefined ? { waitingSinceEpochMs: answer.waitingSinceEpochMs } : {}),
     ...(answer.pullRequestNumber !== undefined ? { pullRequestNumber: answer.pullRequestNumber } : {}),
     ...(answer.rewindCount !== undefined ? { rewindCount: answer.rewindCount } : {}),
+    ...(answer.decidedBy !== undefined ? { decidedBy: answer.decidedBy } : {}),
+    ...(answer.decisionReason !== undefined ? { decisionReason: answer.decisionReason } : {}),
   };
 }
+
+export const FIXTURE_PLAYBOOK_REVISION = 3;
 
 export function projectSnapshot(project: ProjectSpec, now: number): TeamsProjectSnapshot {
   const milestones = project.milestones.map(milestone);
   const sourceId = `source-${project.id}`;
   const playbook: PlaybookDto | null = milestones.length ? {
     projectId: project.id,
-    revision: 3,
+    revision: FIXTURE_PLAYBOOK_REVISION,
     activePipelineName: project.pipelineName,
     milestones,
     savedPipelines: [],
@@ -192,6 +199,11 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       nextAttemptAtEpochMs: null,
     })),
     doneTaskIds: open.filter((change) => change.at === "done").map((change) => change.taskId),
+    ...(project.changes.some((change) => change.manualMove) ? {
+      lastManualMoves: project.changes.flatMap((change) => change.manualMove
+        ? [{ taskId: change.taskId, playbookRevision: FIXTURE_PLAYBOOK_REVISION, ...change.manualMove }]
+        : []),
+    } : {}),
     stateRevision: 1,
   } : null;
   const candidates = project.changes.flatMap((change) => {

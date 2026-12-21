@@ -9,6 +9,7 @@
       "system.version",
       "system.capabilities",
       "system.ping",
+      "system.connectionIdentity",
       "system.keepAwake.get",
       "control.subscribe",
       "control.cancel",
@@ -89,6 +90,14 @@
       },
       "result": {
         "$ref": "#/$defs/systemPingResult"
+      }
+    },
+    "system.connectionIdentity": {
+      "params": {
+        "$ref": "#/$defs/emptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/systemConnectionIdentityResult"
       }
     },
     "system.defaultProjectsRoot": {
@@ -2412,6 +2421,7 @@
         "system.version",
         "system.capabilities",
         "system.ping",
+        "system.connectionIdentity",
         "system.defaultProjectsRoot",
         "system.browseDirectory",
         "attachment.beginUpload",
@@ -2786,6 +2796,31 @@
       "x-codegen-name": "AccessScope",
       "type": "string",
       "enum": ["full", "readOnly"]
+    },
+    "systemConnectionIdentityResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SystemConnectionIdentityResult",
+      "description": "Facts about the calling connection only. local is a connection on one of the server's own runtime credentials; device is a paired remote device, which also gets its own id and the name its pairing code was created with. Nothing about any other device is returned. deviceName is untrusted display text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "scope"],
+      "properties": {
+        "origin": { "type": "string", "enum": ["local", "device"] },
+        "scope": { "$ref": "#/$defs/accessScope" },
+        "device": { "$ref": "#/$defs/connectionIdentityDeviceDto" }
+      }
+    },
+    "connectionIdentityDeviceDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ConnectionIdentityDeviceDto",
+      "description": "The paired device the calling connection authenticated as.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deviceId", "deviceName"],
+      "properties": {
+        "deviceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "deviceName": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
     },
     "accessStatusDto": {
       "x-codegen": true,
@@ -18384,10 +18419,39 @@
             "maxLength": 256
           }
         },
+        "lastManualMoves": {
+          "description": "The last time a person set each of this Project's Tasks' position by hand, one entry per Task that has one. Omitted when no Task was moved by hand.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/playbookManualMoveDto" }
+        },
         "stateRevision": {
           "type": "integer",
           "minimum": 0
         }
+      }
+    },
+    "playbookManualMoveDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookManualMoveDto",
+      "description": "A Task's last hand-given pipeline move, kept as current state and replaced by the next one. Positions count passed steps on the pipeline as it stood at playbookRevision; a count equal to that pipeline's length is done. Recorded for moves forward, backward and to the same position.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "movedBy", "fromPassedMilestoneCount", "toPassedMilestoneCount", "playbookRevision", "movedAtEpochMs"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "movedBy": { "$ref": "#/$defs/playbookDecisionActorDto" },
+        "reason": {
+          "description": "The reason the person gave. Untrusted display text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "x-utf8-max-bytes": 600
+        },
+        "fromPassedMilestoneCount": { "type": "integer", "minimum": 0, "maximum": 24, "x-rust-type": "u32" },
+        "toPassedMilestoneCount": { "type": "integer", "minimum": 0, "maximum": 24, "x-rust-type": "u32" },
+        "playbookRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "movedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
     "playbookGetParams": {

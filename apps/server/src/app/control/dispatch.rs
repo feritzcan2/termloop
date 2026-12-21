@@ -937,6 +937,14 @@ async fn dispatch_inner(
                 json!({ "methods": protocol::METHODS, "events": protocol::EVENTS, "terminalDataPlane": "binary-websocket" }),
             ),
             "system.ping" => Ok(json!({ "pong": true })),
+            "system.connectionIdentity" => super::connection_identity::connection_identity(
+                origin,
+                scope.expect("an authenticated request has a scope"),
+                remote_device_id,
+                |device_id| state.access_plane.device_name(device_id),
+            )
+            .and_then(|identity| serde_json::to_value(identity).map_err(|error| error.to_string()))
+            .map_err(termloop_core::CoreError::Terminal),
             "system.defaultProjectsRoot" => {
                 match tokio::task::spawn_blocking(termloop_platform::default_projects_root).await {
                     Ok(result) => result

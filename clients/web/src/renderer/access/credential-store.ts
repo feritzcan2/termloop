@@ -10,9 +10,6 @@ export type DeviceCredential = Readonly<{
   /** The server this browser paired with. A later challenge from a server
       with another fingerprint is refused, never re-trusted silently. */
   serverFingerprint: string;
-  /** The person's display name, as typed on the pairing screen. Kept in this
-      browser only: the pairing message carries no name. */
-  deviceName: string;
   /** The scope the server last reported for this device. */
   scope: AccessDeviceScope;
   pairedAtEpochMs: number;
@@ -48,16 +45,18 @@ function isCryptoKey(value: unknown): value is CryptoKey {
 }
 
 /** Accepts a stored record only when every field is what pairing wrote; a
-    damaged record reads as "not paired". */
+    damaged record reads as "not paired". A record from an earlier build may
+    also carry a locally typed `deviceName`; it is ignored, because the name
+    the dashboard shows comes from the server. */
 export function parseStoredCredential(value: unknown): DeviceCredential | null {
   if (typeof value !== "object" || value === null) return null;
   const stored = value as Record<string, unknown>;
   if (stored["version"] !== 1) return null;
-  const { privateKey, publicKey, deviceId, serverFingerprint, deviceName, scope, pairedAtEpochMs } = stored;
+  const { privateKey, publicKey, deviceId, serverFingerprint, scope, pairedAtEpochMs } = stored;
   if (!isCryptoKey(privateKey) || privateKey.extractable) return null;
   if (typeof publicKey !== "string" || !isDeviceId(deviceId) || !isServerFingerprint(serverFingerprint)) return null;
-  if (typeof deviceName !== "string" || (scope !== "full" && scope !== "readOnly") || typeof pairedAtEpochMs !== "number") return null;
-  return { privateKey, publicKey, deviceId, serverFingerprint, deviceName, scope, pairedAtEpochMs };
+  if ((scope !== "full" && scope !== "readOnly") || typeof pairedAtEpochMs !== "number") return null;
+  return { privateKey, publicKey, deviceId, serverFingerprint, scope, pairedAtEpochMs };
 }
 
 /** The credential in IndexedDB (never localStorage: a CryptoKey cannot live

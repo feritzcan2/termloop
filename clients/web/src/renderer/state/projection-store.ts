@@ -1,4 +1,5 @@
 import type { TeamsTransport, TeamsTransportEvent } from "../transport/teams-transport.js";
+import type { DecisionOutcome, IdentityState, PositionDecision } from "./decision.js";
 import type { TeamsSnapshot } from "./teams-snapshot.js";
 
 export type ConnectionPhase = "connecting" | "live" | "unavailable";
@@ -10,9 +11,12 @@ export type ProjectionState = Readonly<{
   snapshot: TeamsSnapshot | null;
   message: string | null;
   retrying: boolean;
+  /** Who this connection is, as the server last reported it. Kept across a
+      reconnect until the next report, so the name does not flicker. */
+  identity: IdentityState;
 }>;
 
-export const INITIAL_PROJECTION: ProjectionState = { phase: "connecting", snapshot: null, message: null, retrying: false };
+export const INITIAL_PROJECTION: ProjectionState = { phase: "connecting", snapshot: null, message: null, retrying: false, identity: { kind: "pending" } };
 
 /** Pure reducer from transport events to dashboard state. */
 export function reduceProjection(state: ProjectionState, event: TeamsTransportEvent): ProjectionState {
@@ -20,7 +24,7 @@ export function reduceProjection(state: ProjectionState, event: TeamsTransportEv
     case "connecting":
       return { ...state, phase: "connecting", message: null, retrying: false };
     case "snapshot":
-      return { phase: "live", snapshot: event.snapshot, message: null, retrying: false };
+      return { ...state, phase: "live", snapshot: event.snapshot, message: null, retrying: false };
     case "projectChanged": {
       if (!state.snapshot) return state;
       const projects = state.snapshot.projects.some((value) => value.project.id === event.project.project.id)
@@ -41,19 +45,28 @@ export function reduceProjection(state: ProjectionState, event: TeamsTransportEv
     }
     case "unavailable":
       return { ...state, phase: "unavailable", message: event.message, retrying: event.retrying };
+    case "identity":
+      return { ...state, identity: event.identity };
     default:
       return state;
   }
 }
 
-/** Holds the dashboard's projection of one transport. Read-only: it never
-    sends anything back. Shaped for React's useSyncExternalStore. */
+/** Holds the dashboard's projection of one transport, shaped for React's
+    useSyncExternalStore. It sends nothing itself; `decide` only hands a
+    person's decision to the transport, which owns every guard. */
 export class ProjectionStore {
   #state: ProjectionState = INITIAL_PROJECTION;
   readonly #listeners = new Set<() => void>();
   #stop: (() => void) | null = null;
 
-  constructor(private readonly transport: TeamsTransport) {}
+  /** Present only when the transport can send decisions at all. */
+  readonly decide: ((decision: PositionDecision) => Promise<DecisionOutcome>) | undefined;
+
+  constructor(private readonly transport: TeamsTransport) {
+    const decide = transport.decide?.bind(transport);
+    this.decide = decide ? (decision) => decide(decision) : undefined;
+  }
 
   start(): void {
     if (this.#stop) return;

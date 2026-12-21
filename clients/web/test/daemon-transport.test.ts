@@ -71,7 +71,7 @@ async function paired(server: FakeAccessServer, scope: "readOnly" | "full" = "re
     socketFactory: server.factory,
     endpoints: ENDPOINTS,
   });
-  return access.pair({ deviceName: "Ada", pairingCode: "ABCD-EF23" });
+  return access.pair({ pairingCode: "ABCD-EF23" });
 }
 
 function harness(server: FakeAccessServer, credential: DeviceCredential, overrides: { random?: () => number } = {}) {

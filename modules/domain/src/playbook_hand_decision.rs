@@ -67,6 +67,41 @@ impl PlaybookDecisionActor {
     }
 }
 
+/// The last time a person set one Task's pipeline position by hand: who, why,
+/// from where to where, and when. Current state only: each new hand-given
+/// move replaces the Task's previous record, so it is never a history.
+///
+/// Positions are counts of passed steps on the pipeline as it stood at
+/// `playbook_revision`; a count equal to that pipeline's length is "done".
+/// Unlike the attribution on passed answers, this record also survives a move
+/// backward and a re-set of the same position, which create no new answer.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookManualMove {
+    pub task_id: String,
+    pub decision: PlaybookHandDecision,
+    pub from_passed_milestone_count: u32,
+    pub to_passed_milestone_count: u32,
+    pub playbook_revision: u64,
+    pub moved_at_epoch_ms: u64,
+}
+
+impl PlaybookManualMove {
+    pub fn is_valid(&self) -> bool {
+        let bound = u32::try_from(crate::PLAYBOOK_MILESTONES_MAX).unwrap_or(u32::MAX);
+        !self.task_id.is_empty()
+            && self.task_id.len() <= 256
+            && self.decision.is_valid()
+            && self.from_passed_milestone_count <= bound
+            && self.to_passed_milestone_count <= bound
+    }
+
+    /// Whether this move sent the Task back to an earlier step.
+    pub fn is_backward(&self) -> bool {
+        self.to_passed_milestone_count < self.from_passed_milestone_count
+    }
+}
+
 /// A reason is one or more lines of text, without other control characters.
 pub fn valid_decision_reason(reason: &str) -> bool {
     !reason.trim().is_empty()
@@ -98,5 +133,25 @@ mod tests {
         assert!(!valid_decision_reason(
             &"x".repeat(PLAYBOOK_DECISION_REASON_MAX_BYTES + 1)
         ));
+    }
+
+    #[test]
+    fn manual_moves_are_bounded() {
+        let mut manual_move = PlaybookManualMove {
+            task_id: "task-1".into(),
+            decision: PlaybookHandDecision::local(),
+            from_passed_milestone_count: 2,
+            to_passed_milestone_count: 0,
+            playbook_revision: 3,
+            moved_at_epoch_ms: 10,
+        };
+        assert!(manual_move.is_valid());
+        assert!(manual_move.is_backward());
+        manual_move.to_passed_milestone_count = 25;
+        assert!(!manual_move.is_valid());
+        manual_move.to_passed_milestone_count = 2;
+        assert!(!manual_move.is_backward());
+        manual_move.task_id.clear();
+        assert!(!manual_move.is_valid());
     }
 }

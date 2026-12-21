@@ -41,14 +41,6 @@ export function normalizePairingCode(input: string): string | null {
   return PAIRING_CODE.test(code) ? code : null;
 }
 
-/** The person's display name as this browser keeps it: trimmed, one line,
-    1 to 80 characters (the schema's device-name bounds). */
-export function normalizeDeviceName(input: string): string | null {
-  const name = input.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
-  const length = [...name].length;
-  return length >= 1 && length <= 80 ? name : null;
-}
-
 export function isServerFingerprint(value: unknown): value is string {
   return typeof value === "string" && FINGERPRINT.test(value);
 }

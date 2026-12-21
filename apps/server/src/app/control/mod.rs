@@ -1,3 +1,4 @@
+mod connection_identity;
 mod dispatch;
 mod errors;
 mod handlers;
@@ -618,6 +619,7 @@ fn cancellation_safe_method(method: &str) -> bool {
         "system.version"
             | "system.capabilities"
             | "system.ping"
+            | "system.connectionIdentity"
             | "control.subscribe"
             | "project.list"
             | "task.list"
@@ -1237,6 +1239,25 @@ mod tests {
                 "{method}"
             );
         }
+        // A connection may ask who it is with either scope, from either
+        // origin; a Companion or hook credential may not.
+        assert!(scope_allows_method(
+            ClientScope::ReadOnly,
+            "system.connectionIdentity"
+        ));
+        assert!(scope_allows_method(
+            ClientScope::Full,
+            "system.connectionIdentity"
+        ));
+        assert!(!companion_method("system.connectionIdentity"));
+        assert!(!scope_allows_method(
+            ClientScope::Hook,
+            "system.connectionIdentity"
+        ));
+        assert!(origin_allows_method(
+            ConnectionOrigin::RemoteDevice,
+            "system.connectionIdentity"
+        ));
         // The hand decision and browser settings stay Full-only, and browser
         // settings stay off remote connections like every access method.
         for method in ["playbook.taskPositionSet", "access.browserSet"] {

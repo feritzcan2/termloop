@@ -92,6 +92,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::task_landing::landing_records_are_invalid,
     ),
     (
+        "playbook manual moves",
+        super::records::playbook_manual_move::manual_moves_are_invalid,
+    ),
+    (
         "pull request verdict publications",
         super::records::verdict_publication::publications_are_invalid,
     ),

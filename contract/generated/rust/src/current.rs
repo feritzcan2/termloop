@@ -259,13 +259,14 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:01edb50d6a4a10bd520b6688113cb49712686adafa589cb9676ab57bd59e3590";
+    "sha256:77862bc928f8e7ac1854fe542b58b7979d0b5f2b20d1cf0abfd18014e6ed63ab";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
     "system.version",
     "system.capabilities",
     "system.ping",
+    "system.connectionIdentity",
     "system.defaultProjectsRoot",
     "system.browseDirectory",
     "attachment.beginUpload",
@@ -500,6 +501,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "system.version",
     "system.capabilities",
     "system.ping",
+    "system.connectionIdentity",
     "system.keepAwake.get",
     "control.subscribe",
     "control.cancel",
@@ -967,6 +969,24 @@ pub enum AccessScope {
     Full,
     #[serde(rename = "readOnly")]
     ReadOnly,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SystemConnectionIdentityResult {
+    pub origin: String,
+    pub scope: AccessScope,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<ConnectionIdentityDeviceDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectionIdentityDeviceDto {
+    #[serde(rename = "deviceId")]
+    pub device_id: String,
+    #[serde(rename = "deviceName")]
+    pub device_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8533,8 +8553,29 @@ pub struct PlaybookRuntimeResult {
     pub steps: Vec<PlaybookRuntimeStepDto>,
     #[serde(rename = "doneTaskIds")]
     pub done_task_ids: Vec<String>,
+    #[serde(rename = "lastManualMoves", skip_serializing_if = "Option::is_none")]
+    pub last_manual_moves: Option<Vec<PlaybookManualMoveDto>>,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookManualMoveDto {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "movedBy")]
+    pub moved_by: PlaybookDecisionActorDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(rename = "fromPassedMilestoneCount")]
+    pub from_passed_milestone_count: u32,
+    #[serde(rename = "toPassedMilestoneCount")]
+    pub to_passed_milestone_count: u32,
+    #[serde(rename = "playbookRevision")]
+    pub playbook_revision: u64,
+    #[serde(rename = "movedAtEpochMs")]
+    pub moved_at_epoch_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10304,6 +10345,7 @@ pub struct AccessForwardOpened {
 pub type SystemVersionParams = EmptyParams;
 pub type SystemCapabilitiesParams = EmptyParams;
 pub type SystemPingParams = EmptyParams;
+pub type SystemConnectionIdentityParams = EmptyParams;
 pub type SystemDefaultProjectsRootParams = EmptyParams;
 pub type SystemDefaultProjectsRootResult = DefaultProjectsRootResult;
 pub type SystemBrowseDirectoryParams = DirectoryBrowseParams;
@@ -11094,6 +11136,7 @@ fn validate_method(value: &Value) -> bool {
             "system.version",
             "system.capabilities",
             "system.ping",
+            "system.connectionIdentity",
             "system.defaultProjectsRoot",
             "system.browseDirectory",
             "attachment.beginUpload",
@@ -11616,6 +11659,58 @@ fn validate_access_scope(value: &Value) -> bool {
     value
         .as_str()
         .is_some_and(|text| ["full", "readOnly"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_system_connection_identity_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("origin").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| ["local", "device"].contains(&text))
+        }) && object
+            .get("scope")
+            .is_some_and(|field| validate_access_scope(field))
+            && object
+                .get("device")
+                .is_none_or(|field| validate_connection_identity_device_dto(field))
+            && object
+                .keys()
+                .all(|key| ["origin", "scope", "device"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_connection_identity_device_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("deviceId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{32}$", text))
+        }) && object.get("deviceName").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .keys()
+            .all(|key| ["deviceId", "deviceName"].contains(&key.as_str()))
+    })
 }
 
 #[allow(
@@ -32268,6 +32363,14 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("lastManualMoves").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_manual_move_dto(item))
+                })
+            })
             && object.get("stateRevision").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -32283,7 +32386,72 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                     "processingTaskId",
                     "steps",
                     "doneTaskIds",
+                    "lastManualMoves",
                     "stateRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_manual_move_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("movedBy")
+            .is_some_and(|field| validate_playbook_decision_actor_dto(field))
+            && object.get("reason").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+                })
+            })
+            && object.get("fromPassedMilestoneCount").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 24_u64))
+                })
+            })
+            && object.get("toPassedMilestoneCount").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 24_u64))
+                })
+            })
+            && object.get("playbookRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("movedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "taskId",
+                    "movedBy",
+                    "reason",
+                    "fromPassedMilestoneCount",
+                    "toPassedMilestoneCount",
+                    "playbookRevision",
+                    "movedAtEpochMs",
                 ]
                 .contains(&key.as_str())
             })
@@ -37499,6 +37667,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<SystemPingParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
         }
+        "system.connectionIdentity" => {
+            serde_json::from_value::<SystemConnectionIdentityParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
         "system.defaultProjectsRoot" => {
             serde_json::from_value::<SystemDefaultProjectsRootParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
@@ -38442,6 +38614,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "system.ping" => {
             serde_json::from_value::<SystemPingResult>(result.clone()).is_ok()
                 && validate_system_ping_result(result)
+        }
+        "system.connectionIdentity" => {
+            serde_json::from_value::<SystemConnectionIdentityResult>(result.clone()).is_ok()
+                && validate_system_connection_identity_result(result)
         }
         "system.defaultProjectsRoot" => {
             serde_json::from_value::<SystemDefaultProjectsRootResult>(result.clone()).is_ok()

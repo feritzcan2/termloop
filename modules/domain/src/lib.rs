@@ -64,7 +64,7 @@ mod playbook;
 mod playbook_hand_decision;
 pub use playbook_hand_decision::{
     PLAYBOOK_DECISION_DEVICE_NAME_MAX_CHARS, PLAYBOOK_DECISION_REASON_MAX_BYTES,
-    PlaybookDecisionActor, PlaybookHandDecision, valid_decision_reason,
+    PlaybookDecisionActor, PlaybookHandDecision, PlaybookManualMove, valid_decision_reason,
 };
 mod playbook_evaluation;
 mod playbook_waiting;

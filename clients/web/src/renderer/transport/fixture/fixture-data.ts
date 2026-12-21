@@ -33,6 +33,9 @@ const OID = {
   darkMain: "7b52009b64fd0a2a49e6d8a939753077792b0554",
 };
 
+/** The admin the attribution fixtures (and `?fixture=admin`) sign in as. */
+export const FIXTURE_ADMIN = { kind: "device", deviceId: "a".repeat(32), deviceName: "Ayşe Demir" } as const;
+
 const PR_PIPELINE: readonly MilestoneSpec[] = [
   { id: "pr-review", title: "PR review", completeWhen: "An evaluator agent reviewed the diff and found no blocking problems." },
   { id: "merged-dev", title: "Merged to development", check: { kind: "pullRequestMerged", baseBranch: "development" } },
@@ -207,6 +210,14 @@ function payments(now: number): ProjectSpec {
             waitingSinceEpochMs: now - 30 * H,
           },
         },
+        // A hostile name and reason: both must render as plain text.
+        manualMove: {
+          movedBy: { kind: "device", deviceId: "b".repeat(32), deviceName: "Ravi <img src=x onerror=alert(1)>\u202E" },
+          reason: "Dev report still rounds half-up.\n<script>alert(1)</script> Re-verify after the nightly job.",
+          fromPassedMilestoneCount: 3,
+          toPassedMilestoneCount: 2,
+          movedAtEpochMs: now - 30 * H,
+        },
       },
       {
         taskId: "task-secret",
@@ -243,7 +254,22 @@ function payments(now: number): ProjectSpec {
           "merged-dev": { verdict: "passed", evidence: "Pull request #360 merged into development.", decidedAtEpochMs: now - 8 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.roundingHead, pullRequestNumber: 360 },
           "verified-dev": { verdict: "passed", evidence: "Converted 10,000 JPY test charges on dev; totals match the bank file.", decidedAtEpochMs: now - 6 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.roundingHead },
           "reached-master": { verdict: "passed", evidence: `Commit ${OID.roundingMaster.slice(0, 7)} is on master (release PR #371).`, decidedAtEpochMs: now - 3 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.roundingHead, pullRequestNumber: 371 },
-          "verified-prod": { verdict: "passed", evidence: "Approved by the release captain after the first production JPY settlement.", decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null, evaluator: "user" },
+          "verified-prod": {
+            verdict: "passed",
+            evidence: "Approved by the release captain after the first production JPY settlement.",
+            decidedAtEpochMs: now - 2 * D,
+            nextAttemptAtEpochMs: null,
+            evaluator: "user",
+            decidedBy: FIXTURE_ADMIN,
+            decisionReason: "First production JPY settlement reconciled with the bank file.",
+          },
+        },
+        manualMove: {
+          movedBy: FIXTURE_ADMIN,
+          reason: "First production JPY settlement reconciled with the bank file.",
+          fromPassedMilestoneCount: 4,
+          toPassedMilestoneCount: 5,
+          movedAtEpochMs: now - 2 * D,
         },
       },
     ],

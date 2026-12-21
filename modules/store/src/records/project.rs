@@ -163,6 +163,9 @@ impl Store {
             .pull_request_verdict_publications
             .retain(|publication| !task_ids.contains(&publication.task_id));
         self.state
+            .playbook_manual_moves
+            .retain(|manual_move| !task_ids.contains(&manual_move.task_id));
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         self.state

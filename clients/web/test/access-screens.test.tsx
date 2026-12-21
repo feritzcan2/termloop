@@ -5,7 +5,8 @@ import { findChange } from "../src/renderer/model/board-model.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { BrowserProblemScreen, FingerprintChangedScreen, PairingScreen, shortFingerprint } from "../src/renderer/ui/AccessScreens.js";
-import { AccountPanel, UnavailableNotice } from "../src/renderer/ui/AccountPanel.js";
+import type { IdentityState } from "../src/renderer/state/decision.js";
+import { AccountPanel, accountDisplay, UnavailableNotice } from "../src/renderer/ui/AccountPanel.js";
 import { ChangeDetailView } from "../src/renderer/ui/ChangeDetail.js";
 
 const NOW = Date.UTC(2026, 11, 21, 12, 0);
@@ -13,9 +14,12 @@ const NOW = Date.UTC(2026, 11, 21, 12, 0);
 describe("the pairing screen", () => {
   const markup = renderToStaticMarkup(createElement(PairingScreen, { notice: "This browser was signed out.", onPair: async () => null }));
 
-  it("asks for a name and a one-time code with labelled fields", () => {
+  it("asks only for the one-time code, with a labelled field", () => {
     expect(markup).toContain("Pair this browser");
-    expect(markup).toMatch(/<label for="([^"]+)">Your name<\/label><input id="\1"[^>]*autoComplete="name"/);
+    // The name comes from the server (the one its owner gave the code).
+    expect(markup).not.toContain("Your name");
+    expect(markup).not.toContain('autoComplete="name"');
+    expect(markup).toContain("the name the server&#x27;s owner gave this code");
     expect(markup).toMatch(/<label for="([^"]+)">Pairing code<\/label><input id="\1"[^>]*autoComplete="one-time-code"/);
     expect(markup).toContain('type="submit"');
     expect(markup).toContain('role="status"');
@@ -45,10 +49,16 @@ describe("the browser and server problem screens", () => {
   });
 });
 
+const reported = (deviceName: string, scope: "full" | "readOnly"): IdentityState => ({
+  kind: "reported",
+  identity: { origin: "device", scope, device: { deviceId: "d".repeat(32), deviceName } },
+});
+
 describe("the account panel", () => {
-  it("shows the name, the role from the scope, and a local-only sign-out", () => {
-    const markup = renderToStaticMarkup(createElement(AccountPanel, { account: { name: "Ada\u202E Lovelace", role: "viewer", onSignOut: () => undefined } }));
+  it("shows the name and role the server reported, and a local-only sign-out", () => {
+    const markup = renderToStaticMarkup(createElement(AccountPanel, { account: { role: "viewer", onSignOut: () => undefined }, identity: reported("Ada\u202E Lovelace", "readOnly") }));
     expect(markup).toContain("Signed in as");
+    expect(markup).toContain("Ada Lovelace");
     expect(markup).toContain("Viewer");
     expect(markup).not.toContain("\u202E");
     expect(markup).toContain("Sign out on this browser");
@@ -57,9 +67,23 @@ describe("the account panel", () => {
   });
 
   it("names a full-scope device an admin and escapes a hostile name", () => {
-    const markup = renderToStaticMarkup(createElement(AccountPanel, { account: { name: "<b>x</b>", role: "admin", onSignOut: () => undefined } }));
+    const markup = renderToStaticMarkup(createElement(AccountPanel, { account: { role: "admin", onSignOut: () => undefined }, identity: reported("<b>x</b>", "full") }));
     expect(markup).toContain("Admin");
     expect(markup).not.toContain("<b>");
+    expect(markup).toContain("&lt;b&gt;x&lt;/b&gt;");
+  });
+
+  it("takes the role from the server's identity over the sign-in scope", () => {
+    // The identity is the later, per-connection report.
+    expect(accountDisplay(reported("Ada", "readOnly"), "admin")).toEqual({ name: "Ada", role: "viewer", note: null });
+  });
+
+  it("never shows a locally kept name, and says when the server reports none", () => {
+    expect(accountDisplay({ kind: "pending" }, "viewer")).toEqual({ name: "Signing in…", role: "viewer", note: null });
+    const unreported = accountDisplay({ kind: "unreported" }, "admin");
+    expect(unreported.name).toBe("This browser");
+    expect(unreported.note).toMatch(/does not report the name/);
+    expect(accountDisplay({ kind: "reported", identity: { origin: "local", scope: "full" } }, null)).toEqual({ name: "This server's own connection", role: "admin", note: null });
   });
 });
 

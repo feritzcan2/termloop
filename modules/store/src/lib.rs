@@ -158,6 +158,10 @@ struct CurrentState {
     playbook_step_progress: Vec<PlaybookStepProgress>,
     #[serde(default)]
     playbook_evaluations: Vec<termloop_domain::PlaybookEvaluationRecord>,
+    /// Each Task's last hand-given pipeline move. Omitted when empty, so
+    /// state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_manual_moves: Vec<termloop_domain::PlaybookManualMove>,
     /// Migration-only input. Schema 51 never writes persistent Worker state.
     #[serde(default, skip_serializing)]
     worker_configurations: Vec<serde_json::Value>,
@@ -229,6 +233,7 @@ impl Default for CurrentState {
             playbook_configurations: vec![],
             playbook_step_progress: vec![],
             playbook_evaluations: vec![],
+            playbook_manual_moves: vec![],
             worker_configurations: vec![],
             run_configurations: vec![],
             workflow_configurations: vec![],
