@@ -10,6 +10,7 @@ const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   evaluating: "Checking",
   pending: "Not checked yet",
   done: "Done",
+  closedUnmerged: "Closed without merging",
 };
 
 const STEP_LABELS: Record<StepState, string> = {

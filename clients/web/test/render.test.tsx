@@ -77,10 +77,49 @@ describe("views render the fixture", () => {
     expect(markup).toContain("No open changes");
   });
 
-  it("shows landings, and says when the server does not report them", () => {
+  it("shows where a change is, in order of arrival, with its furthest branch", () => {
     const secret = findChange(snapshot, "proj-payments", "task-secret")!;
-    expect(renderToStaticMarkup(createElement(ChangeDetailView, { change: secret, now: NOW }))).toContain(">master<");
-    const push = findChange(snapshot, "proj-mobile", "task-push")!;
-    expect(renderToStaticMarkup(createElement(ChangeDetailView, { change: push, now: NOW }))).toContain("does not report which branches");
+    const markup = renderToStaticMarkup(createElement(ChangeDetailView, { change: secret, now: NOW }));
+    expect(markup).toContain("Where this change is");
+    expect(markup.indexOf("</span> development<")).toBeGreaterThan(-1);
+    expect(markup.indexOf("</span> development<")).toBeLessThan(markup.indexOf("</span> master<"));
+    expect(markup).toContain("#381 <span class=\"carrier\">(its own pull request)</span>");
+    expect(markup).toContain("#386 <span class=\"carrier\">(a promotion pull request)</span>");
+    expect(markup).toMatch(/<dt>Furthest branch<\/dt><dd class="mono wrap">master<\/dd>/);
+    const refunds = findChange(snapshot, "proj-payments", "task-refunds")!;
+    const empty = renderToStaticMarkup(createElement(ChangeDetailView, { change: refunds, now: NOW }));
+    expect(empty).toContain("Not on any tracked branch yet");
+    expect(empty).toMatch(/<dt>Furthest branch<\/dt><dd class="quiet">none yet<\/dd>/);
+  });
+});
+
+describe("a pull request closed without merging", () => {
+  const payments = snapshot.projects.find((value) => value.project.id === "proj-payments")!;
+  const LABEL = "Closed without merging";
+
+  it("reads as text and icon on the card, in the list row and in the attention filter", () => {
+    const board = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(payments), attentionOnly: true, now: NOW }));
+    expect(board).toContain("Charge cross-border fees per transaction");
+    expect(board).toContain(`tone-closedUnmerged`);
+    expect(board).toContain(`<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" focusable="false" class="status-icon tone-closedUnmerged">`);
+    expect(board).toMatch(new RegExp(`tone-closedUnmerged.*?</svg>${LABEL}</span>`));
+    const list = renderToStaticMarkup(createElement(BoardView, { board: projectBoard(payments), attentionOnly: true, layout: "list", now: NOW }));
+    expect(list).toContain(`title="${LABEL}"`);
+    expect(list).toContain("Pull request closed without merging");
+  });
+
+  it("leads the overview's needs-a-person list", () => {
+    const markup = renderToStaticMarkup(createElement(OverviewView, { overview: overview(snapshot), now: NOW }));
+    const first = markup.indexOf("Charge cross-border fees per transaction");
+    expect(first).toBeGreaterThan(-1);
+    expect(first).toBeLessThan(markup.indexOf("Retry webhook delivery with jitter"));
+  });
+
+  it("shows in the change detail headline and properties, and says nothing landed", () => {
+    const fees = findChange(snapshot, "proj-payments", "task-fees")!;
+    const markup = renderToStaticMarkup(createElement(ChangeDetailView, { change: fees, now: NOW }));
+    expect(markup).toMatch(/<header class="detail-head">.*Pull request closed without merging/);
+    expect(markup).toMatch(new RegExp(`<dt>Status</dt><dd><span class="status-chip status-closedUnmerged">.*?</svg>${LABEL}</span>`));
+    expect(markup).toContain("closed without merging, so nothing landed");
   });
 });

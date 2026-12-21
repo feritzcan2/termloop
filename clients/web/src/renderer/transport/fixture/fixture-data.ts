@@ -11,6 +11,7 @@ const OID = {
   webhookHead: "9a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3",
   ledgerHead: "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6",
   payoutHead: "b7c6d5e4f3a2918071625344a3b2c1d0e9f8a7b6",
+  feesHead: "e4d909c290d0fb1ca068ffaddf22cbd0a1b2c3d4",
   currencyOld: "3f9c2a1e5b7d40c8a1f2e3d4c5b6a7980112233a",
   currencyNew: "8b41d07c2e9f4a1b3c5d7e9f0a2b4c6d8e0f1a2b",
   ratesOld: "c0ffee1234567890abcdef1234567890abcdef12",
@@ -36,7 +37,7 @@ const PR_PIPELINE: readonly MilestoneSpec[] = [
   { id: "pr-review", title: "PR review", completeWhen: "An evaluator agent reviewed the diff and found no blocking problems." },
   { id: "merged-dev", title: "Merged to development", check: { kind: "pullRequestMerged", baseBranch: "development" } },
   { id: "verified-dev", title: "Verified on dev", completeWhen: "The change behaves as described on the dev environment." },
-  { id: "reached-master", title: "Reached master", check: { kind: "branchCommitted", baseBranch: "master" } },
+  { id: "reached-master", title: "Reached master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
   { id: "verified-prod", title: "Verified in production", gate: "human", approver: "release captain" },
 ];
 
@@ -49,7 +50,6 @@ function payments(now: number): ProjectSpec {
     pipelineName: "Change to production",
     milestones: PR_PIPELINE,
     trackedBranches: ["development", "master"],
-    reportsLandings: true,
     changes: [
       {
         taskId: "task-refunds",
@@ -145,13 +145,41 @@ function payments(now: number): ProjectSpec {
         },
       },
       {
+        taskId: "task-fees",
+        title: "Charge cross-border fees per transaction",
+        createdAtEpochMs: now - 3 * D - 5 * H,
+        at: "merged-dev",
+        closedUnmerged: true,
+        headOid: OID.feesHead,
+        pullRequest: { ...repo, number: 405, headBranch: "feat/cross-border-fees", baseBranch: "development", author: "lea" },
+        answers: {
+          "pr-review": {
+            verdict: "passed",
+            evidence: "Fee calculation reviewed; rates come from the existing fee table.",
+            decidedAtEpochMs: now - 2 * D,
+            nextAttemptAtEpochMs: null,
+            reviewedHeadOid: OID.feesHead,
+            pullRequestNumber: 405,
+          },
+          "merged-dev": {
+            verdict: "waiting",
+            evidence: "Pull request #405 was closed without merging into development.",
+            decidedAtEpochMs: now - 5 * H,
+            nextAttemptAtEpochMs: null,
+            waitingOn: { kind: "pullRequest", reference: "#405 (closed)" },
+            waitingSinceEpochMs: now - 2 * D,
+            pullRequestNumber: 405,
+          },
+        },
+      },
+      {
         taskId: "task-rates",
         title: "Round settlement totals with banker's rounding",
         createdAtEpochMs: now - 4 * D,
         at: "verified-dev",
         headOid: OID.ratesNew,
         pullRequest: { ...repo, number: 395, headBranch: "fix/settlement-rounding", baseBranch: "development", author: "devon" },
-        landings: [{ branch: "development", commitOid: OID.ratesOld, pullRequestNumber: 395, landedAtEpochMs: now - 30 * H }],
+        landings: [{ branch: "development", commit_oid: OID.ratesOld, pull_request_number: 395, landed_at_epoch_ms: now - 30 * H }],
         answers: {
           "pr-review": {
             verdict: "passed",
@@ -188,8 +216,8 @@ function payments(now: number): ProjectSpec {
         headOid: OID.secretHead,
         pullRequest: { ...repo, number: 381, headBranch: "ops/stripe-secret-rotation", baseBranch: "development", author: "sam-o" },
         landings: [
-          { branch: "development", commitOid: OID.secretHead, pullRequestNumber: 381, landedAtEpochMs: now - 4 * D },
-          { branch: "master", commitOid: OID.secretHead, pullRequestNumber: 386, landedAtEpochMs: now - 7 * H },
+          { branch: "development", commit_oid: OID.secretHead, pull_request_number: 381, landed_at_epoch_ms: now - 4 * D },
+          { branch: "master", commit_oid: OID.secretHead, pull_request_number: 386, landed_at_epoch_ms: now - 7 * H },
         ],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Dual-secret verification window reviewed; old secret is accepted for 24h.", decidedAtEpochMs: now - 5 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.secretHead, pullRequestNumber: 381 },
@@ -207,8 +235,8 @@ function payments(now: number): ProjectSpec {
         headOid: OID.roundingHead,
         pullRequest: { ...repo, number: 360, headBranch: "fix/jpy-rounding", baseBranch: "development", author: "lea" },
         landings: [
-          { branch: "development", commitOid: OID.roundingDev, pullRequestNumber: 360, landedAtEpochMs: now - 8 * D },
-          { branch: "master", commitOid: OID.roundingMaster, pullRequestNumber: 371, landedAtEpochMs: now - 3 * D },
+          { branch: "development", commit_oid: OID.roundingDev, pull_request_number: 360, landed_at_epoch_ms: now - 8 * D },
+          { branch: "master", commit_oid: OID.roundingMaster, pull_request_number: 371, landed_at_epoch_ms: now - 3 * D },
         ],
         answers: {
           "pr-review": { verdict: "passed", evidence: "JPY has zero minor units; conversion now uses the currency's exponent.", decidedAtEpochMs: now - 8 * D - 4 * H, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.roundingHead, pullRequestNumber: 360 },
@@ -231,7 +259,6 @@ function storefront(now: number): ProjectSpec {
     pipelineName: "Change to production",
     milestones: PR_PIPELINE,
     trackedBranches: ["development", "master"],
-    reportsLandings: true,
     changes: [
       {
         taskId: "task-search",
@@ -305,7 +332,7 @@ function storefront(now: number): ProjectSpec {
         at: "verified-dev",
         headOid: OID.checkoutHead,
         pullRequest: { ...repo, number: 1167, headBranch: "feat/cart-service-checkout", baseBranch: "development", author: "jo" },
-        landings: [{ branch: "development", commitOid: OID.checkoutDev, pullRequestNumber: 1167, landedAtEpochMs: now - 2 * D }],
+        landings: [{ branch: "development", commit_oid: OID.checkoutDev, pull_request_number: 1167, landed_at_epoch_ms: now - 2 * D }],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Checkout calls go through CartClient; feature flag cart_service_checkout gates the switch.", decidedAtEpochMs: now - 3 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.checkoutHead, pullRequestNumber: 1167 },
           "merged-dev": { verdict: "passed", evidence: "Pull request #1167 merged into development.", decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.checkoutHead, pullRequestNumber: 1167 },
@@ -325,7 +352,7 @@ function storefront(now: number): ProjectSpec {
         createdAtEpochMs: now - 6 * D,
         at: "reached-master",
         pullRequest: { ...repo, number: 1151, headBranch: "fix/promo-timezone", baseBranch: "development", author: "ana-p" },
-        landings: [{ branch: "development", commitOid: "3c59dc048e8850243be8079a5c74d079c1e8f1a2", pullRequestNumber: 1151, landedAtEpochMs: now - 4 * D }],
+        landings: [{ branch: "development", commit_oid: "3c59dc048e8850243be8079a5c74d079c1e8f1a2", pull_request_number: 1151, landed_at_epoch_ms: now - 4 * D }],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Countdown uses Intl.DateTimeFormat with the shopper's resolved time zone.", decidedAtEpochMs: now - 5 * D, nextAttemptAtEpochMs: null, pullRequestNumber: 1151 },
           "merged-dev": { verdict: "passed", evidence: "Pull request #1151 merged into development.", decidedAtEpochMs: now - 4 * D, nextAttemptAtEpochMs: null, pullRequestNumber: 1151 },
@@ -361,7 +388,6 @@ function mobile(now: number): ProjectSpec {
       { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed." },
     ],
     trackedBranches: ["main"],
-    reportsLandings: false,
     sourceState: "attention",
     sourceFailure: "rateLimited",
     changes: [
@@ -372,6 +398,7 @@ function mobile(now: number): ProjectSpec {
         at: "testflight",
         headOid: OID.pushHead,
         pullRequest: { ...repo, number: 233, headBranch: "feat/push-deeplink", baseBranch: "main", author: "kai" },
+        landings: [{ branch: "main", commit_oid: OID.pushMain, pull_request_number: 233, landed_at_epoch_ms: now - 2 * D }],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Route parsing covered by unit tests; unknown routes fall back to Home.", decidedAtEpochMs: now - 3 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.pushHead, pullRequestNumber: 233 },
           "merged-main": { verdict: "passed", evidence: "Pull request #233 merged into main.", decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.pushHead, pullRequestNumber: 233 },
@@ -392,6 +419,7 @@ function mobile(now: number): ProjectSpec {
         at: "done",
         headOid: OID.darkHead,
         pullRequest: { ...repo, number: 219, headBranch: "fix/android-dark-mode", baseBranch: "main", author: "kai" },
+        landings: [{ branch: "main", commit_oid: OID.darkMain, pull_request_number: 219, landed_at_epoch_ms: now - 6 * D }],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Theme now reads Configuration.UI_MODE_NIGHT_MASK at startup and on change.", decidedAtEpochMs: now - 7 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.darkHead, pullRequestNumber: 219 },
           "merged-main": { verdict: "passed", evidence: "Pull request #219 merged into main.", decidedAtEpochMs: now - 6 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.darkHead, pullRequestNumber: 219 },
@@ -421,7 +449,6 @@ function infrastructure(): ProjectSpec {
       { id: "applied", title: "Applied", gate: "human", approver: "on-call SRE" },
     ],
     trackedBranches: ["main"],
-    reportsLandings: true,
     changes: [],
   };
 }

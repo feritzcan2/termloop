@@ -7,25 +7,16 @@ import type {
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
 
-/** A tracked branch a change has reached. Not on the wire yet: a parallel
-    delivery adds per-Task landings. Until then the field stays optional and
-    views render "not reported" when it is absent. */
-export type ChangeLanding = Readonly<{
-  branch: string;
-  commitOid: string;
-  /** The pull request that carried the change onto this branch. */
-  pullRequestNumber: number | null;
-  landedAtEpochMs: number;
-}>;
-
 /** Per-Task facts the dashboard needs that the generated protocol does not
     carry yet. Every field is optional so a transport that cannot supply them
-    still type-checks; nothing here is invented by the views. */
+    still type-checks; nothing here is invented by the views. Where a change
+    has landed is not here: `TaskDto.pull_request_landings` carries it. */
 export type ChangeFacts = Readonly<{
   /** The pull request's current head commit, used to tell a verdict that was
-      given for an older commit. */
+      given for an older commit. No generated DTO carries a pull request's
+      head commit yet (`TaskSourcePullRequestCandidateDto` has none, and
+      `reviewedHeadOid` is only what a step looked at). */
   headOid?: string;
-  landings?: readonly ChangeLanding[];
 }>;
 
 /** Everything the dashboard reads about one Project, made only of generated

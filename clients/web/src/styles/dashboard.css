@@ -158,6 +158,7 @@ a.chip:hover { text-decoration: none; color: var(--foreground); }
 .tone-passed { color: var(--status-passed); }
 .tone-blocked { color: var(--status-blocked); }
 .tone-done { color: var(--status-done); }
+.tone-closedUnmerged { color: var(--status-blocked); }
 .tone-evaluating circle:first-child { transform-origin: center; animation: spin 3s linear infinite; }
 
 .gate { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -181,7 +182,8 @@ a.pr-ref:hover { color: var(--link); }
 }
 .attention-mark { display: inline-flex; margin-top: .1rem; }
 .attention-mark svg, .attention-chip svg { width: .95rem; height: .95rem; }
-.attention-blocked, .attention.attention-blocked { color: var(--danger-text); }
+.attention-blocked, .attention.attention-blocked,
+.attention-closedUnmerged, .attention.attention-closedUnmerged { color: var(--danger-text); }
 .stale-note { font-size: var(--text-caption); color: var(--warning-text); }
 .stale-note::before { content: "↻ "; }
 .stale-note.inline { margin-left: .5rem; }
@@ -258,7 +260,7 @@ a.pr-ref:hover { color: var(--link); }
   border-radius: var(--radius-full); background: var(--warning-wash); color: var(--warning-text);
   font-size: var(--text-caption); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.attention-chip.attention-blocked { background: var(--danger-wash); color: var(--danger-text); }
+.attention-chip.attention-blocked, .attention-chip.attention-closedUnmerged { background: var(--danger-wash); color: var(--danger-text); }
 .row-meta { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: .6rem; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .row-meta > * { flex: none; }
 .row-meta > .row-branch { flex: 0 1 auto; }
@@ -364,6 +366,7 @@ a.pr-ref:hover { color: var(--link); }
 .properties dd a.pr-ref { color: var(--link); }
 .properties dd .pr-ref { white-space: normal; overflow-wrap: anywhere; }
 .properties .wrap { white-space: normal; }
+.properties dd .status-chip { white-space: normal; height: auto; min-height: 1.4rem; padding-top: .1rem; padding-bottom: .1rem; }
 
 .path { list-style: none; margin: 0; padding: 0; display: grid; }
 .path-step { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); gap: .75rem; position: relative; padding-bottom: 1.25rem; }
@@ -391,10 +394,13 @@ a.pr-ref:hover { color: var(--link); }
 }
 .path-step.current .evidence { border-color: color-mix(in srgb, var(--brand) 40%, var(--surface-border)); }
 .path-body > .quiet { font-size: var(--text-label); }
-.landings { border-collapse: collapse; width: 100%; font-size: var(--text-label); }
-.landings th, .landings td { text-align: left; padding: .5rem .6rem; border-bottom: 1px solid var(--border); }
-.landings thead th { color: var(--muted-foreground); font-weight: 500; font-size: var(--text-caption); }
-.landings tbody tr:hover { background: var(--surface-hover); }
+/* "Where this change is": the path's markers and rail, one stop per branch. */
+.trail .path-step { padding-bottom: .9rem; }
+.trail .path-marker svg { width: .95rem; height: .95rem; color: var(--muted-foreground); }
+.trail .path-step.furthest .path-marker svg { color: var(--status-passed); }
+.trail .path-head h4 { font-family: var(--font-mono); font-size: var(--text-label); font-weight: 600; overflow-wrap: anywhere; }
+.carrier { color: var(--muted-foreground); font-size: var(--text-caption); }
+.trail-note { font-size: var(--text-label); margin-top: .25rem; }
 
 /* ---------- Narrow screens ---------- */
 @media (max-width: 1100px) {

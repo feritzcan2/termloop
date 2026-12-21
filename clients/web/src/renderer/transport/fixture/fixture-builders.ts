@@ -7,10 +7,11 @@ import type {
   PlaybookRuntimeResult,
   PlaybookStepProgressDto,
   TaskDto,
+  TaskPullRequestLandingDto,
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
-import type { ChangeLanding, TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
+import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** Builders that turn a compact fixture description into complete generated
     contract DTOs. Every value is typed against `@termloop/contract`, so a
@@ -30,6 +31,10 @@ export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "eval
   evaluator?: PlaybookStepProgressDto["evaluator"];
   deterministicFallback?: PlaybookStepProgressDto["deterministicFallback"];
 }>;
+
+/** A landing as the server sends it, minus `short_oid`, which the builder
+    derives from `commit_oid` the way the server does. */
+export type LandingSpec = Readonly<Omit<TaskPullRequestLandingDto, "short_oid">>;
 
 export type ChangeSpec = Readonly<{
   taskId: string;
@@ -53,7 +58,10 @@ export type ChangeSpec = Readonly<{
     author: string | null;
   }>;
   headOid?: string;
-  landings?: readonly ChangeLanding[];
+  /** Oldest first, as `TaskDto.pull_request_landings`. */
+  landings?: readonly LandingSpec[];
+  /** The pull request was closed without merging (`pull_request_closed_unmerged`). */
+  closedUnmerged?: boolean;
 }>;
 
 export type ProjectSpec = Readonly<{
@@ -66,9 +74,6 @@ export type ProjectSpec = Readonly<{
   trackedBranches: readonly string[];
   sourceState?: TaskSourcePullRequestDto["runtimeState"];
   sourceFailure?: TaskSourcePullRequestDto["failureReason"];
-  /** Whether the fixture reports landings for this Project (the parallel
-      landings delivery); false shows the "not reported" state. */
-  reportsLandings: boolean;
 }>;
 
 export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
@@ -101,6 +106,11 @@ function task(spec: ChangeSpec, project: ProjectSpec, rank: number, now: number)
     rank,
     created_at_epoch_ms: spec.createdAtEpochMs,
     updated_at_epoch_ms: Math.min(now, Math.max(spec.createdAtEpochMs, ...answerTimes)),
+    // Both fields are optional on the wire and omitted when empty or false.
+    ...(spec.landings?.length ? {
+      pull_request_landings: spec.landings.map((landing) => ({ ...landing, short_oid: landing.commit_oid.slice(0, 7) })),
+    } : {}),
+    ...(spec.closedUnmerged ? { pull_request_closed_unmerged: true } : {}),
   };
 }
 
@@ -209,13 +219,8 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     createdAtEpochMs: now - 30 * 86_400_000,
     updatedAtEpochMs: now - 90_000,
   };
-  const changeFacts = Object.fromEntries(project.changes.flatMap((change) => {
-    const facts = {
-      ...(change.headOid ? { headOid: change.headOid } : {}),
-      ...(project.reportsLandings ? { landings: change.landings ?? [] } : {}),
-    };
-    return Object.keys(facts).length ? [[change.taskId, facts]] : [];
-  }));
+  const changeFacts = Object.fromEntries(project.changes.flatMap((change) =>
+    change.headOid ? [[change.taskId, { headOid: change.headOid }]] : []));
   return {
     project: { id: project.id, name: project.name, folder_path: project.folder },
     playbook,

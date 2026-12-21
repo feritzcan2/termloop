@@ -1,8 +1,7 @@
-import type { ChangeView, StepView } from "../model/change-model.js";
+import type { ChangeView, LandingView, StepView } from "../model/change-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
-import { shortCommit } from "../model/untrusted.js";
 import { routeHref } from "../state/route.js";
-import { StatusIcon } from "./icons.js";
+import { Glyph, StatusIcon } from "./icons.js";
 import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
 
 const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
@@ -28,6 +27,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number }) {
           <h2 id="change-title">{change.title}</h2>
           {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
           {change.attention ? <AttentionNote attention={change.attention} /> : null}
+          {change.closedUnmerged && !change.closed ? <p className="quiet">The Task stays open and nothing lands until a person decides what happens to it.</p> : null}
           {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
         </header>
 
@@ -39,27 +39,30 @@ export function ChangeDetailView(props: { change: ChangeView; now: number }) {
         </section>
 
         <section className="detail-section" aria-labelledby="landings-heading">
-          <h3 id="landings-heading" className="section-title">Branches reached</h3>
-          {change.landings === null
-            ? <p className="quiet">This server does not report which branches a change has reached yet.</p>
-            : change.landings.length === 0
-              ? <p className="quiet">Not on any tracked branch yet.</p>
-              : <table className="landings">
-                <thead><tr><th scope="col">Branch</th><th scope="col">Commit</th><th scope="col">Carried by</th><th scope="col">Reached</th></tr></thead>
-                <tbody>{change.landings.map((landing) => <tr key={landing.branch}>
-                  <th scope="row" className="mono">{landing.branch}</th>
-                  <td className="mono">{shortCommit(landing.commitOid) ?? "unknown"}</td>
-                  <td>{landing.pullRequestNumber !== null ? `#${landing.pullRequestNumber}` : "direct push"}</td>
-                  <td><time dateTime={new Date(landing.landedAtEpochMs).toISOString()} title={formatTimestamp(landing.landedAtEpochMs)}>{formatAgo(landing.landedAtEpochMs, now)}</time></td>
-                </tr>)}</tbody>
-              </table>}
+          <h3 id="landings-heading" className="section-title">Where this change is</h3>
+          {change.landings.length === 0
+            ? <p className="quiet">{change.closedUnmerged
+              ? "Not on any tracked branch. Its pull request was closed without merging, so nothing landed."
+              : "Not on any tracked branch yet. It shows here once its pull request merges."}</p>
+            : <ol className="path trail" aria-label="Branches the change reached, in order of arrival">
+              {change.landings.map((landing, index) => <LandingStop
+                key={`${index}:${landing.branch}`}
+                landing={landing}
+                index={index}
+                furthest={index === change.landings.length - 1}
+                now={now}
+              />)}
+            </ol>}
+          {change.closedUnmerged && change.landings.length > 0
+            ? <p className="trail-note quiet">Its pull request was closed without merging, so it travels no further on its own.</p>
+            : null}
         </section>
       </div>
 
       <aside className="properties" aria-labelledby="properties-heading">
         <h3 id="properties-heading" className="properties-title">Properties</h3>
         <dl>
-          <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />Closed</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
+          <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />{change.closedUnmerged ? "Closed, pull request not merged" : "Closed"}</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
           <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>
           <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>
           {pr ? <>
@@ -67,12 +70,36 @@ export function ChangeDetailView(props: { change: ChangeView; now: number }) {
             <div><dt>Author</dt><dd>{pr.authorLogin ? `@${pr.authorLogin}` : "unknown"}</dd></div>
             <div><dt>Branch</dt><dd className="mono wrap">{pr.headBranch} → {pr.baseBranch}</dd></div>
           </> : <div><dt>Pull request</dt><dd className="quiet">No pull request is linked to this change.</dd></div>}
+          <div><dt>Furthest branch</dt><dd className={change.furthestBranch ? "mono wrap" : "quiet"}>{change.furthestBranch ?? "none yet"}</dd></div>
           <div><dt>Head commit</dt><dd className="mono">{change.headCommit ?? "not reported"}</dd></div>
           <div><dt>Project</dt><dd><a href={boardHref}>{change.projectName}</a></dd></div>
         </dl>
       </aside>
     </div>
   </article>;
+}
+
+const CARRIER_LABELS: Record<LandingView["carrier"], string> = {
+  own: "its own pull request",
+  promotion: "a promotion pull request",
+};
+
+function LandingStop(props: { landing: LandingView; index: number; furthest: boolean; now: number }) {
+  const { landing, now } = props;
+  return <li className={`path-step${props.furthest ? " furthest" : ""}`}>
+    <span className="path-marker" aria-hidden="true"><Glyph name="branch" /></span>
+    <div className="path-body">
+      <header className="path-head">
+        <h4><span className="path-index">{props.index + 1}.</span> {landing.branch}</h4>
+        {props.furthest ? <span className="current-tag">Furthest</span> : null}
+      </header>
+      <dl className="path-facts">
+        <div><dt>Commit</dt><dd className="mono">{landing.commit ?? "not reported"}</dd></div>
+        <div><dt>Carried by</dt><dd>#{landing.pullRequestNumber} <span className="carrier">({CARRIER_LABELS[landing.carrier]})</span></dd></div>
+        <div><dt>Arrived</dt><dd><time dateTime={new Date(landing.landedAtEpochMs).toISOString()}>{formatTimestamp(landing.landedAtEpochMs)}</time> ({formatAgo(landing.landedAtEpochMs, now)})</dd></div>
+      </dl>
+    </div>
+  </li>;
 }
 
 function StepItem(props: { step: StepView; index: number; now: number }) {

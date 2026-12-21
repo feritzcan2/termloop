@@ -1,6 +1,6 @@
 import type { TaskSourceFailureReason, TaskSourceRuntimeState } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
-import { candidatesByTask, changeView, gateKind, projectChanges, type ChangeView, type GateKind } from "./change-model.js";
+import { candidatesByTask, changeView, gateKind, projectChanges, type AttentionKind, type ChangeView, type GateKind } from "./change-model.js";
 import { cleanLine } from "./untrusted.js";
 
 export type BoardColumn = Readonly<{
@@ -35,8 +35,10 @@ export type ProjectBoard = Readonly<{
 export const DONE_COLUMN_ID = "done";
 export const UNPLACED_COLUMN_ID = "unplaced";
 
-/** Attention first (the kind people act on soonest first), then the oldest. */
-const ATTENTION_ORDER: Record<string, number> = { blocked: 0, noEvaluator: 1, cannotEvaluate: 2, humanGate: 3 };
+/** Attention first (the kind people act on soonest first), then the oldest.
+    A pull request closed without merging comes first: nothing about that
+    change moves again until a person decides. */
+const ATTENTION_ORDER: Record<AttentionKind, number> = { closedUnmerged: 0, blocked: 1, noEvaluator: 2, cannotEvaluate: 3, humanGate: 4 };
 
 export function byUrgency(left: ChangeView, right: ChangeView): number {
   const leftRank = left.attention ? ATTENTION_ORDER[left.attention.kind] ?? 9 : 10;

@@ -7,9 +7,10 @@ import type {
   PlaybookWaitingOnDto,
   PlaybookWatchDto,
   TaskDto,
+  TaskPullRequestLandingDto,
   TaskSourcePullRequestCandidateDto,
 } from "@termloop/contract/current";
-import type { ChangeLanding, TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
 /** How a step's gate is decided, as people talk about it. */
@@ -19,10 +20,12 @@ export type GateKind = "automatic" | "human" | "deterministic";
     change is past but for which the server kept no answer. */
 export type StepState = "passed" | "waiting" | "blocked" | "notReached" | "notRecorded";
 
-/** The verdict shown on a card for the step the change stands at. */
-export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done";
+/** The verdict shown on a card for the step the change stands at.
+    `closedUnmerged` overrides the step's own verdict: the Task's pull request
+    was closed without merging, so nothing lands until a person decides. */
+export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "closedUnmerged";
 
-export type AttentionKind = "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
+export type AttentionKind = "closedUnmerged" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
 
 export type Attention = Readonly<{ kind: AttentionKind; label: string }>;
 
@@ -58,6 +61,19 @@ export type StepView = Readonly<{
   rewindCount: number;
 }>;
 
+/** One tracked branch the change reached, as the server reported it. */
+export type LandingView = Readonly<{
+  branch: string;
+  /** Seven-hex short commit of the merge result on that branch, or null when
+      the server sent something that is not one. */
+  commit: string | null;
+  pullRequestNumber: number;
+  /** `own`: the Task's own pull request merged it here. `promotion`: a pull
+      request between two tracked branches carried it on. */
+  carrier: "own" | "promotion";
+  landedAtEpochMs: number;
+}>;
+
 export type ChangePosition =
   | Readonly<{ kind: "step"; milestoneId: string; index: number }>
   | Readonly<{ kind: "done" }>
@@ -81,8 +97,13 @@ export type ChangeView = Readonly<{
   /** The current step's answer was given for an older commit. */
   verdictOnOlderCommit: boolean;
   steps: readonly StepView[];
-  /** Null when the transport does not report landings yet. */
-  landings: readonly ChangeLanding[] | null;
+  /** Where the change has landed, in order of arrival. Empty when the server
+      reports no landing (an older server never reports one). */
+  landings: readonly LandingView[];
+  /** The branch the change reached last, or null when it reached none. */
+  furthestBranch: string | null;
+  /** The Task's pull request was closed without merging; the Task stays open. */
+  closedUnmerged: boolean;
 }>;
 
 const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
@@ -126,6 +147,7 @@ export function checkLabel(milestone: PlaybookMilestoneDto): string | null {
     case "pullRequestChecksPassing": return "Pull request checks pass";
     case "pullRequestMerged": return base ? `Pull request merged into ${base}` : "Pull request merged";
     case "branchCommitted": return base ? `Commit reached ${base}` : "Branch has commits";
+    case "changeReachedBranch": return base ? `Change reached ${base}` : "Change reached the branch";
     default: return "Deterministic check";
   }
 }
@@ -215,6 +237,31 @@ function attentionFor(
   return null;
 }
 
+const CLOSED_UNMERGED_ATTENTION: Attention = {
+  kind: "closedUnmerged",
+  label: "Pull request closed without merging",
+};
+
+/** The server's landings, oldest first, cleaned for display. The DTO is
+    already in order of arrival; the stable sort only guards against a server
+    that is not. The Task's own pull request is the one its candidate names;
+    without a candidate, the first landing is its own (the DTO's promise). */
+export function landingViews(
+  landings: readonly TaskPullRequestLandingDto[] | undefined,
+  ownPullRequestNumber: number | null,
+): LandingView[] {
+  return [...landings ?? []]
+    .map((landing, index) => ({ landing, index }))
+    .sort((left, right) => left.landing.landed_at_epoch_ms - right.landing.landed_at_epoch_ms || left.index - right.index)
+    .map(({ landing, index }) => ({
+      branch: cleanLine(landing.branch, 200) || "unnamed branch",
+      commit: shortCommit(landing.short_oid) ?? shortCommit(landing.commit_oid),
+      pullRequestNumber: landing.pull_request_number,
+      carrier: (ownPullRequestNumber !== null ? landing.pull_request_number === ownPullRequestNumber : index === 0) ? "own" : "promotion",
+      landedAtEpochMs: landing.landed_at_epoch_ms,
+    }));
+}
+
 /** One change (a pull-request Task) as the dashboard shows it. Closed Tasks
     are not changes on the board; callers filter them out first. */
 export function changeView(
@@ -261,7 +308,12 @@ export function changeView(
   const evaluation = snapshot.runtime?.evaluations.find((value) => value.taskId === task.id);
   const evaluating = Boolean(snapshot.runtime?.processingTaskIds.includes(task.id)) && !evaluation?.reason;
 
-  const verdict: CurrentVerdict = position.kind === "done" ? "done"
+  const closed = task.status === "closed" || task.archived_at_epoch_ms !== null;
+  const closedUnmerged = task.pull_request_closed_unmerged === true;
+  const landings = landingViews(task.pull_request_landings, candidate?.number ?? null);
+
+  const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
+    : position.kind === "done" ? "done"
     : currentProgress?.verdict === "blocked" ? "blocked"
     : evaluating ? "evaluating"
     : currentProgress ? currentProgress.verdict
@@ -276,20 +328,20 @@ export function changeView(
     projectName: cleanLine(snapshot.project.name, 120),
     taskId: task.id,
     title: cleanLine(task.title, 300) || "Untitled change",
-    closed: task.status === "closed" || task.archived_at_epoch_ms !== null,
+    closed,
     pullRequest: candidate ? pullRequestView(candidate) : null,
     headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
     position,
     positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : "Not placed yet",
     verdict,
     sinceEpochMs,
-    attention: currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
+    attention: closedUnmerged && !closed ? CLOSED_UNMERGED_ATTENTION
+      : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
     verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
     steps,
-    landings: facts?.landings ? facts.landings.map((landing) => ({
-      ...landing,
-      branch: cleanLine(landing.branch, 200),
-    })) : null,
+    landings,
+    furthestBranch: landings.at(-1)?.branch ?? null,
+    closedUnmerged,
   };
 }
 

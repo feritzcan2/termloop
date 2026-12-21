@@ -1,3 +1,4 @@
+import { validateMethodResult } from "@termloop/contract/current";
 import { describe, expect, it } from "vitest";
 import { DONE_COLUMN_ID, UNPLACED_COLUMN_ID, findChange, overview, projectBoard } from "../src/renderer/model/board-model.js";
 import { projectChanges } from "../src/renderer/model/change-model.js";
@@ -14,7 +15,6 @@ function project(changes: ChangeSpec[], overrides: Partial<ProjectSpec> = {}): P
     folder: "/repo",
     pipelineName: "Pipeline",
     trackedBranches: ["development"],
-    reportsLandings: false,
     milestones: [
       { id: "review", title: "PR review" },
       { id: "merged", title: "Merged", check: { kind: "pullRequestMerged", baseBranch: "development" } },
@@ -161,13 +161,79 @@ describe("change path", () => {
     expect(fresh?.sinceEpochMs).toBe(NOW - 10 * H);
   });
 
-  it("reports landings only when the transport does", () => {
-    const without = projectChanges(projectSnapshot(project([change("a", "review")]), NOW));
-    expect(without[0]?.landings).toBeNull();
-    const withLandings = projectChanges(projectSnapshot(project([change("a", "review", {}, {
-      landings: [{ branch: "development", commitOid: "abcdef1234567", pullRequestNumber: 3, landedAtEpochMs: NOW }],
-    })], { reportsLandings: true }), NOW));
-    expect(withLandings[0]?.landings).toHaveLength(1);
+});
+
+describe("where a change is", () => {
+  const OWN = "1111111111111111111111111111111111111111";
+  const PROMOTED = "2222222222222222222222222222222222222222";
+  const pr = { number: 7, owner: "acme", repository: "api", headBranch: "feat/x", baseBranch: "development", author: "me" };
+
+  it("reads landings from the Task DTO in order of arrival, telling its own pull request from a promotion", () => {
+    const [view] = projectChanges(projectSnapshot(project([change("a", "done", {}, {
+      pullRequest: pr,
+      landings: [
+        { branch: "development", commit_oid: OWN, pull_request_number: 7, landed_at_epoch_ms: NOW - 5 * H },
+        { branch: "master", commit_oid: PROMOTED, pull_request_number: 12, landed_at_epoch_ms: NOW - 1 * H },
+      ],
+    })]), NOW));
+    expect(view?.landings).toEqual([
+      { branch: "development", commit: "1111111", pullRequestNumber: 7, carrier: "own", landedAtEpochMs: NOW - 5 * H },
+      { branch: "master", commit: "2222222", pullRequestNumber: 12, carrier: "promotion", landedAtEpochMs: NOW - 1 * H },
+    ]);
+    expect(view?.furthestBranch).toBe("master");
+  });
+
+  it("treats the first landing as the change's own when no pull request candidate is known", () => {
+    const [view] = projectChanges(projectSnapshot(project([change("a", "done", {}, {
+      landings: [
+        { branch: "development", commit_oid: OWN, pull_request_number: 7, landed_at_epoch_ms: NOW - 5 * H },
+        { branch: "master", commit_oid: PROMOTED, pull_request_number: 12, landed_at_epoch_ms: NOW - 1 * H },
+      ],
+    })]), NOW));
+    expect(view?.landings.map((landing) => landing.carrier)).toEqual(["own", "promotion"]);
+  });
+
+  it("reports no landing and no furthest branch when the DTO carries none", () => {
+    const [view] = projectChanges(projectSnapshot(project([change("a", "review")]), NOW));
+    expect(view?.landings).toEqual([]);
+    expect(view?.furthestBranch).toBeNull();
+  });
+
+  it("cleans branch names that came from outside TermLoop", () => {
+    const [view] = projectChanges(projectSnapshot(project([change("a", "done", {}, {
+      landings: [{ branch: "rel\u202Eease\nx", commit_oid: OWN, pull_request_number: 7, landed_at_epoch_ms: NOW }],
+    })]), NOW));
+    expect(view?.landings[0]?.branch).toBe("release x");
+  });
+});
+
+describe("pull request closed without merging", () => {
+  const snapshot = projectSnapshot(project([
+    change("closed", "merged", { review: passed(5 * H), merged: waiting(1 * H) }, { closedUnmerged: true }),
+    change("blocked", "review", { review: blocked(1 * H) }),
+    change("moving", "review", { review: waiting(1 * H) }),
+    change("gone", "merged", {}, { closedUnmerged: true, closed: true }),
+  ]), NOW);
+  const byId = new Map(projectChanges(snapshot).map((value) => [value.taskId, value]));
+
+  it("is its own verdict and needs a person, ahead of a blocked change", () => {
+    const view = byId.get("closed");
+    expect(view?.closedUnmerged).toBe(true);
+    expect(view?.verdict).toBe("closedUnmerged");
+    expect(view?.attention?.kind).toBe("closedUnmerged");
+    const model = overview({ observedAtEpochMs: NOW, projects: [snapshot] });
+    expect(model.needsPerson.map((value) => value.taskId)).toEqual(["closed", "blocked"]);
+    expect(model.projects[0]?.attentionCount).toBe(2);
+    expect(projectBoard(snapshot).columns.find((column) => column.id === "merged")?.attentionCount).toBe(1);
+  });
+
+  it("stays on the board at its step, and asks nothing of a person once the Task is closed", () => {
+    expect(byId.get("closed")?.position).toEqual({ kind: "step", milestoneId: "merged", index: 1 });
+    const gone = findChange({ observedAtEpochMs: NOW, projects: [snapshot] }, "p1", "gone");
+    expect(gone?.closed).toBe(true);
+    expect(gone?.closedUnmerged).toBe(true);
+    expect(gone?.attention).toBeNull();
+    expect(gone?.verdict).not.toBe("closedUnmerged");
   });
 });
 
@@ -196,9 +262,20 @@ describe("demo fixture", () => {
     expect(all.some((value) => value.pullRequest?.draft)).toBe(true);
     expect(all.some((value) => value.steps.some((step) => step.reviewedOlderCommit))).toBe(true);
     expect(all.some((value) => value.steps.some((step) => step.evidence.includes("the pull request head is now")))).toBe(true);
-    expect(all.some((value) => value.landings?.some((landing) => landing.branch === "master"))).toBe(true);
+    expect(all.some((value) => value.landings.some((landing) => landing.branch === "master" && landing.carrier === "promotion"))).toBe(true);
+    expect(all.some((value) => value.landings.length === 0)).toBe(true);
+    expect(model.needsPerson.some((value) => value.verdict === "closedUnmerged")).toBe(true);
     expect(all.some((value) => value.pullRequest && value.pullRequest.url === null)).toBe(true);
     expect(model.needsPerson.some((value) => value.attention?.kind === "blocked" && value.steps.some((step) => step.evidence.includes("A person should look")))).toBe(true);
+  });
+
+  it("sends Tasks that the generated contract's task.list validator accepts, strictly", () => {
+    for (const project of snapshot.projects) {
+      expect(validateMethodResult("task.list", { items: project.tasks, next_cursor: null }, true)).toBe(true);
+    }
+    const tasks = snapshot.projects.flatMap((value) => value.tasks);
+    expect(tasks.some((task) => task.pull_request_landings?.length)).toBe(true);
+    expect(tasks.some((task) => task.pull_request_closed_unmerged === true)).toBe(true);
   });
 
   it("has an empty Project and a Project whose source needs attention", () => {
