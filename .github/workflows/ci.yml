@@ -78,7 +78,7 @@ jobs:
             runner: '["self-hosted", "Windows", "X64", "termloop-windows"]'
             check-name: 'verify (windows-2025, ["windows-2025"])'
     runs-on: ${{ fromJSON(matrix.runner) }}
-    timeout-minutes: ${{ matrix.os == 'linux-netcup' && 90 || 40 }}
+    timeout-minutes: ${{ matrix.os == 'linux-netcup' && 90 || matrix.os == 'windows-2025' && 60 || 40 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -86,4 +86,7 @@ jobs:
       - uses: ./.github/actions/native-verify
         with:
           upload-unsigned: "true"
-          cache-pnpm: ${{ matrix.os == 'macos-15' && 'false' || 'true' }}
+          # Persistent runners gain nothing from the remote pnpm store cache; on
+          # Windows every run misses and the post-job tar of the store alone
+          # takes longer than the job budget allows.
+          cache-pnpm: ${{ (matrix.os == 'macos-15' || matrix.os == 'windows-2025') && 'false' || 'true' }}
