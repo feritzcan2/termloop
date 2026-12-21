@@ -21,6 +21,7 @@ describe("Sidebar shortcut tips", () => {
       { label: "Rename session", keys: "⌘R" },
       { label: "Switch Project", keys: "⌘1–9" },
       { label: "All Projects", keys: "⌘`" },
+      { label: "Search agents", keys: "⌘O" },
       { label: "New terminal", keys: "⌘T" },
       { label: "Source Control", keys: "⌘G" },
       { label: "Steward", keys: "⌘S" },
@@ -29,6 +30,7 @@ describe("Sidebar shortcut tips", () => {
     expect(windows.get("Fork agent")).toBe("Ctrl+Shift+F");
     expect(windows.get("Switch Project")).toBe("Ctrl+1–9");
     expect(windows.get("All Projects")).toBe("Ctrl+`");
+    expect(windows.get("Search agents")).toBe("Ctrl+Shift+O");
   });
 
   it("renders every tip with its key chord and stays hidden until it is measured to fit", async () => {

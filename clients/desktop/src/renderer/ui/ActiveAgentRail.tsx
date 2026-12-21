@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { AgentGroupLayout } from "../../layout/model.js";
 import type { AgentStatus, GitHostProjection, Session } from "../model.js";
@@ -337,6 +337,8 @@ export type ActiveAgentRailProps = {
   /// open and the rail owns only the query typed into it.
   searchOpen: boolean;
   setSearchOpen(open: boolean): void;
+  /// Changes when the user asks for search again while it is open.
+  searchFocusRequest?: number;
   nowEpochMs?: number | undefined;
 };
 
@@ -348,6 +350,8 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
   useEffect(() => {
     if (!props.searchOpen) setQuery("");
   }, [props.searchOpen]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => focusSearchField(searchInputRef.current), [props.searchFocusRequest]);
   const [clockNowEpochMs, setClockNowEpochMs] = useState(Date.now);
   useEffect(() => {
     if (props.nowEpochMs !== undefined) return;
@@ -438,6 +442,7 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
             value={query}
             placeholder="Search agents"
             aria-label="Search active agents"
+            ref={searchInputRef}
             autoFocus
             spellCheck={false}
             onChange={(event) => setQuery(event.currentTarget.value)}
@@ -786,4 +791,11 @@ function ActiveAgentRow({ session, source, depth = 0, projectedSource, worktreeC
       </div>
     </div>
   );
+}
+
+/// A repeated search request selects what was typed, so typing replaces it.
+export function focusSearchField(input: HTMLInputElement | null): void {
+  if (!input) return;
+  input.focus();
+  input.select();
 }

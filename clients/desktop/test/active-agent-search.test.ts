@@ -198,4 +198,26 @@ describe("Active Agent search", () => {
     expect(rowIds(container)).toEqual(["waiting"]);
     await act(async () => root.unmount());
   });
+
+  it("pulls focus back into an open search and selects the query on a repeated request", async () => {
+    const working = agent("working");
+    const railProps = { ...props([working], [status(working.id, "working")]), searchOpen: true, searchFocusRequest: 1 };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root.render(createElement(ActiveAgentRail, railProps)));
+    const input = container.querySelector<HTMLInputElement>(".active-agent-search input")!;
+    expect(document.activeElement).toBe(input);
+    await type(input, "work");
+    input.blur();
+    expect(document.activeElement).not.toBe(input);
+
+    await act(async () => root.render(createElement(ActiveAgentRail, { ...railProps, searchFocusRequest: 2 })));
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("work");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+    await act(async () => root.unmount());
+    container.remove();
+  });
 });
