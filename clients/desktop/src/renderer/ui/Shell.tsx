@@ -819,6 +819,8 @@ export function Shell(props: ShellProps) {
   /// Tab-bar state for the two rails that lost their title rows: the Agents
   /// search toggle and the Tasks create request both live beside the tabs.
   const [agentSearchOpen, setAgentSearchOpen] = useState(false);
+  // Bumped to pull focus back into a search field that is already open.
+  const [agentSearchFocusRequest, setAgentSearchFocusRequest] = useState(0);
   const [taskCreateRequested, setTaskCreateRequested] = useState(false);
   useEffect(() => {
     if (workspaceView !== "agents" && workspaceView !== "allProjects") setAgentSearchOpen(false);
@@ -1551,6 +1553,17 @@ export function Shell(props: ShellProps) {
       perform: () => setWorkspaceView("allProjects"),
     } satisfies ShellCommand] : []),
     {
+      id: "view.searchAgents", title: "Search Agents", detail: allProjectsScope ? "Find an agent in any Project." : "Find an active agent in this Project.", group: "Session", keywords: ["find", "session", "filter", "jump"], shortcutId: "searchAgents",
+      disabled: !allProjectsScope && !props.selectedProject,
+      perform: () => {
+        // Search lives on the agent rails, so another tab moves to Agents
+        // first; the All Projects scope already shows its own rail.
+        if (workspaceView !== "agents" && workspaceView !== "allProjects") setWorkspaceView("agents");
+        setAgentSearchOpen(true);
+        setAgentSearchFocusRequest((current) => current + 1);
+      },
+    },
+    {
       id: "view.tasks", title: "Tasks", detail: "Show Tasks and Sessions in the sidebar.", group: "Session", keywords: ["overview", "tab"], shortcutId: "tasksView",
       disabled: !props.selectedProject, perform: () => setWorkspaceView("overview"),
     },
@@ -1642,7 +1655,7 @@ export function Shell(props: ShellProps) {
   selectProjectRef.current = selectProject;
 
   useEffect(() => {
-    const shortcutIds: readonly ShellShortcutId[] = ["newTerminal", "renameSession", "forkSession", "focusPreviousPane", "focusNextPane", "agentsView", "tasksView", "sourceControl", "steward", "allProjects"];
+    const shortcutIds: readonly ShellShortcutId[] = ["newTerminal", "renameSession", "forkSession", "focusPreviousPane", "focusNextPane", "agentsView", "tasksView", "sourceControl", "steward", "allProjects", "searchAgents"];
     const keyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (matchesShellShortcut(event, "commandPalette", platform)) {
@@ -2022,6 +2035,7 @@ export function Shell(props: ShellProps) {
             sessions={props.projectSessions}
             searchOpen={agentSearchOpen}
             setSearchOpen={setAgentSearchOpen}
+            searchFocusRequest={agentSearchFocusRequest}
             agentGroups={scopedAgentGroups}
             detachedRelationshipSessionIds={props.detachedRelationshipSessionIds}
             detachRelationship={props.detachAgentRelationship}
@@ -2086,6 +2100,7 @@ export function Shell(props: ShellProps) {
             archiveSession={(sessionId) => { void props.archiveSession(sessionId).then((failure) => { if (!failure) archived.reload(); }); }}
             searchOpen={agentSearchOpen}
             setSearchOpen={setAgentSearchOpen}
+            searchFocusRequest={agentSearchFocusRequest}
           /> : null}{workspaceView === "overview" || workspaceView === "agents" ? null : workspaceView === "history" ? <HistoryRail
             projectId={props.selectedProject?.id}
             projectPath={props.selectedProject?.folder_path}

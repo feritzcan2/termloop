@@ -13,7 +13,8 @@ export type ShellShortcutId =
   | "tasksView"
   | "sourceControl"
   | "steward"
-  | "allProjects";
+  | "allProjects"
+  | "searchAgents";
 
 export type ShellCommandGroup = "Project" | "Launch" | "Session" | "Layout" | "Settings";
 
@@ -83,15 +84,17 @@ const SHORTCUTS: Record<ShellShortcutId, Shortcut> = {
   // keyboards report that key as IntlBackslash and their Backquote sits by
   // the left Shift, so on macOS either code selects All Projects.
   allProjects: { code: "Backquote", alternateCode: "IntlBackslash" },
+  // Cmd+K is the terminal's clear-screen; O is free in Ghostty and AppKit.
+  searchAgents: { code: "KeyO" },
 };
 
 function shortcutFor(id: ShellShortcutId, platform: KeyboardPlatform): Shortcut {
   // Elsewhere IntlBackslash is the extra key beside the left Shift, not the
   // key left of 1.
   if (id === "allProjects" && platform !== "mac") return { code: SHORTCUTS[id].code };
-  // Preserve Ctrl+R history search, Ctrl+F cursor movement, Ctrl+G bell/abort
-  // and Ctrl+S flow control in terminals.
-  return (id === "renameSession" || id === "forkSession" || id === "sourceControl" || id === "steward") && platform !== "mac"
+  // Preserve Ctrl+R history search, Ctrl+F cursor movement, Ctrl+G bell/abort,
+  // Ctrl+S flow control and Ctrl+O operate-and-get-next in terminals.
+  return (id === "renameSession" || id === "forkSession" || id === "sourceControl" || id === "steward" || id === "searchAgents") && platform !== "mac"
     ? { ...SHORTCUTS[id], shift: true }
     : SHORTCUTS[id];
 }
@@ -120,6 +123,7 @@ export function shortcutLabel(id: ShellShortcutId, platform: KeyboardPlatform): 
               : shortcut.code === "KeyG" ? "G"
               : shortcut.code === "KeyS" ? "S"
               : shortcut.code === "Backquote" ? "`"
+              : shortcut.code === "KeyO" ? "O"
               : shortcut.code === "ArrowLeft" ? "←"
                 : "→";
   if (platform === "mac") {
@@ -177,6 +181,7 @@ export function nativeShellCommandId(shortcut: GhosttyShellShortcut): ShellShort
     || shortcut === "sourceControl"
     || shortcut === "steward"
     || shortcut === "allProjects"
+    || shortcut === "searchAgents"
     ? shortcut
     : undefined;
 }

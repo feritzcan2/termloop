@@ -198,4 +198,60 @@ describe("Active Agent search", () => {
     expect(rowIds(container)).toEqual(["waiting"]);
     await act(async () => root.unmount());
   });
+
+  it("pulls focus back into an open search and selects the query on a repeated request", async () => {
+    const working = agent("working");
+    const railProps = { ...props([working], [status(working.id, "working")]), searchOpen: true, searchFocusRequest: 1 };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    await act(async () => root.render(createElement(ActiveAgentRail, railProps)));
+    const input = container.querySelector<HTMLInputElement>(".active-agent-search input")!;
+    expect(document.activeElement).toBe(input);
+    await type(input, "work");
+    input.blur();
+    expect(document.activeElement).not.toBe(input);
+
+    await act(async () => root.render(createElement(ActiveAgentRail, { ...railProps, searchFocusRequest: 2 })));
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("work");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 4]);
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("opens the first match on Enter and steps onto it with ArrowDown from the search field", async () => {
+    const alpha = agent("alpha", { name: "Payments alpha" });
+    const bravo = agent("bravo", { name: "Payments bravo" });
+    const other = agent("other");
+    const selectSession = vi.fn();
+    const navigateSession = vi.fn();
+    const railProps = { ...props(
+      [alpha, bravo, other],
+      [status(alpha.id, "working"), status(bravo.id, "working"), status(other.id, "awaitingInput")],
+    ), selectSession, navigateSession };
+    const { container, root } = await renderRail(railProps);
+    const input = await openSearch(container);
+    await type(input, "payments");
+    const [first, second] = rowIds(container);
+    expect([first, second].sort()).toEqual(["alpha", "bravo"]);
+    const press = (key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+
+    await press("Enter");
+    expect(selectSession).toHaveBeenCalledExactlyOnceWith(first);
+    expect(navigateSession).not.toHaveBeenCalled();
+
+    await press("ArrowDown");
+    await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+    expect(navigateSession).toHaveBeenCalledExactlyOnceWith(first);
+    expect(document.activeElement?.getAttribute("data-session-id")).toBe(first);
+
+    await type(input, "zzz");
+    await press("Enter");
+    expect(selectSession).toHaveBeenCalledOnce();
+    await act(async () => root.unmount());
+  });
 });

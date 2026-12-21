@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AgentStatus, Project, Session } from "../model.js";
 import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
 import { agentActivityPriority, sessionState } from "../session-presentation.js";
 import { ALL_PROJECTS_STATE_IDS, type AllProjectsGrouping, type AllProjectsStateId } from "../all-projects-view-memory.js";
-import { activeAgentSections, type ActiveAgentSections } from "./ActiveAgentRail.js";
+import { activeAgentSections, focusSearchField, type ActiveAgentSections } from "./ActiveAgentRail.js";
 import { isAssistantSession } from "./AssistantRail.js";
 import { SessionRowButton, SessionRowClose, sessionRelationshipLabel } from "./SessionRow.js";
 
@@ -212,6 +212,8 @@ export type AllProjectsRailProps = {
   archiveSession(sessionId: string): void;
   searchOpen: boolean;
   setSearchOpen(open: boolean): void;
+  /// Changes when the user asks for search again while it is open.
+  searchFocusRequest?: number;
   nowEpochMs?: number | undefined;
 };
 
@@ -220,6 +222,8 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
   useEffect(() => {
     if (!props.searchOpen) setQuery("");
   }, [props.searchOpen]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => focusSearchField(searchInputRef.current), [props.searchFocusRequest]);
   const [clockNowEpochMs, setClockNowEpochMs] = useState(Date.now);
   useEffect(() => {
     if (props.nowEpochMs !== undefined) return;
@@ -249,6 +253,23 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
   const projectsById = useMemo(() => new Map(props.projects.map((project) => [project.id, project])), [props.projects]);
   /// Arrow keys move focus only. Selecting on every step, as the Project rail
   /// does, would switch Projects under the user while they are still reading.
+  /// From the search field, Enter opens the top match and ArrowDown moves
+  /// focus onto it, so the arrows and Enter take it from there.
+  const searchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      props.setSearchOpen(false);
+      setQuery("");
+      return;
+    }
+    if ((event.key !== "Enter" && event.key !== "ArrowDown") || event.nativeEvent.isComposing) return;
+    const first = event.currentTarget.closest(".all-projects-rail")?.querySelector<HTMLElement>("[data-session-id]");
+    const sessionId = first?.dataset.sessionId;
+    if (!first || !sessionId) return;
+    event.preventDefault();
+    if (event.key === "Enter") props.openSession(sessionId);
+    else first.focus();
+  };
   const moveFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest(".active-agent-search")) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -309,15 +330,12 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
             value={query}
             placeholder="Search agents and Projects"
             aria-label="Search agents across all Projects"
+            title="Enter opens the first match · ↓ steps through the matches"
+            ref={searchInputRef}
             autoFocus
             spellCheck={false}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              props.setSearchOpen(false);
-              setQuery("");
-            }}
+            onKeyDown={searchKeyDown}
           />
         </div>
       ) : null}
