@@ -15,7 +15,9 @@ use crate::{CoreError, CoreRuntime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use termloop_domain::PlaybookStepVerdict;
+mod hand_decision;
 mod head_commit;
+pub(crate) use hand_decision::project as project_hand_decision;
 mod rewind;
 pub(crate) mod steward_request;
 pub(crate) use rewind::RestartWatch;
@@ -142,10 +144,8 @@ impl<'a> PipelineStanding<'a> {
 }
 
 impl CoreRuntime {
-    /// Sets one open Task at an exact level of its Project's active pipeline.
-    /// Position remains derived state: the command atomically rebuilds this
-    /// Task's current answers so exactly the first `passed_milestone_count`
-    /// questions are passed and every later answer is absent.
+    /// Sets one open Task at an exact level of its Project's active pipeline,
+    /// as decided on the server's own connection without a reason.
     pub fn set_task_playbook_position(
         &mut self,
         project_id: &str,
@@ -155,6 +155,35 @@ impl CoreRuntime {
         expected_revision: u64,
         decided_at_epoch_ms: u64,
     ) -> Result<Value, CoreError> {
+        self.set_task_playbook_position_by(
+            project_id,
+            task_id,
+            passed_milestone_count,
+            expected_playbook_revision,
+            expected_revision,
+            termloop_domain::PlaybookHandDecision::local(),
+            decided_at_epoch_ms,
+        )
+    }
+
+    /// Sets one open Task at an exact level of its Project's active pipeline.
+    /// Position remains derived state: the command atomically rebuilds this
+    /// Task's current answers so exactly the first `passed_milestone_count`
+    /// questions are passed and every later answer is absent. Each step this
+    /// decision newly passes records who passed it and why; on a Task
+    /// imported from a pull request it holds for the current head commit only.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_task_playbook_position_by(
+        &mut self,
+        project_id: &str,
+        task_id: &str,
+        passed_milestone_count: u64,
+        expected_playbook_revision: u64,
+        expected_revision: u64,
+        decision: termloop_domain::PlaybookHandDecision,
+        decided_at_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        let decision = hand_decision::admitted(decision)?;
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
         }
@@ -201,6 +230,12 @@ impl CoreRuntime {
             .collect::<Vec<_>>();
         let current_answer_refs = current_answers.iter().collect::<Vec<_>>();
         let previous_position = pipeline_position(&playbook.milestones, &current_answer_refs);
+        // A person passing a pull request's step vouches for the commit they
+        // looked at, exactly like an agent's verdict.
+        let reviewed_head_oid = self
+            .pull_request_task_head_oid(task_id)
+            .filter(|oid| termloop_domain::valid_commit_oid(oid))
+            .map(str::to_owned);
         let answers = playbook
             .milestones
             .iter()
@@ -218,7 +253,8 @@ impl CoreRuntime {
                         let (steward_request, steward_request_count) =
                             self.steward_request_with_held(task_id, &milestone.id, None, 0);
                         PlaybookStepProgress {
-                            reviewed_head_oid: None,
+                            reviewed_head_oid: reviewed_head_oid.clone(),
+                            hand_decision: Some(decision.clone()),
                             task_id: task_id.to_owned(),
                             milestone_id: milestone.id.clone(),
                             routine_id: milestone.routine_id.clone(),
@@ -797,6 +833,7 @@ impl CoreRuntime {
                 waiting_on,
                 waiting_since_epoch_ms,
                 reviewed_head_oid: reviewed_head_oid.clone(),
+                hand_decision: None,
             });
             previous_waits.push(previous_wait.cloned());
         }
@@ -1121,6 +1158,7 @@ impl CoreRuntime {
                         if let Some(oid) = &entry.reviewed_head_oid {
                             row["reviewedHeadOid"] = json!(oid);
                         }
+                        hand_decision::project(entry, &mut row);
                         row
                     })
                     .collect::<Vec<_>>();

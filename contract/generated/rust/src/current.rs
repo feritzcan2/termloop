@@ -259,7 +259,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:8bd51da26374d26a4894069c4244500a2370742be68e19c5950ae3fcafafc515";
+    "sha256:01edb50d6a4a10bd520b6688113cb49712686adafa589cb9676ab57bd59e3590";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -278,6 +278,7 @@ pub const METHODS: &[&str] = &[
     "access.pairCreate",
     "access.deviceList",
     "access.deviceRevoke",
+    "access.browserSet",
     "control.subscribe",
     "control.cancel",
     "mcp.toolSettingsGet",
@@ -980,6 +981,25 @@ pub struct AccessStatusDto {
     pub server_fingerprint: String,
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_access: Option<AccessBrowserAccessDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AccessBrowserAccessDto {
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub web_root: Option<String>,
+    pub allowed_origins: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AccessBrowserSetParams {
+    #[serde(rename = "webRoot", skip_serializing_if = "Option::is_none")]
+    pub web_root: Option<String>,
+    #[serde(rename = "allowedOrigins", skip_serializing_if = "Option::is_none")]
+    pub allowed_origins: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8137,6 +8157,10 @@ pub struct PlaybookStepProgressDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub waiting_since_epoch_ms: Option<u64>,
+    #[serde(rename = "decidedBy", skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<PlaybookDecisionActorDto>,
+    #[serde(rename = "decisionReason", skip_serializing_if = "Option::is_none")]
+    pub decision_reason: Option<String>,
     #[serde(rename = "reviewedHeadOid", skip_serializing_if = "Option::is_none")]
     pub reviewed_head_oid: Option<String>,
     #[serde(rename = "taskId")]
@@ -8361,6 +8385,20 @@ pub struct PlaybookTaskTimelineDecisionDto {
         deserialize_with = "deserialize_required_nullable"
     )]
     pub pull_request_number: Option<u64>,
+    #[serde(rename = "decidedBy", skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<PlaybookDecisionActorDto>,
+    #[serde(rename = "decisionReason", skip_serializing_if = "Option::is_none")]
+    pub decision_reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookDecisionActorDto {
+    pub kind: String,
+    #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<String>,
+    #[serde(rename = "deviceName", skip_serializing_if = "Option::is_none")]
+    pub device_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8556,6 +8594,8 @@ pub struct PlaybookTaskPositionSetParams {
     pub expected_playbook_revision: u64,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10281,6 +10321,7 @@ pub type AccessDisableResult = AccessStatusDto;
 pub type AccessPairCreateResult = AccessPairingInvitationDto;
 pub type AccessDeviceListParams = EmptyParams;
 pub type AccessDeviceListResult = Vec<AccessDeviceDto>;
+pub type AccessBrowserSetResult = AccessStatusDto;
 pub type McpToolSettingsGetParams = EmptyParams;
 pub type McpToolSettingsGetResult = McpToolSettingsResult;
 pub type McpToolDescriptionUpdateResult = McpToolSettingsResult;
@@ -11065,6 +11106,7 @@ fn validate_method(value: &Value) -> bool {
             "access.pairCreate",
             "access.deviceList",
             "access.deviceRevoke",
+            "access.browserSet",
             "control.subscribe",
             "control.cancel",
             "mcp.toolSettingsGet",
@@ -11617,6 +11659,9 @@ fn validate_access_status_dto(value: &Value) -> bool {
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 200)
                     || field.is_null())
             })
+            && object
+                .get("browser_access")
+                .is_none_or(|field| validate_access_browser_access_dto(field))
             && object.keys().all(|key| {
                 [
                     "enabled",
@@ -11625,9 +11670,73 @@ fn validate_access_status_dto(value: &Value) -> bool {
                     "access_url",
                     "server_fingerprint",
                     "error",
+                    "browser_access",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_access_browser_access_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("web_root").is_some_and(|field| {
+            (field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+                || field.is_null())
+        }) && object.get("allowed_origins").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 16
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 256
+                        })
+                    })
+            })
+        }) && object
+            .keys()
+            .all(|key| ["web_root", "allowed_origins"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_access_browser_set_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("webRoot").is_none_or(|field| {
+            (field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+                || field.is_null())
+        }) && object.get("allowedOrigins").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 16
+                    && json_array_unique(items)
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 256
+                        })
+                    })
+            })
+        }) && object
+            .keys()
+            .all(|key| ["webRoot", "allowedOrigins"].contains(&key.as_str()))
     })
 }
 
@@ -31159,6 +31268,14 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object
+                .get("decidedBy")
+                .is_none_or(|field| validate_playbook_decision_actor_dto(field))
+            && object.get("decisionReason").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+                })
+            })
             && object.get("reviewedHeadOid").is_none_or(|field| {
                 field.as_str().is_some_and(|text| {
                     text.chars().count() >= 40
@@ -31199,6 +31316,8 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                     "pullRequestNumber",
                     "waitingOn",
                     "waitingSinceEpochMs",
+                    "decidedBy",
+                    "decisionReason",
                     "reviewedHeadOid",
                     "taskId",
                     "verdict",
@@ -31705,9 +31824,54 @@ fn validate_playbook_task_timeline_decision_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 1_u64))
                 }) || field.is_null())
             })
-            && object.keys().all(|key| {
-                ["verdict", "evaluator", "evidence", "pullRequestNumber"].contains(&key.as_str())
+            && object
+                .get("decidedBy")
+                .is_none_or(|field| validate_playbook_decision_actor_dto(field))
+            && object.get("decisionReason").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+                })
             })
+            && object.keys().all(|key| {
+                [
+                    "verdict",
+                    "evaluator",
+                    "evidence",
+                    "pullRequestNumber",
+                    "decidedBy",
+                    "decisionReason",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_decision_actor_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("kind").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| ["local", "device"].contains(&text))
+        }) && object.get("deviceId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{32}$", text))
+        }) && object.get("deviceName").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .keys()
+            .all(|key| ["kind", "deviceId", "deviceName"].contains(&key.as_str()))
     })
 }
 
@@ -32307,6 +32471,11 @@ fn validate_playbook_task_position_set_params(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object.get("reason").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -32314,6 +32483,7 @@ fn validate_playbook_task_position_set_params(value: &Value) -> bool {
                     "passedMilestoneCount",
                     "expectedPlaybookRevision",
                     "expectedRevision",
+                    "reason",
                 ]
                 .contains(&key.as_str())
             })
@@ -37377,6 +37547,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AccessDeviceRevokeParams>(params.clone()).is_ok()
                 && validate_access_device_revoke_params(params)
         }
+        "access.browserSet" => {
+            serde_json::from_value::<AccessBrowserSetParams>(params.clone()).is_ok()
+                && validate_access_browser_set_params(params)
+        }
         "control.subscribe" => {
             serde_json::from_value::<ControlSubscribeParams>(params.clone()).is_ok()
                 && validate_control_subscribe_params(params)
@@ -38318,6 +38492,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "access.deviceRevoke" => {
             serde_json::from_value::<AccessDeviceRevokeResult>(result.clone()).is_ok()
                 && validate_access_device_revoke_result(result)
+        }
+        "access.browserSet" => {
+            serde_json::from_value::<AccessBrowserSetResult>(result.clone()).is_ok()
+                && validate_access_status_dto(result)
         }
         "control.subscribe" => {
             serde_json::from_value::<ControlSubscribeResult>(result.clone()).is_ok()

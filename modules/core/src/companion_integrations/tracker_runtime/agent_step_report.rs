@@ -284,6 +284,7 @@ impl CoreRuntime {
                 .collect::<Vec<_>>();
             answers.push(PlaybookStepProgress {
                 reviewed_head_oid: None,
+                hand_decision: None,
                 task_id: task_id.clone(),
                 milestone_id: milestone.id.clone(),
                 routine_id: milestone.routine_id.clone(),

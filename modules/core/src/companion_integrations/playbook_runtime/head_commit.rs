@@ -110,6 +110,8 @@ fn released_answer(
         answer.waiting_on = None;
         answer.waiting_since_epoch_ms = Some(now_epoch_ms);
         answer.on_enter_sent_at_epoch_ms = None;
+        // Whoever passed it vouched for the old commit, not this one.
+        answer.hand_decision = None;
     } else {
         answer.next_attempt_at_epoch_ms = Some(
             answer
@@ -380,11 +382,14 @@ mod tests {
                 NOW + 1,
             )
             .unwrap();
+        // Only the person's hand pass of the pull-request Task is bound to
+        // its head; the desktop Task's answers record none.
         assert!(
             runtime
                 .store
                 .playbook_step_progress()
                 .iter()
+                .filter(|answer| answer.task_id != "pr-task")
                 .all(|answer| answer.reviewed_head_oid.is_none())
         );
         std::fs::remove_dir_all(root).ok();

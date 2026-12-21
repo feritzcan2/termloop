@@ -2,6 +2,7 @@
 import {
   TermLoopControlClient,
   TermLoopControlError,
+  type AccessBrowserSetParams,
   type AccessDeviceRevokeParams,
   type AccessEnableParams,
   type AccessPairCreateParams,
@@ -37,7 +38,7 @@ import { runDaemonService, type DaemonServiceAction } from "./platform/daemon-se
 import { isMainModule } from "./platform/main-module.js";
 
 type ServiceCommand = `service-${DaemonServiceAction}`;
-type CliCommand = "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
+type CliCommand = "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | "access-browser" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
 type CliBase = {
   json: boolean;
   url: string | undefined;
@@ -50,6 +51,7 @@ export type CliOptions =
   | (CliBase & { command: "access-enable"; params: AccessEnableParams })
   | (CliBase & { command: "access-pair"; params: AccessPairCreateParams })
   | (CliBase & { command: "access-revoke"; params: AccessDeviceRevokeParams })
+  | (CliBase & { command: "access-browser"; params: AccessBrowserSetParams })
   | (CliBase & { command: "project-create"; params: ProjectCreateParams })
   | (CliBase & { command: "project-update"; params: ProjectUpdateDetailsParams })
   | (CliBase & { command: "project-delete"; params: ProjectDeleteParams })
@@ -79,9 +81,9 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
   const command = ((positional[0] === "access" || positional[0] === "service") && positional[1]
     ? `${positional[0]}-${positional[1]}`
     : positional[0]) as CliCommand | undefined;
-  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close"];
+  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "access-browser", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close"];
   if (!command || !commands.includes(command)) {
-    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close> [options]");
+    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke|browser>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close> [options]");
   }
   const option = (name: string) => {
     const index = argv.indexOf(name);
@@ -109,6 +111,28 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
     return { ...base, command, params: { name: required("--name"), scope } };
   }
   if (command === "access-revoke") return { ...base, command, params: { deviceId: required("--device") } };
+  if (command === "access-browser") {
+    const webRoot = option("--web-root");
+    const clearWebRoot = argv.includes("--clear-web-root");
+    const origins = argv.flatMap<string>((value, index) => {
+      const origin = argv[index + 1];
+      return value === "--allow-origin" && origin ? [origin] : [];
+    });
+    const clearOrigins = argv.includes("--clear-origins");
+    if (webRoot !== undefined && clearWebRoot) throw new Error("use either --web-root or --clear-web-root");
+    if (origins.length > 0 && clearOrigins) throw new Error("use either --allow-origin or --clear-origins");
+    if (webRoot === undefined && !clearWebRoot && origins.length === 0 && !clearOrigins) {
+      throw new Error("access browser needs --web-root <dir>, --clear-web-root, --allow-origin <origin> (repeatable), or --clear-origins");
+    }
+    return {
+      ...base,
+      command,
+      params: {
+        ...(webRoot !== undefined ? { webRoot } : clearWebRoot ? { webRoot: null } : {}),
+        ...(origins.length > 0 ? { allowedOrigins: origins } : clearOrigins ? { allowedOrigins: [] } : {}),
+      },
+    };
+  }
   if (command === "project-create") return { ...base, command, params: { name: required("--name"), folderPath: required("--folder") } };
   if (command === "project-update") return { ...base, command, params: { projectId: required("--project"), name: required("--name"), folderPath: required("--folder") } };
   if (command === "project-delete") return { ...base, command, params: { projectId: required("--project") } };
@@ -196,7 +220,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
 export function methodFor(command: CliOptions["command"]): Method {
   const methods: Partial<Record<CliOptions["command"], Method>> = {
     version: "system.version", capabilities: "system.capabilities", ping: "system.ping",
-    "access-status": "access.status", "access-enable": "access.enable", "access-disable": "access.disable", "access-pair": "access.pairCreate", "access-list": "access.deviceList", "access-revoke": "access.deviceRevoke",
+    "access-status": "access.status", "access-enable": "access.enable", "access-disable": "access.disable", "access-pair": "access.pairCreate", "access-list": "access.deviceList", "access-revoke": "access.deviceRevoke", "access-browser": "access.browserSet",
     "project-create": "project.create", "project-list": "project.list", "project-update": "project.updateDetails", "project-delete": "project.delete", "terminal-launch": "session.launchTerminal",
     "pr-list": "gitHost.pullRequestList",
     "task-list": "task.list",
@@ -242,7 +266,7 @@ function isServiceOptions(options: CliOptions): options is Extract<CliOptions, {
 }
 
 export function formatHumanOutput(command: CliOptions["command"], result: unknown): string {
-  if ((command === "access-status" || command === "access-enable") && isRecord(result)) {
+  if ((command === "access-status" || command === "access-enable" || command === "access-browser") && isRecord(result)) {
     const enabled = result.enabled === true;
     const listening = result.listening === true;
     const port = typeof result.port === "number" ? result.port : undefined;
@@ -255,6 +279,12 @@ export function formatHumanOutput(command: CliOptions["command"], result: unknow
       lines.push(`SSH: use a desktop SSH profile for this host with remote access port ${port}; TermLoop supervises the strict loopback tunnel.`);
     }
     if (typeof result.server_fingerprint === "string") lines.push(`Server fingerprint: ${result.server_fingerprint}`);
+    if (isRecord(result.browser_access)) {
+      const webRoot = result.browser_access.web_root;
+      const origins = Array.isArray(result.browser_access.allowed_origins) ? result.browser_access.allowed_origins : [];
+      lines.push(`Dashboard web root: ${typeof webRoot === "string" ? webRoot : "not served"}`);
+      lines.push(`Allowed browser origins: ${origins.length > 0 ? origins.join(", ") : "none"}`);
+    }
     if (typeof result.error === "string") lines.push(`Error: ${result.error}`);
     return lines.join("\n");
   }
@@ -310,6 +340,7 @@ async function callForOptions(client: TermLoopControlClient, options: CliOptions
     case "access-pair": return client.call("access.pairCreate", options.params);
     case "access-list": return client.call("access.deviceList");
     case "access-revoke": return client.call("access.deviceRevoke", options.params);
+    case "access-browser": return client.call("access.browserSet", options.params);
     case "project-create": return client.call("project.create", options.params);
     case "project-list": return client.call("project.list");
     case "project-update": return client.call("project.updateDetails", options.params);

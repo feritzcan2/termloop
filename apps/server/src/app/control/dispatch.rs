@@ -761,7 +761,14 @@ pub(in crate::app) async fn dispatch(
         "control",
         role,
         operation.clone(),
-        dispatch_inner(request, state, scope, origin, &account_owner),
+        dispatch_inner(
+            request,
+            state,
+            scope,
+            origin,
+            &account_owner,
+            remote_credential.map(|remote| remote.device_id.as_str()),
+        ),
     )
     .await;
     record_operation_duration("control", role, &operation, started.elapsed());
@@ -788,6 +795,27 @@ pub(super) fn request_scope(
     } else {
         None
     }
+}
+
+/// Who is deciding, as core records it: the server's own connection, or the
+/// paired device by its id and its name at this moment. Core never sees the
+/// connection itself.
+fn playbook_hand_decision(
+    state: &AppState,
+    remote_device_id: Option<&str>,
+    reason: Option<String>,
+) -> termloop_core::PlaybookHandDecision {
+    let actor = match remote_device_id {
+        None => termloop_core::PlaybookDecisionActor::Local,
+        Some(device_id) => termloop_core::PlaybookDecisionActor::Device {
+            device_id: device_id.to_owned(),
+            device_name: state
+                .access_plane
+                .device_name(device_id)
+                .unwrap_or_else(|| device_id.to_owned()),
+        },
+    };
+    termloop_core::PlaybookHandDecision { actor, reason }
 }
 
 fn scope_name(scope: Option<ClientScope>) -> &'static str {
@@ -825,6 +853,7 @@ async fn dispatch_inner(
     scope: Option<ClientScope>,
     origin: ConnectionOrigin,
     account_owner: &str,
+    remote_device_id: Option<&str>,
 ) -> DispatchOutcome {
     let requested_method = request.method.clone();
     let request_token = request.token.clone();
@@ -1043,6 +1072,24 @@ async fn dispatch_inner(
                     .await
                     .and_then(|invitation| {
                         serde_json::to_value(invitation).map_err(|error| error.to_string())
+                    })
+                    .map_err(termloop_core::CoreError::Terminal)
+            }
+            "access.browserSet" => {
+                // Absent keeps a value and null clears the web root, a
+                // difference the typed params cannot carry.
+                let web_root = request.params.get("webRoot").map(|value| {
+                    value.as_str().map(str::to_owned)
+                });
+                let params =
+                    serde_json::from_value::<protocol::AccessBrowserSetParams>(request.params)
+                        .expect("validated access browser params");
+                state
+                    .access_plane
+                    .set_browser_access(web_root, params.allowed_origins)
+                    .await
+                    .and_then(|status| {
+                        serde_json::to_value(status).map_err(|error| error.to_string())
                     })
                     .map_err(termloop_core::CoreError::Terminal)
             }
@@ -1446,13 +1493,15 @@ async fn dispatch_inner(
                     request.params,
                 )
                 .expect("validated Playbook Task position params");
+                let decision = playbook_hand_decision(state, remote_device_id, params.reason);
                 let mut core = state.core.lock().await;
-                let result = core.set_task_playbook_position(
+                let result = core.set_task_playbook_position_by(
                     &params.project_id,
                     &params.task_id,
                     params.passed_milestone_count,
                     params.expected_playbook_revision,
                     params.expected_revision,
+                    decision,
                     current_epoch_ms(),
                 );
                 let state_revision = core.state_revision();

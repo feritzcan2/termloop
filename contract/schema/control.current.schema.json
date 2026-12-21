@@ -166,6 +166,10 @@
       "params": { "$ref": "#/$defs/accessDeviceRevokeParams" },
       "result": { "$ref": "#/$defs/accessDeviceRevokeResult" }
     },
+    "access.browserSet": {
+      "params": { "$ref": "#/$defs/accessBrowserSetParams" },
+      "result": { "$ref": "#/$defs/accessStatusDto" }
+    },
     "control.subscribe": {
       "params": {
         "$ref": "#/$defs/controlSubscribeParams"
@@ -2420,6 +2424,7 @@
         "access.pairCreate",
         "access.deviceList",
         "access.deviceRevoke",
+        "access.browserSet",
         "control.subscribe",
         "control.cancel",
         "mcp.toolSettingsGet",
@@ -2809,6 +2814,52 @@
             { "type": "string", "minLength": 1, "maxLength": 200 },
             { "type": "null" }
           ]
+        },
+        "browser_access": {
+          "description": "Browser access settings. Absent from daemons that predate browser access.",
+          "$ref": "#/$defs/accessBrowserAccessDto"
+        }
+      }
+    },
+    "accessBrowserAccessDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AccessBrowserAccessDto",
+      "description": "What the access-plane listener offers browsers. With no web root nothing is served; with no allowed origins every request that carries an Origin header is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["web_root", "allowed_origins"],
+      "properties": {
+        "web_root": {
+          "anyOf": [
+            { "type": "string", "minLength": 1, "maxLength": 4096 },
+            { "type": "null" }
+          ]
+        },
+        "allowed_origins": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+        }
+      }
+    },
+    "accessBrowserSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AccessBrowserSetParams",
+      "description": "Changes browser access. An absent field keeps its current value; a null webRoot stops serving the dashboard; allowedOrigins replaces the whole list.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "webRoot": {
+          "anyOf": [
+            { "type": "string", "minLength": 1, "maxLength": 4096 },
+            { "type": "null" }
+          ]
+        },
+        "allowedOrigins": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
         }
       }
     },
@@ -17808,8 +17859,19 @@
           "minimum": 0,
           "x-rust-type": "u64"
         },
+        "decidedBy": {
+          "description": "Who gave this verdict by hand, when it was a person. Omitted for every other verdict and for verdicts recorded before attribution existed.",
+          "$ref": "#/$defs/playbookDecisionActorDto"
+        },
+        "decisionReason": {
+          "description": "The reason the person gave with this verdict. Untrusted display text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "x-utf8-max-bytes": 600
+        },
         "reviewedHeadOid": {
-          "description": "The pull request head commit an evaluator gave this verdict for, on a Task imported from a pull request. Omitted when no head was known.",
+          "description": "The pull request head commit an evaluator, or a person passing the step by hand, gave this verdict for, on a Task imported from a pull request. Omitted when no head was known.",
           "type": "string",
           "minLength": 40,
           "maxLength": 64,
@@ -18030,7 +18092,31 @@
         "verdict": { "$ref": "#/$defs/playbookStepVerdict" },
         "evaluator": { "$ref": "#/$defs/playbookStepEvaluator" },
         "evidence": { "type": "string", "maxLength": 600, "x-utf8-max-bytes": 600 },
-        "pullRequestNumber": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" }
+        "pullRequestNumber": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
+        "decidedBy": {
+          "description": "Who gave this verdict by hand, when it was a person.",
+          "$ref": "#/$defs/playbookDecisionActorDto"
+        },
+        "decisionReason": {
+          "description": "The reason the person gave with this verdict. Untrusted display text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "x-utf8-max-bytes": 600
+        }
+      }
+    },
+    "playbookDecisionActorDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookDecisionActorDto",
+      "description": "Who answered a Playbook step by hand. local is a connection on the server's own runtime credential; device is a paired remote device, named as it was when the decision was made. deviceName is untrusted display text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["local", "device"] },
+        "deviceId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+        "deviceName": { "type": "string", "minLength": 1, "maxLength": 80 }
       }
     },
     "playbookTaskTimelineAgentReportDto": {
@@ -18469,6 +18555,13 @@
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
+        },
+        "reason": {
+          "description": "Why the person set this position. Recorded with the steps this decision passes. Required from a paired remote device; optional on the server's own connections.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600,
+          "x-utf8-max-bytes": 600
         }
       }
     },

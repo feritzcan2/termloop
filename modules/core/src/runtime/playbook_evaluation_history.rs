@@ -90,6 +90,16 @@ impl CoreRuntime {
                 .iter()
                 .filter(|answer| answer.evaluator != PlaybookStepEvaluator::Routine)
             {
+                let mut decision = json!({
+                    "verdict": answer.verdict,
+                    "evaluator": answer.evaluator,
+                    "evidence": answer.evidence,
+                    "pullRequestNumber": answer.pull_request_number,
+                });
+                crate::companion_integrations::playbook_runtime::project_hand_decision(
+                    answer,
+                    &mut decision,
+                );
                 entries.push((
                     answer.decided_at_epoch_ms,
                     json!({
@@ -97,12 +107,7 @@ impl CoreRuntime {
                         "atEpochMs": answer.decided_at_epoch_ms,
                         "milestoneId": answer.milestone_id,
                         "milestoneTitle": title_of(&answer.milestone_id),
-                        "decision": {
-                            "verdict": answer.verdict,
-                            "evaluator": answer.evaluator,
-                            "evidence": answer.evidence,
-                            "pullRequestNumber": answer.pull_request_number,
-                        },
+                        "decision": decision,
                     }),
                 ));
             }

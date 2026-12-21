@@ -33,6 +33,28 @@ test("maps nested access lifecycle and pairing commands", () => {
   assert.throws(() => parseArgs(["access", "enable", "--port", "80"], {}), /between 1024 and 65535/);
 });
 
+test("maps browser access settings to access.browserSet", () => {
+  const set = parseArgs(["access", "browser", "--web-root", "/srv/termloop/web", "--allow-origin", "https://teams.example.com", "--allow-origin", "https://box.tail1.ts.net"], {});
+  assert.equal(methodFor(set.command), "access.browserSet");
+  assert.deepEqual(set.params, { webRoot: "/srv/termloop/web", allowedOrigins: ["https://teams.example.com", "https://box.tail1.ts.net"] });
+  assert.deepEqual(parseArgs(["access", "browser", "--clear-web-root"], {}).params, { webRoot: null });
+  assert.deepEqual(parseArgs(["access", "browser", "--clear-origins"], {}).params, { allowedOrigins: [] });
+  assert.deepEqual(parseArgs(["access", "browser", "--allow-origin", "https://teams.example.com"], {}).params, { allowedOrigins: ["https://teams.example.com"] });
+  assert.throws(() => parseArgs(["access", "browser"], {}), /needs --web-root/);
+  assert.throws(() => parseArgs(["access", "browser", "--web-root", "/srv", "--clear-web-root"], {}), /either --web-root/);
+  assert.throws(() => parseArgs(["access", "browser", "--allow-origin", "https://a.example.com", "--clear-origins"], {}), /either --allow-origin/);
+  const output = formatHumanOutput("access-browser", {
+    enabled: true,
+    listening: true,
+    port: 43717,
+    server_fingerprint: `sha256:${"a".repeat(64)}`,
+    error: null,
+    browser_access: { web_root: "/srv/termloop/web", allowed_origins: ["https://teams.example.com"] },
+  });
+  assert.match(output, /Dashboard web root: \/srv\/termloop\/web/);
+  assert.match(output, /Allowed browser origins: https:\/\/teams\.example\.com/);
+});
+
 test("parses local daemon service commands without control credentials", () => {
   const installed = parseArgs(["service", "install", "--server", "/opt/TermLoop/bin/termloop-server", "--json"], {});
   assert.equal(installed.command, "service-install");

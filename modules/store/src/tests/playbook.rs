@@ -534,6 +534,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
 
     let answer = PlaybookStepProgress {
         reviewed_head_oid: None,
+        hand_decision: None,
         task_id: "task-1".into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),
@@ -718,6 +719,7 @@ fn task(id: &str, project_id: &str) -> TaskRecord {
 fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
     PlaybookStepProgress {
         reviewed_head_oid: None,
+        hand_decision: None,
         task_id: task_id.into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),

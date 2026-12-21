@@ -444,6 +444,7 @@ impl CoreRuntime {
                 if *index < standing_at {
                     inserts.push(PlaybookStepProgress {
                         reviewed_head_oid: None,
+                        hand_decision: None,
                         task_id: task.id.clone(),
                         milestone_id: milestone.id.clone(),
                         routine_id: milestone.routine_id.clone(),
@@ -1700,6 +1701,7 @@ mod tests {
                 vec![
                     PlaybookStepProgress {
                         reviewed_head_oid: None,
+                        hand_decision: None,
                         task_id: "task-1".into(),
                         milestone_id: "pr-open".into(),
                         routine_id: original_routines[0].clone(),
@@ -1721,6 +1723,7 @@ mod tests {
                     },
                     PlaybookStepProgress {
                         reviewed_head_oid: None,
+                        hand_decision: None,
                         task_id: "task-1".into(),
                         milestone_id: "ci-green".into(),
                         routine_id: original_routines[1].clone(),
@@ -1867,6 +1870,7 @@ mod tests {
         };
         let passed = |task_id: &str, milestone_id: &str, routine_id: String| PlaybookStepProgress {
             reviewed_head_oid: None,
+            hand_decision: None,
             task_id: task_id.into(),
             milestone_id: milestone_id.into(),
             routine_id,

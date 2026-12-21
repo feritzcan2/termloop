@@ -488,6 +488,10 @@ pub struct PlaybookStepProgress {
     /// and the step is checked again. `None` for every other answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewed_head_oid: Option<String>,
+    /// Who gave this answer by hand and the reason they gave. Set only on a
+    /// `User` answer; rows written before attribution existed have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand_decision: Option<crate::PlaybookHandDecision>,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -570,6 +574,10 @@ impl PlaybookStepProgress {
                 .reviewed_head_oid
                 .as_deref()
                 .is_none_or(crate::valid_commit_oid)
+            // Only a person's answer names who gave it.
+            && self.hand_decision.as_ref().is_none_or(|decision| {
+                self.evaluator == PlaybookStepEvaluator::User && decision.is_valid()
+            })
             // A fallback explains why the Routine answered; a deterministic
             // answer has none.
             && (self.evaluator == PlaybookStepEvaluator::Routine
@@ -816,6 +824,7 @@ mod tests {
     fn passed(task: &str, milestone_id: &str) -> PlaybookStepProgress {
         PlaybookStepProgress {
             reviewed_head_oid: None,
+            hand_decision: None,
             task_id: task.into(),
             milestone_id: milestone_id.into(),
             routine_id: "routine-pr".into(),

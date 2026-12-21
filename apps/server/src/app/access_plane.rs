@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex as StdMutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use axum::Router;
@@ -29,6 +29,9 @@ use super::AppState;
 use super::control::{ClientScope, ConnectionOrigin, RemoteControlCredential, control_socket};
 use super::terminal_plane::terminal_socket_remote;
 
+mod browser;
+use browser::{ACCESS_BROWSER_FILE, BrowserAccessConfig};
+
 const ACCESS_CONFIG_FILE: &str = "access-plane.json";
 const ACCESS_DEVICE_FILE: &str = "access-devices.json";
 const ACCESS_FILE_LIMIT: usize = 1024 * 1024;
@@ -38,6 +41,12 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_HANDSHAKE_MESSAGE: usize = 16 * 1024;
 const MAX_DEVICE_REGISTRATION_ATTEMPTS_PER_MINUTE: usize = 60;
 const MAX_ACTIVE_PAIRING_INVITATIONS: usize = 128;
+/// Wrong pairing codes tolerated while invitations are pending. Codes are
+/// stored only as digests, so a wrong code cannot be told apart by which
+/// invitation it was aimed at; once this many arrive, every pending invitation
+/// is destroyed instead. Each pending code therefore faces at most this many
+/// guesses in its lifetime, on top of the global attempt rate limit.
+const MAX_WRONG_PAIRING_CODES: usize = 5;
 const MAX_PAIRED_DEVICES: usize = 1_024;
 const LAST_SEEN_PERSIST_INTERVAL_MS: u64 = 60_000;
 
@@ -77,7 +86,12 @@ pub(in crate::app) struct AccessPlane {
 struct AccessPlaneInner {
     config_path: PathBuf,
     devices_path: PathBuf,
+    browser_path: PathBuf,
     config: StdMutex<AccessConfig>,
+    browser: StdMutex<BrowserAccessConfig>,
+    /// Wrong codes since the pending invitation set was last empty. Changed
+    /// only while `invitations` is locked.
+    wrong_pairing_codes: AtomicUsize,
     devices: StdMutex<AccessDeviceFile>,
     invitations: StdMutex<HashMap<[u8; 32], PairingInvitation>>,
     device_registration_attempts: StdMutex<VecDeque<u64>>,
@@ -213,12 +227,39 @@ impl AccessPlane {
                     empty_device_file()
                 }
             };
+        let browser_path = state_directory.join(ACCESS_BROWSER_FILE);
+        // An unreadable browser file fails closed: nothing is served and
+        // every request that carries an Origin is refused, as with none.
+        let browser =
+            match termloop_platform::read_bounded_file_if_present(&browser_path, ACCESS_FILE_LIMIT)
+            {
+                Ok(Some(bytes)) => match serde_json::from_slice::<BrowserAccessConfig>(&bytes)
+                    .map_err(|_| "access browser configuration is invalid".to_owned())
+                    .and_then(|browser| browser.validate().map(|()| browser))
+                {
+                    Ok(browser) => browser,
+                    Err(error) => {
+                        startup_error.get_or_insert(error);
+                        BrowserAccessConfig::empty()
+                    }
+                },
+                Ok(None) => BrowserAccessConfig::empty(),
+                Err(error) => {
+                    startup_error.get_or_insert(format!(
+                        "access browser configuration could not be read: {error}"
+                    ));
+                    BrowserAccessConfig::empty()
+                }
+            };
         let (revocations, _) = broadcast::channel(128);
         Ok(Self {
             inner: Arc::new(AccessPlaneInner {
                 config_path,
                 devices_path,
+                browser_path,
                 config: StdMutex::new(config),
+                browser: StdMutex::new(browser),
+                wrong_pairing_codes: AtomicUsize::new(0),
                 devices: StdMutex::new(devices),
                 invitations: StdMutex::new(HashMap::new()),
                 device_registration_attempts: StdMutex::new(VecDeque::new()),
@@ -300,6 +341,7 @@ impl AccessPlane {
                 .lock()
                 .expect("access invitations poisoned")
                 .clear();
+            self.inner.wrong_pairing_codes.store(0, Ordering::Release);
         }
         let _ = self.inner.revocations.send("*".to_owned());
         self.stop_listener().await;
@@ -333,7 +375,98 @@ impl AccessPlane {
                 .lock()
                 .expect("access error state poisoned")
                 .clone(),
+            browser_access: Some(
+                self.inner
+                    .browser
+                    .lock()
+                    .expect("access browser config poisoned")
+                    .dto(),
+            ),
         }
+    }
+
+    /// Changes browser access. `web_root` is `None` to keep it, `Some(None)`
+    /// to stop serving; `allowed_origins` replaces the list when present.
+    /// Every value is validated and canonicalised before anything is stored.
+    pub(in crate::app) async fn set_browser_access(
+        &self,
+        web_root: Option<Option<String>>,
+        allowed_origins: Option<Vec<String>>,
+    ) -> Result<AccessStatusDto, String> {
+        let _management = self.inner.management.lock().await;
+        let mut next = self
+            .inner
+            .browser
+            .lock()
+            .expect("access browser config poisoned")
+            .clone();
+        if let Some(web_root) = web_root {
+            if let Some(root) = &web_root {
+                browser::validate_web_root(root)?;
+            }
+            next.web_root = web_root;
+        }
+        if let Some(origins) = allowed_origins {
+            if origins.len() > browser::MAX_ALLOWED_ORIGINS {
+                return Err("too many allowed origins".to_owned());
+            }
+            let mut canonical = Vec::with_capacity(origins.len());
+            for origin in origins {
+                let origin = browser::normalize_origin(&origin)?;
+                if !canonical.contains(&origin) {
+                    canonical.push(origin);
+                }
+            }
+            next.allowed_origins = canonical;
+        }
+        next.validate()?;
+        termloop_platform::atomic_replace_private_file(
+            &self.inner.browser_path,
+            &serde_json::to_vec_pretty(&next).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+        *self
+            .inner
+            .browser
+            .lock()
+            .expect("access browser config poisoned") = next;
+        Ok(self.status())
+    }
+
+    /// Whether a request to a WebSocket or POST route passes the browser
+    /// origin allowlist. Requests without `Origin` always do.
+    pub(in crate::app) fn origin_admitted(&self, headers: &HeaderMap) -> bool {
+        if !headers.contains_key(header::ORIGIN) {
+            return true;
+        }
+        let browser = self
+            .inner
+            .browser
+            .lock()
+            .expect("access browser config poisoned");
+        browser::request_origin_admitted(&browser.allowed_origins, headers)
+    }
+
+    fn web_root(&self) -> Option<PathBuf> {
+        browser::web_root_path(
+            &self
+                .inner
+                .browser
+                .lock()
+                .expect("access browser config poisoned"),
+        )
+    }
+
+    /// A paired device's current display name, for attributing what it does.
+    pub(in crate::app) fn device_name(&self, device_id: &str) -> Option<String> {
+        self.inner
+            .devices
+            .lock()
+            .expect("access device registry poisoned")
+            .devices
+            .iter()
+            .find(|device| device.device_id == device_id)
+            .map(|device| device.name.clone())
     }
 
     pub(in crate::app) async fn create_pairing(
@@ -355,6 +488,9 @@ impl AccessPlane {
             .lock()
             .expect("access invitations poisoned");
         invitations.retain(|_, invitation| invitation.expires_at_epoch_ms >= now);
+        if invitations.is_empty() {
+            self.inner.wrong_pairing_codes.store(0, Ordering::Release);
+        }
         if invitations.len() >= MAX_ACTIVE_PAIRING_INVITATIONS {
             return Err("too many pairing invitations are active".to_owned());
         }
@@ -440,16 +576,30 @@ impl AccessPlane {
             if let Some(listener) = lifecycle.take() {
                 stop_listener(listener).await;
             }
-            let app = Router::new()
+            // Every WebSocket and POST route except `/enroll` passes the
+            // browser origin allowlist first; `/enroll` refuses every origin
+            // itself. The dashboard's static files are public and answer 404
+            // until a web root is configured.
+            let guarded = Router::new()
                 .route("/control", get(access_control_upgrade))
                 .route("/terminal", get(access_terminal_upgrade))
-                .route("/enroll", get(access_enroll_upgrade))
                 .route("/pair", get(access_pair_upgrade))
                 .route(
                     "/forward",
                     get(super::forward_plane::access_forward_upgrade),
                 )
                 .route("/attachments", post(super::attachments::attachment_upload))
+                .route_layer(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    browser::origin_guard,
+                ));
+            let app = Router::new()
+                .merge(guarded)
+                .route("/enroll", get(access_enroll_upgrade))
+                .route("/", get(browser::dashboard_index))
+                .route("/index.html", get(browser::dashboard_index))
+                .route("/dashboard.js", get(browser::dashboard_script))
+                .route("/dashboard.css", get(browser::dashboard_style))
                 .with_state(state);
             let (shutdown, mut shutdown_receiver) = watch::channel(false);
             let inner = self.inner.clone();
@@ -593,14 +743,28 @@ impl AccessPlane {
         }
         let now = termloop_platform::current_epoch_ms();
         let digest = termloop_platform::pairing_code_digest(pairing_code);
-        let invitation = self
-            .inner
-            .invitations
-            .lock()
-            .expect("access invitations poisoned")
-            .remove(&digest)
-            .filter(|invitation| invitation.expires_at_epoch_ms >= now)
-            .ok_or_else(|| "pairing invitation is invalid or expired".to_owned())?;
+        let invitation = {
+            let mut invitations = self
+                .inner
+                .invitations
+                .lock()
+                .expect("access invitations poisoned");
+            let invitation = invitations
+                .remove(&digest)
+                .filter(|invitation| invitation.expires_at_epoch_ms >= now);
+            if invitation.is_none() {
+                let wrong = self
+                    .inner
+                    .wrong_pairing_codes
+                    .fetch_add(1, Ordering::AcqRel)
+                    .saturating_add(1);
+                if wrong >= MAX_WRONG_PAIRING_CODES {
+                    invitations.clear();
+                    self.inner.wrong_pairing_codes.store(0, Ordering::Release);
+                }
+            }
+            invitation.ok_or_else(|| "pairing invitation is invalid or expired".to_owned())?
+        };
         let device = AccessDeviceRecord {
             device_id: termloop_platform::generate_opaque_id(),
             name: invitation.name,
@@ -1343,6 +1507,173 @@ mod tests {
         timeout(Duration::from_millis(50), revocation.wait())
             .await
             .expect("a lagged revocation receiver must close the connection");
+    }
+
+    fn enabled_plane(label: &str) -> (AccessPlane, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-access-{label}-{}-{}",
+            std::process::id(),
+            termloop_platform::generate_opaque_id()
+        ));
+        let plane = AccessPlane::open(&root).unwrap();
+        plane.inner.listening.store(true, Ordering::Release);
+        plane.inner.config.lock().unwrap().enabled = true;
+        (plane, root)
+    }
+
+    const PUBLIC_KEY: &str = "1CU--IOUP6utG3zi03UcWZ4a-FVfo2SOyW4KBaZRQcU";
+
+    #[tokio::test]
+    async fn wrong_pairing_codes_destroy_every_pending_invitation() {
+        let (plane, root) = enabled_plane("wrong-codes");
+        let invitation = plane
+            .create_pairing("Laptop".to_owned(), AccessScope::ReadOnly)
+            .await
+            .unwrap();
+        let other = plane
+            .create_pairing("Phone".to_owned(), AccessScope::Full)
+            .await
+            .unwrap();
+        for _ in 0..MAX_WRONG_PAIRING_CODES - 1 {
+            assert!(plane.exchange_pairing("ZZZZ-ZZZZ", PUBLIC_KEY).is_err());
+        }
+        // Below the budget, a correct code still pairs.
+        let paired = plane
+            .exchange_pairing(&other.pairing_code, PUBLIC_KEY)
+            .unwrap();
+        assert_eq!(paired.scope, AccessScope::Full);
+        // The budget counts across invitations: one more wrong code destroys
+        // the remaining invitation, so its correct code no longer works.
+        assert!(plane.exchange_pairing("ZZZZ-ZZZZ", PUBLIC_KEY).is_err());
+        assert!(plane.inner.invitations.lock().unwrap().is_empty());
+        assert!(
+            plane
+                .exchange_pairing(&invitation.pairing_code, PUBLIC_KEY)
+                .is_err()
+        );
+        // A fresh invitation after the set emptied starts a fresh budget.
+        let fresh = plane
+            .create_pairing("Laptop".to_owned(), AccessScope::ReadOnly)
+            .await
+            .unwrap();
+        for _ in 0..MAX_WRONG_PAIRING_CODES - 1 {
+            assert!(plane.exchange_pairing("ZZZZ-ZZZZ", PUBLIC_KEY).is_err());
+        }
+        assert!(
+            plane
+                .exchange_pairing(&fresh.pairing_code, PUBLIC_KEY)
+                .is_ok()
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn browser_access_is_off_by_default_and_persists_canonically() {
+        let (plane, root) = enabled_plane("browser");
+        let status = plane.status();
+        assert_eq!(
+            status.browser_access,
+            Some(termloop_contract::current::AccessBrowserAccessDto {
+                web_root: None,
+                allowed_origins: Vec::new(),
+            })
+        );
+        assert!(plane.web_root().is_none());
+        assert!(!root.join(ACCESS_BROWSER_FILE).exists());
+        let config_before = std::fs::read(root.join(ACCESS_CONFIG_FILE)).unwrap();
+        let mut origin = HeaderMap::new();
+        origin.insert(
+            header::ORIGIN,
+            "https://termloop.example.com".parse().unwrap(),
+        );
+        assert!(plane.origin_admitted(&HeaderMap::new()));
+        assert!(!plane.origin_admitted(&origin));
+
+        let web = root.join("web");
+        std::fs::create_dir_all(&web).unwrap();
+        let web_text = web.to_str().unwrap().to_owned();
+        let status = plane
+            .set_browser_access(
+                Some(Some(web_text.clone())),
+                Some(vec![
+                    "https://TermLoop.example.com:443".to_owned(),
+                    "https://termloop.example.com".to_owned(),
+                ]),
+            )
+            .await
+            .unwrap();
+        let browser = status.browser_access.unwrap();
+        assert_eq!(browser.web_root.as_deref(), Some(web_text.as_str()));
+        assert_eq!(
+            browser.allowed_origins,
+            vec!["https://termloop.example.com"]
+        );
+        assert!(plane.origin_admitted(&origin));
+        // The access configuration file itself is untouched.
+        assert_eq!(
+            std::fs::read(root.join(ACCESS_CONFIG_FILE)).unwrap(),
+            config_before
+        );
+
+        // It survives a restart, and an absent field keeps its value.
+        let reopened = AccessPlane::open(&root).unwrap();
+        assert_eq!(reopened.web_root(), Some(web.clone()));
+        reopened.inner.config.lock().unwrap().enabled = true;
+        let status = reopened
+            .set_browser_access(None, Some(Vec::new()))
+            .await
+            .unwrap();
+        let browser = status.browser_access.unwrap();
+        assert_eq!(browser.web_root.as_deref(), Some(web_text.as_str()));
+        assert!(browser.allowed_origins.is_empty());
+        assert!(!reopened.origin_admitted(&origin));
+        let status = reopened.set_browser_access(Some(None), None).await.unwrap();
+        assert_eq!(status.browser_access.unwrap().web_root, None);
+        assert!(reopened.web_root().is_none());
+
+        // Invalid values are refused and change nothing.
+        assert!(
+            reopened
+                .set_browser_access(Some(Some("relative".to_owned())), None)
+                .await
+                .is_err()
+        );
+        assert!(
+            reopened
+                .set_browser_access(None, Some(vec!["http://termloop.example.com".to_owned()]))
+                .await
+                .is_err()
+        );
+        assert!(reopened.web_root().is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_corrupt_browser_file_fails_closed() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-access-browser-corrupt-{}-{}",
+            std::process::id(),
+            termloop_platform::generate_opaque_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        termloop_platform::write_private_file(
+            &root.join(ACCESS_BROWSER_FILE),
+            br#"{"version":1,"allowedOrigins":["*"]}"#,
+        )
+        .unwrap();
+        let plane = AccessPlane::open(&root).unwrap();
+        let mut origin = HeaderMap::new();
+        origin.insert(
+            header::ORIGIN,
+            "https://anything.example.com".parse().unwrap(),
+        );
+        assert!(!plane.origin_admitted(&origin));
+        assert!(plane.origin_admitted(&HeaderMap::new()));
+        assert_eq!(
+            plane.status().error.as_deref(),
+            Some("access browser configuration is unsupported")
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

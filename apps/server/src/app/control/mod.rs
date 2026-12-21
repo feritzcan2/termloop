@@ -1215,6 +1215,60 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_remote_viewer_reads_the_teams_dashboard_and_writes_nothing() {
+        // Everything the dashboard reads is already a pure read granted to
+        // read-only credentials, on a remote device connection too.
+        for method in [
+            "control.subscribe",
+            "project.list",
+            "playbook.get",
+            "playbook.runtime",
+            "task.list",
+            "taskSource.list",
+            "taskSource.candidateList",
+        ] {
+            assert!(
+                scope_allows_method(ClientScope::ReadOnly, method),
+                "{method}"
+            );
+            assert!(
+                origin_allows_method(ConnectionOrigin::RemoteDevice, method),
+                "{method}"
+            );
+        }
+        // The hand decision and browser settings stay Full-only, and browser
+        // settings stay off remote connections like every access method.
+        for method in ["playbook.taskPositionSet", "access.browserSet"] {
+            assert!(
+                !scope_allows_method(ClientScope::ReadOnly, method),
+                "{method}"
+            );
+            assert!(scope_allows_method(ClientScope::Full, method), "{method}");
+        }
+        assert!(!origin_allows_method(
+            ConnectionOrigin::RemoteDevice,
+            "access.browserSet"
+        ));
+        assert!(origin_allows_method(
+            ConnectionOrigin::LocalEpoch,
+            "access.browserSet"
+        ));
+        // Reads that carry conversation text or agent findings stay out.
+        for method in [
+            "playbook.taskTimeline",
+            "playbook.evaluationHistory",
+            "session.conversationRead",
+            "companion.transcriptList",
+            "workspace.fileRead",
+        ] {
+            assert!(
+                !scope_allows_method(ClientScope::ReadOnly, method),
+                "{method}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn saturated_control_queue_reserves_a_typed_slow_consumer_error() {
         let sender = ControlOutbound::new();

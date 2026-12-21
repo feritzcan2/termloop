@@ -247,6 +247,7 @@ impl Fixture {
                     on_enter_sent_at_epoch_ms: None,
                     backoff_delay_ms: None,
                     reviewed_head_oid: None,
+                    hand_decision: None,
                 }],
                 revision,
             )
