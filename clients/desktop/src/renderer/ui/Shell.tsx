@@ -27,7 +27,7 @@ import type { AgentStatus, BranchCommitSummary, ConnectionState, GitHostProjecti
 import { agentName, basename, isLiveSession, sessionDismissCommand, sessionIsImprover, sessionKeepsTerminalSurface, sessionLabel, sessionResumeActionLabel, taskJiraIssueKey } from "../model.js";
 import { newestPullRequests, taskCardTitle } from "../task-card-copy.js";
 import { agentActivityPriority, sessionState } from "../session-presentation.js";
-import { DoubleShiftDetector, keyboardPlatform, matchesShellShortcut, nativeProjectShortcutIndex, nativeShellCommandId, projectShortcutIndex, projectShortcutLabel, shellShortcutsBlocked, showsWindowDragRegion, type ShellCommand, type ShellShortcutId } from "../command-surface.js";
+import { DoubleShiftDetector, keyboardPlatform, matchesShellShortcut, shortcutLabel, nativeProjectShortcutIndex, nativeShellCommandId, projectShortcutIndex, projectShortcutLabel, shellShortcutsBlocked, showsWindowDragRegion, type ShellCommand, type ShellShortcutId } from "../command-surface.js";
 import { Icon } from "./Icon.js";
 import { SidebarFooterHoverCard } from "./SidebarFooterHoverCard.js";
 import { ProjectCheckoutHeader } from "./ProjectCheckoutHeader.js";
@@ -1547,7 +1547,7 @@ export function Shell(props: ShellProps) {
       disabled: !props.selectedProject, perform: () => setWorkspaceView("agents"),
     },
     ...(allProjectsAvailable ? [{
-      id: "view.allProjects", title: "All Projects", detail: "Show every Project's agents in the sidebar, grouped by Project or by state.", group: "Session", keywords: ["agents", "status", "across", "everywhere", "tab"],
+      id: "view.allProjects", title: "All Projects", detail: "Show every Project's agents in the sidebar, grouped by Project or by state.", group: "Session", keywords: ["agents", "status", "across", "everywhere", "tab"], shortcutId: "allProjects",
       perform: () => setWorkspaceView("allProjects"),
     } satisfies ShellCommand] : []),
     {
@@ -1642,7 +1642,7 @@ export function Shell(props: ShellProps) {
   selectProjectRef.current = selectProject;
 
   useEffect(() => {
-    const shortcutIds: readonly ShellShortcutId[] = ["newTerminal", "renameSession", "forkSession", "focusPreviousPane", "focusNextPane", "agentsView", "tasksView", "sourceControl", "steward"];
+    const shortcutIds: readonly ShellShortcutId[] = ["newTerminal", "renameSession", "forkSession", "focusPreviousPane", "focusNextPane", "agentsView", "tasksView", "sourceControl", "steward", "allProjects"];
     const keyDown = (event: KeyboardEvent) => {
       if (event.isComposing) return;
       if (matchesShellShortcut(event, "commandPalette", platform)) {
@@ -2562,6 +2562,7 @@ export function Shell(props: ShellProps) {
               <AllProjectsMenuItem
                 selected={allProjectsScope}
                 waitingCount={otherProjectsAttentionCount}
+                shortcut={shortcutLabel("allProjects", platform)}
                 select={() => { setWorkspaceView("allProjects"); closeProjectMenu(true); }}
               />
               <div className="project-menu-divider" role="separator" />

@@ -3098,6 +3098,7 @@ button.all-projects-group-head:hover, button.all-projects-group-head:focus-visib
 .all-projects-avatar svg { width: 12px; height: 12px; }
 .project-trigger-attention { position: absolute; top: 5px; left: 23px; }
 .project-menu button[role="menuitem"].all-projects-menu-item { grid-template-columns: 20px minmax(0,1fr) auto 14px; }
+.all-projects-menu-trailing { display: inline-flex; align-items: center; gap: 6px; }
 .all-projects-group-count { flex: none; margin-left: auto; color: var(--sidebar-dimmer); font: 600 9px/1 var(--font-mono); }
 .all-projects-row .row-actions { right: 5px; }
 .all-projects-row-quiet { opacity: .7; }

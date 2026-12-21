@@ -10,6 +10,7 @@ export function sidebarShortcutTips(platform: KeyboardPlatform): SidebarShortcut
     { label: "Fork agent", keys: shortcutLabel("forkSession", platform) },
     { label: "Rename session", keys: shortcutLabel("renameSession", platform) },
     { label: "Switch Project", keys: `${projectShortcutLabel(0, platform)!}–${PROJECT_SHORTCUT_LIMIT}` },
+    { label: "All Projects", keys: shortcutLabel("allProjects", platform) },
     { label: "New terminal", keys: shortcutLabel("newTerminal", platform) },
     { label: "Source Control", keys: shortcutLabel("sourceControl", platform) },
     { label: "Steward", keys: shortcutLabel("steward", platform) },
