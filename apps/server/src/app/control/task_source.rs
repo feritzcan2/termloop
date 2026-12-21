@@ -8,7 +8,9 @@ use termloop_core::{
     task_source_pull_request_candidate_json, task_source_pull_request_view_json,
     task_source_view_json,
 };
-use termloop_platform::{SecureCredentialError, SecureCredentialKey, SecureSecret};
+use termloop_platform::{
+    SecureCredentialError, SecureCredentialKey, SecureCredentialStore, SecureSecret,
+};
 use tokio::sync::Mutex;
 
 use super::super::AppState;
@@ -50,48 +52,64 @@ pub(in crate::app::control) async fn take_credentials(
     state: &AppState,
     source_ids: &[String],
 ) -> Result<CredentialEscrow, CoreError> {
-    let keys = source_ids
+    // Pull-request sources never store a credential: deleting them must not
+    // depend on a secure store a headless host may not have.
+    let credential_source_ids = state
+        .core
+        .lock()
+        .await
+        .task_sources_with_possible_credentials(source_ids);
+    let keys = credential_source_ids
         .iter()
         .map(|source_id| credential_key(source_id))
         .collect::<Result<Vec<_>, _>>()?;
     let store = state.secure_credentials.clone();
-    let values = tokio::task::spawn_blocking(move || {
-        let mut values = Vec::new();
-        for key in keys {
-            match store.get(&key) {
-                Ok(secret) => values.push((key, secret)),
-                Err(SecureCredentialError::NotFound) => {}
-                Err(error) => return Err(credential_error(error)),
-            }
-        }
-        let mut deleted = 0;
-        for (key, _) in &values {
-            match store.delete(key) {
-                Ok(()) | Err(SecureCredentialError::NotFound) => deleted += 1,
-                Err(error) => {
-                    let mut rollback_error = None;
-                    for (key, secret) in values.iter().take(deleted) {
-                        if let Err(error) = store.set(key, secret) {
-                            rollback_error.get_or_insert(error);
-                        }
-                    }
-                    if let Some(error) = rollback_error {
-                        return Err(credential_error(error));
-                    }
-                    return Err(credential_error(error));
-                }
-            }
-        }
-        Ok(values)
-    })
-    .await
-    .map_err(|_| CoreError::Store("secure credential worker failed".into()))??;
+    let values = tokio::task::spawn_blocking(move || escrow_credentials(store.as_ref(), keys))
+        .await
+        .map_err(|_| CoreError::Store("secure credential worker failed".into()))??;
     let previous_states =
         replace_credential_states(state, source_ids, TaskSourceCredentialPresence::None);
     Ok(CredentialEscrow {
         values,
         previous_states,
     })
+}
+
+/// Reads then deletes every stored credential for `keys`, rolling deletions
+/// back on failure. A key without a credential is skipped; any other store
+/// failure, including an unavailable store, refuses so no secret is orphaned.
+/// With no keys the store is never touched.
+fn escrow_credentials(
+    store: &dyn SecureCredentialStore,
+    keys: Vec<SecureCredentialKey>,
+) -> Result<Vec<(SecureCredentialKey, SecureSecret)>, CoreError> {
+    let mut values = Vec::new();
+    for key in keys {
+        match store.get(&key) {
+            Ok(secret) => values.push((key, secret)),
+            Err(SecureCredentialError::NotFound) => {}
+            Err(error) => return Err(credential_error(error)),
+        }
+    }
+    let mut deleted = 0;
+    for (key, _) in &values {
+        match store.delete(key) {
+            Ok(()) | Err(SecureCredentialError::NotFound) => deleted += 1,
+            Err(error) => {
+                let mut rollback_error = None;
+                for (key, secret) in values.iter().take(deleted) {
+                    if let Err(error) = store.set(key, secret) {
+                        rollback_error.get_or_insert(error);
+                    }
+                }
+                if let Some(error) = rollback_error {
+                    return Err(credential_error(error));
+                }
+                return Err(credential_error(error));
+            }
+        }
+    }
+    Ok(values)
 }
 
 pub(in crate::app::control) async fn restore_credentials(
@@ -998,5 +1016,89 @@ mod tests {
         assert!(validate_credential_parts("invalid", "token").is_err());
         assert!(validate_credential_parts("ada@example.com", "").is_err());
         assert!(validate_credential_parts("ada@example.com", "line\nbreak").is_err());
+    }
+
+    /// A store with no usable backend that counts every access.
+    #[derive(Default)]
+    struct UnavailableStore {
+        accesses: std::sync::atomic::AtomicUsize,
+    }
+
+    impl SecureCredentialStore for UnavailableStore {
+        fn set(
+            &self,
+            _: &SecureCredentialKey,
+            _: &SecureSecret,
+        ) -> Result<(), SecureCredentialError> {
+            self.accesses.fetch_add(1, Ordering::Relaxed);
+            Err(SecureCredentialError::Unavailable)
+        }
+        fn get(&self, _: &SecureCredentialKey) -> Result<SecureSecret, SecureCredentialError> {
+            self.accesses.fetch_add(1, Ordering::Relaxed);
+            Err(SecureCredentialError::Unavailable)
+        }
+        fn delete(&self, _: &SecureCredentialKey) -> Result<(), SecureCredentialError> {
+            self.accesses.fetch_add(1, Ordering::Relaxed);
+            Err(SecureCredentialError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn escrow_without_credential_keys_never_needs_the_secure_store() {
+        let store = UnavailableStore::default();
+        let values = escrow_credentials(&store, Vec::new()).unwrap();
+        assert!(values.is_empty());
+        assert_eq!(store.accesses.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn escrow_of_a_possible_jira_credential_refuses_when_the_store_is_unavailable() {
+        let store = UnavailableStore::default();
+        let error =
+            escrow_credentials(&store, vec![credential_key("jira-source").unwrap()]).unwrap_err();
+        assert!(
+            matches!(&error, CoreError::Store(message) if message.contains("unavailable")),
+            "{error:?}"
+        );
+    }
+
+    /// A store holding one credential whose delete fails: the escrow must
+    /// refuse and leave the credential in place.
+    struct UndeletableStore {
+        secret: std::sync::Mutex<Option<Vec<u8>>>,
+    }
+
+    impl SecureCredentialStore for UndeletableStore {
+        fn set(
+            &self,
+            _: &SecureCredentialKey,
+            secret: &SecureSecret,
+        ) -> Result<(), SecureCredentialError> {
+            *self.secret.lock().unwrap() = Some(secret.expose().to_vec());
+            Ok(())
+        }
+        fn get(&self, _: &SecureCredentialKey) -> Result<SecureSecret, SecureCredentialError> {
+            self.secret
+                .lock()
+                .unwrap()
+                .clone()
+                .and_then(SecureSecret::new)
+                .ok_or(SecureCredentialError::NotFound)
+        }
+        fn delete(&self, _: &SecureCredentialKey) -> Result<(), SecureCredentialError> {
+            Err(SecureCredentialError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn escrow_of_a_stored_jira_credential_refuses_and_keeps_it_when_delete_fails() {
+        let store = UndeletableStore {
+            secret: std::sync::Mutex::new(Some(b"secret".to_vec())),
+        };
+        assert!(escrow_credentials(&store, vec![credential_key("jira-source").unwrap()]).is_err());
+        assert_eq!(
+            store.secret.lock().unwrap().as_deref(),
+            Some(b"secret".as_slice())
+        );
     }
 }

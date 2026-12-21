@@ -313,6 +313,7 @@ impl CoreRuntime {
         let name = match params.get("name") {
             Some(Value::Null) => None,
             Some(Value::String(value)) => {
+                let value = crate::display_name("name", value)?;
                 let trimmed = value.trim();
                 if trimmed.chars().count() > 80 {
                     return Err(CoreError::InvalidParams("name".into()));

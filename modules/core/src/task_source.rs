@@ -1282,6 +1282,7 @@ fn refresh_request(source: &TaskSourceConfiguration) -> JiraSearchRequest {
 }
 
 fn normalized_name(value: String) -> Result<String, CoreError> {
+    let value = crate::display_name("name", &value)?;
     let value = value.trim();
     if value.is_empty() || value.len() > termloop_domain::TASK_SOURCE_NAME_MAX_BYTES {
         return Err(CoreError::InvalidParams("name".into()));
@@ -1314,8 +1315,16 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> String {
     value[..end].to_owned()
 }
 
+/// A Jira summary or pull request title is cleaned, never refused. One that
+/// cleans to nothing falls back to the issue or pull request reference.
 fn imported_title(candidate: &TaskSourceCandidateSnapshot) -> String {
-    truncate_utf8(candidate.title.trim(), TITLE_LIMIT)
+    let title = termloop_domain::clean_display_text(&candidate.title);
+    let title = if title.is_empty() {
+        termloop_domain::clean_display_text(&candidate.external_ref)
+    } else {
+        title
+    };
+    truncate_utf8(&title, TITLE_LIMIT)
 }
 
 fn imported_brief(candidate: &TaskSourceCandidateSnapshot) -> Option<String> {
@@ -1740,6 +1749,69 @@ mod tests {
         assert_eq!(
             fixture.runtime.task_source_candidates("source-1").unwrap()[0].state,
             "added"
+        );
+    }
+
+    #[test]
+    fn imported_titles_are_cleaned_and_source_names_refuse_unsafe_characters() {
+        let mut fixture = Fixture::new();
+        fixture.create_source();
+        let refresh = fixture.refresh("Fix\u{1b}[2J the\u{202e} build\nnow 🚀 Çağrı", "body");
+        let revision = fixture.runtime.state_revision();
+        let imported = fixture
+            .runtime
+            .import_task_source_candidate(
+                "source-1",
+                "10042",
+                1,
+                refresh.observation_sequence,
+                revision,
+                "task-imported".into(),
+                30,
+            )
+            .unwrap();
+        assert_eq!(imported.task["title"], "Fix[2J the build now 🚀 Çağrı");
+        let rename = |runtime: &mut CoreRuntime, name: &str| {
+            let view = runtime.task_source_view_by_id("source-1").unwrap();
+            let revision = runtime.state_revision();
+            runtime.update_task_source(
+                "source-1",
+                name.into(),
+                false,
+                view.configuration.site_base_url.clone(),
+                "assignedToMe",
+                vec![],
+                vec![],
+                None,
+                "review",
+                5,
+                300,
+                None,
+                view.configuration.generation,
+                revision,
+                40,
+            )
+        };
+        for name in ["Jira\u{1b}[31m", "Jira \u{202e}evil", "Jira\n\u{200b}"] {
+            let error = rename(&mut fixture.runtime, name).unwrap_err();
+            assert!(
+                matches!(&error, CoreError::InvalidParams(message) if message.starts_with("name contains U+")),
+                "{error:?}"
+            );
+        }
+        assert_eq!(
+            rename(&mut fixture.runtime, "Jira\r\n\tboard\n")
+                .unwrap()
+                .source
+                .name,
+            "Jira board"
+        );
+        assert_eq!(
+            rename(&mut fixture.runtime, "Çalışma 项目 👨\u{200d}👩\u{200d}👧")
+                .unwrap()
+                .source
+                .name,
+            "Çalışma 项目 👨\u{200d}👩\u{200d}👧"
         );
     }
 

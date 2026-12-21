@@ -120,7 +120,7 @@ test("source delete and refresh send the found generation; a Jira source is refu
   assert.match(deleted.human, /Deleted pull-request source src-1/);
   const refreshed = await runTeams(client, parseTeamsArgs("source-refresh", ["--source", "src-1"]), noFile);
   assert.deepEqual(client.calls.at(-1), { method: "taskSource.refresh", params: { sourceId: "src-1", expectedGeneration: 3 } });
-  assert.match(refreshed.human, /Refresh failed: GitHub refused the daemon's credentials \(credentialsInvalid\)\. Next: sign in the GitHub CLI/);
+  assert.match(refreshed.human, /Refresh failed: GitHub refused the daemon's credentials \(credentialsInvalid\)\. Next: as the OS user the daemon runs as, run gh auth login/);
   await assert.rejects(runTeams(client, parseTeamsArgs("source-delete", ["--source", "jira-1"]), noFile), /Jira source/);
   await assert.rejects(runTeams(client, parseTeamsArgs("source-delete", ["--source", "missing"]), noFile), /no pull-request source missing/);
 });
@@ -245,7 +245,7 @@ test("evaluator set refuses to widen Task automation silently, then sets it thro
     agentId: "claude", model: "sonnet", permission: "plan", reasoning: "high", kickoffMessage: "Go", expectedRevision: 20,
   });
   assert.match(output.human, /\[ok\] Evaluator agent: claude, model sonnet, reasoning high, from Project Task automation; runs with permission plan \(evaluator default\)/);
-  assert.match(output.human, /\[no\] Evaluator agent sign-in: signed out\. Next: sign in claude as the user the daemon runs as/);
+  assert.match(output.human, /\[no\] Evaluator agent sign-in: signed out\. Next: termloopctl agent login --agent claude/);
 });
 
 test("evaluator clear removes only the agent selection", async () => {
@@ -283,7 +283,7 @@ test("teams status on a fresh daemon says no, and what to run next, for every mi
   assert.equal(lines[0], "[ok] Project: Pilot at /srv/pilot");
   assert.equal(lines[1], "[ok] GitHub repository: github.com/acme/pilot");
   for (const line of lines.filter((entry) => entry.startsWith("[no]"))) assert.match(line, / Next: /, line);
-  assert.match(output.human, /\[no\] GitHub sign-in \(gh\): notAuthenticated\. Next: run gh auth login/);
+  assert.match(output.human, /\[no\] GitHub sign-in \(gh\): notAuthenticated\. Next: as the OS user the daemon runs as, run gh auth login .*ignores GH_TOKEN, GITHUB_TOKEN and GH_CONFIG_DIR/);
   assert.match(output.human, /\[no\] Pull-request source: none.*Next: termloopctl source create --project project-1/);
   assert.match(output.human, /\[no\] Evaluator agent: none.*Next: termloopctl evaluator set --project project-1/);
   assert.match(output.human, /\[no\] Playbook: none applied.*Next: termloopctl playbook apply --project project-1/);
@@ -302,7 +302,7 @@ test("teams status reports a failing source, publication failure, and a stuck ev
   });
   const output = await runTeams(fakeClient(responses), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
   assert.match(output.human, /\[\?\?\] GitHub repository: could not read: notFound: record not found/);
-  assert.match(output.human, /\[no\] Pull-request source Pull requests \(src-1\): enabled; tracks development, master; last successful refresh 1970-01-01T00:00:00\.000Z; failing: GitHub refused the daemon's credentials \(credentialsInvalid\)\. Next: sign in the GitHub CLI/);
+  assert.match(output.human, /\[no\] Pull-request source Pull requests \(src-1\): enabled; tracks development, master; last successful refresh 1970-01-01T00:00:00\.000Z; failing: GitHub refused the daemon's credentials \(credentialsInvalid\)\. Next: as the OS user the daemon runs as, run gh auth login/);
   assert.match(output.human, /\[no\] Verdict publication: on; last failure: .*\(permissionDenied\), 1 Task affected/);
   assert.match(output.human, /\[ok\] Playbook: revision 2, "PR": PR review -> done/);
   assert.match(output.human, /\[no\] Playbook runtime: 1 Task walking; 1 cannot be evaluated: .*\(noEvaluatorAgent\)\. Next: termloopctl evaluator set/);

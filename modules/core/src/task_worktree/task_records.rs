@@ -870,7 +870,7 @@ pub(super) fn display_branch_ref(reference: &str) -> Option<String> {
 }
 
 fn normalized_required_text(params: &Value, key: &str, limit: usize) -> Result<String, CoreError> {
-    let value = required_string(params, key)?;
+    let value = crate::display_name(key, &required_string(params, key)?)?;
     let value = value.trim();
     if value.chars().next().is_none() || value.chars().count() > limit {
         return Err(CoreError::InvalidParams(key.into()));

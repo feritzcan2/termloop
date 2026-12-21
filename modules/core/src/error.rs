@@ -314,6 +314,34 @@ pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreE
         .ok_or_else(|| CoreError::InvalidParams(key.to_owned()))
 }
 
+/// Refuses a name or title that holds a control, bidirectional, or invisible
+/// formatting character, tabs and line breaks included. For the fields that
+/// refused that whitespace before the rule existed. The refusal names the
+/// field and the code point, never the raw character, so it reads the same on
+/// any terminal.
+pub fn require_display_text(field: &str, value: &str) -> Result<(), CoreError> {
+    match termloop_domain::first_unsafe_display_character(value) {
+        None => Ok(()),
+        Some(character) => Err(unsafe_display_character(field, character)),
+    }
+}
+
+/// A name or title written by a command: each run of tabs, line breaks, and
+/// line or paragraph separators becomes one space, and any other control,
+/// bidirectional, or invisible formatting character is refused. The field's
+/// own trimming and length rules apply to the result.
+pub fn display_name(field: &str, value: &str) -> Result<String, CoreError> {
+    termloop_domain::normalize_display_name(value)
+        .map_err(|character| unsafe_display_character(field, character))
+}
+
+fn unsafe_display_character(field: &str, character: char) -> CoreError {
+    CoreError::InvalidParams(format!(
+        "{field} contains U+{:04X}, a control, bidirectional, or invisible formatting character; names must be plain text",
+        u32::from(character)
+    ))
+}
+
 pub(crate) fn store_error(error: termloop_store::StoreError) -> CoreError {
     match error {
         termloop_store::StoreError::NotFound => CoreError::NotFound,

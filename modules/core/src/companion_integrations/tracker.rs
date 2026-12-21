@@ -221,6 +221,7 @@ impl CoreRuntime {
         expected_revision: u64,
         updated_at_epoch_ms: u64,
     ) -> Result<Value, CoreError> {
+        let name = crate::display_name("name", &name)?;
         if !self.project_exists(project_id) {
             return Err(CoreError::NotFound);
         }
@@ -295,6 +296,7 @@ impl CoreRuntime {
         expected_revision: u64,
         updated_at_epoch_ms: u64,
     ) -> Result<Value, CoreError> {
+        let name = crate::display_name("name", &name)?;
         let current = self
             .store
             .tracker_configurations()

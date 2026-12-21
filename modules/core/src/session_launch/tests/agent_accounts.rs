@@ -403,3 +403,147 @@ fn a_claude_conversation_missing_from_its_account_fails_resume_without_retry() {
     assert!(!ResumeFailureReason::ProviderSessionUnavailable.is_retryable());
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn names_written_by_commands_normalise_pasted_whitespace_and_refuse_unsafe_characters() {
+    let root = std::env::temp_dir().join(format!("termloop-display-names-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut core =
+        CoreRuntime::open(root.join("state.json"), TerminalService::default(), 1).unwrap();
+    let project = core
+        .handle("project.create", json!({"name":"Names","folderPath":root}))
+        .unwrap();
+    let refused = |result: Result<Value, CoreError>, field: &str| {
+        assert!(
+            matches!(&result, Err(CoreError::InvalidParams(message))
+                if message.starts_with(&format!("{field} contains U+"))),
+            "{result:?}"
+        );
+    };
+
+    // Task create and rename (also the Steward's MCP task create/rename).
+    let task = |title: &str| json!({"projectId":project["id"],"title":title,"brief":null,"worktreeIntent":"none"});
+    refused(
+        core.handle("task.create", task("Fix\u{1b}]8;;x\u{7}")),
+        "title",
+    );
+    refused(core.handle("task.create", task("Fix \u{202d}it")), "title");
+    let created = core
+        .handle("task.create", task("Fix login\r\n\ton Safari\n"))
+        .unwrap();
+    assert_eq!(created["title"], "Fix login on Safari");
+    assert_eq!(
+        core.handle("task.create", task("Düzelt 修复 ✅")).unwrap()["title"],
+        "Düzelt 修复 ✅"
+    );
+    refused(
+        core.handle(
+            "task.rename",
+            json!({"taskId":created["id"],"title":"a\u{2067}b"}),
+        ),
+        "title",
+    );
+    let renamed = core
+        .handle(
+            "task.rename",
+            json!({"taskId":created["id"],"title":"Fix\tlogin\u{2028}now"}),
+        )
+        .unwrap();
+    assert_eq!(renamed["title"], "Fix login now");
+
+    // Agent account names refused tabs and line breaks before; they still do.
+    let account = |name: &str, revision: u64| json!({"agentId":"claude","name":name,"expectedRevision":revision});
+    let revision = core.state_revision();
+    refused(
+        core.handle("agent.accountCreate", account("Work\u{9b}31m", revision)),
+        "name",
+    );
+    refused(
+        core.handle("agent.accountCreate", account("Work\nlaptop", revision)),
+        "name",
+    );
+    assert_eq!(core.state_revision(), revision);
+    assert!(
+        core.handle("agent.accountCreate", account("İş hesabı", revision))
+            .is_ok()
+    );
+
+    // Run configurations.
+    let run = |name: &str, revision: u64| {
+        json!({
+            "projectId": project["id"], "name": name, "kind": "devServer",
+            "command": "npm run dev", "workingDirectory": ".", "env": [],
+            "setupCommand": null, "setupPolicy": "never", "urlAutoDetect": true,
+            "fallbackUrls": [], "autoOpenFirstUrl": false, "expectedRevision": revision
+        })
+    };
+    let revision = core.state_revision();
+    refused(
+        core.handle("runConfiguration.create", run("Dev\u{2060}", revision)),
+        "name",
+    );
+    refused(
+        core.handle("runConfiguration.create", run("Dev\u{1b}[1m", revision)),
+        "name",
+    );
+    assert_eq!(revision, core.state_revision());
+    let configuration = core
+        .handle("runConfiguration.create", run("Dev\tserver\n", revision))
+        .unwrap();
+    assert_eq!(configuration["configuration"]["name"], "Dev server ");
+
+    // Personal agent profiles.
+    let profile = |name: &str, revision: u64| {
+        json!({
+            "name": name, "description": "Reviews", "category": "Review",
+            "instructions": "Review the change.", "agentId": "claude",
+            "model": "default", "permission": "default", "reasoning": "default",
+            "expectedRevision": revision
+        })
+    };
+    let library_revision = core.agent_library_get().unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    refused(
+        core.handle(
+            "agent.profileCreate",
+            profile("Rev\u{202e}iewer", library_revision),
+        ),
+        "name",
+    );
+    let library = core
+        .handle(
+            "agent.profileCreate",
+            profile("Code\nreviewer", library_revision),
+        )
+        .unwrap();
+    assert!(
+        library["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|profile| profile["name"] == "Code reviewer"),
+        "{library}"
+    );
+
+    // Routines.
+    let routine = |core: &mut CoreRuntime, id: &str, name: &str| {
+        let revision = core.state_revision();
+        core.create_tracker_configuration(
+            id.into(),
+            project["id"].as_str().unwrap(),
+            termloop_domain::RoutineTriggerMode::OnDemand,
+            name.into(),
+            300,
+            termloop_domain::RoutineActionHandling::Off,
+            None,
+            None,
+            revision,
+            1,
+        )
+    };
+    refused(routine(&mut core, "routine-a", "PR\u{1b}[2J check"), "name");
+    let created = routine(&mut core, "routine-b", "PR\ncheck").unwrap();
+    assert_eq!(created["configuration"]["name"], "PR check");
+    let _ = std::fs::remove_dir_all(root);
+}

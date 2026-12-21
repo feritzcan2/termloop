@@ -474,8 +474,12 @@ fn parse_workflow_input(mut params: Value) -> Result<WorkflowConfigurationInput,
         .ok_or_else(|| CoreError::InvalidParams("params".into()))?;
     object.remove("projectId");
     object.remove("workflowId");
-    let input: WorkflowConfigurationWireInput =
+    let mut input: WorkflowConfigurationWireInput =
         serde_json::from_value(params).map_err(|_| CoreError::InvalidParams("workflow".into()))?;
+    input.name = crate::display_name("name", &input.name)?;
+    for step in &mut input.steps {
+        step.title = crate::display_name("step title", &step.title)?;
+    }
     let steps = input
         .steps
         .into_iter()
@@ -601,5 +605,33 @@ mod tests {
         let mut unknown = input();
         unknown["surprise"] = json!(true);
         assert!(parse_workflow_input(unknown).is_err());
+    }
+
+    #[test]
+    fn workflow_and_step_names_refuse_unsafe_characters() {
+        let mut named = input();
+        named["name"] = json!("Gözden geçir 🔍");
+        named["steps"][1]["title"] = json!("实现");
+        assert!(parse_workflow_input(named).is_ok());
+
+        let mut pasted = input();
+        pasted["name"] = json!("Review\r\nloop");
+        pasted["steps"][1]["title"] = json!("Implement\tand verify");
+        let pasted = parse_workflow_input(pasted).unwrap();
+        assert_eq!(pasted.name, "Review loop");
+        assert_eq!(pasted.steps[1].title, "Implement and verify");
+
+        let mut name = input();
+        name["name"] = json!("Review\u{202e}");
+        assert!(matches!(
+            parse_workflow_input(name),
+            Err(CoreError::InvalidParams(message)) if message.starts_with("name contains U+202E")
+        ));
+        let mut step = input();
+        step["steps"][1]["title"] = json!("Implement\n\u{7}");
+        assert!(matches!(
+            parse_workflow_input(step),
+            Err(CoreError::InvalidParams(message)) if message.starts_with("step title contains U+0007")
+        ));
     }
 }

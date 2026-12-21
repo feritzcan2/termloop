@@ -46,6 +46,7 @@ pub use error::{
     ProviderHistoryRepairUnavailableReason, SourceControlRefusal, TaskAgentStartStage,
     TaskAgentStartSuggestedAction, TaskWorktreeUnavailableReason,
 };
+pub use error::{display_name, require_display_text};
 pub(crate) use error::{json_error, required_string, store_error, terminal_error};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
 pub use runtime::AgentAccountSwitchPlan;

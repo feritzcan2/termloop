@@ -471,6 +471,28 @@ impl CoreRuntime {
             .ok_or(CoreError::NotFound)
     }
 
+    /// The ids among `source_ids` whose secure-store credential must be
+    /// escrowed before the source is deleted. A pull-request source never
+    /// stores a credential, so it is left out and its deletion never needs
+    /// the secure store. Any other id, including one no longer found, is
+    /// kept: a credential that cannot be ruled out is never skipped.
+    pub fn task_sources_with_possible_credentials(&self, source_ids: &[String]) -> Vec<String> {
+        source_ids
+            .iter()
+            .filter(|source_id| {
+                !self
+                    .store
+                    .task_source_configurations()
+                    .iter()
+                    .any(|source| {
+                        &source.id == *source_id
+                            && source.provider == TaskSourceProvider::GithubPullRequests
+                    })
+            })
+            .cloned()
+            .collect()
+    }
+
     pub(super) fn task_source_refresh_request(
         &self,
         source: &TaskSourceConfiguration,
@@ -948,6 +970,41 @@ pub(super) mod tests {
             ),
             Err(CoreError::RevisionConflict)
         ));
+    }
+
+    #[test]
+    fn only_non_pull_request_sources_may_hold_credentials() {
+        let mut fixture = Fixture::new(None);
+        fixture.create_source("pr-source", "review");
+        let revision = fixture.runtime.state_revision();
+        let project_id = fixture.project_id.clone();
+        fixture
+            .runtime
+            .create_task_source(
+                "jira-source".into(),
+                &project_id,
+                "Jira".into(),
+                "https://acme.atlassian.net".into(),
+                "assignedToMe",
+                vec![],
+                vec![],
+                None,
+                "review",
+                5,
+                300,
+                None,
+                revision,
+                20,
+            )
+            .unwrap();
+        assert_eq!(
+            fixture.runtime.task_sources_with_possible_credentials(&[
+                "pr-source".into(),
+                "jira-source".into(),
+                "unknown".into(),
+            ]),
+            vec!["jira-source".to_string(), "unknown".to_string()]
+        );
     }
 
     #[test]

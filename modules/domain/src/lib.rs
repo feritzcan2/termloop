@@ -18,6 +18,12 @@ pub use archive::{
     TaskArchiveOperationState, TaskArchiveSuspension, TaskArchiveTarget, TaskSuspensionReason,
 };
 
+mod display_text;
+pub use display_text::{
+    clean_display_text, first_unsafe_display_character, is_unsafe_display_character,
+    normalize_display_name,
+};
+
 mod configuration_version;
 pub use configuration_version::{
     CONFIGURATION_VERSION_CONTENT_MAX_BYTES, CONFIGURATION_VERSION_SUMMARY_MAX_BYTES,

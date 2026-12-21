@@ -126,7 +126,7 @@ fn personal_agent(params: &Value, id: String, version: u32) -> Result<PersonalAg
     let agent = PersonalAgent {
         id,
         version,
-        name: required_string(params, "name")?,
+        name: display_name(params)?,
         description: required_string(params, "description")?,
         category: required_string(params, "category")?,
         instructions: required_string(params, "instructions")?,
@@ -148,4 +148,10 @@ fn personal_agent(params: &Value, id: String, version: u32) -> Result<PersonalAg
     )
     .map_err(super::invocation_error)?;
     Ok(agent)
+}
+
+/// A personal agent's name: tabs and line breaks become a space, and other
+/// control, bidirectional, or invisible formatting characters are refused.
+fn display_name(params: &Value) -> Result<String, CoreError> {
+    crate::display_name("name", &required_string(params, "name")?)
 }

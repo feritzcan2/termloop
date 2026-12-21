@@ -1074,14 +1074,19 @@ async fn dispatch_inner(
                 let params =
                     serde_json::from_value::<protocol::AccessPairCreateParams>(request.params)
                         .expect("validated access pairing params");
-                state
-                    .access_plane
-                    .create_pairing(params.name, params.scope)
-                    .await
-                    .and_then(|invitation| {
-                        serde_json::to_value(invitation).map_err(|error| error.to_string())
-                    })
-                    .map_err(termloop_core::CoreError::Terminal)
+                // The device name becomes a stored device record and the
+                // name on its decisions; it must be plain text.
+                match termloop_core::display_name("name", &params.name) {
+                    Err(error) => Err(error),
+                    Ok(name) => state
+                        .access_plane
+                        .create_pairing(name, params.scope)
+                        .await
+                        .and_then(|invitation| {
+                            serde_json::to_value(invitation).map_err(|error| error.to_string())
+                        })
+                        .map_err(termloop_core::CoreError::Terminal),
+                }
             }
             "access.browserSet" => {
                 // Absent keeps a value and null clears the web root, a

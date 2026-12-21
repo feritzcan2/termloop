@@ -717,7 +717,10 @@ fn parse_configuration_input(mut params: Value) -> Result<RunConfigurationInput,
         object.remove("projectId");
         object.remove("configurationId");
     }
-    serde_json::from_value(params).map_err(|_| CoreError::InvalidParams("runConfiguration".into()))
+    let mut input: RunConfigurationInput = serde_json::from_value(params)
+        .map_err(|_| CoreError::InvalidParams("runConfiguration".into()))?;
+    input.name = crate::display_name("name", &input.name)?;
+    Ok(input)
 }
 
 fn detected_local_urls(text: &str) -> Vec<String> {

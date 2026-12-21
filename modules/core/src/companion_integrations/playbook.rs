@@ -36,6 +36,32 @@ struct PlaybookUpdateDraft {
     expected_revision: u64,
 }
 
+/// Refuses control, bidirectional, and invisible formatting characters in
+/// the names a Playbook update writes: pipeline names, step titles and
+/// approvers, and watch titles.
+fn draft_display_text(draft: &PlaybookUpdateDraft) -> Result<(), CoreError> {
+    crate::require_display_text("activePipelineName", &draft.active_pipeline_name)?;
+    let milestones = draft.milestones.iter().chain(
+        draft
+            .saved_pipelines
+            .iter()
+            .flat_map(|pipeline| pipeline.milestones.iter()),
+    );
+    for milestone in milestones {
+        crate::require_display_text("milestone title", &milestone.title)?;
+        if let Some(approver) = &milestone.approver {
+            crate::require_display_text("milestone approver", approver)?;
+        }
+    }
+    for pipeline in &draft.saved_pipelines {
+        crate::require_display_text("saved pipeline name", &pipeline.name)?;
+    }
+    for watch in draft.watches.iter().flatten() {
+        crate::require_display_text("watch title", &watch.title)?;
+    }
+    Ok(())
+}
+
 /// Tells a present `null` apart from an absent field.
 fn present_value<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -155,6 +181,7 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         let draft: PlaybookUpdateDraft = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("playbook".into()))?;
+        draft_display_text(&draft)?;
         if !self.project_exists(&draft.project_id) {
             return Err(CoreError::NotFound);
         }
@@ -1064,6 +1091,61 @@ mod tests {
                 revision,
             )
             .unwrap();
+    }
+
+    #[test]
+    fn playbook_names_refuse_unsafe_characters_before_any_write() {
+        let (path, folder, mut runtime, project_id) = runtime_with_empty_project();
+        let draft = |name: &str, title: &str, pipeline: &str| {
+            let mut milestone = milestone_value();
+            milestone["title"] = json!(title);
+            json!({
+                "projectId": project_id.clone(),
+                "activePipelineName": name,
+                "savedPipelines": [{"name": pipeline, "milestones": []}],
+                "milestones": [milestone],
+                "expectedPlaybookRevision": 0,
+            })
+        };
+        let revision = runtime.state_revision();
+        for (params, field) in [
+            (
+                draft("Ship\u{202e}", "PR approved", "Saved"),
+                "activePipelineName",
+            ),
+            (
+                draft("Ship", "PR\u{1b}[2J approved", "Saved"),
+                "milestone title",
+            ),
+            // Playbook names refused line breaks and tabs before this rule;
+            // they still do.
+            (
+                draft("Ship\nit", "PR approved", "Saved"),
+                "activePipelineName",
+            ),
+            (draft("Ship", "PR\tapproved", "Saved"), "milestone title"),
+            (
+                draft("Ship", "PR approved", "Saved\u{200b}"),
+                "saved pipeline name",
+            ),
+        ] {
+            let error = apply_playbook(&mut runtime, params, 1).unwrap_err();
+            assert!(
+                matches!(&error, CoreError::InvalidParams(message)
+                    if message.starts_with(&format!("{field} contains U+"))),
+                "{error:?}"
+            );
+        }
+        assert_eq!(runtime.state_revision(), revision);
+        let result = apply_playbook(
+            &mut runtime,
+            draft("Üretime çıkış 🚢", "PR onaylandı ✅", "保存"),
+            1,
+        )
+        .unwrap();
+        assert_eq!(result["playbook"]["activePipelineName"], "Üretime çıkış 🚢");
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

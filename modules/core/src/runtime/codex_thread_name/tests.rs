@@ -112,6 +112,29 @@ fn rename_is_persisted_projected_and_duplicate_events_do_not_write() {
             }),
         )
         .unwrap();
+    let pasted = fixture
+        .core
+        .handle(
+            "session.rename",
+            json!({"sessionId": "codex-live", "name": "Side\r\nbar\t"}),
+        )
+        .unwrap();
+    assert_eq!(pasted["name"], "Side bar");
+    fixture
+        .core
+        .handle(
+            "session.rename",
+            json!({"sessionId": "codex-live", "name": "Sidebar name"}),
+        )
+        .unwrap();
+    for name in ["Side\u{1b}[0m", "Side\u{202e}bar", "Side\n\u{200b}bar"] {
+        assert!(matches!(
+            fixture
+                .core
+                .handle("session.rename", json!({"sessionId": "codex-live", "name": name})),
+            Err(CoreError::InvalidParams(message)) if message.starts_with("name contains U+")
+        ));
+    }
     assert!(fixture.observe(Some("Next Codex name")).unwrap());
     assert!(fixture.observe(None).unwrap());
     assert!(!fixture.observe(None).unwrap());
@@ -190,6 +213,8 @@ fn invalid_adapter_names_cannot_bypass_the_session_name_invariant() {
         "".into(),
         " trailing ".into(),
         "bad\nname".into(),
+        "bad\u{202e}name".into(),
+        "bad\u{200b}name".into(),
         "x".repeat(81),
     ] {
         assert!(matches!(

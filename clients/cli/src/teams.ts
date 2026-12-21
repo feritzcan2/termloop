@@ -368,6 +368,12 @@ function when(epochMs: number | null | undefined): string {
   return typeof epochMs === "number" ? new Date(epochMs).toISOString() : "never";
 }
 
+/// How the daemon's `gh` finds its sign-in: it runs as the daemon's OS user
+/// with an allowlisted environment that keeps HOME and XDG_CONFIG_HOME but
+/// drops GH_TOKEN, GITHUB_TOKEN, and GH_CONFIG_DIR, so only that user's own
+/// `gh auth login` counts.
+const GH_SIGN_IN = "as the OS user the daemon runs as, run gh auth login (or gh auth login --with-token < token-file); the daemon's gh reads that user's ~/.config/gh (or $XDG_CONFIG_HOME/gh) and ignores GH_TOKEN, GITHUB_TOKEN and GH_CONFIG_DIR in the service environment. Check with gh auth status as that user";
+
 const SOURCE_FAILURES: Record<string, string> = {
   credentialsMissing: "GitHub is not signed in for the daemon's user",
   credentialsInvalid: "GitHub refused the daemon's credentials",
@@ -389,7 +395,7 @@ function nextForSourceFailure(reason: string, sourceId: string): string {
     case "credentialsMissing":
     case "credentialsInvalid":
     case "credentialsUnavailable":
-      return ` Next: sign in the GitHub CLI as the user the daemon runs as (gh auth login, or gh auth status to check), then ${retry}`;
+      return ` Next: ${GH_SIGN_IN}, then ${retry}`;
     case "scopeInvalid":
       return ` Next: make the Project folder a clone whose origin is the GitHub repository (git remote -v), then ${retry}`;
     case "providerUnavailable":
@@ -566,11 +572,13 @@ function evaluatorLines(projectId: string, facts: EvaluatorFacts): StatusLine[] 
   if (fromAutomation && fromSteward) lines[0]!.detail += ` A Steward agent (${plain(fromSteward.agentId)}) is the fallback.`;
   const capability = "value" in facts.capabilities ? facts.capabilities.value.find((entry) => entry.agent_id === chosen.agentId) : undefined;
   const auth = "value" in facts.auth ? facts.auth.value.find((entry) => entry.agentId === chosen.agentId) : undefined;
-  const signIn = `sign in ${plain(chosen.agentId)} as the user the daemon runs as on this server (run the ${plain(chosen.agentId)} CLI there and complete its login)`;
+  const signIn = chosen.agentId === "claude" || chosen.agentId === "codex"
+    ? `termloopctl agent login --agent ${chosen.agentId}`
+    : `sign in ${plain(chosen.agentId)} as the user the daemon runs as on this server`;
   if (!capability) {
     lines.push({ check: "Evaluator agent availability", ok: "error" in facts.capabilities ? null : false, detail: "error" in facts.capabilities ? `could not read agents: ${plain(facts.capabilities.error)}` : `this daemon does not offer ${plain(chosen.agentId)}.`, next: `termloopctl evaluator set --project ${projectId} --agent <claude|codex> --model <model>` });
   } else if (!capability.available) {
-    lines.push({ check: "Evaluator agent availability", ok: false, detail: `${plain(capability.label)} is not available here${capability.degraded_reason ? ` (${plain(capability.degraded_reason)})` : ""}.`, next: `install the ${plain(chosen.agentId)} CLI on the daemon's PATH and restart the daemon` });
+    lines.push({ check: "Evaluator agent availability", ok: false, detail: `${plain(capability.label)} is not available here${capability.degraded_reason ? ` (${plain(capability.degraded_reason)})` : ""}.`, next: chosen.agentId === "claude" || chosen.agentId === "codex" ? `termloopctl agent install --agent ${chosen.agentId} (or install its CLI on the daemon's PATH by hand), then termloopctl agent status` : `install the ${plain(chosen.agentId)} CLI on the daemon's PATH and restart the daemon` });
   } else {
     const version = capability.version ? ` ${plain(capability.version)}` : "";
     const degraded = capability.degraded_reason ? `, degraded: ${plain(capability.degraded_reason)}` : "";
@@ -637,8 +645,8 @@ function githubLine(integrations: Settled<{ integrations: IntegrationStatusDto[]
   if (connected) return { check, ok: true, detail: `connected${connected.account ? ` as ${plain(connected.account)}` : ""}${connected.credentialSource ? ` via ${plain(connected.credentialSource)}` : ""}` };
   const state = github[0]?.state ?? "notConfigured";
   const next = state === "notInstalled"
-    ? "install the GitHub CLI (gh) on the daemon's PATH, then gh auth login as the daemon's user"
-    : "run gh auth login as the user the daemon runs as (gh auth status shows the current state)";
+    ? `install the GitHub CLI (gh) on the daemon's PATH, then ${GH_SIGN_IN}`
+    : GH_SIGN_IN;
   return { check, ok: false, detail: `${plain(state)}.`, next };
 }
 

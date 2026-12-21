@@ -37,10 +37,12 @@ import { defaultRuntimeFile, readDiscovery } from "./platform/discovery.js";
 import { runDaemonService, type DaemonServiceAction } from "./platform/daemon-service.js";
 import { isMainModule } from "./platform/main-module.js";
 import { readTextFile } from "./platform/read-file.js";
+import { AGENT_COMMANDS, AGENT_METHODS, isAgentCommand, parseAgentArgs, runAgent, type AgentCommand, type AgentParams } from "./agent-auth.js";
+import { interruptSignal, readHiddenLine, readPipedLine, sleep, stdinIsTty, writeProgress } from "./platform/terminal-input.js";
 import { TEAMS_COMMANDS, TEAMS_GROUPS, isTeamsCommand, TEAMS_METHODS, examplePlaybookText, parseTeamsArgs, plain, runTeams, safeJson, type TeamsCommand, type TeamsParams } from "./teams.js";
 
 type ServiceCommand = `service-${DaemonServiceAction}`;
-type CliCommand = TeamsCommand | "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | "access-browser" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
+type CliCommand = TeamsCommand | AgentCommand | "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | "access-browser" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
 type CliBase = {
   json: boolean;
   url: string | undefined;
@@ -49,6 +51,7 @@ type CliBase = {
 };
 export type CliOptions =
   | (CliBase & { command: TeamsCommand; params: TeamsParams })
+  | (CliBase & { command: AgentCommand; params: AgentParams })
   | (CliBase & { command: ServiceCommand; params: { serverBinary?: string } })
   | (CliBase & { command: "version" | "capabilities" | "ping" | "access-status" | "access-disable" | "access-list" | "project-list" | "session-list"; params: EmptyParams })
   | (CliBase & { command: "access-enable"; params: AccessEnableParams })
@@ -81,13 +84,13 @@ export type CliOptions =
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
   const json = argv.includes("--json");
   const positional = argv.filter((arg) => !arg.startsWith("--"));
-  const grouped = positional[0] === "access" || positional[0] === "service" || (TEAMS_GROUPS as readonly string[]).includes(positional[0] ?? "");
+  const grouped = positional[0] === "access" || positional[0] === "service" || positional[0] === "agent" || (TEAMS_GROUPS as readonly string[]).includes(positional[0] ?? "");
   const command = (grouped && positional[1]
     ? `${positional[0]}-${positional[1]}`
     : positional[0]) as CliCommand | undefined;
-  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "access-browser", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close", ...TEAMS_COMMANDS];
+  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "access-browser", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close", ...TEAMS_COMMANDS, ...AGENT_COMMANDS];
   if (!command || !commands.includes(command)) {
-    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke|browser>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close|source <create|update|list|delete|refresh>|playbook <apply|show|runtime>|evaluator <show|set|clear>|teams status> [options]");
+    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke|browser>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close|source <create|update|list|delete|refresh>|playbook <apply|show|runtime>|evaluator <show|set|clear>|teams status|agent <status|install|login|logout>> [options]");
   }
   const option = (name: string) => {
     const index = argv.indexOf(name);
@@ -100,6 +103,10 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
   const base = { json, url, token, runtimeFile };
   if (isTeamsCommand(command)) {
     const params = parseTeamsArgs(command, argv);
+    return { ...base, command: params.command, params };
+  }
+  if (isAgentCommand(command)) {
+    const params = parseAgentArgs(command, argv);
     return { ...base, command: params.command, params };
   }
   if (command.startsWith("service-")) {
@@ -243,6 +250,7 @@ export function methodFor(command: CliOptions["command"]): Method {
     "task-cleanup": "task.cleanupWorktree",
     "agent-launch": "session.launchAgent", "session-list": "session.list", "session-list-archived": "session.listArchived", "session-inspect-archive": "session.inspectArchive", "session-archive": "session.archive", "session-restore-archived": "session.restoreArchived", "session-delete-archived": "session.deleteArchived", "session-rename": "session.rename", "session-terminate": "session.terminate", "session-resume": "session.resumeAgent", "session-fork": "session.forkAgent", "session-close": "session.close"
   };
+  if (isAgentCommand(command)) return AGENT_METHODS[command];
   if (isTeamsCommand(command)) {
     const method = TEAMS_METHODS[command];
     if (!method) throw new Error(`${command} reads several control methods`);
@@ -274,6 +282,24 @@ export async function run(options: CliOptions): Promise<void> {
       console.log(options.json ? safeJson(output.json) : output.human);
       return;
     }
+    if (isAgentOptions(options)) {
+      const interrupt = interruptSignal();
+      try {
+        const output = await runAgent(client, options.params, {
+          stdinIsTty: stdinIsTty(),
+          readHiddenLine,
+          readPipedLine,
+          progress: writeProgress,
+          sleep,
+          now: Date.now,
+          interrupt: interrupt.signal,
+        });
+        console.log(options.json ? safeJson(output.json) : output.human);
+      } finally {
+        interrupt.dispose();
+      }
+      return;
+    }
     const result = await callForOptions(client, options);
     if (options.json) console.log(safeJson(result));
     else if (options.command === "ping") console.log("pong");
@@ -285,6 +311,10 @@ export async function run(options: CliOptions): Promise<void> {
 
 function isTeamsOptions(options: CliOptions): options is Extract<CliOptions, { command: TeamsCommand }> {
   return isTeamsCommand(options.command);
+}
+
+function isAgentOptions(options: CliOptions): options is Extract<CliOptions, { command: AgentCommand }> {
+  return isAgentCommand(options.command);
 }
 
 function isServiceOptions(options: CliOptions): options is Extract<CliOptions, { command: ServiceCommand }> {
@@ -361,6 +391,8 @@ async function callForOptions(client: TermLoopControlClient, options: CliOptions
     case "playbook-apply": case "playbook-show": case "playbook-runtime":
     case "evaluator-show": case "evaluator-set": case "evaluator-clear": case "teams-status":
       throw new Error("Teams commands run through runTeams");
+    case "agent-status": case "agent-install": case "agent-login": case "agent-logout":
+      throw new Error("agent commands run through runAgent");
     case "version": return client.version();
     case "capabilities": return client.capabilities();
     case "ping": return client.ping();
@@ -423,6 +455,6 @@ if (await isMainModule(import.meta.url, process.argv[1])) {
     const code = typeof error === "object" && error && "code" in error ? String(error.code) : "clientError";
     // Daemon text may carry control characters; each line is printed inert.
     console.error(`${plain(code)}: ${controlErrorMessage(error).split("\n").map(plain).join("\n")}`);
-    process.exitCode = code === "unsupportedVersion" ? 4 : code === "unauthenticated" ? 3 : 2;
+    process.exitCode = code === "unsupportedVersion" ? 4 : code === "unauthenticated" ? 3 : code === "interrupted" ? 130 : 2;
   }
 }
