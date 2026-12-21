@@ -639,7 +639,14 @@ fn issue_links_are_invalid(state: &CurrentState) -> bool {
     state.issue_links.iter().enumerate().any(|(index, link)| {
         !state.tasks.iter().any(|task| task.id == link.task_id)
             || link.external_ref.is_empty()
-            || link.external_ref.len() > 85
+            || link.external_ref.len() > link.provider.external_ref_max_bytes()
+            || (link.provider == IssueLinkProvider::PullRequest
+                && (link.source_id.is_none()
+                    || link
+                        .url
+                        .as_deref()
+                        .and_then(termloop_domain::github_pull_request_repository)
+                        .is_none()))
             || link.source_id.as_ref().is_some_and(|value| {
                 value.is_empty()
                     || value.len() > 64
@@ -666,9 +673,7 @@ fn issue_links_are_invalid(state: &CurrentState) -> bool {
                     || url.contains(['?', '#', '@'])
             })
             || state.issue_links[index + 1..].iter().any(|candidate| {
-                (candidate.task_id == link.task_id
-                    && candidate.provider == IssueLinkProvider::Jira
-                    && link.provider == IssueLinkProvider::Jira)
+                (candidate.task_id == link.task_id && candidate.provider == link.provider)
                     || super::records::issue_link::same_source_issue(candidate, link)
                     || (super::records::issue_link::same_task_project(
                         &state.tasks,

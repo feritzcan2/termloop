@@ -259,6 +259,7 @@ fn archived_task_deletion_frees_its_jira_issue_for_a_fresh_import() {
                 refresh_interval_seconds: 900,
                 ignored_external_ids: vec![],
                 branch_naming: TaskSourceBranchNaming::Title,
+                tracked_branches: vec![],
                 created_at_epoch_ms: 1,
                 updated_at_epoch_ms: 1,
             },

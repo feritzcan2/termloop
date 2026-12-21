@@ -48,12 +48,7 @@ pub fn task_source_view_json(view: &TaskSourceView, credential_state: &str) -> V
             TaskSourceBranchNaming::IssueKey => "issueKey",
         },
         "credentialState": credential_state,
-        "runtimeState": match view.status {
-            TaskSourceRuntimeStatus::Idle => "idle",
-            TaskSourceRuntimeStatus::Refreshing => "refreshing",
-            TaskSourceRuntimeStatus::Attention => "attention",
-            TaskSourceRuntimeStatus::Disabled => "disabled",
-        },
+        "runtimeState": runtime_state(view.status),
         "failureReason": view.failure.map(task_source_failure_wire),
         "lastAttemptAtEpochMs": view.last_attempt_at_epoch_ms,
         "lastSuccessfulAtEpochMs": view.last_successful_at_epoch_ms,
@@ -84,6 +79,69 @@ pub fn task_source_candidate_json(candidate: &TaskSourceCandidateView) -> Value 
         "observedGeneration": candidate.observed_generation,
         "observationSequence": candidate.observation_sequence,
     })
+}
+
+/// A GitHub pull-request source. Never listed among Jira `sources`, so a
+/// client that only knows Jira never sees this shape.
+pub fn task_source_pull_request_view_json(view: &TaskSourceView) -> Value {
+    json!({
+        "id": view.configuration.id,
+        "projectId": view.configuration.project_id,
+        "provider": "githubPullRequests",
+        "name": view.configuration.name,
+        "enabled": view.configuration.enabled,
+        "generation": view.configuration.generation,
+        "trackedBranches": view.configuration.tracked_branches,
+        "importPolicy": match view.configuration.import_policy {
+            TaskSourceImportPolicy::Review => "review",
+            TaskSourceImportPolicy::AutoAdd => "autoAdd",
+        },
+        "autoImportActiveTaskLimit": view.configuration.auto_import_active_task_limit,
+        "refreshIntervalSeconds": view.configuration.refresh_interval_seconds,
+        "runtimeState": runtime_state(view.status),
+        "failureReason": view.failure.map(task_source_failure_wire),
+        "lastAttemptAtEpochMs": view.last_attempt_at_epoch_ms,
+        "lastSuccessfulAtEpochMs": view.last_successful_at_epoch_ms,
+        "retryAfterEpochMs": view.retry_after_epoch_ms,
+        "candidateCount": view.candidate_count,
+        "truncated": view.truncated,
+        "createdAtEpochMs": view.configuration.created_at_epoch_ms,
+        "updatedAtEpochMs": view.configuration.updated_at_epoch_ms,
+    })
+}
+
+/// `None` for a candidate without pull-request facts (a Jira candidate).
+pub fn task_source_pull_request_candidate_json(
+    candidate: &TaskSourceCandidateView,
+) -> Option<Value> {
+    let facts = candidate.candidate.pull_request.as_ref()?;
+    Some(json!({
+        "sourceId": candidate.source_id,
+        "externalId": candidate.candidate.external_id,
+        "number": facts.number,
+        "repositoryOwner": facts.repository_owner,
+        "repositoryName": facts.repository_name,
+        "url": candidate.candidate.url,
+        "title": candidate.candidate.title,
+        "baseBranch": facts.base_branch,
+        "headBranch": facts.head.name,
+        "draft": facts.draft,
+        "authorLogin": facts.author,
+        "updatedAtEpochMs": candidate.candidate.updated_at.parse::<u64>().unwrap_or(0),
+        "state": candidate.state,
+        "taskId": candidate.task_id,
+        "observedGeneration": candidate.observed_generation,
+        "observationSequence": candidate.observation_sequence,
+    }))
+}
+
+fn runtime_state(status: TaskSourceRuntimeStatus) -> &'static str {
+    match status {
+        TaskSourceRuntimeStatus::Idle => "idle",
+        TaskSourceRuntimeStatus::Refreshing => "refreshing",
+        TaskSourceRuntimeStatus::Attention => "attention",
+        TaskSourceRuntimeStatus::Disabled => "disabled",
+    }
 }
 
 pub fn task_source_failure_wire(reason: TaskSourceFailure) -> &'static str {

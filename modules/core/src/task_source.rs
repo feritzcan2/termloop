@@ -3,27 +3,35 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use termloop_domain::{
     IssueLink, IssueLinkProvider, IssueLinkSyncAuthority, TaskRecord, TaskSourceBranchNaming,
-    TaskSourceProvider, TaskSourceScope, TaskStatus,
+    TaskSourceScope, TaskStatus,
 };
 use termloop_providers::{JiraIssueSnapshot, JiraSearchRequest, JiraSearchResult, JiraSearchScope};
 use termloop_store::TaskSourceRemoteUpdate;
 
 pub use termloop_domain::{
-    TaskSourceBoardSelection, TaskSourceConfiguration, TaskSourceImportPolicy,
+    TaskSourceBoardSelection, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
     TaskSourceStatusSelection,
 };
 
 mod observer;
 mod projection;
 mod proposal;
+mod pull_request;
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
     TaskSourceStatusList, UnavailableTaskSourceRefreshObserver,
 };
-pub use projection::{task_source_candidate_json, task_source_failure_wire, task_source_view_json};
+pub use projection::{
+    task_source_candidate_json, task_source_failure_wire, task_source_pull_request_candidate_json,
+    task_source_pull_request_view_json, task_source_view_json,
+};
 pub(crate) use proposal::JiraTaskProposal;
 pub use proposal::JiraTaskProposalCreatePlan;
+pub use pull_request::{
+    TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
+    TaskSourceRefreshRequest,
+};
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -79,6 +87,7 @@ pub struct TaskSourceCandidateSnapshot {
     pub issue_type_name: Option<String>,
     pub epic_key: Option<String>,
     pub epic_summary: Option<String>,
+    pub pull_request: Option<TaskSourcePullRequestFacts>,
 }
 
 impl From<JiraIssueSnapshot> for TaskSourceCandidateSnapshot {
@@ -95,6 +104,7 @@ impl From<JiraIssueSnapshot> for TaskSourceCandidateSnapshot {
             issue_type_name: issue.issue_type_name,
             epic_key: issue.epic.as_ref().map(|epic| epic.key.clone()),
             epic_summary: issue.epic.and_then(|epic| epic.summary),
+            pull_request: None,
         }
     }
 }
@@ -140,16 +150,17 @@ pub struct TaskSourceCandidateView {
     pub observation_sequence: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TaskSourceRefreshPlan {
     pub source_id: String,
     pub generation: u64,
-    pub request: JiraSearchRequest,
+    pub request: TaskSourceRefreshRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskSourceRefreshOutcome {
     Success(JiraSearchResult),
+    Observed(TaskSourceObservation),
     Failure {
         reason: TaskSourceFailure,
         retry_after_seconds: Option<u64>,
@@ -227,6 +238,7 @@ impl CoreRuntime {
                 .map(source_branch_naming)
                 .transpose()?
                 .unwrap_or_default(),
+            tracked_branches: vec![],
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -273,6 +285,9 @@ impl CoreRuntime {
             .ok_or(CoreError::NotFound)?;
         if !self.project_exists(&source.project_id) {
             return Err(CoreError::NotFound);
+        }
+        if source.provider != TaskSourceProvider::Jira {
+            return Err(CoreError::InvalidParams("sourceId".into()));
         }
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
@@ -588,10 +603,15 @@ impl CoreRuntime {
         if refresh_is_active(entry, now_epoch_ms) {
             return Err(CoreError::InvalidParams("refreshInProgress".into()));
         }
+        let request = self.task_source_refresh_request(&source)?;
+        let entry = self
+            .task_source_runtime
+            .entries
+            .entry(source.id.clone())
+            .or_default();
         entry.refreshing = true;
         entry.refresh_started_at_epoch_ms = Some(now_epoch_ms);
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
-        let request = refresh_request(&source);
         Ok(TaskSourceRefreshPlan {
             source_id: source.id,
             generation: source.generation,
@@ -629,13 +649,12 @@ impl CoreRuntime {
         entry.refresh_started_at_epoch_ms = None;
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
         entry.observation_sequence = sequence;
-        match outcome {
-            TaskSourceRefreshOutcome::Success(result) => {
-                let mut truncated = result.truncated || result.issues.len() > 50;
+        match outcome.into_observation() {
+            Ok(result) => {
+                let mut truncated = result.truncated || result.candidates.len() > 50;
                 let mut current_ids = HashSet::new();
-                let mut candidates = Vec::with_capacity(result.issues.len().min(50));
-                for issue in result.issues.into_iter().take(50) {
-                    let candidate = TaskSourceCandidateSnapshot::from(issue);
+                let mut candidates = Vec::with_capacity(result.candidates.len().min(50));
+                for candidate in result.candidates.into_iter().take(50) {
                     if !current_ids.insert(candidate.external_id.clone()) {
                         truncated = true;
                         continue;
@@ -665,10 +684,7 @@ impl CoreRuntime {
                 entry.truncated = truncated;
                 entry.last_successful_at_epoch_ms = Some(now_epoch_ms);
             }
-            TaskSourceRefreshOutcome::Failure {
-                reason,
-                retry_after_seconds,
-            } => {
+            Err((reason, retry_after_seconds)) => {
                 entry.failure = Some(reason);
                 entry.retry_after_epoch_ms = retry_after_seconds
                     .and_then(|seconds| seconds.checked_mul(1_000))
@@ -721,7 +737,7 @@ impl CoreRuntime {
                     } else {
                         title
                     },
-                    brief: imported_brief(candidate),
+                    brief: pull_request::remote_brief(source, candidate, task),
                     external_updated_at: candidate.updated_at.clone(),
                 })
             })
@@ -885,7 +901,11 @@ impl CoreRuntime {
             developer_notes: Vec::new(),
             status: TaskStatus::Open,
             archived_at_epoch_ms: None,
-            branch: None,
+            branch: candidate
+                .candidate
+                .pull_request
+                .as_ref()
+                .map(|facts| facts.head.clone()),
             worktree: None,
             worktree_generation: 0,
             steward_brief_markdown: String::new(),
@@ -896,7 +916,7 @@ impl CoreRuntime {
         };
         let link = IssueLink {
             task_id: task.id.clone(),
-            provider: IssueLinkProvider::Jira,
+            provider: pull_request::issue_link_provider(source.provider),
             external_ref: candidate.candidate.external_ref,
             source_id: Some(source.id),
             external_id: Some(candidate.candidate.external_id),
@@ -1046,14 +1066,7 @@ impl CoreRuntime {
         self.store
             .issue_links()
             .iter()
-            .filter(|link| {
-                link.provider == IssueLinkProvider::Jira
-                    && link.external_id.as_deref() == Some(external_id)
-                    && link
-                        .url
-                        .as_deref()
-                        .is_some_and(|url| same_jira_site(url, &source.site_base_url))
-            })
+            .filter(|link| self.link_matches_source(source, link, external_id))
             .find_map(|link| {
                 self.source_project_task(source, &link.task_id)
                     .map(|task| (link, task))
@@ -1065,6 +1078,9 @@ impl CoreRuntime {
         source: &TaskSourceConfiguration,
         candidate: &TaskSourceCandidateSnapshot,
     ) -> Option<&'a TaskRecord> {
+        if source.provider == TaskSourceProvider::GithubPullRequests {
+            return self.pull_request_branch_holder(source, candidate);
+        }
         if !same_jira_site(&candidate.url, &source.site_base_url) {
             return None;
         }
@@ -1261,6 +1277,13 @@ mod tests {
     use super::*;
     use serde_json::json;
     use termloop_terminal::TerminalService;
+
+    fn jira_request(plan: &TaskSourceRefreshPlan) -> &JiraSearchRequest {
+        match &plan.request {
+            TaskSourceRefreshRequest::Jira(request) => request,
+            TaskSourceRefreshRequest::PullRequests(_) => panic!("expected a Jira request"),
+        }
+    }
 
     struct Fixture {
         runtime: CoreRuntime,
@@ -1948,7 +1971,7 @@ mod tests {
             .prepare_task_source_refresh("source-board", 1, 20)
             .unwrap();
         assert_eq!(
-            plan.request.scope,
+            jira_request(&plan).scope,
             JiraSearchScope::Boards {
                 board_ids: vec!["84".into(), "17".into()],
                 jql: Some(ASSIGNED_TO_ME_JQL.into()),
@@ -2010,7 +2033,7 @@ mod tests {
             .prepare_task_source_refresh("source-1", mutation.source.generation, 40)
             .unwrap();
         assert_eq!(
-            plan.request.scope,
+            jira_request(&plan).scope,
             JiraSearchScope::Boards {
                 board_ids: vec!["84".into()],
                 jql: Some(ASSIGNED_TO_ME_JQL.into()),

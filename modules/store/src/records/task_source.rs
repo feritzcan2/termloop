@@ -98,10 +98,42 @@ impl Store {
         if link.task_id != task.id {
             return Err(StoreError::ConstraintViolation);
         }
+        // A pull-request import arrives bound to the pull request's head
+        // branch (never a worktree); nothing else in its Project may hold it.
+        let mut task = task;
+        let branch = task.branch.take();
+        if let Some(binding) = &branch {
+            if binding.repository_root.is_empty() || binding.name.is_empty() {
+                return Err(StoreError::ConstraintViolation);
+            }
+            if let Some(holder) = self.state.tasks.iter().find(|candidate| {
+                candidate.project_id == task.project_id
+                    && candidate.branch.as_ref() == Some(binding)
+            }) {
+                return Err(StoreError::BranchHeld {
+                    task_id: holder.id.clone(),
+                });
+            }
+            if let Some(holder) = self.state.provisioning_operations.iter().find(|operation| {
+                operation.project_id == task.project_id
+                    && operation.spec.repository_root == binding.repository_root
+                    && operation.spec.branch_name == binding.name
+            }) {
+                return Err(StoreError::BranchHeld {
+                    task_id: holder.task_id.clone(),
+                });
+            }
+        }
+        let task_id = task.id.clone();
         let previous = self.state.clone();
-        let mutation =
-            super::task::insert_task_record(&mut self.state.tasks, task).and_then(|()| {
-                super::issue_link::insert_jira_issue_link_record(
+        let mutation = super::task::insert_task_record(&mut self.state.tasks, task)
+            .map(|()| {
+                if let Some(inserted) = self.state.tasks.iter_mut().find(|t| t.id == task_id) {
+                    inserted.branch = branch;
+                }
+            })
+            .and_then(|()| {
+                super::issue_link::insert_issue_link_record(
                     &self.state.tasks,
                     &self.state.task_source_configurations,
                     &mut self.state.issue_links,

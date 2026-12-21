@@ -87,6 +87,7 @@ mod repair;
 mod task_records;
 pub(crate) use task_records::{BRIEF_LIMIT, TITLE_LIMIT};
 
+pub(crate) use branch_binding::resolve_main_worktree_root;
 pub use branch_binding::{ObservedTaskBranchBinding, TaskBranchBindingPlan};
 pub(crate) use branch_commits::{BranchCommitSummaryCache, TaskBranchCommitProbe};
 pub use branch_commits::{

@@ -135,6 +135,17 @@ fn observe_repository(project_folder: &Path) -> Result<ProjectRepository, GitHos
         .and_then(|remotes| select_repository(&remotes))
 }
 
+/// The GitHub repository a Project folder's remotes name (`origin` first).
+/// Blocking: reads local Git configuration. Never call under the core lock.
+pub(crate) fn observe_project_github_repository(
+    project_folder: &Path,
+) -> Result<termloop_providers::GitHubRepository, GitHostProjectionReason> {
+    match observe_repository(project_folder)? {
+        ProjectRepository::Github(repository) => Ok(repository),
+        ProjectRepository::Azure(_) => Err(GitHostProjectionReason::UnsupportedHost),
+    }
+}
+
 impl RepositoryPullRequestListPlan {
     /// Blocking: runs Git and the provider CLI. Never call under the core lock.
     pub fn observe(self) -> Value {

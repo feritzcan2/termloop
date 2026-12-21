@@ -95,14 +95,15 @@ pub use playbook::{
     PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
 };
 pub use task_source::{
-    TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
+    GITHUB_PULL_REQUEST_SITE_BASE_URL, TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
     TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_MAX, TASK_SOURCE_BOARDS_MAX,
     TASK_SOURCE_EXTERNAL_ID_MAX_BYTES, TASK_SOURCE_IGNORED_MAX, TASK_SOURCE_JQL_MAX_BYTES,
     TASK_SOURCE_NAME_MAX_BYTES, TASK_SOURCE_REFRESH_MAX_SECONDS, TASK_SOURCE_REFRESH_MIN_SECONDS,
-    TASK_SOURCE_SITE_MAX_BYTES, TASK_SOURCE_STATUSES_MAX, TASK_SOURCES_PER_PROJECT_MAX,
-    TaskSourceBoardSelection, TaskSourceBranchNaming, TaskSourceConfiguration,
-    TaskSourceImportPolicy, TaskSourceProvider, TaskSourceScope, TaskSourceStatusSelection,
-    issue_key_branch_name,
+    TASK_SOURCE_SITE_MAX_BYTES, TASK_SOURCE_STATUSES_MAX, TASK_SOURCE_TRACKED_BRANCH_MAX_BYTES,
+    TASK_SOURCE_TRACKED_BRANCHES_MAX, TASK_SOURCES_PER_PROJECT_MAX, TaskSourceBoardSelection,
+    TaskSourceBranchNaming, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
+    TaskSourceScope, TaskSourceStatusSelection, github_pull_request_repository,
+    issue_key_branch_name, valid_tracked_branch_name,
 };
 
 pub use companion::{
@@ -548,6 +549,19 @@ pub struct TaskRecord {
 #[serde(rename_all = "camelCase")]
 pub enum IssueLinkProvider {
     Jira,
+    /// A pull request imported by a GitHub pull-request Task Source.
+    PullRequest,
+}
+
+impl IssueLinkProvider {
+    /// Byte bound for `IssueLink::external_ref`: a Jira key, or a pull
+    /// request's `owner/repository#number`.
+    pub const fn external_ref_max_bytes(self) -> usize {
+        match self {
+            Self::Jira => 85,
+            Self::PullRequest => 160,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

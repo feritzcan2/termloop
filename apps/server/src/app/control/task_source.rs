@@ -3,8 +3,10 @@ use std::sync::{Arc, Weak, atomic::Ordering};
 use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::{
-    CoreError, TaskSourceBoardList, TaskSourceFailure, TaskSourceRefreshOutcome,
-    TaskSourceStatusList, TaskSourceView, task_source_candidate_json, task_source_view_json,
+    CoreError, TaskSourceBoardList, TaskSourceFailure, TaskSourceProvider,
+    TaskSourceRefreshOutcome, TaskSourceStatusList, TaskSourceView, task_source_candidate_json,
+    task_source_pull_request_candidate_json, task_source_pull_request_view_json,
+    task_source_view_json,
 };
 use termloop_platform::{SecureCredentialError, SecureCredentialKey, SecureSecret};
 use tokio::sync::Mutex;
@@ -172,6 +174,15 @@ pub(super) async fn list(params: Value, state: &AppState) -> Result<Value, CoreE
         .lock()
         .ok()
         .map(|states| states.clone());
+    // Jira sources keep the released `sources` shape; pull-request sources
+    // appear only in the optional field newer clients read.
+    let (pull_request_views, views): (Vec<_>, Vec<_>) = views
+        .into_iter()
+        .partition(|view| view.configuration.provider == TaskSourceProvider::GithubPullRequests);
+    let pull_request_sources = pull_request_views
+        .iter()
+        .map(task_source_pull_request_view_json)
+        .collect::<Vec<_>>();
     let sources = views
         .iter()
         .map(|view| {
@@ -182,11 +193,15 @@ pub(super) async fn list(params: Value, state: &AppState) -> Result<Value, CoreE
             task_source_view_json(view, credential_state_wire(presence))
         })
         .collect::<Vec<_>>();
-    Ok(json!({
+    let mut result = json!({
         "sources": sources,
         "stateRevision": state_revision,
         "observationSequence": observation_sequence,
-    }))
+    });
+    if !pull_request_sources.is_empty() {
+        result["pullRequestSources"] = Value::Array(pull_request_sources);
+    }
+    Ok(result)
 }
 
 pub(super) async fn board_list(params: Value, state: &AppState) -> Result<Value, CoreError> {
@@ -210,6 +225,7 @@ pub(super) async fn board_list(params: Value, state: &AppState) -> Result<Value,
 pub(super) async fn board_list_stored(params: Value, state: &AppState) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<protocol::TaskSourceStoredBoardListParams>(params)
         .expect("validated stored Task Source board list params");
+    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -285,6 +301,7 @@ pub(super) async fn status_list_stored(
 ) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<protocol::TaskSourceStoredStatusListParams>(params)
         .expect("validated stored Task Source status list params");
+    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -421,6 +438,7 @@ pub(super) async fn credentials_set(params: Value, state: &AppState) -> Result<V
     let params = serde_json::from_value::<protocol::TaskSourceCredentialsSetParams>(params)
         .expect("validated Task Source credential params");
     validate_credential_parts(&params.email, &params.api_token)?;
+    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -532,9 +550,12 @@ pub(super) async fn refresh(params: Value, state: &AppState) -> Result<Value, Co
         params.expected_generation,
         now_epoch_ms,
     )?;
-    let outcome = observe_refresh(state, &plan).await;
+    let outcome = match super::task_source_pull_request::observe(&plan).await {
+        Some(outcome) => outcome,
+        None => observe_refresh(state, &plan).await,
+    };
     let failure = match &outcome {
-        TaskSourceRefreshOutcome::Success(_) => None,
+        TaskSourceRefreshOutcome::Success(_) | TaskSourceRefreshOutcome::Observed(_) => None,
         TaskSourceRefreshOutcome::Failure { reason, .. } => Some(*reason),
     };
     let applied = state.core.lock().await.apply_task_source_refresh(
@@ -587,18 +608,26 @@ pub(super) async fn candidate_list(params: Value, state: &AppState) -> Result<Va
         .expect("validated Task Source candidate list params");
     let core = state.core.lock().await;
     let view = core.task_source_view_by_id(&params.source_id)?;
-    let candidates = core
-        .task_source_candidates(&params.source_id)?
-        .iter()
-        .map(task_source_candidate_json)
-        .collect::<Vec<_>>();
-    Ok(json!({
+    let candidates = core.task_source_candidates(&params.source_id)?;
+    let pull_requests = view.configuration.provider == TaskSourceProvider::GithubPullRequests;
+    let mut result = json!({
         "sourceId": params.source_id,
-        "candidates": candidates,
+        "candidates": if pull_requests {
+            Vec::new()
+        } else {
+            candidates.iter().map(task_source_candidate_json).collect::<Vec<_>>()
+        },
         "lastSuccessfulAtEpochMs": view.last_successful_at_epoch_ms,
         "stateRevision": core.state_revision(),
         "observationSequence": view.observation_sequence,
-    }))
+    });
+    if pull_requests {
+        result["pullRequestCandidates"] = candidates
+            .iter()
+            .filter_map(task_source_pull_request_candidate_json)
+            .collect();
+    }
+    Ok(result)
 }
 
 pub(super) async fn candidate_import(params: Value, state: &AppState) -> Result<Value, CoreError> {
@@ -622,6 +651,9 @@ pub(super) async fn candidate_ignore(
     ignored: bool,
 ) -> Result<Value, CoreError> {
     let params = candidate_params(params);
+    // The result's `candidate` has the Jira shape, which a pull request
+    // cannot fill; ignoring is a Jira-source command.
+    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     let (candidate, source_generation, state_revision) =
@@ -679,7 +711,7 @@ async fn observe_refresh(
     };
     let failure = match &outcome {
         TaskSourceRefreshOutcome::Failure { reason, .. } => Some(*reason),
-        TaskSourceRefreshOutcome::Success(_) => None,
+        TaskSourceRefreshOutcome::Success(_) | TaskSourceRefreshOutcome::Observed(_) => None,
     };
     set_credential_state(state, &source_id, credential_presence_for_failure(failure));
     outcome
@@ -874,7 +906,7 @@ fn scope_kind(value: protocol::TaskSourceScopeKind) -> &'static str {
     }
 }
 
-fn import_policy(value: protocol::TaskSourceImportPolicy) -> &'static str {
+pub(super) fn import_policy(value: protocol::TaskSourceImportPolicy) -> &'static str {
     match value {
         protocol::TaskSourceImportPolicy::Review => "review",
         protocol::TaskSourceImportPolicy::AutoAdd => "autoAdd",
@@ -912,7 +944,7 @@ fn selected_statuses(
         .collect()
 }
 
-fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> {
+pub(super) fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> {
     let mut locks = state
         .task_source_refresh_locks
         .lock()
@@ -926,7 +958,7 @@ fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> {
     lock
 }
 
-async fn publish(state: &AppState, state_revision: u64, observation_sequence: u64) {
+pub(super) async fn publish(state: &AppState, state_revision: u64, observation_sequence: u64) {
     queue_commit_invalidation(
         state,
         CommitImpact::TaskSource,

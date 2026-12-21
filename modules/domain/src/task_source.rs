@@ -11,11 +11,19 @@ pub const TASK_SOURCE_REFRESH_MIN_SECONDS: u64 = 60;
 pub const TASK_SOURCE_REFRESH_MAX_SECONDS: u64 = 86_400;
 pub const TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT: u64 = 5;
 pub const TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_MAX: u64 = 50;
+pub const TASK_SOURCE_TRACKED_BRANCHES_MAX: usize = 10;
+pub const TASK_SOURCE_TRACKED_BRANCH_MAX_BYTES: usize = 255;
+/// The fixed site of a GitHub pull-request source. Its repository comes from
+/// the Project's Git remotes when it refreshes, never from configuration.
+pub const GITHUB_PULL_REQUEST_SITE_BASE_URL: &str = "https://github.com";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TaskSourceProvider {
     Jira,
+    /// Open pull requests of the Project's GitHub repository whose base
+    /// branch is one of the source's tracked branches.
+    GithubPullRequests,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -154,6 +162,10 @@ pub struct TaskSourceConfiguration {
     pub ignored_external_ids: Vec<String>,
     #[serde(default)]
     pub branch_naming: TaskSourceBranchNaming,
+    /// Base branches a GitHub pull-request source follows. Always empty for
+    /// Jira, and then omitted so stored Jira sources keep their exact shape.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracked_branches: Vec<String>,
     pub created_at_epoch_ms: u64,
     pub updated_at_epoch_ms: u64,
 }
@@ -165,7 +177,7 @@ impl TaskSourceConfiguration {
             && !self.project_id.trim().is_empty()
             && !self.name.trim().is_empty()
             && self.name.len() <= TASK_SOURCE_NAME_MAX_BYTES
-            && valid_site_base_url_shape(&self.site_base_url)
+            && self.provider_shape_is_valid()
             && self.scope.is_valid()
             && self.boards.len() <= TASK_SOURCE_BOARDS_MAX
             && self.boards.iter().enumerate().all(|(index, board)| {
@@ -204,6 +216,68 @@ impl TaskSourceConfiguration {
     }
 }
 
+impl TaskSourceConfiguration {
+    fn provider_shape_is_valid(&self) -> bool {
+        match self.provider {
+            TaskSourceProvider::Jira => {
+                valid_site_base_url_shape(&self.site_base_url) && self.tracked_branches.is_empty()
+            }
+            TaskSourceProvider::GithubPullRequests => {
+                self.site_base_url == GITHUB_PULL_REQUEST_SITE_BASE_URL
+                    && self.scope == TaskSourceScope::All
+                    && self.boards.is_empty()
+                    && self.statuses.is_empty()
+                    && self.branch_naming == TaskSourceBranchNaming::Title
+                    && !self.tracked_branches.is_empty()
+                    && self.tracked_branches.len() <= TASK_SOURCE_TRACKED_BRANCHES_MAX
+                    && self
+                        .tracked_branches
+                        .iter()
+                        .enumerate()
+                        .all(|(index, branch)| {
+                            valid_tracked_branch_name(branch)
+                                && !self.tracked_branches[index + 1..].contains(branch)
+                        })
+            }
+        }
+    }
+}
+
+/// A plain Git branch name as GitHub reports a pull request's base: no
+/// surrounding whitespace, control characters, or option-like prefix.
+pub fn valid_tracked_branch_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= TASK_SOURCE_TRACKED_BRANCH_MAX_BYTES
+        && value.trim() == value
+        && !value.starts_with('-')
+        && !value.starts_with("refs/")
+        && !value.chars().any(char::is_control)
+}
+
+/// `owner/repository` of an exact
+/// `https://github.com/<owner>/<repository>/pull/<number>` URL, in the case the
+/// URL spells it. GitHub repository names are case-insensitive, so callers
+/// compare the result with `eq_ignore_ascii_case`.
+pub fn github_pull_request_repository(url: &str) -> Option<&str> {
+    let path = url
+        .strip_prefix(GITHUB_PULL_REQUEST_SITE_BASE_URL)?
+        .strip_prefix('/')?;
+    let (repository, number) = path.rsplit_once("/pull/")?;
+    let (owner, name) = repository.split_once('/')?;
+    let segment = |value: &str| {
+        !value.is_empty()
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    };
+    (segment(owner)
+        && segment(name)
+        && !number.is_empty()
+        && !number.starts_with('0')
+        && number.bytes().all(|byte| byte.is_ascii_digit()))
+    .then_some(repository)
+}
+
 fn valid_site_base_url_shape(value: &str) -> bool {
     let Some(host) = value.strip_prefix("https://") else {
         return false;
@@ -238,9 +312,57 @@ mod tests {
             refresh_interval_seconds: 900,
             ignored_external_ids: vec![],
             branch_naming: TaskSourceBranchNaming::Title,
+            tracked_branches: vec![],
             created_at_epoch_ms: 1,
             updated_at_epoch_ms: 1,
         }
+    }
+
+    fn pull_request_configuration() -> TaskSourceConfiguration {
+        TaskSourceConfiguration {
+            provider: TaskSourceProvider::GithubPullRequests,
+            name: "Pull requests".into(),
+            site_base_url: GITHUB_PULL_REQUEST_SITE_BASE_URL.into(),
+            scope: TaskSourceScope::All,
+            tracked_branches: vec!["main".into(), "release/2.0".into()],
+            ..configuration()
+        }
+    }
+
+    #[test]
+    fn pull_request_sources_need_bounded_unique_tracked_branches_and_no_jira_shape() {
+        assert!(pull_request_configuration().is_valid());
+        let mut invalid = pull_request_configuration();
+        invalid.tracked_branches.clear();
+        assert!(!invalid.is_valid());
+        let mut invalid = pull_request_configuration();
+        invalid.tracked_branches = vec!["main".into(), "main".into()];
+        assert!(!invalid.is_valid());
+        let mut invalid = pull_request_configuration();
+        invalid.tracked_branches = (0..=TASK_SOURCE_TRACKED_BRANCHES_MAX)
+            .map(|index| format!("b{index}"))
+            .collect();
+        assert!(!invalid.is_valid());
+        for bad in [" main", "-x", "refs/heads/main", "a\nb", ""] {
+            let mut invalid = pull_request_configuration();
+            invalid.tracked_branches = vec![bad.into()];
+            assert!(!invalid.is_valid(), "{bad:?}");
+        }
+        let mut invalid = pull_request_configuration();
+        invalid.site_base_url = "https://example.atlassian.net".into();
+        assert!(!invalid.is_valid());
+        let mut invalid = pull_request_configuration();
+        invalid.scope = TaskSourceScope::AssignedToMe;
+        assert!(!invalid.is_valid());
+        let mut invalid = pull_request_configuration();
+        invalid.boards = vec![TaskSourceBoardSelection {
+            id: "84".into(),
+            name: "Payments".into(),
+        }];
+        assert!(!invalid.is_valid());
+        let mut jira_with_branches = configuration();
+        jira_with_branches.tracked_branches = vec!["main".into()];
+        assert!(!jira_with_branches.is_valid());
     }
 
     #[test]
@@ -313,5 +435,28 @@ mod tests {
         let mut invalid = configuration();
         invalid.auto_import_active_task_limit = TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_MAX + 1;
         assert!(!invalid.is_valid());
+    }
+
+    #[test]
+    fn github_pull_request_repository_accepts_only_exact_pull_request_urls() {
+        assert_eq!(
+            github_pull_request_repository("https://github.com/Acme/Widgets.rs/pull/42"),
+            Some("Acme/Widgets.rs")
+        );
+        for url in [
+            "http://github.com/acme/widgets/pull/42",
+            "https://github.com.evil/acme/widgets/pull/42",
+            "https://github.comacme/widgets/pull/42",
+            "https://github.com/acme/pull/42",
+            "https://github.com/acme/widgets/extra/pull/42",
+            "https://github.com/acme/wid gets/pull/42",
+            "https://github.com/acme/widgets/pull/",
+            "https://github.com/acme/widgets/pull/042",
+            "https://github.com/acme/widgets/pull/42?x=1",
+            "https://github.com/acme/widgets/pull/42/files",
+            "https://github.com//widgets/pull/42",
+        ] {
+            assert_eq!(github_pull_request_repository(url), None, "{url}");
+        }
     }
 }

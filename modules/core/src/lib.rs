@@ -72,11 +72,14 @@ pub use task_source::{
     TaskSourceBoardList, TaskSourceBoardObserver, TaskSourceBoardSelection,
     TaskSourceCandidateSnapshot, TaskSourceCandidateView, TaskSourceConfiguration,
     TaskSourceDelete, TaskSourceFailure, TaskSourceImport, TaskSourceImportPolicy,
-    TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation, TaskSourceRefreshApply,
-    TaskSourceRefreshObserver, TaskSourceRefreshOutcome, TaskSourceRefreshPlan,
-    TaskSourceRuntimeStatus, TaskSourceStatus, TaskSourceStatusList, TaskSourceStatusSelection,
-    TaskSourceView, UnavailableTaskSourceRefreshObserver, task_source_candidate_json,
-    task_source_failure_wire, task_source_view_json,
+    TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation, TaskSourceObservation,
+    TaskSourceProvider, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
+    TaskSourceRefreshApply, TaskSourceRefreshObserver, TaskSourceRefreshOutcome,
+    TaskSourceRefreshPlan, TaskSourceRefreshRequest, TaskSourceRuntimeStatus, TaskSourceStatus,
+    TaskSourceStatusList, TaskSourceStatusSelection, TaskSourceView,
+    UnavailableTaskSourceRefreshObserver, task_source_candidate_json, task_source_failure_wire,
+    task_source_pull_request_candidate_json, task_source_pull_request_view_json,
+    task_source_view_json,
 };
 pub use task_worktree::archive::TaskArchiveRetirementPlan;
 pub use task_worktree::{
@@ -90,6 +93,7 @@ pub use termloop_domain::PlaybookStewardRequestKind;
 pub use termloop_domain::ProjectTaskAutomationConfiguration;
 pub use termloop_domain::RoutineActionHandling;
 pub use termloop_domain::RoutineTriggerMode;
+pub use termloop_domain::TaskBranchBinding;
 pub use termloop_domain::{AutoCompactionSettings, PlaybookEvaluatorSettings};
 pub use termloop_domain::{ImproverSessionTarget, ImproverSessionTargetKind};
 /// Re-exported so the daemon composition root can map the keep-awake

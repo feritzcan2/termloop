@@ -12,6 +12,7 @@ mod openai_voice;
 mod pull_request_changes;
 mod pull_request_people;
 mod repository_pull_requests;
+mod tracked_branch_pull_requests;
 
 pub use claude_usage::{
     AgentUsageWindow, AgentUsageWindowKind, ClaudeUsageError, claude_keychain_service,
@@ -56,6 +57,11 @@ pub use jira_write::{
 
 pub use repository_pull_requests::{
     RepositoryPullRequest, RepositoryPullRequestFilter, RepositoryPullRequestList,
+};
+
+pub use tracked_branch_pull_requests::{
+    MAX_TRACKED_BASE_BRANCHES, MAX_TRACKED_BRANCH_PULL_REQUESTS, PullRequestAuthorAssociation,
+    TrackedBranchPullRequest, TrackedBranchPullRequestList, valid_tracked_base_branch,
 };
 
 pub use pull_request_changes::{

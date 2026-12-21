@@ -3,7 +3,9 @@ use termloop_providers::{
     JiraIssueSource, JiraIssueWriter, JiraSearchError,
 };
 
-use super::{TaskSourceFailure, TaskSourceRefreshOutcome, TaskSourceRefreshPlan};
+use super::{
+    TaskSourceFailure, TaskSourceRefreshOutcome, TaskSourceRefreshPlan, TaskSourceRefreshRequest,
+};
 use crate::CoreError;
 
 /// Executes the blocking provider observation owned by the Task Source boundary.
@@ -167,10 +169,19 @@ impl TaskSourceRefreshObserver for JiraTaskSourceRefreshObserver {
         email: &str,
         api_token: &str,
     ) -> TaskSourceRefreshOutcome {
-        self.client
-            .search(&plan.request, JiraCredential { email, api_token })
-            .map(TaskSourceRefreshOutcome::Success)
-            .unwrap_or_else(TaskSourceRefreshOutcome::from)
+        match &plan.request {
+            TaskSourceRefreshRequest::Jira(request) => self
+                .client
+                .search(request, JiraCredential { email, api_token })
+                .map(TaskSourceRefreshOutcome::Success)
+                .unwrap_or_else(TaskSourceRefreshOutcome::from),
+            // Pull-request sources hold no Jira credential; they never reach
+            // a Jira observer.
+            TaskSourceRefreshRequest::PullRequests(_) => TaskSourceRefreshOutcome::Failure {
+                reason: TaskSourceFailure::ProviderUnavailable,
+                retry_after_seconds: None,
+            },
+        }
     }
 }
 
@@ -266,12 +277,12 @@ mod tests {
             &TaskSourceRefreshPlan {
                 source_id: "source-1".into(),
                 generation: 1,
-                request: termloop_providers::JiraSearchRequest {
+                request: TaskSourceRefreshRequest::Jira(termloop_providers::JiraSearchRequest {
                     site_base_url: "https://example.atlassian.net".into(),
                     scope: termloop_providers::JiraSearchScope::Jql(
                         "assignee = currentUser()".into(),
                     ),
-                },
+                }),
             },
             "user@example.com",
             "token",

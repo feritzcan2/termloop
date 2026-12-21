@@ -1364,6 +1364,12 @@ async fn dispatch_inner(
             }
             "taskSource.create" => super::task_source::create(request.params, state).await,
             "taskSource.update" => super::task_source::update(request.params, state).await,
+            "taskSource.pullRequestCreate" => {
+                super::task_source_pull_request::create(request.params, state).await
+            }
+            "taskSource.pullRequestUpdate" => {
+                super::task_source_pull_request::update(request.params, state).await
+            }
             "taskSource.credentialsSet" => {
                 super::task_source::credentials_set(request.params, state).await
             }

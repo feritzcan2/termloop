@@ -1,0 +1,1039 @@
+//! GitHub pull requests on tracked branches as a Task Source.
+//!
+//! A pull-request source names base branches; each refresh lists the open pull
+//! requests of the Project's GitHub repository (resolved from its remotes,
+//! `origin` first) whose base is one of them. Only a pull request whose head
+//! branch lives in that same repository and whose author is an owner, member,
+//! or collaborator becomes a candidate; the import policy then turns
+//! candidates into Open Tasks bound to the head branch, with no worktree.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use termloop_domain::{
+    GITHUB_PULL_REQUEST_SITE_BASE_URL, IssueLink, IssueLinkProvider, TaskBranchBinding, TaskRecord,
+    TaskSourceBranchNaming, TaskSourceProvider, TaskSourceScope, github_pull_request_repository,
+};
+use termloop_gitio::{GitRefName, GitRunner};
+use termloop_providers::{
+    GitHubClient, GitHubRepository, JiraSearchRequest, ProviderFailure,
+    PullRequestAuthorAssociation, PullRequestState, TrackedBranchPullRequestList,
+};
+
+use super::{
+    TaskSourceCandidateSnapshot, TaskSourceConfiguration, TaskSourceFailure, TaskSourceMutation,
+    TaskSourceRefreshOutcome, next_updated_at, normalized_name, refresh_request, same_jira_site,
+    source_import_policy,
+};
+use crate::companion_integrations::GitHostProjectionReason;
+use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
+use crate::{CoreError, CoreRuntime, store_error};
+
+const GIT_DEADLINE: Duration = Duration::from_millis(2_500);
+const PROVIDER_DEADLINE: Duration = Duration::from_secs(8);
+
+/// What one refresh asks its provider for.
+#[derive(Debug, Clone)]
+pub enum TaskSourceRefreshRequest {
+    Jira(JiraSearchRequest),
+    PullRequests(TaskSourcePullRequestRefresh),
+}
+
+/// Everything a pull-request refresh needs outside the core lock.
+#[derive(Clone)]
+pub struct TaskSourcePullRequestRefresh {
+    project_folder: PathBuf,
+    tracked_branches: Vec<String>,
+    github: Option<GitHubClient>,
+}
+
+impl std::fmt::Debug for TaskSourcePullRequestRefresh {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TaskSourcePullRequestRefresh")
+            .field("tracked_branches", &self.tracked_branches)
+            .field("github", &self.github.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Provider-neutral result of a successful refresh.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSourceObservation {
+    pub candidates: Vec<TaskSourceCandidateSnapshot>,
+    pub truncated: bool,
+}
+
+/// Pull-request facts a candidate carries beyond the provider-neutral shape.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskSourcePullRequestFacts {
+    pub number: u64,
+    pub repository_owner: String,
+    pub repository_name: String,
+    pub base_branch: String,
+    /// The head branch in the Project's main checkout. The Task imported from
+    /// this candidate is bound to it.
+    pub head: TaskBranchBinding,
+    pub draft: bool,
+    pub author: Option<String>,
+}
+
+impl TaskSourceRefreshOutcome {
+    pub(super) fn into_observation(
+        self,
+    ) -> Result<TaskSourceObservation, (TaskSourceFailure, Option<u64>)> {
+        match self {
+            Self::Success(result) => Ok(TaskSourceObservation {
+                truncated: result.truncated,
+                candidates: result.issues.into_iter().map(Into::into).collect(),
+            }),
+            Self::Observed(observation) => Ok(observation),
+            Self::Failure {
+                reason,
+                retry_after_seconds,
+            } => Err((reason, retry_after_seconds)),
+        }
+    }
+}
+
+impl TaskSourcePullRequestRefresh {
+    /// Blocking: runs Git and `gh`. Never call under the core lock.
+    pub fn observe(&self) -> TaskSourceRefreshOutcome {
+        match self.observe_candidates() {
+            Ok(observation) => TaskSourceRefreshOutcome::Observed(observation),
+            Err((reason, retry_after_seconds)) => TaskSourceRefreshOutcome::Failure {
+                reason,
+                retry_after_seconds,
+            },
+        }
+    }
+
+    fn observe_candidates(
+        &self,
+    ) -> Result<TaskSourceObservation, (TaskSourceFailure, Option<u64>)> {
+        let scope_invalid = (TaskSourceFailure::ScopeInvalid, None);
+        let repository = observe_project_github_repository(&self.project_folder).map_err(
+            |reason| match reason {
+                GitHostProjectionReason::GitUnavailable
+                | GitHostProjectionReason::UnsupportedGit
+                | GitHostProjectionReason::Timeout => {
+                    (TaskSourceFailure::ProviderUnavailable, None)
+                }
+                _ => scope_invalid,
+            },
+        )?;
+        let runner = GitRunner::discover_with_timeout(GIT_DEADLINE)
+            .map_err(|_| (TaskSourceFailure::ProviderUnavailable, None))?;
+        let (_, main_root) = crate::task_worktree::resolve_main_worktree_root(
+            &runner,
+            &self.project_folder,
+            &self.project_folder,
+        )
+        .map_err(|_| scope_invalid)?;
+        let repository_root = main_root
+            .into_os_string()
+            .into_string()
+            .map_err(|_| scope_invalid)?;
+        let list = self
+            .github
+            .as_ref()
+            .ok_or((TaskSourceFailure::ProviderUnavailable, None))?
+            .list_tracked_branch_pull_requests(
+                &repository,
+                &self.tracked_branches,
+                PROVIDER_DEADLINE,
+            )
+            .map_err(|failure| (provider_failure(failure), retry_after(failure)))?;
+        Ok(pull_request_candidates(&repository, &repository_root, list))
+    }
+}
+
+fn provider_failure(failure: ProviderFailure) -> TaskSourceFailure {
+    match failure {
+        ProviderFailure::Unauthorized => TaskSourceFailure::CredentialsInvalid,
+        ProviderFailure::RateLimited => TaskSourceFailure::RateLimited,
+        ProviderFailure::OutputLimit => TaskSourceFailure::ResponseTooLarge,
+        ProviderFailure::MalformedResponse => TaskSourceFailure::MalformedResponse,
+        ProviderFailure::ProviderUnavailable
+        | ProviderFailure::Offline
+        | ProviderFailure::Timeout
+        | ProviderFailure::ProviderFailure => TaskSourceFailure::ProviderUnavailable,
+    }
+}
+
+fn retry_after(failure: ProviderFailure) -> Option<u64> {
+    (failure == ProviderFailure::RateLimited).then_some(60)
+}
+
+/// Whether a listed pull request may start work: its head branch is in the
+/// source's own repository (no fork, no deleted head repository) and its
+/// author is trusted by that repository.
+pub(super) fn trusted_pull_request(
+    repository: &GitHubRepository,
+    pull_request: &termloop_providers::TrackedBranchPullRequest,
+) -> bool {
+    let summary = &pull_request.summary;
+    let same_repository = summary
+        .head_repository_owner
+        .eq_ignore_ascii_case(&repository.owner)
+        && summary
+            .head_repository_name
+            .eq_ignore_ascii_case(&repository.name);
+    !pull_request.cross_repository
+        && same_repository
+        && matches!(
+            pull_request.author_association,
+            PullRequestAuthorAssociation::Owner
+                | PullRequestAuthorAssociation::Member
+                | PullRequestAuthorAssociation::Collaborator
+        )
+        && matches!(
+            summary.state,
+            PullRequestState::Open | PullRequestState::Draft
+        )
+}
+
+pub(super) fn pull_request_candidates(
+    repository: &GitHubRepository,
+    repository_root: &str,
+    list: TrackedBranchPullRequestList,
+) -> TaskSourceObservation {
+    let candidates = list
+        .pull_requests
+        .into_iter()
+        .filter(|pull_request| trusted_pull_request(repository, pull_request))
+        .filter_map(|pull_request| {
+            let summary = pull_request.summary;
+            let mut full_ref = b"refs/heads/".to_vec();
+            full_ref.extend_from_slice(summary.head_branch.as_bytes());
+            GitRefName::from_bytes(full_ref).ok()?;
+            let draft = summary.state == PullRequestState::Draft;
+            Some(TaskSourceCandidateSnapshot {
+                external_id: summary.number.to_string(),
+                external_ref: format!(
+                    "{}/{}#{}",
+                    summary.repository_owner, summary.repository_name, summary.number
+                ),
+                url: summary.url,
+                title: summary.title,
+                description: None,
+                status_name: if draft { "Draft" } else { "Open" }.into(),
+                assignee_display: pull_request.author.clone(),
+                updated_at: summary.updated_at_epoch_ms.to_string(),
+                issue_type_name: None,
+                epic_key: None,
+                epic_summary: None,
+                pull_request: Some(TaskSourcePullRequestFacts {
+                    number: summary.number,
+                    repository_owner: summary.repository_owner,
+                    repository_name: summary.repository_name,
+                    base_branch: summary.base_branch,
+                    head: TaskBranchBinding {
+                        repository_root: repository_root.to_owned(),
+                        name: summary.head_branch,
+                    },
+                    draft,
+                    author: pull_request.author,
+                }),
+            })
+        })
+        .collect();
+    TaskSourceObservation {
+        candidates,
+        truncated: list.truncated,
+    }
+}
+
+/// `owner/repository` of an exact GitHub pull-request URL, lowercased.
+pub(super) fn issue_link_provider(provider: TaskSourceProvider) -> IssueLinkProvider {
+    match provider {
+        TaskSourceProvider::Jira => IssueLinkProvider::Jira,
+        TaskSourceProvider::GithubPullRequests => IssueLinkProvider::PullRequest,
+    }
+}
+
+/// A refresh may only retitle a pull-request Task; its brief stays the user's.
+pub(super) fn remote_brief(
+    source: &TaskSourceConfiguration,
+    candidate: &TaskSourceCandidateSnapshot,
+    task: &TaskRecord,
+) -> Option<String> {
+    match source.provider {
+        TaskSourceProvider::Jira => super::imported_brief(candidate),
+        TaskSourceProvider::GithubPullRequests => task.brief.clone(),
+    }
+}
+
+impl CoreRuntime {
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_pull_request_task_source(
+        &mut self,
+        source_id: String,
+        project_id: &str,
+        name: String,
+        tracked_branches: Vec<String>,
+        import_policy: &str,
+        auto_import_active_task_limit: u64,
+        refresh_interval_seconds: u64,
+        expected_revision: u64,
+        now_epoch_ms: u64,
+    ) -> Result<TaskSourceMutation, CoreError> {
+        if expected_revision != self.store.revision() {
+            return Err(CoreError::RevisionConflict);
+        }
+        if !self.project_exists(project_id) {
+            return Err(CoreError::NotFound);
+        }
+        let source = TaskSourceConfiguration {
+            id: source_id,
+            project_id: project_id.to_owned(),
+            provider: TaskSourceProvider::GithubPullRequests,
+            name: normalized_name(name)?,
+            enabled: true,
+            generation: 1,
+            site_base_url: GITHUB_PULL_REQUEST_SITE_BASE_URL.to_owned(),
+            scope: TaskSourceScope::All,
+            boards: vec![],
+            statuses: vec![],
+            import_policy: source_import_policy(import_policy)?,
+            auto_import_active_task_limit,
+            refresh_interval_seconds,
+            ignored_external_ids: vec![],
+            branch_naming: TaskSourceBranchNaming::Title,
+            tracked_branches: tracked_branch_list(tracked_branches)?,
+            created_at_epoch_ms: now_epoch_ms,
+            updated_at_epoch_ms: now_epoch_ms,
+        };
+        if !source.is_valid() {
+            return Err(CoreError::InvalidParams("taskSource".into()));
+        }
+        self.store
+            .insert_task_source_configuration(&self.write_authority, source.clone())
+            .map_err(store_error)?;
+        Ok(TaskSourceMutation {
+            source,
+            state_revision: self.store.revision(),
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_pull_request_task_source(
+        &mut self,
+        source_id: &str,
+        name: String,
+        enabled: bool,
+        tracked_branches: Vec<String>,
+        import_policy: &str,
+        auto_import_active_task_limit: u64,
+        refresh_interval_seconds: u64,
+        expected_generation: u64,
+        expected_revision: u64,
+        now_epoch_ms: u64,
+    ) -> Result<TaskSourceMutation, CoreError> {
+        if expected_revision != self.store.revision() {
+            return Err(CoreError::RevisionConflict);
+        }
+        let mut source = self
+            .store
+            .task_source_configurations()
+            .iter()
+            .find(|source| source.id == source_id)
+            .cloned()
+            .ok_or(CoreError::NotFound)?;
+        if !self.project_exists(&source.project_id) {
+            return Err(CoreError::NotFound);
+        }
+        if source.provider != TaskSourceProvider::GithubPullRequests {
+            return Err(CoreError::InvalidParams("sourceId".into()));
+        }
+        if source.generation != expected_generation {
+            return Err(CoreError::RevisionConflict);
+        }
+        let next_name = normalized_name(name)?;
+        let next_branches = tracked_branch_list(tracked_branches)?;
+        let next_import_policy = source_import_policy(import_policy)?;
+        if source.name == next_name
+            && source.enabled == enabled
+            && source.tracked_branches == next_branches
+            && source.import_policy == next_import_policy
+            && source.auto_import_active_task_limit == auto_import_active_task_limit
+            && source.refresh_interval_seconds == refresh_interval_seconds
+        {
+            return Ok(TaskSourceMutation {
+                source,
+                state_revision: self.store.revision(),
+            });
+        }
+        let query_changed = source.tracked_branches != next_branches;
+        let observation_sequence = query_changed
+            .then(|| self.next_observation_sequence())
+            .transpose()?;
+        source.name = next_name;
+        source.enabled = enabled;
+        source.tracked_branches = next_branches;
+        source.import_policy = next_import_policy;
+        source.auto_import_active_task_limit = auto_import_active_task_limit;
+        source.refresh_interval_seconds = refresh_interval_seconds;
+        source.generation = source
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| CoreError::Store("Task Source generation overflow".into()))?;
+        source.updated_at_epoch_ms = next_updated_at(source.updated_at_epoch_ms, now_epoch_ms)?;
+        if !source.is_valid() {
+            return Err(CoreError::InvalidParams("taskSource".into()));
+        }
+        self.store
+            .replace_task_source_configuration(&self.write_authority, source.clone())
+            .map_err(store_error)?;
+        let runtime = self.task_source_runtime.entries.get_mut(source_id);
+        if let Some(runtime) = runtime {
+            if let Some(sequence) = observation_sequence {
+                *runtime = super::TaskSourceRuntimeEntry {
+                    observation_sequence: sequence,
+                    ..Default::default()
+                };
+            }
+            if !source.enabled {
+                runtime.refreshing = false;
+                runtime.refresh_started_at_epoch_ms = None;
+            }
+        }
+        Ok(TaskSourceMutation {
+            source,
+            state_revision: self.store.revision(),
+        })
+    }
+
+    /// Whether `source` is a pull-request source; such sources have no Jira
+    /// credential, board, or status, and their candidates have no Jira shape.
+    pub fn task_source_is_pull_request(&self, source_id: &str) -> Result<bool, CoreError> {
+        self.store
+            .task_source_configurations()
+            .iter()
+            .find(|source| source.id == source_id && self.project_exists(&source.project_id))
+            .map(|source| source.provider == TaskSourceProvider::GithubPullRequests)
+            .ok_or(CoreError::NotFound)
+    }
+
+    pub(super) fn task_source_refresh_request(
+        &self,
+        source: &TaskSourceConfiguration,
+    ) -> Result<TaskSourceRefreshRequest, CoreError> {
+        Ok(match source.provider {
+            TaskSourceProvider::Jira => TaskSourceRefreshRequest::Jira(refresh_request(source)),
+            TaskSourceProvider::GithubPullRequests => {
+                TaskSourceRefreshRequest::PullRequests(TaskSourcePullRequestRefresh {
+                    project_folder: self.task_source_project_folder(&source.project_id)?,
+                    tracked_branches: source.tracked_branches.clone(),
+                    github: self.github_client.clone(),
+                })
+            }
+        })
+    }
+
+    fn task_source_project_folder(&self, project_id: &str) -> Result<PathBuf, CoreError> {
+        self.store
+            .projects()
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| Path::new(&project.folder_path).to_path_buf())
+            .ok_or(CoreError::NotFound)
+    }
+
+    /// Whether `link` records the source's item `external_id`. A Jira item is
+    /// identified by its site; a pull request by its repository, which is
+    /// read from the current candidate because the source follows whatever
+    /// repository its Project's remote names.
+    pub(super) fn link_matches_source(
+        &self,
+        source: &TaskSourceConfiguration,
+        link: &IssueLink,
+        external_id: &str,
+    ) -> bool {
+        if link.external_id.as_deref() != Some(external_id) {
+            return false;
+        }
+        match source.provider {
+            TaskSourceProvider::Jira => {
+                link.provider == IssueLinkProvider::Jira
+                    && link
+                        .url
+                        .as_deref()
+                        .is_some_and(|url| same_jira_site(url, &source.site_base_url))
+            }
+            TaskSourceProvider::GithubPullRequests => {
+                let candidate_repository = self
+                    .current_candidate_observation(&source.id, external_id)
+                    .ok()
+                    .and_then(|observation| {
+                        github_pull_request_repository(&observation.candidate.url)
+                    });
+                link.provider == IssueLinkProvider::PullRequest
+                    && link
+                        .url
+                        .as_deref()
+                        .and_then(github_pull_request_repository)
+                        .zip(candidate_repository)
+                        .is_some_and(|(linked, current)| linked.eq_ignore_ascii_case(current))
+            }
+        }
+    }
+
+    /// A Task of the source's Project that already holds the candidate's head
+    /// branch. The candidate cannot become a second Task on that branch.
+    pub(super) fn pull_request_branch_holder<'a>(
+        &'a self,
+        source: &TaskSourceConfiguration,
+        candidate: &TaskSourceCandidateSnapshot,
+    ) -> Option<&'a TaskRecord> {
+        let head = &candidate.pull_request.as_ref()?.head;
+        self.store
+            .tasks()
+            .iter()
+            .find(|task| task.project_id == source.project_id && task.branch.as_ref() == Some(head))
+    }
+}
+
+fn tracked_branch_list(branches: Vec<String>) -> Result<Vec<String>, CoreError> {
+    let branches = branches
+        .into_iter()
+        .map(|branch| branch.trim().to_owned())
+        .collect::<Vec<_>>();
+    let valid = !branches.is_empty()
+        && branches.len() <= termloop_domain::TASK_SOURCE_TRACKED_BRANCHES_MAX
+        && branches.iter().enumerate().all(|(index, branch)| {
+            termloop_domain::valid_tracked_branch_name(branch)
+                && !branches[index + 1..].contains(branch)
+        });
+    if !valid {
+        return Err(CoreError::InvalidParams("trackedBranches".into()));
+    }
+    Ok(branches)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use termloop_domain::TaskStatus;
+    use termloop_providers::{
+        CheckState, GitHostProvider, Mergeability, PullRequestSummary, ReviewState,
+        TrackedBranchPullRequest,
+    };
+    use termloop_terminal::TerminalService;
+
+    const ROOT: &str = "/repository";
+
+    fn repository() -> GitHubRepository {
+        GitHubRepository {
+            owner: "acme".into(),
+            name: "widgets".into(),
+        }
+    }
+
+    pub(crate) fn tracked(
+        number: u64,
+        association: PullRequestAuthorAssociation,
+        head_owner: &str,
+        cross_repository: bool,
+    ) -> TrackedBranchPullRequest {
+        TrackedBranchPullRequest {
+            summary: PullRequestSummary {
+                provider: GitHostProvider::Github,
+                host: "github.com".into(),
+                repository_owner: "acme".into(),
+                repository_project: None,
+                repository_name: "widgets".into(),
+                number,
+                title: format!("PR {number}"),
+                url: format!("https://github.com/acme/widgets/pull/{number}"),
+                state: PullRequestState::Open,
+                merge_commit_oid: None,
+                base_branch: "main".into(),
+                head_branch: format!("feature/{number}"),
+                head_repository_owner: head_owner.into(),
+                head_repository_project: None,
+                head_repository_name: if head_owner.is_empty() {
+                    String::new()
+                } else {
+                    "widgets".into()
+                },
+                checks: CheckState::Passing,
+                review: ReviewState::NotReported,
+                mergeability: Mergeability::Mergeable,
+                updated_at_epoch_ms: 1_000 + number,
+            },
+            cross_repository,
+            author_association: association,
+            author: Some("octo-cat".into()),
+            head_oid: None,
+        }
+    }
+
+    fn observation(
+        pull_requests: Vec<TrackedBranchPullRequest>,
+        root: &str,
+    ) -> TaskSourceObservation {
+        pull_request_candidates(
+            &repository(),
+            root,
+            TrackedBranchPullRequestList {
+                pull_requests,
+                truncated: false,
+            },
+        )
+    }
+
+    #[test]
+    fn only_same_repository_pull_requests_by_trusted_authors_become_candidates() {
+        use PullRequestAuthorAssociation as A;
+        let mut draft = tracked(7, A::Owner, "acme", false);
+        draft.summary.state = PullRequestState::Draft;
+        let mut bad_branch = tracked(9, A::Member, "acme", false);
+        bad_branch.summary.head_branch = "bad..name".into();
+        let observed = observation(
+            vec![
+                tracked(1, A::Member, "acme", false),
+                tracked(2, A::Collaborator, "ACME", false),
+                tracked(3, A::None, "acme", false),
+                tracked(4, A::Contributor, "acme", false),
+                tracked(5, A::Member, "stranger", true),
+                tracked(6, A::Member, "", false),
+                draft,
+                tracked(8, A::Unknown, "acme", false),
+                bad_branch,
+                tracked(10, A::FirstTimeContributor, "acme", false),
+                // A fork flag alone is enough to refuse, whatever the owner.
+                tracked(11, A::Owner, "acme", true),
+            ],
+            ROOT,
+        );
+        let numbers = observed
+            .candidates
+            .iter()
+            .map(|candidate| candidate.external_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(numbers, vec!["1", "2", "7"]);
+        let first = &observed.candidates[0];
+        assert_eq!(first.external_ref, "acme/widgets#1");
+        assert_eq!(first.url, "https://github.com/acme/widgets/pull/1");
+        assert_eq!(first.status_name, "Open");
+        assert_eq!(first.description, None);
+        let facts = first.pull_request.as_ref().unwrap();
+        assert_eq!(facts.head.repository_root, ROOT);
+        assert_eq!(facts.head.name, "feature/1");
+        assert_eq!(facts.base_branch, "main");
+        assert_eq!(observed.candidates[2].status_name, "Draft");
+    }
+
+    #[test]
+    fn provider_failures_stay_typed() {
+        assert_eq!(
+            provider_failure(ProviderFailure::Unauthorized),
+            TaskSourceFailure::CredentialsInvalid
+        );
+        assert_eq!(
+            provider_failure(ProviderFailure::RateLimited),
+            TaskSourceFailure::RateLimited
+        );
+        assert_eq!(retry_after(ProviderFailure::RateLimited), Some(60));
+        assert_eq!(
+            provider_failure(ProviderFailure::Offline),
+            TaskSourceFailure::ProviderUnavailable
+        );
+        assert_eq!(
+            provider_failure(ProviderFailure::OutputLimit),
+            TaskSourceFailure::ResponseTooLarge
+        );
+        assert_eq!(
+            provider_failure(ProviderFailure::MalformedResponse),
+            TaskSourceFailure::MalformedResponse
+        );
+    }
+
+    pub(crate) struct Fixture {
+        pub(crate) runtime: CoreRuntime,
+        pub(crate) root: PathBuf,
+        pub(crate) project_id: String,
+    }
+
+    impl Fixture {
+        pub(crate) fn new(project_folder: Option<&Path>) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "termloop-core-pull-request-source-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            let project_root =
+                project_folder.map_or_else(|| root.join("project"), Path::to_path_buf);
+            std::fs::create_dir_all(&project_root).unwrap();
+            let mut runtime =
+                CoreRuntime::open(root.join("state.json"), TerminalService::default(), 1).unwrap();
+            let project = runtime
+                .create_project(json!({"name":"Project","folderPath":project_root}))
+                .unwrap();
+            Self {
+                runtime,
+                root,
+                project_id: project["id"].as_str().unwrap().into(),
+            }
+        }
+
+        pub(crate) fn create_source(&mut self, id: &str, policy: &str) -> TaskSourceMutation {
+            let revision = self.runtime.state_revision();
+            self.runtime
+                .create_pull_request_task_source(
+                    id.into(),
+                    &self.project_id,
+                    "Team pull requests".into(),
+                    vec![" main ".into(), "develop".into()],
+                    policy,
+                    5,
+                    300,
+                    revision,
+                    10,
+                )
+                .unwrap()
+        }
+
+        pub(crate) fn refresh(
+            &mut self,
+            source_id: &str,
+            observed: TaskSourceObservation,
+            now: u64,
+        ) {
+            let generation = self
+                .runtime
+                .task_source_view_by_id(source_id)
+                .unwrap()
+                .configuration
+                .generation;
+            let plan = self
+                .runtime
+                .prepare_task_source_refresh(source_id, generation, now)
+                .unwrap();
+            assert!(matches!(
+                plan.request,
+                TaskSourceRefreshRequest::PullRequests(_)
+            ));
+            self.runtime
+                .apply_task_source_refresh(plan, TaskSourceRefreshOutcome::Observed(observed), now)
+                .unwrap();
+        }
+
+        pub(crate) fn import(
+            &mut self,
+            source_id: &str,
+            external_id: &str,
+            task_id: &str,
+        ) -> Value {
+            let candidate = self
+                .runtime
+                .task_source_candidates(source_id)
+                .unwrap()
+                .into_iter()
+                .find(|candidate| candidate.candidate.external_id == external_id)
+                .unwrap();
+            let revision = self.runtime.state_revision();
+            self.runtime
+                .import_task_source_candidate(
+                    source_id,
+                    external_id,
+                    candidate.observed_generation,
+                    candidate.observation_sequence,
+                    revision,
+                    task_id.into(),
+                    50,
+                )
+                .unwrap()
+                .task
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    use serde_json::Value;
+
+    fn candidate_state(fixture: &Fixture, source_id: &str, external_id: &str) -> &'static str {
+        fixture
+            .runtime
+            .task_source_candidates(source_id)
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.candidate.external_id == external_id)
+            .unwrap()
+            .state
+    }
+
+    #[test]
+    fn create_validates_tracked_branches_and_update_rejects_jira_commands() {
+        let mut fixture = Fixture::new(None);
+        let created = fixture.create_source("pr-source", "review");
+        assert_eq!(
+            created.source.tracked_branches,
+            vec!["main".to_string(), "develop".to_string()]
+        );
+        assert_eq!(
+            created.source.site_base_url,
+            GITHUB_PULL_REQUEST_SITE_BASE_URL
+        );
+        let revision = fixture.runtime.state_revision();
+        for bad in [
+            vec![],
+            vec!["main".into(), "main".into()],
+            vec!["-x".into()],
+        ] {
+            assert!(matches!(
+                fixture.runtime.create_pull_request_task_source(
+                    "other".into(),
+                    &fixture.project_id.clone(),
+                    "PRs".into(),
+                    bad,
+                    "review",
+                    5,
+                    300,
+                    revision,
+                    10,
+                ),
+                Err(CoreError::InvalidParams(field)) if field == "trackedBranches"
+            ));
+        }
+        // The Jira update command never edits a pull-request source.
+        assert!(matches!(
+            fixture.runtime.update_task_source(
+                "pr-source",
+                "Renamed".into(),
+                true,
+                "https://acme.atlassian.net".into(),
+                "all",
+                vec![],
+                vec![],
+                None,
+                "review",
+                5,
+                300,
+                None,
+                1,
+                revision,
+                20,
+            ),
+            Err(CoreError::InvalidParams(field)) if field == "sourceId"
+        ));
+        assert!(
+            fixture
+                .runtime
+                .task_source_is_pull_request("pr-source")
+                .unwrap()
+        );
+        let updated = fixture
+            .runtime
+            .update_pull_request_task_source(
+                "pr-source",
+                "Renamed".into(),
+                true,
+                vec!["release".into()],
+                "autoAdd",
+                3,
+                600,
+                1,
+                revision,
+                20,
+            )
+            .unwrap();
+        assert_eq!(updated.source.generation, 2);
+        assert_eq!(updated.source.tracked_branches, vec!["release".to_string()]);
+        assert!(matches!(
+            fixture.runtime.update_pull_request_task_source(
+                "pr-source",
+                "Renamed".into(),
+                true,
+                vec!["release".into()],
+                "autoAdd",
+                3,
+                600,
+                1,
+                fixture.runtime.state_revision(),
+                30,
+            ),
+            Err(CoreError::RevisionConflict)
+        ));
+    }
+
+    #[test]
+    fn import_binds_the_head_branch_once_and_refresh_only_retitles() {
+        use PullRequestAuthorAssociation as A;
+        let mut fixture = Fixture::new(None);
+        fixture.create_source("pr-source", "review");
+        fixture.refresh(
+            "pr-source",
+            observation(vec![tracked(1, A::Member, "acme", false)], ROOT),
+            20,
+        );
+        assert_eq!(candidate_state(&fixture, "pr-source", "1"), "new");
+        let task = fixture.import("pr-source", "1", "task-pr");
+        assert_eq!(task["id"], "task-pr");
+        assert_eq!(task["status"], "open");
+        let record = fixture
+            .runtime
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == "task-pr")
+            .unwrap()
+            .clone();
+        assert_eq!(
+            record.branch,
+            Some(TaskBranchBinding {
+                repository_root: ROOT.into(),
+                name: "feature/1".into(),
+            })
+        );
+        assert!(record.worktree.is_none());
+        assert_eq!(record.brief, None);
+        let link = fixture.runtime.store.issue_links()[0].clone();
+        assert_eq!(link.provider, IssueLinkProvider::PullRequest);
+        assert_eq!(link.external_ref, "acme/widgets#1");
+        assert_eq!(link.source_id.as_deref(), Some("pr-source"));
+        assert_eq!(
+            link.url.as_deref(),
+            Some("https://github.com/acme/widgets/pull/1")
+        );
+        assert_eq!(candidate_state(&fixture, "pr-source", "1"), "added");
+
+        // Importing the same pull request again returns the same Task.
+        let tasks_before = fixture.runtime.store.tasks().len();
+        let again = fixture.import("pr-source", "1", "task-pr-2");
+        assert_eq!(again["id"], "task-pr");
+        assert_eq!(fixture.runtime.store.tasks().len(), tasks_before);
+
+        // A second source of the same Project and repository sees the Task.
+        fixture.create_source("pr-source-2", "review");
+        fixture.refresh(
+            "pr-source-2",
+            observation(vec![tracked(1, A::Member, "acme", false)], ROOT),
+            25,
+        );
+        assert_eq!(candidate_state(&fixture, "pr-source-2", "1"), "added");
+        assert_eq!(
+            fixture.import("pr-source-2", "1", "task-pr-3")["id"],
+            "task-pr"
+        );
+
+        // The user's brief and a closed status survive a retitling refresh.
+        fixture
+            .runtime
+            .handle(
+                "task.updateBrief",
+                json!({"taskId":"task-pr","brief":"My notes"}),
+            )
+            .unwrap();
+        let brief_before = fixture
+            .runtime
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == "task-pr")
+            .unwrap()
+            .brief
+            .clone();
+        fixture
+            .runtime
+            .handle("task.close", json!({"taskId":"task-pr"}))
+            .unwrap();
+        let mut retitled = tracked(1, A::Member, "acme", false);
+        retitled.summary.title = "Renamed upstream".into();
+        retitled.summary.updated_at_epoch_ms = 9_999;
+        fixture.refresh("pr-source", observation(vec![retitled], ROOT), 40);
+        let record = fixture
+            .runtime
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == "task-pr")
+            .unwrap()
+            .clone();
+        assert_eq!(record.title, "Renamed upstream");
+        assert_eq!(brief_before.as_deref(), Some("My notes"));
+        assert_eq!(record.brief, brief_before);
+        assert_eq!(record.status, TaskStatus::Closed);
+        assert_eq!(
+            fixture.runtime.store.issue_links()[0]
+                .external_updated_at
+                .as_deref(),
+            Some("9999")
+        );
+    }
+
+    #[test]
+    fn a_head_branch_already_held_by_another_task_is_a_possible_duplicate() {
+        use PullRequestAuthorAssociation as A;
+        let mut fixture = Fixture::new(None);
+        fixture.create_source("pr-source", "review");
+        fixture.refresh(
+            "pr-source",
+            observation(vec![tracked(1, A::Member, "acme", false)], ROOT),
+            20,
+        );
+        fixture.import("pr-source", "1", "task-pr");
+        // Another pull request from the same head branch (e.g. retargeted).
+        let mut same_head = tracked(2, A::Member, "acme", false);
+        same_head.summary.head_branch = "feature/1".into();
+        fixture.refresh(
+            "pr-source",
+            observation(vec![tracked(1, A::Member, "acme", false), same_head], ROOT),
+            30,
+        );
+        assert_eq!(
+            candidate_state(&fixture, "pr-source", "2"),
+            "possibleDuplicate"
+        );
+        let candidate = fixture
+            .runtime
+            .task_source_candidates("pr-source")
+            .unwrap()
+            .into_iter()
+            .find(|candidate| candidate.candidate.external_id == "2")
+            .unwrap();
+        let revision = fixture.runtime.state_revision();
+        assert!(matches!(
+            fixture.runtime.import_task_source_candidate(
+                "pr-source",
+                "2",
+                candidate.observed_generation,
+                candidate.observation_sequence,
+                revision,
+                "task-dup".into(),
+                60,
+            ),
+            Err(CoreError::InvalidParams(_))
+        ));
+    }
+
+    #[test]
+    fn pull_request_projection_keeps_the_jira_shape_out() {
+        use PullRequestAuthorAssociation as A;
+        let mut fixture = Fixture::new(None);
+        fixture.create_source("pr-source", "review");
+        fixture.refresh(
+            "pr-source",
+            observation(vec![tracked(3, A::Owner, "acme", false)], ROOT),
+            20,
+        );
+        let view = fixture.runtime.task_source_view_by_id("pr-source").unwrap();
+        let source = crate::task_source_pull_request_view_json(&view);
+        assert_eq!(source["provider"], "githubPullRequests");
+        assert_eq!(source["trackedBranches"], json!(["main", "develop"]));
+        assert!(source.get("siteBaseUrl").is_none());
+        let candidates = fixture.runtime.task_source_candidates("pr-source").unwrap();
+        let candidate = crate::task_source_pull_request_candidate_json(&candidates[0]).unwrap();
+        assert_eq!(candidate["number"], 3);
+        assert_eq!(candidate["headBranch"], "feature/3");
+        assert_eq!(candidate["updatedAtEpochMs"], 1_003);
+        assert_eq!(candidate["state"], "new");
+        assert!(candidate.get("key").is_none());
+    }
+}

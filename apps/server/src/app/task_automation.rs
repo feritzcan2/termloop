@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::{
     CoreError, CoreRuntime, ProjectTaskAutomationConfiguration, TaskSourceImportPolicy,
+    TaskSourceProvider,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
@@ -232,21 +233,23 @@ pub(super) fn import_candidate(
         let source = core
             .task_source_view_by_id(&params.source_id)?
             .configuration;
-        let automation = PreparedTaskAutomation::prepare(
-            core,
-            &source.project_id,
-            TaskAutomationSelection {
-                worktree_intent: params.worktree_intent,
-                worktree_prefix: params.worktree_prefix,
-                base_ref: params.base_ref,
-                agent_id: params.agent_id,
-                model: params.model,
-                permission: params.permission,
-                reasoning: params.reasoning,
-                kickoff_message: params.kickoff_message,
-                workflow_id: params.workflow_id,
-            },
-        )?;
+        let selection = TaskAutomationSelection {
+            worktree_intent: params.worktree_intent,
+            worktree_prefix: params.worktree_prefix,
+            base_ref: params.base_ref,
+            agent_id: params.agent_id,
+            model: params.model,
+            permission: params.permission,
+            reasoning: params.reasoning,
+            kickoff_message: params.kickoff_message,
+            workflow_id: params.workflow_id,
+        };
+        let selection = if source.provider == TaskSourceProvider::GithubPullRequests {
+            pull_request_selection(selection)?
+        } else {
+            selection
+        };
+        let automation = PreparedTaskAutomation::prepare(core, &source.project_id, selection)?;
         let before_revision = core.state_revision();
         let imported = core.import_task_source_candidate(
             &params.source_id,
@@ -274,17 +277,26 @@ pub(super) fn auto_import_after_refresh(
         if source.import_policy != TaskSourceImportPolicy::AutoAdd || !source.enabled {
             return Ok(());
         }
-        let active_task_count = core.active_task_source_task_count(source_id)?;
+        // A pull request is already someone's work in flight, so open Tasks
+        // never throttle a pull-request source: its limit caps the imports of
+        // one refresh instead.
+        let pull_requests = source.provider == TaskSourceProvider::GithubPullRequests;
+        let active_task_count = if pull_requests {
+            0
+        } else {
+            core.active_task_source_task_count(source_id)?
+        };
         let available_slots =
             available_auto_import_slots(source.auto_import_active_task_limit, active_task_count);
         if available_slots == 0 {
             return Ok(());
         }
-        let automation = PreparedTaskAutomation::prepare(
-            core,
-            &source.project_id,
-            TaskAutomationSelection::inherit(),
-        )?;
+        let selection = if pull_requests {
+            pull_request_selection(TaskAutomationSelection::inherit())?
+        } else {
+            TaskAutomationSelection::inherit()
+        };
+        let automation = PreparedTaskAutomation::prepare(core, &source.project_id, selection)?;
         let candidates = core.task_source_candidates(source_id)?;
         for candidate in candidates
             .into_iter()
@@ -307,6 +319,33 @@ pub(super) fn auto_import_after_refresh(
         }
         Ok(())
     })
+}
+
+/// A pull-request Task is bound to the pull request's own head branch, so it
+/// never gets a provisioned worktree (which would start a new branch) or any
+/// other post-create automation choice.
+fn pull_request_selection(
+    selection: TaskAutomationSelection,
+) -> Result<TaskAutomationSelection, CoreError> {
+    let plain = selection.worktree_prefix.is_none()
+        && selection.base_ref.is_none()
+        && selection.agent_id.is_none()
+        && selection.model.is_none()
+        && selection.permission.is_none()
+        && selection.reasoning.is_none()
+        && selection.kickoff_message.is_none()
+        && selection.workflow_id.is_none();
+    match selection.worktree_intent {
+        protocol::TaskCreateWorktreeIntent::Inherit | protocol::TaskCreateWorktreeIntent::None
+            if plain =>
+        {
+            Ok(TaskAutomationSelection {
+                worktree_intent: protocol::TaskCreateWorktreeIntent::None,
+                ..TaskAutomationSelection::inherit()
+            })
+        }
+        _ => Err(CoreError::InvalidParams("worktreeIntent".into())),
+    }
 }
 
 fn available_auto_import_slots(limit: u64, active_task_count: u64) -> usize {
@@ -912,6 +951,154 @@ mod tests {
             effective_settings(&defaults, mixed),
             Err(CoreError::InvalidParams(_))
         ));
+    }
+
+    #[test]
+    fn pull_request_imports_never_provision_a_worktree_or_take_other_choices() {
+        let defaults = ProjectTaskAutomationConfiguration {
+            project_id: "project-1".into(),
+            create_worktree: true,
+            worktree_prefix: "feature".into(),
+            base_ref: None,
+            agent_id: None,
+            workflow_id: None,
+            model: None,
+            permission: None,
+            reasoning: None,
+            kickoff_message: None,
+        };
+        let inherited = pull_request_selection(TaskAutomationSelection::inherit()).unwrap();
+        assert!(matches!(
+            inherited.worktree_intent,
+            protocol::TaskCreateWorktreeIntent::None
+        ));
+        assert!(!effective_settings(&defaults, inherited).unwrap().0);
+        let provision = TaskAutomationSelection {
+            worktree_intent: protocol::TaskCreateWorktreeIntent::Provision,
+            ..TaskAutomationSelection::inherit()
+        };
+        assert!(matches!(
+            pull_request_selection(provision),
+            Err(CoreError::InvalidParams(field)) if field == "worktreeIntent"
+        ));
+        let with_agent = TaskAutomationSelection {
+            agent_id: Some("codex".into()),
+            ..TaskAutomationSelection::inherit()
+        };
+        assert!(pull_request_selection(with_agent).is_err());
+    }
+
+    fn pull_request_candidate(number: u64) -> termloop_core::TaskSourceCandidateSnapshot {
+        termloop_core::TaskSourceCandidateSnapshot {
+            external_id: number.to_string(),
+            external_ref: format!("acme/widgets#{number}"),
+            url: format!("https://github.com/acme/widgets/pull/{number}"),
+            title: format!("PR {number}"),
+            description: None,
+            status_name: "Open".into(),
+            assignee_display: None,
+            updated_at: "1000".into(),
+            issue_type_name: None,
+            epic_key: None,
+            epic_summary: None,
+            pull_request: Some(termloop_core::TaskSourcePullRequestFacts {
+                number,
+                repository_owner: "acme".into(),
+                repository_name: "widgets".into(),
+                base_branch: "main".into(),
+                head: termloop_domain_binding(number),
+                draft: false,
+                author: None,
+            }),
+        }
+    }
+
+    fn termloop_domain_binding(number: u64) -> termloop_core::TaskBranchBinding {
+        termloop_core::TaskBranchBinding {
+            repository_root: "/repository".into(),
+            name: format!("feature/{number}"),
+        }
+    }
+
+    #[test]
+    fn open_tasks_never_throttle_pull_request_auto_import() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-server-pr-auto-import-{}-{}",
+            std::process::id(),
+            termloop_platform::current_epoch_ms()
+        ));
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        let mut core = CoreRuntime::open(
+            root.join("state.json"),
+            termloop_terminal::TerminalService::default(),
+            1,
+        )
+        .unwrap();
+        let project = core
+            .handle(
+                "project.create",
+                json!({"name":"Project","folderPath":root.join("project")}),
+            )
+            .unwrap();
+        let project_id = project["id"].as_str().unwrap().to_owned();
+        let revision = core.state_revision();
+        core.create_pull_request_task_source(
+            "pr-source".into(),
+            &project_id,
+            "PRs".into(),
+            vec!["main".into()],
+            "autoAdd",
+            2,
+            300,
+            revision,
+            10,
+        )
+        .unwrap();
+        let refresh = |core: &mut CoreRuntime, numbers: &[u64], now: u64| {
+            let generation = core
+                .task_source_view_by_id("pr-source")
+                .unwrap()
+                .configuration
+                .generation;
+            let plan = core
+                .prepare_task_source_refresh("pr-source", generation, now)
+                .unwrap();
+            let applied = core
+                .apply_task_source_refresh(
+                    plan,
+                    termloop_core::TaskSourceRefreshOutcome::Observed(
+                        termloop_core::TaskSourceObservation {
+                            candidates: numbers
+                                .iter()
+                                .copied()
+                                .map(pull_request_candidate)
+                                .collect(),
+                            truncated: false,
+                        },
+                    ),
+                    now,
+                )
+                .unwrap();
+            let outcome =
+                auto_import_after_refresh(core, "pr-source", applied.observation_sequence);
+            assert!(
+                outcome
+                    .committed
+                    .actions
+                    .iter()
+                    .all(|action| !action.create_worktree)
+            );
+            outcome.result.unwrap();
+            outcome.committed.actions.len()
+        };
+        // The limit caps one refresh's imports...
+        assert_eq!(refresh(&mut core, &[1, 2, 3], 20), 2);
+        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 2);
+        // ...but the open Tasks it created never block the next refresh.
+        assert_eq!(refresh(&mut core, &[1, 2, 3], 200_000), 1);
+        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 3);
+        drop(core);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -295,7 +295,7 @@ fn parse_azure_repository_pull_requests(
     })
 }
 
-fn author_label(value: &str) -> Option<String> {
+pub(crate) fn author_label(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && !value.chars().any(char::is_control))
         .then(|| bounded_text(value, MAX_AUTHOR_CHARS))

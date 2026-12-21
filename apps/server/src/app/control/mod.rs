@@ -3,6 +3,7 @@ mod errors;
 mod handlers;
 mod jira_task_proposal;
 mod task_source;
+mod task_source_pull_request;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -834,6 +835,30 @@ mod tests {
             assert!(!scope_allows_method(ClientScope::ReadOnly, method));
             assert!(!scope_allows_method(ClientScope::Companion, method));
             assert!(!scope_allows_method(ClientScope::Hook, method));
+        }
+    }
+
+    #[test]
+    fn pull_request_task_source_writes_share_the_create_and_update_scope() {
+        for (method, jira_method) in [
+            ("taskSource.pullRequestCreate", "taskSource.create"),
+            ("taskSource.pullRequestUpdate", "taskSource.update"),
+        ] {
+            assert!(protocol::METHODS.contains(&method));
+            for scope in [
+                ClientScope::Full,
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert_eq!(
+                    scope_allows_method(scope, method),
+                    scope_allows_method(scope, jira_method)
+                );
+            }
+            assert!(scope_allows_method(ClientScope::Full, method));
+            assert!(!scope_allows_method(ClientScope::ReadOnly, method));
+            assert!(!scope_allows_method(ClientScope::Companion, method));
         }
     }
 

@@ -1333,6 +1333,14 @@
       "params": { "$ref": "#/$defs/taskSourceUpdateParams" },
       "result": { "$ref": "#/$defs/taskSourceMutationResult" }
     },
+    "taskSource.pullRequestCreate": {
+      "params": { "$ref": "#/$defs/taskSourcePullRequestCreateParams" },
+      "result": { "$ref": "#/$defs/taskSourcePullRequestMutationResult" }
+    },
+    "taskSource.pullRequestUpdate": {
+      "params": { "$ref": "#/$defs/taskSourcePullRequestUpdateParams" },
+      "result": { "$ref": "#/$defs/taskSourcePullRequestMutationResult" }
+    },
     "taskSource.credentialsSet": {
       "params": { "$ref": "#/$defs/taskSourceCredentialsSetParams" },
       "result": { "$ref": "#/$defs/taskSourceCredentialsSetResult" }
@@ -2560,6 +2568,8 @@
         "taskSource.statusListStored",
         "taskSource.create",
         "taskSource.update",
+        "taskSource.pullRequestCreate",
+        "taskSource.pullRequestUpdate",
         "taskSource.credentialsSet",
         "taskSource.delete",
         "taskSource.refresh",
@@ -16148,6 +16158,11 @@
       "required": ["sources", "stateRevision", "observationSequence"],
       "properties": {
         "sources": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/taskSourceDto" } },
+        "pullRequestSources": {
+          "type": "array",
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/taskSourcePullRequestDto" }
+        },
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "observationSequence": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
@@ -16243,6 +16258,184 @@
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
+    "taskSourcePullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourcePullRequestDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "provider",
+        "name",
+        "enabled",
+        "generation",
+        "trackedBranches",
+        "importPolicy",
+        "autoImportActiveTaskLimit",
+        "refreshIntervalSeconds",
+        "runtimeState",
+        "failureReason",
+        "lastAttemptAtEpochMs",
+        "lastSuccessfulAtEpochMs",
+        "retryAfterEpochMs",
+        "candidateCount",
+        "truncated",
+        "createdAtEpochMs",
+        "updatedAtEpochMs"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "projectId": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "const": "githubPullRequests" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "x-utf8-max-bytes": 80 },
+        "enabled": { "type": "boolean" },
+        "generation": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "trackedBranches": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 }
+        },
+        "importPolicy": { "$ref": "#/$defs/taskSourceImportPolicy" },
+        "autoImportActiveTaskLimit": { "type": "integer", "minimum": 1, "maximum": 50, "x-rust-type": "u64" },
+        "refreshIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400, "x-rust-type": "u64" },
+        "runtimeState": { "$ref": "#/$defs/taskSourceRuntimeState" },
+        "failureReason": {
+          "anyOf": [{ "$ref": "#/$defs/taskSourceFailureReason" }, { "type": "null" }]
+        },
+        "lastAttemptAtEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
+        "lastSuccessfulAtEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
+        "retryAfterEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
+        "candidateCount": { "type": "integer", "minimum": 0, "maximum": 50 },
+        "truncated": { "type": "boolean" },
+        "createdAtEpochMs": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "updatedAtEpochMs": { "type": "integer", "minimum": 1, "x-rust-type": "u64" }
+      }
+    },
+    "taskSourcePullRequestCandidateDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourcePullRequestCandidateDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceId",
+        "externalId",
+        "number",
+        "repositoryOwner",
+        "repositoryName",
+        "url",
+        "title",
+        "baseBranch",
+        "headBranch",
+        "draft",
+        "authorLogin",
+        "updatedAtEpochMs",
+        "state",
+        "taskId",
+        "observedGeneration",
+        "observationSequence"
+      ],
+      "properties": {
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "externalId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[0-9]+$" },
+        "number": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "repositoryOwner": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "repositoryName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
+        },
+        "title": { "type": "string", "maxLength": 8000, "x-utf8-max-bytes": 8000 },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 },
+        "headBranch": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 },
+        "draft": { "type": "boolean" },
+        "authorLogin": { "type": ["string", "null"], "maxLength": 256, "x-utf8-max-bytes": 256 },
+        "updatedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "state": { "$ref": "#/$defs/taskSourceCandidateState" },
+        "taskId": { "type": ["string", "null"], "minLength": 1 },
+        "observedGeneration": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "observationSequence": { "type": "integer", "minimum": 1, "x-rust-type": "u64" }
+      }
+    },
+    "taskSourcePullRequestCreateParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourcePullRequestCreateParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "name",
+        "trackedBranches",
+        "importPolicy",
+        "autoImportActiveTaskLimit",
+        "refreshIntervalSeconds",
+        "expectedRevision"
+      ],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "x-utf8-max-bytes": 80 },
+        "trackedBranches": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 }
+        },
+        "importPolicy": { "$ref": "#/$defs/taskSourceImportPolicy" },
+        "autoImportActiveTaskLimit": { "type": "integer", "minimum": 1, "maximum": 50, "x-rust-type": "u64" },
+        "refreshIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400, "x-rust-type": "u64" },
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "taskSourcePullRequestUpdateParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourcePullRequestUpdateParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceId",
+        "name",
+        "enabled",
+        "trackedBranches",
+        "importPolicy",
+        "autoImportActiveTaskLimit",
+        "refreshIntervalSeconds",
+        "expectedGeneration",
+        "expectedRevision"
+      ],
+      "properties": {
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80, "x-utf8-max-bytes": 80 },
+        "enabled": { "type": "boolean" },
+        "trackedBranches": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 }
+        },
+        "importPolicy": { "$ref": "#/$defs/taskSourceImportPolicy" },
+        "autoImportActiveTaskLimit": { "type": "integer", "minimum": 1, "maximum": 50, "x-rust-type": "u64" },
+        "refreshIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400, "x-rust-type": "u64" },
+        "expectedGeneration": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "taskSourcePullRequestMutationResult": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourcePullRequestMutationResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "stateRevision"],
+      "properties": {
+        "source": { "$ref": "#/$defs/taskSourcePullRequestDto" },
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
     "taskSourceCredentialsSetParams": {
       "x-codegen": true,
       "x-codegen-name": "TaskSourceCredentialsSetParams",
@@ -16334,6 +16527,11 @@
       "properties": {
         "sourceId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "candidates": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/taskSourceCandidateDto" } },
+        "pullRequestCandidates": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "$ref": "#/$defs/taskSourcePullRequestCandidateDto" }
+        },
         "lastSuccessfulAtEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "observationSequence": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }

@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:5f246ca6c6c950cf41372123ebb1620a0e953797088422c214a904fb6a8c5209";
+    "sha256:2573dfdbc1cfcd640f7ac70fb68d3fef81e1a2ece8972252d3074b2e641838ad";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -418,6 +418,8 @@ pub const METHODS: &[&str] = &[
     "taskSource.statusListStored",
     "taskSource.create",
     "taskSource.update",
+    "taskSource.pullRequestCreate",
+    "taskSource.pullRequestUpdate",
     "taskSource.credentialsSet",
     "taskSource.delete",
     "taskSource.refresh",
@@ -7291,6 +7293,8 @@ pub struct TaskSourceListParams {
 #[serde(deny_unknown_fields)]
 pub struct TaskSourceListResult {
     pub sources: Vec<TaskSourceDto>,
+    #[serde(rename = "pullRequestSources", skip_serializing_if = "Option::is_none")]
+    pub pull_request_sources: Option<Vec<TaskSourcePullRequestDto>>,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
     #[serde(rename = "observationSequence")]
@@ -7356,6 +7360,137 @@ pub struct TaskSourceUpdateParams {
 #[serde(deny_unknown_fields)]
 pub struct TaskSourceMutationResult {
     pub source: TaskSourceDto,
+    #[serde(rename = "stateRevision")]
+    pub state_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourcePullRequestDto {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub provider: String,
+    pub name: String,
+    pub enabled: bool,
+    pub generation: u64,
+    #[serde(rename = "trackedBranches")]
+    pub tracked_branches: Vec<String>,
+    #[serde(rename = "importPolicy")]
+    pub import_policy: TaskSourceImportPolicy,
+    #[serde(rename = "autoImportActiveTaskLimit")]
+    pub auto_import_active_task_limit: u64,
+    #[serde(rename = "refreshIntervalSeconds")]
+    pub refresh_interval_seconds: u64,
+    #[serde(rename = "runtimeState")]
+    pub runtime_state: TaskSourceRuntimeState,
+    #[serde(
+        rename = "failureReason",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub failure_reason: Option<TaskSourceFailureReason>,
+    #[serde(
+        rename = "lastAttemptAtEpochMs",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub last_attempt_at_epoch_ms: Option<u64>,
+    #[serde(
+        rename = "lastSuccessfulAtEpochMs",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub last_successful_at_epoch_ms: Option<u64>,
+    #[serde(
+        rename = "retryAfterEpochMs",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub retry_after_epoch_ms: Option<u64>,
+    #[serde(rename = "candidateCount")]
+    pub candidate_count: u64,
+    pub truncated: bool,
+    #[serde(rename = "createdAtEpochMs")]
+    pub created_at_epoch_ms: u64,
+    #[serde(rename = "updatedAtEpochMs")]
+    pub updated_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourcePullRequestCandidateDto {
+    #[serde(rename = "sourceId")]
+    pub source_id: String,
+    #[serde(rename = "externalId")]
+    pub external_id: String,
+    pub number: u64,
+    #[serde(rename = "repositoryOwner")]
+    pub repository_owner: String,
+    #[serde(rename = "repositoryName")]
+    pub repository_name: String,
+    pub url: String,
+    pub title: String,
+    #[serde(rename = "baseBranch")]
+    pub base_branch: String,
+    #[serde(rename = "headBranch")]
+    pub head_branch: String,
+    pub draft: bool,
+    #[serde(
+        rename = "authorLogin",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub author_login: Option<String>,
+    #[serde(rename = "updatedAtEpochMs")]
+    pub updated_at_epoch_ms: u64,
+    pub state: TaskSourceCandidateState,
+    #[serde(rename = "taskId", deserialize_with = "deserialize_required_nullable")]
+    pub task_id: Option<String>,
+    #[serde(rename = "observedGeneration")]
+    pub observed_generation: u64,
+    #[serde(rename = "observationSequence")]
+    pub observation_sequence: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourcePullRequestCreateParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    #[serde(rename = "trackedBranches")]
+    pub tracked_branches: Vec<String>,
+    #[serde(rename = "importPolicy")]
+    pub import_policy: TaskSourceImportPolicy,
+    #[serde(rename = "autoImportActiveTaskLimit")]
+    pub auto_import_active_task_limit: u64,
+    #[serde(rename = "refreshIntervalSeconds")]
+    pub refresh_interval_seconds: u64,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourcePullRequestUpdateParams {
+    #[serde(rename = "sourceId")]
+    pub source_id: String,
+    pub name: String,
+    pub enabled: bool,
+    #[serde(rename = "trackedBranches")]
+    pub tracked_branches: Vec<String>,
+    #[serde(rename = "importPolicy")]
+    pub import_policy: TaskSourceImportPolicy,
+    #[serde(rename = "autoImportActiveTaskLimit")]
+    pub auto_import_active_task_limit: u64,
+    #[serde(rename = "refreshIntervalSeconds")]
+    pub refresh_interval_seconds: u64,
+    #[serde(rename = "expectedGeneration")]
+    pub expected_generation: u64,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourcePullRequestMutationResult {
+    pub source: TaskSourcePullRequestDto,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
 }
@@ -7442,6 +7577,11 @@ pub struct TaskSourceCandidateListResult {
     #[serde(rename = "sourceId")]
     pub source_id: String,
     pub candidates: Vec<TaskSourceCandidateDto>,
+    #[serde(
+        rename = "pullRequestCandidates",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pull_request_candidates: Option<Vec<TaskSourcePullRequestCandidateDto>>,
     #[serde(
         rename = "lastSuccessfulAtEpochMs",
         deserialize_with = "deserialize_required_nullable"
@@ -10206,6 +10346,8 @@ pub type TaskSourceStatusListStoredParams = TaskSourceStoredStatusListParams;
 pub type TaskSourceStatusListStoredResult = TaskSourceStatusListResult;
 pub type TaskSourceCreateResult = TaskSourceMutationResult;
 pub type TaskSourceUpdateResult = TaskSourceMutationResult;
+pub type TaskSourcePullRequestCreateResult = TaskSourcePullRequestMutationResult;
+pub type TaskSourcePullRequestUpdateResult = TaskSourcePullRequestMutationResult;
 pub type TaskSourceCandidateIgnoreParams = TaskSourceCandidateMutationParams;
 pub type TaskSourceCandidateIgnoreResult = TaskSourceCandidateMutationResult;
 pub type TaskSourceCandidateUnignoreParams = TaskSourceCandidateMutationParams;
@@ -10997,6 +11139,8 @@ fn validate_method(value: &Value) -> bool {
             "taskSource.statusListStored",
             "taskSource.create",
             "taskSource.update",
+            "taskSource.pullRequestCreate",
+            "taskSource.pullRequestUpdate",
             "taskSource.credentialsSet",
             "taskSource.delete",
             "taskSource.refresh",
@@ -28319,6 +28463,13 @@ fn validate_task_source_list_result(value: &Value) -> bool {
             field.as_array().is_some_and(|items| {
                 items.len() <= 16 && items.iter().all(|item| validate_task_source_dto(item))
             })
+        }) && object.get("pullRequestSources").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 16
+                    && items
+                        .iter()
+                        .all(|item| validate_task_source_pull_request_dto(item))
+            })
         }) && object.get("stateRevision").is_some_and(|field| {
             field.as_number().is_some_and(|number| {
                 (number.as_i64().is_some() || number.as_u64().is_some())
@@ -28329,9 +28480,15 @@ fn validate_task_source_list_result(value: &Value) -> bool {
                 (number.as_i64().is_some() || number.as_u64().is_some())
                     && (number.as_u64().is_some_and(|number| number >= 0_u64))
             })
-        }) && object
-            .keys()
-            .all(|key| ["sources", "stateRevision", "observationSequence"].contains(&key.as_str()))
+        }) && object.keys().all(|key| {
+            [
+                "sources",
+                "pullRequestSources",
+                "stateRevision",
+                "observationSequence",
+            ]
+            .contains(&key.as_str())
+        })
     })
 }
 
@@ -28653,6 +28810,440 @@ fn validate_task_source_mutation_result(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_task_source_pull_request_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object
+            .get("projectId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object
+                .get("provider")
+                .is_some_and(|field| field == &serde_json::json!("githubPullRequests"))
+            && object.get("name").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 80 && text.len() <= 80
+                })
+            })
+            && object
+                .get("enabled")
+                .is_some_and(|field| field.is_boolean())
+            && object.get("generation").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("trackedBranches").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() >= 1
+                        && items.len() <= 10
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1
+                                    && text.chars().count() <= 255
+                                    && text.len() <= 255
+                            })
+                        })
+                })
+            })
+            && object
+                .get("importPolicy")
+                .is_some_and(|field| validate_task_source_import_policy(field))
+            && object
+                .get("autoImportActiveTaskLimit")
+                .is_some_and(|field| {
+                    field.as_number().is_some_and(|number| {
+                        (number.as_i64().is_some() || number.as_u64().is_some())
+                            && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                            && (number.as_u64().is_some_and(|number| number <= 50_u64))
+                    })
+                })
+            && object.get("refreshIntervalSeconds").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 60_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 86400_u64))
+                })
+            })
+            && object
+                .get("runtimeState")
+                .is_some_and(|field| validate_task_source_runtime_state(field))
+            && object.get("failureReason").is_some_and(|field| {
+                (validate_task_source_failure_reason(field) || field.is_null())
+            })
+            && object.get("lastAttemptAtEpochMs").is_some_and(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                }) || field.is_null())
+            })
+            && object.get("lastSuccessfulAtEpochMs").is_some_and(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                }) || field.is_null())
+            })
+            && object.get("retryAfterEpochMs").is_some_and(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                }) || field.is_null())
+            })
+            && object.get("candidateCount").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 50_u64))
+                })
+            })
+            && object
+                .get("truncated")
+                .is_some_and(|field| field.is_boolean())
+            && object.get("createdAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("updatedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "projectId",
+                    "provider",
+                    "name",
+                    "enabled",
+                    "generation",
+                    "trackedBranches",
+                    "importPolicy",
+                    "autoImportActiveTaskLimit",
+                    "refreshIntervalSeconds",
+                    "runtimeState",
+                    "failureReason",
+                    "lastAttemptAtEpochMs",
+                    "lastSuccessfulAtEpochMs",
+                    "retryAfterEpochMs",
+                    "candidateCount",
+                    "truncated",
+                    "createdAtEpochMs",
+                    "updatedAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_pull_request_candidate_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("sourceId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("externalId").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 64
+                    && contract_pattern_matches("^[0-9]+$", text)
+            })
+        }) && object.get("number").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+            })
+        }) && object.get("repositoryOwner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("repositoryName").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("url").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 2048
+                    && contract_pattern_matches(
+                        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$",
+                        text,
+                    )
+            })
+        }) && object.get("title").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 8000 && text.len() <= 8000)
+        }) && object.get("baseBranch").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 255 && text.len() <= 255
+            })
+        }) && object.get("headBranch").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 255 && text.len() <= 255
+            })
+        }) && object.get("draft").is_some_and(|field| field.is_boolean())
+            && object.get("authorLogin").is_some_and(|field| {
+                (field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 256 && text.len() <= 256)
+                    || field.is_null())
+            })
+            && object.get("updatedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("state")
+                .is_some_and(|field| validate_task_source_candidate_state(field))
+            && object.get("taskId").is_some_and(|field| {
+                (field.as_str().is_some_and(|text| text.chars().count() >= 1) || field.is_null())
+            })
+            && object.get("observedGeneration").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("observationSequence").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "sourceId",
+                    "externalId",
+                    "number",
+                    "repositoryOwner",
+                    "repositoryName",
+                    "url",
+                    "title",
+                    "baseBranch",
+                    "headBranch",
+                    "draft",
+                    "authorLogin",
+                    "updatedAtEpochMs",
+                    "state",
+                    "taskId",
+                    "observedGeneration",
+                    "observationSequence",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_pull_request_create_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("projectId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object.get("name").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 80 && text.len() <= 80
+                })
+            })
+            && object.get("trackedBranches").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() >= 1
+                        && items.len() <= 10
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1
+                                    && text.chars().count() <= 255
+                                    && text.len() <= 255
+                            })
+                        })
+                })
+            })
+            && object
+                .get("importPolicy")
+                .is_some_and(|field| validate_task_source_import_policy(field))
+            && object
+                .get("autoImportActiveTaskLimit")
+                .is_some_and(|field| {
+                    field.as_number().is_some_and(|number| {
+                        (number.as_i64().is_some() || number.as_u64().is_some())
+                            && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                            && (number.as_u64().is_some_and(|number| number <= 50_u64))
+                    })
+                })
+            && object.get("refreshIntervalSeconds").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 60_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 86400_u64))
+                })
+            })
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "name",
+                    "trackedBranches",
+                    "importPolicy",
+                    "autoImportActiveTaskLimit",
+                    "refreshIntervalSeconds",
+                    "expectedRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_pull_request_update_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("sourceId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("name").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 80 && text.len() <= 80
+            })
+        }) && object
+            .get("enabled")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("trackedBranches").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() >= 1
+                        && items.len() <= 10
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1
+                                    && text.chars().count() <= 255
+                                    && text.len() <= 255
+                            })
+                        })
+                })
+            })
+            && object
+                .get("importPolicy")
+                .is_some_and(|field| validate_task_source_import_policy(field))
+            && object
+                .get("autoImportActiveTaskLimit")
+                .is_some_and(|field| {
+                    field.as_number().is_some_and(|number| {
+                        (number.as_i64().is_some() || number.as_u64().is_some())
+                            && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                            && (number.as_u64().is_some_and(|number| number <= 50_u64))
+                    })
+                })
+            && object.get("refreshIntervalSeconds").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 60_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 86400_u64))
+                })
+            })
+            && object.get("expectedGeneration").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "sourceId",
+                    "name",
+                    "enabled",
+                    "trackedBranches",
+                    "importPolicy",
+                    "autoImportActiveTaskLimit",
+                    "refreshIntervalSeconds",
+                    "expectedGeneration",
+                    "expectedRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_pull_request_mutation_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("source")
+            .is_some_and(|field| validate_task_source_pull_request_dto(field))
+            && object.get("stateRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["source", "stateRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_task_source_credentials_set_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("sourceId").is_some_and(|field| {
@@ -28883,6 +29474,13 @@ fn validate_task_source_candidate_list_result(value: &Value) -> bool {
                         .iter()
                         .all(|item| validate_task_source_candidate_dto(item))
             })
+        }) && object.get("pullRequestCandidates").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 50
+                    && items
+                        .iter()
+                        .all(|item| validate_task_source_pull_request_candidate_dto(item))
+            })
         }) && object.get("lastSuccessfulAtEpochMs").is_some_and(|field| {
             (field.as_number().is_some_and(|number| {
                 (number.as_i64().is_some() || number.as_u64().is_some())
@@ -28902,6 +29500,7 @@ fn validate_task_source_candidate_list_result(value: &Value) -> bool {
             [
                 "sourceId",
                 "candidates",
+                "pullRequestCandidates",
                 "lastSuccessfulAtEpochMs",
                 "stateRevision",
                 "observationSequence",
@@ -37165,6 +37764,14 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<TaskSourceUpdateParams>(params.clone()).is_ok()
                 && validate_task_source_update_params(params)
         }
+        "taskSource.pullRequestCreate" => {
+            serde_json::from_value::<TaskSourcePullRequestCreateParams>(params.clone()).is_ok()
+                && validate_task_source_pull_request_create_params(params)
+        }
+        "taskSource.pullRequestUpdate" => {
+            serde_json::from_value::<TaskSourcePullRequestUpdateParams>(params.clone()).is_ok()
+                && validate_task_source_pull_request_update_params(params)
+        }
         "taskSource.credentialsSet" => {
             serde_json::from_value::<TaskSourceCredentialsSetParams>(params.clone()).is_ok()
                 && validate_task_source_credentials_set_params(params)
@@ -38117,6 +38724,14 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "taskSource.update" => {
             serde_json::from_value::<TaskSourceUpdateResult>(result.clone()).is_ok()
                 && validate_task_source_mutation_result(result)
+        }
+        "taskSource.pullRequestCreate" => {
+            serde_json::from_value::<TaskSourcePullRequestCreateResult>(result.clone()).is_ok()
+                && validate_task_source_pull_request_mutation_result(result)
+        }
+        "taskSource.pullRequestUpdate" => {
+            serde_json::from_value::<TaskSourcePullRequestUpdateResult>(result.clone()).is_ok()
+                && validate_task_source_pull_request_mutation_result(result)
         }
         "taskSource.credentialsSet" => {
             serde_json::from_value::<TaskSourceCredentialsSetResult>(result.clone()).is_ok()
