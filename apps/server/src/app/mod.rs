@@ -583,6 +583,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
     tokio::spawn(control::run_task_source_deadlines(state.clone()));
+    tokio::spawn(control::run_verdict_publications(state.clone()));
     tokio::spawn(control::load_azure_devops_credential(state.clone()));
     tokio::spawn(reconcile_agent_runtime_signals(
         bridge_agent_runtime_signals(agent_runtime_signals),

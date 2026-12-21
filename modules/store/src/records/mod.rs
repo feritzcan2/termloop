@@ -23,6 +23,7 @@ pub(crate) mod task_landing;
 mod task_source;
 mod terminal_restore;
 mod tracker;
+pub(crate) mod verdict_publication;
 mod workflow;
 
 pub use playbook::PlaybookApply;

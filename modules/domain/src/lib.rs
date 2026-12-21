@@ -79,6 +79,7 @@ pub use playbook_waiting::{
     PlaybookWatchRefusal, builtin_watch_command, playbook_watches_are_valid,
     playbook_watches_in_use, watch_command_arguments,
 };
+mod pull_request_verdict_publication;
 mod task_landing;
 mod task_source;
 pub use playbook::{
@@ -94,6 +95,10 @@ pub use playbook::{
     PlaybookPosition, PlaybookStepEvaluator, PlaybookStepEvaluatorModels, PlaybookStepProgress,
     PlaybookStepRewind, PlaybookStepVerdict, PlaybookStewardDelivery, PlaybookStewardRequest,
     PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
+};
+pub use pull_request_verdict_publication::{
+    PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState, PublishedVerdictStatus,
+    PullRequestVerdictPublication,
 };
 pub use task_landing::{
     PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,

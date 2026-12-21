@@ -160,6 +160,9 @@ impl Store {
             .pull_request_carrier_decisions
             .retain(|decision| !task_ids.contains(&decision.task_id));
         self.state
+            .pull_request_verdict_publications
+            .retain(|publication| !task_ids.contains(&publication.task_id));
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         self.state

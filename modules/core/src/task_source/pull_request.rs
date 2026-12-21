@@ -326,6 +326,7 @@ impl CoreRuntime {
         refresh_interval_seconds: u64,
         expected_revision: u64,
         now_epoch_ms: u64,
+        publish_verdicts: bool,
     ) -> Result<TaskSourceMutation, CoreError> {
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
@@ -350,6 +351,7 @@ impl CoreRuntime {
             ignored_external_ids: vec![],
             branch_naming: TaskSourceBranchNaming::Title,
             tracked_branches: tracked_branch_list(tracked_branches)?,
+            publish_verdicts,
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -378,6 +380,7 @@ impl CoreRuntime {
         expected_generation: u64,
         expected_revision: u64,
         now_epoch_ms: u64,
+        publish_verdicts: Option<bool>,
     ) -> Result<TaskSourceMutation, CoreError> {
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
@@ -401,12 +404,15 @@ impl CoreRuntime {
         let next_name = normalized_name(name)?;
         let next_branches = tracked_branch_list(tracked_branches)?;
         let next_import_policy = source_import_policy(import_policy)?;
+        // A client that does not know the setting leaves it as it is.
+        let next_publish_verdicts = publish_verdicts.unwrap_or(source.publish_verdicts);
         if source.name == next_name
             && source.enabled == enabled
             && source.tracked_branches == next_branches
             && source.import_policy == next_import_policy
             && source.auto_import_active_task_limit == auto_import_active_task_limit
             && source.refresh_interval_seconds == refresh_interval_seconds
+            && source.publish_verdicts == next_publish_verdicts
         {
             return Ok(TaskSourceMutation {
                 source,
@@ -423,6 +429,7 @@ impl CoreRuntime {
         source.import_policy = next_import_policy;
         source.auto_import_active_task_limit = auto_import_active_task_limit;
         source.refresh_interval_seconds = refresh_interval_seconds;
+        source.publish_verdicts = next_publish_verdicts;
         source.generation = source
             .generation
             .checked_add(1)
@@ -768,6 +775,7 @@ pub(super) mod tests {
                     300,
                     revision,
                     10,
+                    false,
                 )
                 .unwrap()
         }
@@ -874,6 +882,7 @@ pub(super) mod tests {
                     300,
                     revision,
                     10,
+                    false,
                 ),
                 Err(CoreError::InvalidParams(field)) if field == "trackedBranches"
             ));
@@ -918,6 +927,7 @@ pub(super) mod tests {
                 1,
                 revision,
                 20,
+                None,
             )
             .unwrap();
         assert_eq!(updated.source.generation, 2);
@@ -934,6 +944,7 @@ pub(super) mod tests {
                 1,
                 fixture.runtime.state_revision(),
                 30,
+                None,
             ),
             Err(CoreError::RevisionConflict)
         ));

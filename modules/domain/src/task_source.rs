@@ -166,6 +166,12 @@ pub struct TaskSourceConfiguration {
     /// Jira, and then omitted so stored Jira sources keep their exact shape.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked_branches: Vec<String>,
+    /// Whether a GitHub pull-request source publishes its Tasks' Playbook
+    /// verdicts back to each pull request as commit statuses and one comment.
+    /// Off by default and always off for Jira; omitted when off, so stored
+    /// sources keep their exact shape.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub publish_verdicts: bool,
     pub created_at_epoch_ms: u64,
     pub updated_at_epoch_ms: u64,
 }
@@ -220,7 +226,9 @@ impl TaskSourceConfiguration {
     fn provider_shape_is_valid(&self) -> bool {
         match self.provider {
             TaskSourceProvider::Jira => {
-                valid_site_base_url_shape(&self.site_base_url) && self.tracked_branches.is_empty()
+                valid_site_base_url_shape(&self.site_base_url)
+                    && self.tracked_branches.is_empty()
+                    && !self.publish_verdicts
             }
             TaskSourceProvider::GithubPullRequests => {
                 self.site_base_url == GITHUB_PULL_REQUEST_SITE_BASE_URL
@@ -322,6 +330,7 @@ mod tests {
             ignored_external_ids: vec![],
             branch_naming: TaskSourceBranchNaming::Title,
             tracked_branches: vec![],
+            publish_verdicts: false,
             created_at_epoch_ms: 1,
             updated_at_epoch_ms: 1,
         }
@@ -381,6 +390,12 @@ mod tests {
         let mut jira_with_branches = configuration();
         jira_with_branches.tracked_branches = vec!["main".into()];
         assert!(!jira_with_branches.is_valid());
+        let mut publishing = pull_request_configuration();
+        publishing.publish_verdicts = true;
+        assert!(publishing.is_valid());
+        let mut jira_publishing = configuration();
+        jira_publishing.publish_verdicts = true;
+        assert!(!jira_publishing.is_valid(), "a Jira source never publishes");
     }
 
     #[test]

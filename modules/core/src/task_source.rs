@@ -18,6 +18,7 @@ mod projection;
 mod proposal;
 mod pull_request;
 mod pull_request_landing;
+mod pull_request_verdicts;
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
@@ -34,6 +35,11 @@ pub use pull_request::{
     TaskSourceRefreshRequest,
 };
 pub use pull_request_landing::{FollowedTaskChange, PullRequestLandingObservation};
+pub use pull_request_verdicts::{
+    PullRequestVerdictHost, VERDICT_PUBLICATION_ATTEMPTS_MAX,
+    VERDICT_PUBLICATION_WRITES_PER_PASS_MAX, VerdictPublicationFailure, VerdictPublicationOutcome,
+    VerdictPublicationPass, VerdictPublicationView, verdict_publication_failure_wire,
+};
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -127,6 +133,8 @@ struct TaskSourceRuntimeEntry {
 #[derive(Debug, Default)]
 pub(crate) struct TaskSourceRuntimeState {
     entries: HashMap<String, TaskSourceRuntimeEntry>,
+    /// Per-Task retry state of verdict publication, keyed by Task id.
+    verdict_publications: pull_request_verdicts::VerdictPublicationRuntimes,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,6 +148,8 @@ pub struct TaskSourceView {
     pub candidate_count: usize,
     pub truncated: bool,
     pub observation_sequence: u64,
+    /// Present only for a pull-request source that publishes verdicts.
+    pub verdict_publication: Option<VerdictPublicationView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,6 +251,7 @@ impl CoreRuntime {
                 .transpose()?
                 .unwrap_or_default(),
             tracked_branches: vec![],
+            publish_verdicts: false,
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -571,6 +582,7 @@ impl CoreRuntime {
             candidate_count: runtime.map_or(0, |runtime| runtime.candidates.len()),
             truncated: runtime.is_some_and(|runtime| runtime.truncated),
             observation_sequence: runtime.map_or(0, |runtime| runtime.observation_sequence),
+            verdict_publication: self.verdict_publication_view(&source),
             configuration: source,
         }
     }

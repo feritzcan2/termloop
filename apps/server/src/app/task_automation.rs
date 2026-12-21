@@ -1053,6 +1053,7 @@ mod tests {
             300,
             revision,
             10,
+            false,
         )
         .unwrap();
         let refresh = |core: &mut CoreRuntime, numbers: &[u64], now: u64| {

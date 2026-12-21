@@ -15,6 +15,52 @@ use termloop_core::{
 
 use super::super::AppState;
 
+/// How often pull-request sources that publish verdicts are checked for
+/// statuses or a comment to write. Each pass sends a bounded number of writes.
+const VERDICT_PUBLICATION_TICK: tokio::time::Duration = tokio::time::Duration::from_secs(30);
+
+/// Publishes Playbook verdicts of pull-request Tasks back to GitHub. A pass
+/// is planned under the core lock, written with no lock held, and applied
+/// under it again; passes never overlap. With no publishing source a pass is
+/// empty and touches nothing.
+pub(in crate::app) async fn run_verdict_publications(state: AppState) {
+    let mut interval = tokio::time::interval(VERDICT_PUBLICATION_TICK);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        let pass = state
+            .core
+            .lock()
+            .await
+            .prepare_verdict_publication_pass(super::super::current_epoch_ms());
+        if pass.is_empty() {
+            continue;
+        }
+        // A join failure means the writes never reported back: nothing is
+        // recorded, and the next pass plans them again.
+        let executed = tokio::task::spawn_blocking({
+            let pass = pass.clone();
+            move || pass.execute()
+        })
+        .await
+        .ok();
+        let (changed, state_revision, observation_sequence) = {
+            let mut core = state.core.lock().await;
+            let outcomes = executed.unwrap_or_else(|| pass.abandoned());
+            let changed = core
+                .apply_verdict_publication_pass(outcomes, super::super::current_epoch_ms())
+                .unwrap_or_else(|error| {
+                    tracing::warn!(?error, "Recording published verdicts failed");
+                    false
+                });
+            (changed, core.state_revision(), core.observation_sequence())
+        };
+        if changed {
+            super::task_source::publish(&state, state_revision, observation_sequence).await;
+        }
+    }
+}
+
 pub(super) async fn create(params: Value, state: &AppState) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<protocol::TaskSourcePullRequestCreateParams>(params)
         .expect("validated pull-request Task Source create params");
@@ -30,6 +76,7 @@ pub(super) async fn create(params: Value, state: &AppState) -> Result<Value, Cor
             params.refresh_interval_seconds,
             params.expected_revision,
             super::super::current_epoch_ms(),
+            params.publish_verdicts.unwrap_or(false),
         )?;
         let view = core.task_source_view_by_id(&mutation.source.id)?;
         (mutation, view)
@@ -59,6 +106,7 @@ pub(super) async fn update(params: Value, state: &AppState) -> Result<Value, Cor
             params.expected_generation,
             params.expected_revision,
             super::super::current_epoch_ms(),
+            params.publish_verdicts,
         )?;
         let view = core.task_source_view_by_id(&mutation.source.id)?;
         (mutation, view)
@@ -145,6 +193,7 @@ mod tests {
                 300,
                 revision,
                 10,
+                false,
             )
             .unwrap();
         let view = core.task_source_view_by_id("pr-source").unwrap();
@@ -219,6 +268,33 @@ mod tests {
                 "lastSuccessfulAtEpochMs": view.last_successful_at_epoch_ms,
                 "stateRevision": core.state_revision(),
                 "observationSequence": view.observation_sequence,
+            })
+        ));
+        // A publishing source adds both optional fields, still in shape.
+        let generation = view.configuration.generation;
+        core.update_pull_request_task_source(
+            "pr-source",
+            "PRs".into(),
+            true,
+            vec!["main".into(), "release/2.0".into()],
+            "review",
+            5,
+            300,
+            generation,
+            core.state_revision(),
+            30,
+            Some(true),
+        )
+        .unwrap();
+        let publishing = core.task_source_view_by_id("pr-source").unwrap();
+        let publishing_json = task_source_pull_request_view_json(&publishing);
+        assert_eq!(publishing_json["publishVerdicts"], true);
+        assert!(publishing_json["verdictPublication"].is_object());
+        assert!(protocol::validate_method_result(
+            "taskSource.pullRequestUpdate",
+            &json!({
+                "source": publishing_json,
+                "stateRevision": core.state_revision(),
             })
         ));
         // A pull-request source never fits the released Jira shape.

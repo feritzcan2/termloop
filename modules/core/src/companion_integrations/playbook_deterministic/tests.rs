@@ -1000,6 +1000,7 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
             300,
             revision,
             10,
+            false,
         )
         .unwrap();
     let plan = runtime

@@ -454,6 +454,7 @@ mod tests {
                 1,
                 revision,
                 NOW + 3,
+                None,
             )
             .unwrap();
         assert!(!runtime.playbook_automation_enabled(&project_id));

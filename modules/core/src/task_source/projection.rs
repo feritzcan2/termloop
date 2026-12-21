@@ -84,7 +84,7 @@ pub fn task_source_candidate_json(candidate: &TaskSourceCandidateView) -> Value 
 /// A GitHub pull-request source. Never listed among Jira `sources`, so a
 /// client that only knows Jira never sees this shape.
 pub fn task_source_pull_request_view_json(view: &TaskSourceView) -> Value {
-    json!({
+    let mut value = json!({
         "id": view.configuration.id,
         "projectId": view.configuration.project_id,
         "provider": "githubPullRequests",
@@ -107,7 +107,21 @@ pub fn task_source_pull_request_view_json(view: &TaskSourceView) -> Value {
         "truncated": view.truncated,
         "createdAtEpochMs": view.configuration.created_at_epoch_ms,
         "updatedAtEpochMs": view.configuration.updated_at_epoch_ms,
-    })
+    });
+    // Both fields appear only while the source publishes, so a source that
+    // does not keeps its exact released shape.
+    if view.configuration.publish_verdicts {
+        value["publishVerdicts"] = Value::Bool(true);
+        if let Some(publication) = &view.verdict_publication {
+            value["verdictPublication"] = json!({
+                "failureReason": publication.failure.map(super::verdict_publication_failure_wire),
+                "failedTaskCount": publication.failed_task_count,
+                "retryAfterEpochMs": publication.retry_after_epoch_ms,
+                "lastPublishedAtEpochMs": publication.last_published_at_epoch_ms,
+            });
+        }
+    }
+    value
 }
 
 /// `None` for a candidate without pull-request facts (a Jira candidate).

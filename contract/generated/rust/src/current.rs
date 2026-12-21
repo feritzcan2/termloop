@@ -259,7 +259,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:94c89005a2dfc82695f3ff4379bc833e5df7d9843eb9ceaa834d67bea1c7e56a";
+    "sha256:8bd51da26374d26a4894069c4244500a2370742be68e19c5950ae3fcafafc515";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -7433,6 +7433,50 @@ pub struct TaskSourcePullRequestDto {
     pub created_at_epoch_ms: u64,
     #[serde(rename = "updatedAtEpochMs")]
     pub updated_at_epoch_ms: u64,
+    #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
+    pub publish_verdicts: Option<bool>,
+    #[serde(rename = "verdictPublication", skip_serializing_if = "Option::is_none")]
+    pub verdict_publication: Option<TaskSourceVerdictPublicationDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSourceVerdictPublicationDto {
+    #[serde(
+        rename = "failureReason",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub failure_reason: Option<TaskSourceVerdictPublicationFailureReason>,
+    #[serde(rename = "failedTaskCount")]
+    pub failed_task_count: u64,
+    #[serde(
+        rename = "retryAfterEpochMs",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub retry_after_epoch_ms: Option<u64>,
+    #[serde(
+        rename = "lastPublishedAtEpochMs",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub last_published_at_epoch_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TaskSourceVerdictPublicationFailureReason {
+    #[serde(rename = "permissionDenied")]
+    PermissionDenied,
+    #[serde(rename = "credentialsInvalid")]
+    CredentialsInvalid,
+    #[serde(rename = "rateLimited")]
+    RateLimited,
+    #[serde(rename = "providerUnavailable")]
+    ProviderUnavailable,
+    #[serde(rename = "notFound")]
+    NotFound,
+    #[serde(rename = "rejected")]
+    Rejected,
+    #[serde(rename = "malformedResponse")]
+    MalformedResponse,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -7486,6 +7530,8 @@ pub struct TaskSourcePullRequestCreateParams {
     pub refresh_interval_seconds: u64,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
+    #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
+    pub publish_verdicts: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -7507,6 +7553,8 @@ pub struct TaskSourcePullRequestUpdateParams {
     pub expected_generation: u64,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
+    #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
+    pub publish_verdicts: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -28987,6 +29035,12 @@ fn validate_task_source_pull_request_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 1_u64))
                 })
             })
+            && object
+                .get("publishVerdicts")
+                .is_none_or(|field| field.is_boolean())
+            && object
+                .get("verdictPublication")
+                .is_none_or(|field| validate_task_source_verdict_publication_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -29008,9 +29062,75 @@ fn validate_task_source_pull_request_dto(value: &Value) -> bool {
                     "truncated",
                     "createdAtEpochMs",
                     "updatedAtEpochMs",
+                    "publishVerdicts",
+                    "verdictPublication",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_verdict_publication_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("failureReason").is_some_and(|field| {
+            (validate_task_source_verdict_publication_failure_reason(field) || field.is_null())
+        }) && object.get("failedTaskCount").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("retryAfterEpochMs").is_some_and(|field| {
+            (field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+            }) || field.is_null())
+        }) && object.get("lastPublishedAtEpochMs").is_some_and(|field| {
+            (field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+            }) || field.is_null())
+        }) && object.keys().all(|key| {
+            [
+                "failureReason",
+                "failedTaskCount",
+                "retryAfterEpochMs",
+                "lastPublishedAtEpochMs",
+            ]
+            .contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_task_source_verdict_publication_failure_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "permissionDenied",
+            "credentialsInvalid",
+            "rateLimited",
+            "providerUnavailable",
+            "notFound",
+            "rejected",
+            "malformedResponse",
+        ]
+        .contains(&text)
     })
 }
 
@@ -29182,6 +29302,9 @@ fn validate_task_source_pull_request_create_params(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object
+                .get("publishVerdicts")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -29191,6 +29314,7 @@ fn validate_task_source_pull_request_create_params(value: &Value) -> bool {
                     "autoImportActiveTaskLimit",
                     "refreshIntervalSeconds",
                     "expectedRevision",
+                    "publishVerdicts",
                 ]
                 .contains(&key.as_str())
             })
@@ -29264,6 +29388,9 @@ fn validate_task_source_pull_request_update_params(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object
+                .get("publishVerdicts")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "sourceId",
@@ -29275,6 +29402,7 @@ fn validate_task_source_pull_request_update_params(value: &Value) -> bool {
                     "refreshIntervalSeconds",
                     "expectedGeneration",
                     "expectedRevision",
+                    "publishVerdicts",
                 ]
                 .contains(&key.as_str())
             })

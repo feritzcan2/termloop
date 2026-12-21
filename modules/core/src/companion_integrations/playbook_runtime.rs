@@ -1681,6 +1681,7 @@ pub(crate) mod tests {
                 300,
                 revision,
                 10,
+                false,
             )
             .unwrap();
         refresh_pull_request_seven(runtime, root, head_oid, 1_007, 20);

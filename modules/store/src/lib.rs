@@ -122,6 +122,10 @@ struct CurrentState {
     task_landings: Vec<termloop_domain::TaskLanding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
+    /// What was last published back to each pull-request Task's pull request.
+    /// Omitted when empty, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pull_request_verdict_publications: Vec<termloop_domain::PullRequestVerdictPublication>,
     #[serde(default)]
     project_task_automation_configurations: Vec<ProjectTaskAutomationConfiguration>,
     #[serde(default)]
@@ -208,6 +212,7 @@ impl Default for CurrentState {
             task_source_configurations: vec![],
             task_landings: vec![],
             pull_request_carrier_decisions: vec![],
+            pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],

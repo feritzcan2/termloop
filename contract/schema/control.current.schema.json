@@ -16362,8 +16362,42 @@
         "candidateCount": { "type": "integer", "minimum": 0, "maximum": 50 },
         "truncated": { "type": "boolean" },
         "createdAtEpochMs": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
-        "updatedAtEpochMs": { "type": "integer", "minimum": 1, "x-rust-type": "u64" }
+        "updatedAtEpochMs": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "publishVerdicts": {
+          "type": "boolean",
+          "description": "Present and true only while the source publishes its Tasks' Playbook verdicts to their pull requests as commit statuses and one comment. Absent means off."
+        },
+        "verdictPublication": { "$ref": "#/$defs/taskSourceVerdictPublicationDto" }
       }
+    },
+    "taskSourceVerdictPublicationDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourceVerdictPublicationDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["failureReason", "failedTaskCount", "retryAfterEpochMs", "lastPublishedAtEpochMs"],
+      "properties": {
+        "failureReason": {
+          "anyOf": [{ "$ref": "#/$defs/taskSourceVerdictPublicationFailureReason" }, { "type": "null" }]
+        },
+        "failedTaskCount": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "retryAfterEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" },
+        "lastPublishedAtEpochMs": { "type": ["integer", "null"], "minimum": 1, "x-rust-type": "u64" }
+      }
+    },
+    "taskSourceVerdictPublicationFailureReason": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskSourceVerdictPublicationFailureReason",
+      "type": "string",
+      "enum": [
+        "permissionDenied",
+        "credentialsInvalid",
+        "rateLimited",
+        "providerUnavailable",
+        "notFound",
+        "rejected",
+        "malformedResponse"
+      ]
     },
     "taskSourcePullRequestCandidateDto": {
       "x-codegen": true,
@@ -16439,7 +16473,11 @@
         "importPolicy": { "$ref": "#/$defs/taskSourceImportPolicy" },
         "autoImportActiveTaskLimit": { "type": "integer", "minimum": 1, "maximum": 50, "x-rust-type": "u64" },
         "refreshIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400, "x-rust-type": "u64" },
-        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "publishVerdicts": {
+          "type": "boolean",
+          "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        }
       }
     },
     "taskSourcePullRequestUpdateParams": {
@@ -16473,7 +16511,11 @@
         "autoImportActiveTaskLimit": { "type": "integer", "minimum": 1, "maximum": 50, "x-rust-type": "u64" },
         "refreshIntervalSeconds": { "type": "integer", "minimum": 60, "maximum": 86400, "x-rust-type": "u64" },
         "expectedGeneration": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
-        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "publishVerdicts": {
+          "type": "boolean",
+          "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        }
       }
     },
     "taskSourcePullRequestMutationResult": {

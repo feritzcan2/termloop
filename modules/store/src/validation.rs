@@ -92,6 +92,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::task_landing::landing_records_are_invalid,
     ),
     (
+        "pull request verdict publications",
+        super::records::verdict_publication::publications_are_invalid,
+    ),
+    (
         "task branch sets",
         super::records::task_branch::task_branch_sets_are_invalid,
     ),

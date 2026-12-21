@@ -12,6 +12,8 @@ mod openai_voice;
 mod pull_request_changes;
 mod pull_request_landings;
 mod pull_request_people;
+mod pull_request_verdict_comment;
+mod pull_request_verdicts;
 mod repository_pull_requests;
 mod tracked_branch_pull_requests;
 
@@ -70,6 +72,14 @@ pub use pull_request_landings::{
     MAX_MERGED_PULL_REQUESTS_PER_BRANCH, MergedPullRequest, TrackedBranchMerges,
 };
 
+pub use pull_request_verdicts::{
+    CommitStatusState, CommitStatusWrite, GitHubWriteFailure,
+    PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VERDICT_STATUS_CONTEXT_PREFIX,
+    VERDICT_STATUS_DESCRIPTION_MAX_CHARS, VerdictCommentEvaluator, VerdictCommentStep,
+    VerdictCommentVerdict, neutralized_text, plain_status_description, render_verdict_comment,
+    verdict_status_context,
+};
+
 pub use pull_request_changes::{
     ProviderPullRequestChange, ProviderPullRequestChangeKind, ProviderPullRequestChangeList,
     ProviderPullRequestDiff, ProviderPullRequestDiffState, PullRequestChangeIdentity,
@@ -113,6 +123,11 @@ pub struct GitHubRepository {
 }
 
 impl GitHubRepository {
+    /// `owner/name`, only when both are valid GitHub path segments.
+    pub fn from_slug(value: &str) -> Option<Self> {
+        parse_name_with_owner(value)
+    }
+
     /// The browse URL of one commit of this repository.
     pub fn commit_url(&self, oid: &str) -> String {
         format!(

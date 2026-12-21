@@ -42,6 +42,7 @@ pub(in crate::app) use handlers::{
 pub(in crate::app) use task_source::{
     TaskSourceCredentialPresence, run_deadlines as run_task_source_deadlines,
 };
+pub(in crate::app) use task_source_pull_request::run_verdict_publications;
 
 // A complete Playbook replacement can carry 24 active steps plus bounded saved
 // pipelines, with completion and waiting instructions on every step. Keep

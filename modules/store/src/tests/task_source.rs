@@ -24,6 +24,7 @@ fn source(id: &str) -> TaskSourceConfiguration {
         ignored_external_ids: vec![],
         branch_naming: TaskSourceBranchNaming::Title,
         tracked_branches: vec![],
+        publish_verdicts: false,
         created_at_epoch_ms: 1,
         updated_at_epoch_ms: 1,
     }
@@ -405,6 +406,7 @@ fn pull_request_source(id: &str) -> TaskSourceConfiguration {
         site_base_url: termloop_domain::GITHUB_PULL_REQUEST_SITE_BASE_URL.into(),
         scope: TaskSourceScope::All,
         tracked_branches: vec!["main".into()],
+        publish_verdicts: false,
         ..source(id)
     }
 }
@@ -578,6 +580,8 @@ fn state_without_pull_request_sources_keeps_its_exact_serialized_shape() {
     assert!(!text.contains("landing"));
     assert!(!text.contains("carrier"));
     assert!(!text.contains("closedUnmerged"));
+    assert!(!text.contains("erdict"));
+    assert!(!text.contains("publish"));
 
     // A forced rewrite of the same state reproduces the same bytes apart
     // from the revision counter, so nothing new leaks into a Jira-only or
@@ -924,5 +928,121 @@ fn a_task_whose_change_landed_never_keeps_the_closed_marker() {
     assert!(!marked(&store));
     drop(store);
     assert!(!marked(&Store::open(&path).unwrap()));
+    let _ = std::fs::remove_file(path);
+}
+
+fn publication(task_id: &str) -> termloop_domain::PullRequestVerdictPublication {
+    termloop_domain::PullRequestVerdictPublication {
+        task_id: task_id.into(),
+        comment_id: Some(4242),
+        comment_digest: Some("c".repeat(64)),
+        statuses: vec![termloop_domain::PublishedVerdictStatus {
+            milestone_id: "review".into(),
+            commit_oid: LANDED_A.into(),
+            state: termloop_domain::PublishedVerdictState::Success,
+        }],
+    }
+}
+
+#[test]
+fn verdict_publications_are_durable_idempotent_and_only_for_pull_request_tasks() {
+    let path = temp_state_path("pull-request-verdict-publication");
+    let (mut store, authority) = store_with_project(&path);
+    let mut publishing = pull_request_source("pr-source");
+    publishing.publish_verdicts = true;
+    store
+        .insert_task_source_configuration(&authority, publishing)
+        .unwrap();
+    store
+        .insert_task_source_configuration(&authority, source("jira-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    store
+        .insert_task_from_source(&authority, task("task-2"), link("task-2", "jira-source"))
+        .unwrap();
+    let revision = store.revision();
+    // A Jira Task, a missing Task, and an invalid record write nothing.
+    let mut invalid = publication("task-1");
+    invalid.statuses[0].commit_oid = "HEAD".into();
+    for bad in [publication("task-2"), publication("missing"), invalid] {
+        assert!(matches!(
+            store.record_pull_request_verdict_publication(&authority, bad),
+            Err(StoreError::ConstraintViolation)
+        ));
+    }
+    assert_eq!(store.revision(), revision);
+    // An empty record for a Task with none writes nothing either.
+    assert_eq!(
+        store
+            .record_pull_request_verdict_publication(
+                &authority,
+                termloop_domain::PullRequestVerdictPublication::new("task-1"),
+            )
+            .unwrap(),
+        revision
+    );
+
+    let first = store
+        .record_pull_request_verdict_publication(&authority, publication("task-1"))
+        .unwrap();
+    assert_eq!(first, revision + 1);
+    assert_eq!(
+        store
+            .record_pull_request_verdict_publication(&authority, publication("task-1"))
+            .unwrap(),
+        first,
+        "the same record again is not a write"
+    );
+    drop(store);
+
+    let mut reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened.pull_request_verdict_publication("task-1"),
+        Some(&publication("task-1"))
+    );
+    assert!(reopened.task_source_configurations()[0].publish_verdicts);
+    let text = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+    assert!(
+        text.contains("\"publishVerdicts\": true") || text.contains("\"publishVerdicts\":true")
+    );
+    reopened
+        .delete_task(&authority, "task-1")
+        .expect("delete the Task");
+    assert!(reopened.pull_request_verdict_publications().is_empty());
+    drop(reopened);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn project_deletion_removes_verdict_publications() {
+    let path = temp_state_path("pull-request-verdict-publication-project");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    store
+        .record_pull_request_verdict_publication(&authority, publication("task-1"))
+        .unwrap();
+    store
+        .delete_project_and_related_records(&authority, "project-1")
+        .unwrap();
+    assert!(store.pull_request_verdict_publications().is_empty());
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    assert!(reopened.pull_request_verdict_publications().is_empty());
+    drop(reopened);
     let _ = std::fs::remove_file(path);
 }

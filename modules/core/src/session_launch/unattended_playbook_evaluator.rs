@@ -159,6 +159,7 @@ mod tests {
                 300,
                 revision,
                 10,
+                false,
             )
             .unwrap();
         runtime
