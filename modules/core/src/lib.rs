@@ -960,6 +960,7 @@ impl CoreRuntime {
         }
         let capability_runtime_epoch = capability.runtime_epoch;
         self.observe_task_agent_work(session_id, previous, next);
+        self.observe_playbook_evaluator_turn(session_id, capability_runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(
                 session_id,
@@ -1308,6 +1309,7 @@ impl CoreRuntime {
         capability.last_signal = Some(signal);
         capability.last_notification_type = None;
         self.observe_task_agent_work(session_id, previous, next);
+        self.observe_playbook_evaluator_turn(session_id, runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(session_id, runtime_epoch, next.sequence)?
         } else {

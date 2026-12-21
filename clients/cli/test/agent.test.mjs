@@ -267,7 +267,7 @@ test("install and logout follow the operation; status suggests the next command"
   const output = await runAgent(listed, { command: "agent-status" }, fakeIo());
   assert.equal(output.human, [
     "Claude Code (claude): not installed, signed out. Next: termloopctl agent install --agent claude",
-    "Codex[31m (codex): installed 2.1.0, signed in.",
+    "Codex[31m (codex): installed 2.1.0, signed in. Plan or subscription: not checked; signed in does not mean the account can run the agent.",
   ].join("\n"));
   const notInstalled = fakeClient({ "agent.authStatusList": [[status({ installed: false })]] });
   await assert.rejects(runAgent(notInstalled, { command: "agent-login", agentId: "claude", accountId: "default", codeFromStdin: false }, fakeIo()), /Next: termloopctl agent install --agent claude/);

@@ -293,6 +293,22 @@ test("teams status on a fresh daemon says no, and what to run next, for every mi
   assert.equal(output.json.checks.filter((check) => check.ok === false).length, 7);
 });
 
+test("teams status reminds that the evaluator agent must already trust the Project folder, and that signed in is not usable", async () => {
+  const responses = statusResponses({
+    "project.taskAutomationGet": automation({ createWorktree: true, baseRef: "refs/remotes/origin/main", agentId: "codex", model: "gpt-5", permission: "plan", reasoning: "high" }),
+    "agent.capabilityList": [{ ...claudeCapability, agent_id: "codex", label: "Codex" }],
+    "agent.authStatusList": [{ agentId: "codex", label: "Codex", installed: true, version: "1", authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" }],
+  });
+  const output = await runTeams(fakeClient(responses), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
+  assert.match(output.human, /\[ok\] Evaluator agent sign-in: signed in\. Plan or subscription: not checked; signed in does not mean the account can run the agent\./);
+  const trust = output.json.checks.find((check) => check.check === "Evaluator folder trust");
+  assert.equal(trust.ok, null);
+  assert.match(output.human, /\[\?\?\] Evaluator folder trust: unknown: the daemon cannot tell whether codex already trusts \/srv\/pilot for the OS user the daemon runs as\..*blocked\. Next: as the OS user the daemon runs as, run codex once in \/srv\/pilot, choose "Trust and continue"/);
+  // No evaluator agent, no trust reminder.
+  const none = await runTeams(fakeClient(statusResponses()), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
+  assert.ok(!none.human.includes("Evaluator folder trust"));
+});
+
 test("teams status reports a failing source, publication failure, and a stuck evaluation; read errors are unknown, not fatal", async () => {
   const responses = statusResponses({
     "taskSource.list": { sources: [], pullRequestSources: [pullRequestSource({ failureReason: "credentialsInvalid", lastSuccessfulAtEpochMs: 0, verdictPublication: { failureReason: "permissionDenied", failedTaskCount: 1, retryAfterEpochMs: null, lastPublishedAtEpochMs: null } })], stateRevision: 1, observationSequence: 0 },

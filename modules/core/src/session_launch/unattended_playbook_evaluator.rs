@@ -575,6 +575,12 @@ mod tests {
         let claim = claim_at(&mut runtime, &project, claimed_at);
         let (plan, ..) = fresh_plan(&mut runtime, &claim);
         insert_evaluator_session(&mut runtime, &plan);
+        // It started working, so only the longer deadline applies.
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch,
+            termloop_agents::AgentState::Working,
+        );
         assert_eq!(
             runtime.obsolete_playbook_evaluator_sessions().unwrap(),
             vec![plan.session_id.clone()]
@@ -588,6 +594,159 @@ mod tests {
         );
         // The evaluator's credential is gone with its evaluation.
         assert!(runtime.playbook_evaluation.evaluations.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    const START_BOUND_MS: u64 =
+        crate::runtime::playbook_evaluation::unattended::EVALUATOR_START_BOUND_MS;
+
+    #[test]
+    fn the_deadline_loop_wakes_for_an_unattended_evaluator_start_bound() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now);
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // The bound comes well before the claim's own deadline.
+        let bound = now + START_BOUND_MS;
+        assert_eq!(
+            runtime.next_unattended_evaluator_start_bound_epoch_ms(),
+            Some(bound)
+        );
+        assert_eq!(runtime.next_tracker_deadline_epoch_ms(), Some(bound));
+        // Inside its start bound: nothing happens.
+        assert!(
+            runtime
+                .obsolete_playbook_evaluator_sessions()
+                .unwrap()
+                .is_empty()
+        );
+        // Once it works, the loop no longer wakes for it.
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch,
+            termloop_agents::AgentState::Working,
+        );
+        assert_eq!(
+            runtime.next_unattended_evaluator_start_bound_epoch_ms(),
+            None
+        );
+        assert!(runtime.next_tracker_deadline_epoch_ms().unwrap() > bound);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_that_never_starts_working_is_stopped_and_blocks_the_step() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        // Claimed one start bound ago, still inside the claim's deadline.
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now - START_BOUND_MS);
+        let (plan, ..) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // Not a turn: an evaluator waiting at a prompt has not started.
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch,
+            termloop_agents::AgentState::AwaitingInput,
+        );
+        assert_eq!(
+            runtime.next_unattended_evaluator_start_bound_epoch_ms(),
+            None
+        );
+        assert_eq!(
+            runtime.obsolete_playbook_evaluator_sessions().unwrap(),
+            vec![plan.session_id.clone()]
+        );
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        assert_eq!(
+            answer.waiting_on.as_ref().map(|waiting_on| waiting_on.kind),
+            Some(PlaybookWaitingOnKind::Other)
+        );
+        assert!(answer.evidence.contains("did not start working"));
+        assert!(
+            answer
+                .evidence
+                .contains("folder trust, sign-in, subscription, or approval")
+        );
+        assert!(answer.evidence.contains("termloopctl agent status"));
+        assert!(
+            !answer
+                .evidence
+                .contains(&root.to_string_lossy().into_owned())
+        );
+        assert_eq!(
+            runtime.store.playbook_evaluations()[0].outcome,
+            PlaybookEvaluationOutcome::Blocked
+        );
+        assert_eq!(runtime.take_unattended_evaluation_verdicts().len(), 1);
+        assert!(runtime.playbook_evaluation.evaluations.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_that_started_working_keeps_its_full_deadline() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now - START_BOUND_MS);
+        let (plan, check_id, _) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // A turn of another runtime epoch is not this evaluator's.
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch + 1,
+            termloop_agents::AgentState::Working,
+        );
+        assert!(!runtime.playbook_evaluation.evaluations[&check_id].started);
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch,
+            termloop_agents::AgentState::Working,
+        );
+        // Its turn may end at an approval prompt; it still started.
+        runtime.observe_playbook_evaluator_turn(
+            &plan.session_id,
+            plan.runtime_epoch,
+            termloop_agents::AgentState::AwaitingInput,
+        );
+        assert!(
+            runtime
+                .obsolete_playbook_evaluator_sessions()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(runtime.store.playbook_step_progress().is_empty());
+        assert!(
+            runtime
+                .playbook_evaluation
+                .evaluations
+                .contains_key(&check_id)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_unattended_evaluator_that_read_its_step_has_started() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let claim = claim_at(&mut runtime, &project, now - START_BOUND_MS);
+        let (plan, check_id, _) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // A provider without turn observations still proves work through
+        // its MCP read of the step.
+        runtime
+            .playbook_evaluation
+            .evaluations
+            .get_mut(&check_id)
+            .unwrap()
+            .read = true;
+        assert!(
+            runtime
+                .obsolete_playbook_evaluator_sessions()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(runtime.store.playbook_step_progress().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

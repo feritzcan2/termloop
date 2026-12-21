@@ -602,6 +602,8 @@ impl CoreRuntime {
         Ok(TrackerDeadlineAdvance { changed })
     }
 
+    /// The next check deadline, or the next start bound of an unattended
+    /// evaluator, whichever comes first: the deadline loop sweeps both.
     pub fn next_tracker_deadline_epoch_ms(&self) -> Option<u64> {
         self.tracker_runtime
             .health
@@ -616,6 +618,7 @@ impl CoreRuntime {
                     active.deadline_epoch_ms
                 }
             })
+            .chain(self.next_unattended_evaluator_start_bound_epoch_ms())
             .min()
     }
 

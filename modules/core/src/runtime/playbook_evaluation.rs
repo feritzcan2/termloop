@@ -61,7 +61,11 @@ pub(crate) struct PlaybookEvaluation {
     pub(crate) runtime_epoch: u64,
     pub(crate) worktree_generation: u64,
     pub(crate) assignment: Value,
-    read: bool,
+    pub(crate) read: bool,
+    /// The evaluator was observed inside a turn at least once. With `read`,
+    /// this is how Core tells an unattended evaluator that began working from
+    /// one still sitting at a provider prompt nobody answers.
+    pub(crate) started: bool,
     /// Core refused this fork's report because its check no longer matched.
     /// The fork stops on that answer, so cleanup must not wait for expiry.
     report_rejected: bool,
@@ -458,6 +462,7 @@ impl CoreRuntime {
                 worktree_generation: task.worktree_generation,
                 assignment,
                 read: false,
+                started: false,
                 report_rejected: false,
                 retried: false,
                 unattended: false,
@@ -990,7 +995,7 @@ impl CoreRuntime {
     }
 }
 
-mod unattended;
+pub(crate) mod unattended;
 
 #[cfg(test)]
 pub(crate) mod tests;

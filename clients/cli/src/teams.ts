@@ -544,15 +544,24 @@ async function evaluatorFacts(client: ControlCaller, projectId: string): Promise
 /// Task automation agent when agent, model, permission and reasoning are all
 /// set, else the Steward configuration's agent. Its permission and any model
 /// override come from the Steward's Playbook evaluator settings, else `plan`.
-function evaluatorLines(projectId: string, facts: EvaluatorFacts): StatusLine[] {
-  const check = "Evaluator agent";
-  if ("error" in facts.automation) return [{ check, ok: null, detail: `could not read Task automation: ${plain(facts.automation.error)}` }];
+type ChosenEvaluator = { agentId: string; model: string; reasoning: string; origin: string };
+
+function evaluatorCandidates(facts: EvaluatorFacts): { fromAutomation: ChosenEvaluator | null; fromSteward: ChosenEvaluator | null } | null {
+  if ("error" in facts.automation) return null;
   const automation = facts.automation.value.configuration;
   const steward = "value" in facts.steward ? facts.steward.value.configuration : null;
   const fromAutomation = automation.agentId && automation.model && automation.permission && automation.reasoning
     ? { agentId: automation.agentId, model: automation.model, reasoning: automation.reasoning, origin: "Project Task automation" }
     : null;
   const fromSteward = steward ? { agentId: steward.agentId, model: steward.model, reasoning: steward.reasoning, origin: `Steward configuration (${steward.enabled ? "enabled" : "disabled"})` } : null;
+  return { fromAutomation, fromSteward };
+}
+
+function evaluatorLines(projectId: string, facts: EvaluatorFacts): StatusLine[] {
+  const check = "Evaluator agent";
+  if ("error" in facts.automation) return [{ check, ok: null, detail: `could not read Task automation: ${plain(facts.automation.error)}` }];
+  const { fromAutomation, fromSteward } = evaluatorCandidates(facts)!;
+  const steward = "value" in facts.steward ? facts.steward.value.configuration : null;
   const chosen = fromAutomation ?? fromSteward;
   if (!chosen) {
     return [{
@@ -589,7 +598,7 @@ function evaluatorLines(projectId: string, facts: EvaluatorFacts): StatusLine[] 
     lines.push({
       check: "Evaluator agent sign-in",
       ok,
-      detail: auth.authState === "signedIn" ? "signed in" : auth.authState === "signedOut" ? "signed out." : "unknown (the daemon could not tell).",
+      detail: auth.authState === "signedIn" ? "signed in. Plan or subscription: not checked; signed in does not mean the account can run the agent." : auth.authState === "signedOut" ? "signed out." : "unknown (the daemon could not tell).",
       ...(ok === true ? {} : { next: signIn }),
     });
   } else if ("error" in facts.auth) {
@@ -617,9 +626,33 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
     githubLine(integrations),
     ...sourceStatusLines(projectId, sources),
     ...evaluatorLines(projectId, evaluator),
+    ...evaluatorTrustLines(project.folder_path, evaluator),
     ...playbookStatusLines(projectId, playbook, runtime),
     ...accessLines(access),
   ];
+}
+
+const TRUST_CHOICES: Record<string, string> = {
+  claude: "Yes, I trust this folder",
+  codex: "Trust and continue",
+};
+
+/// The unattended evaluator starts in the Project folder with nobody at its
+/// terminal, so a provider first-run prompt there (folder trust above all)
+/// stops it. The daemon cannot see an agent's trust list, so this is a
+/// reminder, never [ok].
+function evaluatorTrustLines(folder: string, facts: EvaluatorFacts): StatusLine[] {
+  const candidates = evaluatorCandidates(facts);
+  const chosen = candidates ? candidates.fromAutomation ?? candidates.fromSteward : null;
+  if (!chosen) return [];
+  const agent = plain(chosen.agentId);
+  const choice = TRUST_CHOICES[chosen.agentId];
+  return [{
+    check: "Evaluator folder trust",
+    ok: null,
+    detail: `unknown: the daemon cannot tell whether ${agent} already trusts ${plain(folder)} for the OS user the daemon runs as. Pull-request evaluators start there with nobody at the terminal; one stopped at a trust, sign-in, subscription or approval prompt is stopped after 2 minutes and its step is blocked.`,
+    next: `as the OS user the daemon runs as, run ${agent} once in ${plain(folder)}${choice ? `, choose "${choice}"` : " and accept its trust prompt"}, check that it answers a prompt, then quit it (a named agent account keeps its own trust list: do it signed in to that account)`,
+  }];
 }
 
 function repositoryLine(repository: Settled<GitHostProjectRepositoryResult>): StatusLine {

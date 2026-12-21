@@ -282,5 +282,7 @@ function statusLine(status: AgentAuthStatusDto): string {
   const next = !status.installed
     ? (status.installSupported ? ` Next: termloopctl agent install --agent ${status.agentId}` : " Next: install its CLI on the daemon's PATH")
     : status.authState !== "signedIn" ? ` Next: termloopctl agent login --agent ${status.agentId}` : "";
-  return `${plain(status.label)} (${status.agentId}${account}): ${installed}, ${auth}${identity}${busy}.${next}`;
+  // `signed in` is the provider CLI finding credentials, nothing more.
+  const usable = status.installed && status.authState === "signedIn" ? " Plan or subscription: not checked; signed in does not mean the account can run the agent." : "";
+  return `${plain(status.label)} (${status.agentId}${account}): ${installed}, ${auth}${identity}${busy}.${usable}${next}`;
 }

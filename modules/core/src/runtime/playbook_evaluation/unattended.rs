@@ -14,8 +14,54 @@ use termloop_domain::{PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnK
 pub(super) const EVALUATOR_DID_NOT_START: &str = "The Playbook evaluator could not start, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_EXITED: &str = "The Playbook evaluator exited without reporting a verdict, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_MISSED_DEADLINE: &str = "The Playbook evaluator reported no verdict before its deadline and was stopped, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
+/// Published as is, possibly to a public pull request, so it names no
+/// terminal contents, path, or account.
+const EVALUATOR_NEVER_STARTED: &str = "The Playbook evaluator agent did not start working and was stopped, so nobody checked this step. It is probably waiting at a prompt nobody can answer, such as folder trust, sign-in, subscription, or approval. An admin should run termloopctl agent status and check that the agent trusts the Project folder on the server; TermLoop checks it again later.";
+
+/// How long an unattended evaluator may take from its claim to its first
+/// sign of work: a turn observed running, or its read of the step. Startup
+/// and the initial prompt take seconds; a provider stopped at a first-run,
+/// sign-in, or approval prompt never gets there.
+pub(crate) const EVALUATOR_START_BOUND_MS: u64 = 120_000;
 
 impl CoreRuntime {
+    /// Records that an evaluator Session is inside a turn. Status comes from
+    /// hooks and provider facts only, never from terminal text.
+    pub(crate) fn observe_playbook_evaluator_turn(
+        &mut self,
+        session_id: &str,
+        runtime_epoch: u64,
+        state: termloop_agents::AgentState,
+    ) {
+        if !crate::turn_is_running(state) {
+            return;
+        }
+        for evaluation in self.playbook_evaluation.evaluations.values_mut() {
+            if evaluation.session_id == session_id && evaluation.runtime_epoch == runtime_epoch {
+                evaluation.started = true;
+            }
+        }
+    }
+
+    /// When the next unattended evaluator that has shown no sign of work
+    /// reaches its start bound, so the deadline loop wakes for it. Bounds
+    /// already passed are left to the loop's ordinary cadence.
+    pub(crate) fn next_unattended_evaluator_start_bound_epoch_ms(&self) -> Option<u64> {
+        let now = termloop_platform::current_epoch_ms();
+        self.playbook_evaluation
+            .evaluations
+            .values()
+            .filter(|evaluation| evaluation.unattended && !evaluation.has_started())
+            .map(|evaluation| {
+                evaluation
+                    .capability
+                    .claimed_at_epoch_ms
+                    .saturating_add(EVALUATOR_START_BOUND_MS)
+            })
+            .filter(|bound| *bound > now)
+            .min()
+    }
+
     pub(crate) fn mark_unattended_playbook_evaluation(&mut self, check_id: &str) {
         if let Some(evaluation) = self.playbook_evaluation.evaluations.get_mut(check_id) {
             evaluation.unattended = true;
@@ -29,9 +75,10 @@ impl CoreRuntime {
         std::mem::take(&mut self.playbook_evaluation.unattended_verdicts)
     }
 
-    /// Blocks the step of every unattended evaluation whose evaluator exited
-    /// or reached its claim's deadline while the claim is still current. A
-    /// claim already gone leaves the evaluation to the ordinary sweep.
+    /// Blocks the step of every unattended evaluation whose evaluator exited,
+    /// showed no sign of work within its start bound, or reached its claim's
+    /// deadline while the claim is still current. A claim already gone leaves
+    /// the evaluation to the ordinary sweep.
     pub(super) fn block_stuck_unattended_evaluations(&mut self, now: u64) {
         let stuck = self
             .playbook_evaluation
@@ -44,8 +91,14 @@ impl CoreRuntime {
                         && (session.lifecycle_state != "running"
                             || session.runtime_epoch != evaluation.runtime_epoch)
                 });
+                let start_bound = evaluation
+                    .capability
+                    .claimed_at_epoch_ms
+                    .saturating_add(EVALUATOR_START_BOUND_MS);
                 if exited {
                     Some((id.clone(), EVALUATOR_EXITED))
+                } else if !evaluation.has_started() && now >= start_bound {
+                    Some((id.clone(), EVALUATOR_NEVER_STARTED))
                 } else if now >= evaluation.capability.deadline_epoch_ms {
                     Some((id.clone(), EVALUATOR_MISSED_DEADLINE))
                 } else {
@@ -103,5 +156,13 @@ impl CoreRuntime {
         // The claim is answered, so its routing result is idle, as for any
         // finished claim.
         Some(serde_json::json!({"status": "idle"}))
+    }
+}
+
+impl super::PlaybookEvaluation {
+    /// Whether the evaluator has shown a sign of work: a turn observed
+    /// running, or its read of the step through its MCP role.
+    fn has_started(&self) -> bool {
+        self.started || self.read
     }
 }
