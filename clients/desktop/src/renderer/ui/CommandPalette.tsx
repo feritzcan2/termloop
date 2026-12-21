@@ -105,6 +105,8 @@ const SHORTCUT_ROWS: readonly { id: ShellShortcutId; label: string; detail: stri
   { id: "tasksView", label: "Tasks tab", detail: "Shows Tasks and Sessions in the sidebar." },
   { id: "sourceControl", label: "Source Control", detail: "Toggles the Source Control sidebar." },
   { id: "steward", label: "Steward", detail: "Toggles the Steward sidebar while the Steward is enabled." },
+  { id: "allProjects", label: "All Projects", detail: "Shows every Project's agents; the key left of 1, beside the Project shortcuts." },
+  { id: "searchAgents", label: "Search agents", detail: "Opens agent search on the Agents tab, or across Projects in All Projects." },
 ];
 
 export function KeyboardShortcutsDialog({ platform, close }: { platform: KeyboardPlatform; close(): void }) {

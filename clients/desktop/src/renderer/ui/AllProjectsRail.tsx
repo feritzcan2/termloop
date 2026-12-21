@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AgentStatus, Project, Session } from "../model.js";
 import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
-import { agentActivityPriority } from "../session-presentation.js";
+import { agentActivityPriority, sessionState } from "../session-presentation.js";
 import { ALL_PROJECTS_STATE_IDS, type AllProjectsGrouping, type AllProjectsStateId } from "../all-projects-view-memory.js";
-import { activeAgentSections, type ActiveAgentSections } from "./ActiveAgentRail.js";
+import { activeAgentSections, focusSearchField, type ActiveAgentSections } from "./ActiveAgentRail.js";
 import { isAssistantSession } from "./AssistantRail.js";
 import { SessionRowButton, SessionRowClose, sessionRelationshipLabel } from "./SessionRow.js";
 
@@ -47,8 +47,12 @@ export type AllProjectsAgents = {
   /// order, the order the Project switcher shows. It stays put while states
   /// change, so a Project does not jump under the pointer.
   groups: readonly AllProjectsGroup[];
-  /// The same rows under one group per non-empty state, in state order.
+  /// The same rows under one group per non-empty state, in state order,
+  /// without the pinned row.
   sections: readonly AllProjectsStateGroup[];
+  /// The Agent the user has open, lifted above the state groups so opening it
+  /// does not send it to a folded group the moment its review flag clears.
+  pinned?: AllProjectsRow | undefined;
   /// Agents across every Project before the search applies.
   agentCount: number;
 };
@@ -83,6 +87,20 @@ export function agentsWaitingInOtherProjects(
     && agentNeedsUser(session, statusesById, reviewReadySessionIds)).length;
 }
 
+/// What the Project switcher says under "All Projects": how many agents the
+/// view lists and how many of them wait on the user, across every Project.
+export function allProjectsAgentCounts(
+  sessions: readonly Session[],
+  statusesById: ReadonlyMap<string, AgentStatus>,
+  reviewReadySessionIds: ReadonlySet<string>,
+): { agents: number; waiting: number } {
+  const listed = sessions.filter(isListedAgent);
+  return {
+    agents: listed.length,
+    waiting: listed.filter((session) => agentNeedsUser(session, statusesById, reviewReadySessionIds)).length,
+  };
+}
+
 /// A presentation-only projection across every Project, grouped by the Project
 /// the daemon projected each Session in; it never re-parents a Session. Inside
 /// a group it reuses the Project rail's state buckets and their ordering, so an
@@ -96,6 +114,8 @@ export function allProjectsAgents(input: {
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
   query?: string | undefined;
   nowEpochMs?: number | undefined;
+  /// Leaves this Agent's row out of `sections` and returns it as `pinned`.
+  pinnedSessionId?: string | undefined;
 }): AllProjectsAgents {
   const projectsById = new Map(input.projects.map((project) => [project.id, project]));
   const agents = input.sessions.filter((session) => isListedAgent(session) && projectsById.has(session.project_id));
@@ -116,11 +136,13 @@ export function allProjectsAgents(input: {
   );
   const rowsByProjectId = new Map<string, AllProjectsRow[]>();
   const stateGroups: AllProjectsStateGroup[] = [];
+  let pinned: AllProjectsRow | undefined;
   for (const state of STATE_ORDER) {
     const stateRows: AllProjectsRow[] = [];
     for (const session of sections[state]) {
       const row = { session, state, quiet: QUIET_STATES.has(state) };
-      stateRows.push(row);
+      if (session.id === input.pinnedSessionId) pinned = row;
+      else stateRows.push(row);
       const rows = rowsByProjectId.get(session.project_id) ?? [];
       rows.push(row);
       rowsByProjectId.set(session.project_id, rows);
@@ -133,8 +155,31 @@ export function allProjectsAgents(input: {
       return rows ? [{ project, rows, attentionCount: rows.filter((row) => row.state === "actionNeeded").length }] : [];
     }),
     sections: stateGroups,
+    ...(pinned ? { pinned } : {}),
     agentCount: agents.length,
   };
+}
+
+/// Statuses that mean the Agent took the user's input and is acting on it.
+const AGENT_WORK_STATES: ReadonlySet<string> = new Set(["working", "compacting", "resuming"]);
+
+type CurrentAgentPin = Readonly<{ sessionId: string | undefined; released: boolean }>;
+
+/// Grouped by state, the open Agent stays on top from the moment it is opened
+/// until it starts working, which is what sending it input does. Then it takes
+/// its place among the states, and stays there until it is opened again.
+export function nextCurrentAgentPin(
+  previous: CurrentAgentPin,
+  selectedSession: Session | undefined,
+  statusesById: ReadonlyMap<string, AgentStatus>,
+): CurrentAgentPin {
+  const selectedId = selectedSession?.id;
+  let next = previous.sessionId === selectedId ? previous : { sessionId: selectedId, released: false };
+  if (selectedSession && !next.released
+    && AGENT_WORK_STATES.has(sessionState(selectedSession, statusesById.get(selectedSession.id), false).id)) {
+    next = { sessionId: selectedId, released: true };
+  }
+  return next;
 }
 
 export type AllProjectsRailProps = {
@@ -149,9 +194,9 @@ export type AllProjectsRailProps = {
   reviewReadySessionIds: ReadonlySet<string>;
   favoriteSessionIds?: ReadonlySet<string> | undefined;
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
-  /// Defaults to one heading per Project.
+  /// Defaults to one heading per Project. The switch that changes it sits in
+  /// the sidebar's view bar, where the Project tabs are for a single Project.
   groupBy?: AllProjectsGrouping | undefined;
-  setGroupBy?: ((groupBy: AllProjectsGrouping) => void) | undefined;
   collapsedProjectIds: readonly string[];
   toggleProjectGroup(projectId: string): void;
   collapsedSections?: readonly AllProjectsStateId[] | undefined;
@@ -167,6 +212,8 @@ export type AllProjectsRailProps = {
   archiveSession(sessionId: string): void;
   searchOpen: boolean;
   setSearchOpen(open: boolean): void;
+  /// Changes when the user asks for search again while it is open.
+  searchFocusRequest?: number;
   nowEpochMs?: number | undefined;
 };
 
@@ -175,6 +222,8 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
   useEffect(() => {
     if (!props.searchOpen) setQuery("");
   }, [props.searchOpen]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => focusSearchField(searchInputRef.current), [props.searchFocusRequest]);
   const [clockNowEpochMs, setClockNowEpochMs] = useState(Date.now);
   useEffect(() => {
     if (props.nowEpochMs !== undefined) return;
@@ -182,6 +231,12 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
     return () => window.clearInterval(handle);
   }, [props.nowEpochMs]);
   const nowEpochMs = props.nowEpochMs ?? clockNowEpochMs;
+  const groupBy = props.groupBy ?? "project";
+  /// Adjusted while rendering, so the row never paints a frame in the wrong place.
+  const [storedPin, setStoredPin] = useState<CurrentAgentPin>({ sessionId: undefined, released: false });
+  const pin = nextCurrentAgentPin(storedPin, props.selectedSession, props.statusesById);
+  if (pin !== storedPin) setStoredPin(pin);
+  const pinnedSessionId = groupBy === "state" && !pin.released ? pin.sessionId : undefined;
   const view = useMemo(() => allProjectsAgents({
     projects: props.projects,
     sessions: props.sessions,
@@ -191,13 +246,30 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
     rememberedActivityBySessionId: props.rememberedActivityBySessionId,
     query,
     nowEpochMs,
-  }), [nowEpochMs, props.favoriteSessionIds, props.projects, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.sessions, props.statusesById, query]);
+    pinnedSessionId,
+  }), [nowEpochMs, pinnedSessionId, props.favoriteSessionIds, props.projects, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.sessions, props.statusesById, query]);
   const sessionsById = useMemo(() => new Map(props.sessions.map((session) => [session.id, session])), [props.sessions]);
   const narrowed = query.trim().length > 0;
-  const groupBy = props.groupBy ?? "project";
   const projectsById = useMemo(() => new Map(props.projects.map((project) => [project.id, project])), [props.projects]);
   /// Arrow keys move focus only. Selecting on every step, as the Project rail
   /// does, would switch Projects under the user while they are still reading.
+  /// From the search field, Enter opens the top match and ArrowDown moves
+  /// focus onto it, so the arrows and Enter take it from there.
+  const searchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      props.setSearchOpen(false);
+      setQuery("");
+      return;
+    }
+    if ((event.key !== "Enter" && event.key !== "ArrowDown") || event.nativeEvent.isComposing) return;
+    const first = event.currentTarget.closest(".all-projects-rail")?.querySelector<HTMLElement>("[data-session-id]");
+    const sessionId = first?.dataset.sessionId;
+    if (!first || !sessionId) return;
+    event.preventDefault();
+    if (event.key === "Enter") props.openSession(sessionId);
+    else first.focus();
+  };
   const moveFocus = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest(".active-agent-search")) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -258,31 +330,13 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
             value={query}
             placeholder="Search agents and Projects"
             aria-label="Search agents across all Projects"
+            title="Enter opens the first match · ↓ steps through the matches"
+            ref={searchInputRef}
             autoFocus
             spellCheck={false}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              props.setSearchOpen(false);
-              setQuery("");
-            }}
+            onKeyDown={searchKeyDown}
           />
-        </div>
-      ) : null}
-      {props.setGroupBy && view.agentCount > 0 ? (
-        <div className="all-projects-grouping" role="radiogroup" aria-label="Group agents by">
-          <span className="all-projects-grouping-label" aria-hidden="true">Group by</span>
-          {(["project", "state"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={groupBy === option}
-              data-all-projects-grouping={option}
-              onClick={() => props.setGroupBy?.(option)}
-            >{option === "project" ? "Project" : "State"}</button>
-          ))}
         </div>
       ) : null}
       {view.agentCount === 0 ? (
@@ -291,35 +345,53 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
         </div>
       ) : view.groups.length === 0 ? (
         <p className="rail-empty">{narrowed ? "No matching agents" : "None running"}</p>
-      ) : groupBy === "state" ? view.sections.map(({ state, rows }) => {
-        const label = STATE_LABELS[state];
-        /// A search is a request to see matches, so it opens folded groups.
-        const collapsed = (props.collapsedSections ?? []).includes(state) && !narrowed;
-        return (
-          <section
-            key={state}
-            className="active-agent-section all-projects-group all-projects-state-group"
-            aria-label={label}
-            data-all-projects-state={state}
-          >
-            <button
-              type="button"
-              className="all-projects-group-head"
-              aria-expanded={!collapsed}
-              onClick={() => props.toggleSection?.(state)}
+      ) : groupBy === "state" ? (
+        <>
+          {view.pinned ? (
+            <section
+              className="active-agent-section all-projects-group all-projects-state-group all-projects-current"
+              aria-label="Open now"
+              data-all-projects-state="current"
             >
-              <i aria-hidden="true" />
-              <span className="all-projects-group-name">{label}</span>
-              <span className="all-projects-group-count">{rows.length}</span>
-            </button>
-            {collapsed ? null : (
-              <div className="active-agent-list" role="list">
-                {rows.map((row) => renderRow(row, projectsById.get(row.session.project_id)!, true))}
+              <div className="all-projects-group-head">
+                <span className="all-projects-group-name">Open now</span>
               </div>
-            )}
-          </section>
-        );
-      }) : view.groups.map(({ project, rows, attentionCount }) => {
+              <div className="active-agent-list" role="list">
+                {renderRow(view.pinned, projectsById.get(view.pinned.session.project_id)!, true)}
+              </div>
+            </section>
+          ) : null}
+          {view.sections.map(({ state, rows }) => {
+            const label = STATE_LABELS[state];
+            /// A search is a request to see matches, so it opens folded groups.
+            const collapsed = (props.collapsedSections ?? []).includes(state) && !narrowed;
+            return (
+              <section
+                key={state}
+                className="active-agent-section all-projects-group all-projects-state-group"
+                aria-label={label}
+                data-all-projects-state={state}
+              >
+                <button
+                  type="button"
+                  className="all-projects-group-head"
+                  aria-expanded={!collapsed}
+                  onClick={() => props.toggleSection?.(state)}
+                >
+                  <i aria-hidden="true" />
+                  <span className="all-projects-group-name">{label}</span>
+                  <span className="all-projects-group-count">{rows.length}</span>
+                </button>
+                {collapsed ? null : (
+                  <div className="active-agent-list" role="list">
+                    {rows.map((row) => renderRow(row, projectsById.get(row.session.project_id)!, true))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </>
+      ) : view.groups.map(({ project, rows, attentionCount }) => {
         /// A search is a request to see matches, so it opens folded groups.
         const collapsed = props.collapsedProjectIds.includes(project.id) && !narrowed;
         const selectedProject = project.id === props.selectedProjectId;

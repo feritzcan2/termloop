@@ -16,6 +16,18 @@ describe("Ghostty shell shortcut boundary", () => {
     expect(parseGhosttyShellShortcut(command(0x01))).toBe("steward");
   });
 
+  it("routes native Cmd plus the key left of 1 to All Projects on ANSI and ISO keyboards", () => {
+    const action = (keyCode: number) => TERMLOOP_NATIVE_INPUT_POLICY.bindings.find((item) => item.keyCode === keyCode && item.modifiers === 8)?.action;
+    expect(parseGhosttyShellShortcut(action(0x32))).toBe("allProjects");
+    expect(parseGhosttyShellShortcut(action(0x0a))).toBe("allProjects");
+  });
+
+  it("routes native Cmd+O to agent search and leaves Cmd+K to Ghostty's clear screen", () => {
+    const action = (keyCode: number) => TERMLOOP_NATIVE_INPUT_POLICY.bindings.find((item) => item.keyCode === keyCode && item.modifiers === 8)?.action;
+    expect(parseGhosttyShellShortcut(action(0x1f))).toBe("searchAgents");
+    expect(action(0x28)).toBeUndefined();
+  });
+
   it.each([
     "pasteImage",
     "quickAction",

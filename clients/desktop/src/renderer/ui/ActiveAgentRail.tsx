@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import type { AgentGroupLayout } from "../../layout/model.js";
 import type { AgentStatus, GitHostProjection, Session } from "../model.js";
@@ -337,6 +337,8 @@ export type ActiveAgentRailProps = {
   /// open and the rail owns only the query typed into it.
   searchOpen: boolean;
   setSearchOpen(open: boolean): void;
+  /// Changes when the user asks for search again while it is open.
+  searchFocusRequest?: number;
   nowEpochMs?: number | undefined;
 };
 
@@ -348,6 +350,8 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
   useEffect(() => {
     if (!props.searchOpen) setQuery("");
   }, [props.searchOpen]);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => focusSearchField(searchInputRef.current), [props.searchFocusRequest]);
   const [clockNowEpochMs, setClockNowEpochMs] = useState(Date.now);
   useEffect(() => {
     if (props.nowEpochMs !== undefined) return;
@@ -409,14 +413,38 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
     props.setSearchOpen(false);
     setQuery("");
   };
+  /// The rows on screen, in the order the arrow keys walk them.
+  const navigableSessions = (rail: HTMLElement) => {
+    const visibleIds = new Set([...rail.querySelectorAll<HTMLElement>("[data-session-id]")]
+      .filter((row) => !row.closest("[hidden]"))
+      .map((row) => row.dataset.sessionId));
+    return ordered.filter((session) => visibleIds.has(session.id));
+  };
+  /// From the search field, Enter opens the top match and ArrowDown steps
+  /// onto it, as the rail's own arrows do, so the rest follow with the arrows.
+  const searchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      closeSearch();
+      return;
+    }
+    if ((event.key !== "Enter" && event.key !== "ArrowDown") || event.nativeEvent.isComposing) return;
+    const rail = event.currentTarget.closest<HTMLElement>(".active-agent-rail");
+    const first = rail ? navigableSessions(rail)[0] : undefined;
+    if (!first) return;
+    event.preventDefault();
+    if (event.key === "Enter") {
+      props.selectSession(first.id);
+      return;
+    }
+    props.navigateSession(first.id);
+    requestAnimationFrame(() => rail?.querySelector<HTMLElement>(`[data-session-id="${first.id}"]`)?.focus());
+  };
   const navigateAgents = (event: ReactKeyboardEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest(".active-agent-search")) return;
     if (!(event.key === "ArrowDown" || event.key === "ArrowUp") || ordered.length === 0) return;
     event.preventDefault();
-    const visibleIds = new Set([...event.currentTarget.querySelectorAll<HTMLElement>("[data-session-id]")]
-      .filter((row) => !row.closest("[hidden]"))
-      .map((row) => row.dataset.sessionId));
-    const navigable = ordered.filter((session) => visibleIds.has(session.id));
+    const navigable = navigableSessions(event.currentTarget);
     if (!navigable.length) return;
     const selectedIndex = navigable.findIndex((session) => session.id === props.selectedSession?.id);
     const direction = event.key === "ArrowDown" ? 1 : -1;
@@ -438,14 +466,12 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
             value={query}
             placeholder="Search agents"
             aria-label="Search active agents"
+            title="Enter opens the first match · ↓ steps through the matches"
+            ref={searchInputRef}
             autoFocus
             spellCheck={false}
             onChange={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.stopPropagation();
-              closeSearch();
-            }}
+            onKeyDown={searchKeyDown}
           />
         </div>
       ) : null}
@@ -786,4 +812,11 @@ function ActiveAgentRow({ session, source, depth = 0, projectedSource, worktreeC
       </div>
     </div>
   );
+}
+
+/// A repeated search request selects what was typed, so typing replaces it.
+export function focusSearchField(input: HTMLInputElement | null): void {
+  if (!input) return;
+  input.focus();
+  input.select();
 }
