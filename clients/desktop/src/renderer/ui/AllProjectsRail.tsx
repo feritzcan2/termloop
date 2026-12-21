@@ -87,6 +87,20 @@ export function agentsWaitingInOtherProjects(
     && agentNeedsUser(session, statusesById, reviewReadySessionIds)).length;
 }
 
+/// What the Project switcher says under "All Projects": how many agents the
+/// view lists and how many of them wait on the user, across every Project.
+export function allProjectsAgentCounts(
+  sessions: readonly Session[],
+  statusesById: ReadonlyMap<string, AgentStatus>,
+  reviewReadySessionIds: ReadonlySet<string>,
+): { agents: number; waiting: number } {
+  const listed = sessions.filter(isListedAgent);
+  return {
+    agents: listed.length,
+    waiting: listed.filter((session) => agentNeedsUser(session, statusesById, reviewReadySessionIds)).length,
+  };
+}
+
 /// A presentation-only projection across every Project, grouped by the Project
 /// the daemon projected each Session in; it never re-parents a Session. Inside
 /// a group it reuses the Project rail's state buckets and their ordering, so an
@@ -180,9 +194,9 @@ export type AllProjectsRailProps = {
   reviewReadySessionIds: ReadonlySet<string>;
   favoriteSessionIds?: ReadonlySet<string> | undefined;
   rememberedActivityBySessionId?: ReadonlyMap<string, number> | undefined;
-  /// Defaults to one heading per Project.
+  /// Defaults to one heading per Project. The switch that changes it sits in
+  /// the sidebar's view bar, where the Project tabs are for a single Project.
   groupBy?: AllProjectsGrouping | undefined;
-  setGroupBy?: ((groupBy: AllProjectsGrouping) => void) | undefined;
   collapsedProjectIds: readonly string[];
   toggleProjectGroup(projectId: string): void;
   collapsedSections?: readonly AllProjectsStateId[] | undefined;
@@ -305,21 +319,6 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
               setQuery("");
             }}
           />
-        </div>
-      ) : null}
-      {props.setGroupBy && view.agentCount > 0 ? (
-        <div className="all-projects-grouping" role="radiogroup" aria-label="Group agents by">
-          <span className="all-projects-grouping-label" aria-hidden="true">Group by</span>
-          {(["project", "state"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={groupBy === option}
-              data-all-projects-grouping={option}
-              onClick={() => props.setGroupBy?.(option)}
-            >{option === "project" ? "Project" : "State"}</button>
-          ))}
         </div>
       ) : null}
       {view.agentCount === 0 ? (
