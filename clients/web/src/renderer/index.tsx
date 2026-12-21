@@ -1,20 +1,22 @@
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { ProjectionStore } from "./state/projection-store.js";
 import type { TeamsTransport } from "./transport/teams-transport.js";
 import { App } from "./ui/App.js";
 import "../styles/dashboard.css";
 
-/** Mounts the dashboard on `#root`, fed by whichever transport the entry
-    point chose. This is the only place a transport meets the views. */
-export function startDashboard(transport: TeamsTransport): void {
+/** Renders an entry point's root element on `#root`. */
+export function mountDashboard(content: ReactNode): void {
   const root = document.querySelector<HTMLElement>("#root");
   if (!root) throw new Error("dashboard root is missing");
+  createRoot(root).render(<StrictMode>{content}</StrictMode>);
+}
+
+/** Mounts the dashboard fed by the transport the entry point chose. The
+    daemon entry point puts its sign-in gate (`DaemonRoot`) in front of the
+    same `App`; no view knows which transport feeds it. */
+export function startDashboard(transport: TeamsTransport): void {
   const store = new ProjectionStore(transport);
   store.start();
-  createRoot(root).render(
-    <StrictMode>
-      <App source={store} />
-    </StrictMode>,
-  );
+  mountDashboard(<App source={store} />);
 }

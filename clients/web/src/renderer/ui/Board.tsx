@@ -98,7 +98,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     </div>
     <div className="card-foot">
       <span className="author"><Glyph name="person" /><span className="visually-hidden">Author </span>{pr?.authorLogin ? `@${pr.authorLogin}` : "unknown author"}</span>
-      {change.headCommit ? <span className="mono commit"><Glyph name="commit" /><span className="visually-hidden">Commit </span>{change.headCommit}</span> : null}
+      {change.headCommit ? <span className="mono commit"><Glyph name="commit" /><span className="visually-hidden">{change.headCommitReported ? "Head commit " : "Last reviewed commit "}</span>{change.headCommit}</span> : null}
     </div>
     {change.verdictOnOlderCommit ? <p className="stale-note">Verdict was given for an older commit</p> : null}
   </article>;

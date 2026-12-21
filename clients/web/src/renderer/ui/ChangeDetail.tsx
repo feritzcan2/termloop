@@ -71,7 +71,9 @@ export function ChangeDetailView(props: { change: ChangeView; now: number }) {
             <div><dt>Branch</dt><dd className="mono wrap">{pr.headBranch} → {pr.baseBranch}</dd></div>
           </> : <div><dt>Pull request</dt><dd className="quiet">No pull request is linked to this change.</dd></div>}
           <div><dt>Furthest branch</dt><dd className={change.furthestBranch ? "mono wrap" : "quiet"}>{change.furthestBranch ?? "none yet"}</dd></div>
-          <div><dt>Head commit</dt><dd className="mono">{change.headCommit ?? "not reported"}</dd></div>
+          {change.headCommitReported || !change.headCommit
+            ? <div><dt>Head commit</dt><dd className={change.headCommit ? "mono" : "quiet"}>{change.headCommit ?? "not reported"}</dd></div>
+            : <div><dt>Last reviewed commit</dt><dd className="mono">{change.headCommit}</dd></div>}
           <div><dt>Project</dt><dd><a href={boardHref}>{change.projectName}</a></dd></div>
         </dl>
       </aside>

@@ -119,7 +119,7 @@ function candidate(spec: ChangeSpec, sourceId: string): TaskSourcePullRequestCan
   if (!pr) return null;
   return {
     sourceId,
-    externalId: `github:${pr.owner}/${pr.repository}#${pr.number}`,
+    externalId: String(pr.number),
     number: pr.number,
     repositoryOwner: pr.owner,
     repositoryName: pr.repository,

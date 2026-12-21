@@ -33,9 +33,20 @@ export type TeamsProjectSnapshot = Readonly<{
   changeFacts?: Readonly<Record<string, ChangeFacts>>;
 }>;
 
+/** A part of the snapshot the source could not read (for example a method
+    outside this device's scope). That part is left empty; the rest of the
+    snapshot is still current. */
+export type UnavailablePart = Readonly<{
+  /** The control method that was refused. */
+  method: string;
+  /** The Projects it was refused for; empty when not Project-specific. */
+  projectIds: readonly string[];
+}>;
+
 export type TeamsSnapshot = Readonly<{
   /** When the server produced this snapshot; durations are measured against
       the dashboard's own clock, not this. */
   observedAtEpochMs: number;
   projects: readonly TeamsProjectSnapshot[];
+  unavailable?: readonly UnavailablePart[];
 }>;

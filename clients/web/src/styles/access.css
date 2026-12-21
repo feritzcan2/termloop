@@ -1,0 +1,78 @@
+/* Sign-in screens, the signed-in account block and the limited-access
+   notice, for the daemon build. Same tokens and type scale as the board. */
+
+.access-shell {
+  min-height: 100vh; display: grid; place-items: center; padding: 1.5rem;
+  background: var(--app-shell);
+}
+.access-card {
+  width: min(100%, 27rem); display: grid; gap: .85rem; padding: 1.5rem 1.6rem 1.6rem;
+  background: var(--page-canvas); border-radius: var(--radius-xl);
+  box-shadow: var(--page-shadow), 0 0 0 1px var(--surface-border);
+}
+.access-card .access-brand { padding: 0; height: auto; }
+.access-card .access-brand:hover { background: none; }
+.access-title { font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em; }
+.access-title.error { color: var(--danger-text); }
+.access-text { color: var(--muted-foreground); font-size: var(--text-label); }
+.access-text .mono { color: var(--foreground); }
+.access-text .wrap { overflow-wrap: anywhere; }
+.access-notice {
+  padding: .55rem .7rem; border-radius: var(--radius); background: var(--warning-wash);
+  font-size: var(--text-label); color: var(--foreground);
+}
+.access-form { display: grid; gap: .3rem; }
+.access-form label { font-size: var(--text-label); font-weight: 500; margin-top: .45rem; }
+.access-form input {
+  height: 2.2rem; padding: 0 .65rem; font: inherit; font-size: var(--text-body); color: var(--foreground);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.access-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.access-form input[aria-invalid="true"] { border-color: color-mix(in srgb, var(--status-blocked) 60%, transparent); }
+.access-form input:disabled { opacity: .6; }
+.code-input { letter-spacing: .12em; text-transform: uppercase; }
+.field-hint { font-size: var(--text-caption); color: var(--faint-foreground); }
+.access-error {
+  margin-top: .4rem; padding: .5rem .7rem; border-radius: var(--radius);
+  background: var(--danger-wash); color: var(--danger-text); font-size: var(--text-label);
+}
+.access-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
+
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .45rem; height: 2rem; padding: 0 .8rem;
+  font: inherit; font-size: var(--text-label); font-weight: 500; color: var(--foreground);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); cursor: pointer;
+}
+.button svg { width: 1rem; height: 1rem; }
+.button:hover { background: var(--surface-hover); }
+.button:disabled { opacity: .6; cursor: default; }
+.button.primary { background: var(--brand); border-color: transparent; color: var(--brand-foreground); }
+.button.primary:hover { background: color-mix(in srgb, var(--brand) 88%, var(--foreground)); }
+.button.danger { color: var(--danger-text); border-color: color-mix(in srgb, var(--status-blocked) 45%, transparent); background: var(--danger-wash); }
+
+.account { display: grid; gap: .15rem; padding-bottom: .3rem; margin-bottom: .2rem; border-bottom: 1px solid var(--border); }
+.account-who {
+  display: flex; align-items: center; gap: .55rem; height: 1.9rem; padding: 0 .55rem; min-width: 0;
+  font-size: var(--text-label); color: var(--foreground);
+}
+.account-who svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.role-chip {
+  flex: none; padding: 0 .4rem; height: 1.15rem; display: inline-grid; place-items: center;
+  border-radius: var(--radius-full); background: var(--muted); color: var(--muted-foreground);
+  font-size: var(--text-micro); font-weight: 600;
+}
+.role-admin { background: var(--warning-wash); color: var(--warning-text); }
+.sign-out-confirm { display: grid; gap: .45rem; padding: .35rem .55rem .45rem; }
+.sign-out-confirm p { font-size: var(--text-caption); color: var(--muted-foreground); }
+.sign-out-actions { display: flex; gap: .4rem; flex-wrap: wrap; }
+.sign-out-actions .button { height: 1.75rem; padding: 0 .6rem; font-size: var(--text-caption); }
+
+.limited-banner {
+  padding: .45rem 1.25rem; background: var(--muted); color: var(--muted-foreground);
+  border-bottom: 1px solid var(--border); font-size: var(--text-label);
+}
+
+@media (max-width: 760px) {
+  .account { border: 0; padding: 0; margin: 0; display: flex; align-items: center; }
+}
