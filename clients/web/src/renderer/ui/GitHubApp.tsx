@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { cleanLine } from "../model/untrusted.js";
+import {
+  creationAction,
+  creationProblem,
+  GITHUB_APP_DEFAULT_NAME,
+  GITHUB_APP_LIMITS,
+  githubUrl,
+  type GitHubAppCreation,
+  type GitHubAppDraft,
+  type GitHubAppPort,
+  type GitHubAppProject,
+  type GitHubAppStatus,
+  type PendingGitHubReturn,
+} from "../state/github-app.js";
+import { Glyph } from "./icons.js";
+import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
+
+export type GitHubAppAccess = Readonly<{ port: GitHubAppPort | null; admin: boolean; connected: boolean }>;
+
+const REASONS: Record<NonNullable<GitHubAppProject["reason"]>, string> = {
+  repositoryUnknown: "The Project's folder has no github.com remote the server could read.",
+  credentialsInvalid: "GitHub no longer accepts the App's key. The App may have been deleted on GitHub.",
+  refused: "GitHub refused to answer.",
+  rateLimited: "GitHub asked the server to wait. Check again later.",
+  timeout: "GitHub took too long to answer.",
+  unreachable: "The server could not reach GitHub.",
+  unexpectedAnswer: "GitHub gave an answer the server does not understand.",
+};
+
+const INSTALLATIONS: Record<GitHubAppProject["installation"], Readonly<{ label: string; tone: "passed" | "waiting" | "blocked" }>> = {
+  installed: { label: "Installed", tone: "passed" },
+  notInstalled: { label: "Not installed", tone: "waiting" },
+  suspended: { label: "Suspended", tone: "blocked" },
+  unknown: { label: "Unknown", tone: "waiting" },
+};
+
+/** The server's GitHub connection: which identity it acts as, and where that
+    works. Everyone reads it; an admin creates and removes the App. */
+export function GitHubAppView(props: { access: GitHubAppAccess; returned: PendingGitHubReturn | null }) {
+  const { access, returned } = props;
+  const { port, admin, connected } = access;
+  const [status, setStatus] = useState<Loaded<GitHubAppStatus>>({ kind: "loading" });
+  const [finishing, setFinishing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const check = useCallback(async () => {
+    if (!port || !connected) return;
+    setStatus({ kind: "loading" });
+    setStatus(loadedFrom(await port.status()));
+  }, [port, connected]);
+
+  useEffect(() => {
+    if (!port || !connected) return;
+    // GitHub's answer is used once: it leaves the holder before it is sent.
+    const answer = admin ? returned?.take() ?? null : null;
+    if (!answer) { void check(); return; }
+    setFinishing(true);
+    void port.complete(answer).then((result) => {
+      setFinishing(false);
+      setError(result.ok ? null : result.message);
+      return check();
+    });
+  }, [port, connected, admin, returned, check]);
+
+  const remove = async () => {
+    if (!port) return;
+    const result = await port.remove();
+    setError(result.ok ? null : result.message);
+    await check();
+  };
+
+  return <>
+    <PageHead crumbs={[{ label: "Server" }, { label: "GitHub" }]} />
+    <div className="page-body github-app">
+      <div className="view-title team-title team-title-tools">
+        <div>
+          <h2>GitHub</h2>
+          <p className="pipeline-name">Who this server is when it reads pull requests and writes results on them.</p>
+        </div>
+        {port ? <button type="button" className="button setup-small" disabled={!connected || finishing || status.kind === "loading"} onClick={() => void check()}>Check again</button> : null}
+      </div>
+      {error ? <p className="access-error" role="alert">{error}</p> : null}
+      {connected && !admin && returned?.waiting ? <p className="access-notice" role="status">GitHub sent this browser back to finish a new App, but this device can only view. Start again from an admin device.</p> : null}
+      {!port ? <StatePanel title="The GitHub connection is not available"><p>This dashboard has no server to ask.</p></StatePanel>
+        : finishing ? <p className="quiet" aria-busy="true">Finishing the GitHub App…</p>
+        : <GitHubAppState status={status} admin={admin} connected={connected} port={port} onRemove={remove} />}
+    </div>
+  </>;
+}
+
+/** The page's content for one known state. */
+export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: boolean; connected: boolean; port: GitHubAppPort; onRemove: () => Promise<void> }) {
+  const { status, admin, connected } = props;
+  if (status.kind === "loading") return <p className="quiet" aria-busy="true">Asking the server about GitHub…</p>;
+  if (status.kind === "failed") return <p className="access-error" role="alert">{status.message}</p>;
+  const { state, app, projects } = status.value;
+  const viewerHint = admin ? null : <p className="field-hint">Only an admin can change the GitHub connection.</p>;
+  if (state === "unusable") {
+    return <section className="detail-section">
+      <h3 className="section-title">The stored GitHub App cannot be used</h3>
+      <p>The server has a GitHub App but could not read its key, so its GitHub work is paused. It does not switch to the personal login by itself.</p>
+      {admin ? <RemoveApp connected={connected} onRemove={props.onRemove} /> : viewerHint}
+    </section>;
+  }
+  if (state === "notConfigured" || !app) {
+    return <section className="detail-section">
+      <h3 className="section-title">Personal login</h3>
+      <p>This server uses the GitHub login of the person who set it up. Results on pull requests appear under that person's name.</p>
+      {admin ? <CreateApp port={props.port} connected={connected} /> : viewerHint}
+    </section>;
+  }
+  const page = githubUrl(app.htmlUrl);
+  const install = githubUrl(app.installUrl);
+  const name = cleanLine(app.name, 100);
+  return <>
+    <section className="detail-section">
+      <h3 className="section-title">GitHub App</h3>
+      <p className="team-agent-name">{page ? <a href={page} target="_blank" rel="noopener noreferrer nofollow">{name}</a> : name}</p>
+      <p className="quiet">Owned by {cleanLine(app.ownerLogin, 100)}. Its key is stored only on this server.</p>
+      {install ? <p className="access-actions"><a className="button primary" href={install} target="_blank" rel="noopener noreferrer nofollow">Install on your repositories</a></p> : null}
+    </section>
+    <section className="detail-section">
+      <h3 className="section-title">Projects</h3>
+      <p className="field-hint">Where the App is not installed, the server keeps using its personal login.</p>
+      {projects.length === 0 ? <p className="quiet">No Project follows pull requests yet.</p> : <ul className="team-agents github-projects">
+        {projects.map((project) => <ProjectRow key={project.projectId} project={project} />)}
+      </ul>}
+      <p className="field-hint">After installing it on GitHub, check again here. It can take half a minute to show.</p>
+    </section>
+    {admin ? <section className="detail-section">
+      <h3 className="section-title">Remove from this server</h3>
+      <RemoveApp connected={connected} onRemove={props.onRemove} />
+    </section> : viewerHint}
+  </>;
+}
+
+function ProjectRow(props: { project: GitHubAppProject }) {
+  const { project } = props;
+  const { label, tone } = INSTALLATIONS[project.installation];
+  return <li className="team-agent-row">
+    <span className="team-agent-mark" aria-hidden="true"><Glyph name="project" /></span>
+    <div className="team-agent-main">
+      <p className="team-agent-name">{cleanLine(project.projectName, 120) || "Unnamed Project"}</p>
+      {project.repository ? <p className="quiet team-agent-description">{cleanLine(project.repository, 201)}</p> : null}
+      {project.reason ? <p className="field-hint">{REASONS[project.reason]}</p> : null}
+    </div>
+    <span className="permission-badge"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>
+  </li>;
+}
+
+function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
+  const [draft, setDraft] = useState<GitHubAppDraft>({ organization: "", name: GITHUB_APP_DEFAULT_NAME });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [creation, setCreation] = useState<GitHubAppCreation | null>(null);
+  const id = useId();
+  const stop = useCallback((message: string) => {
+    setCreation(null);
+    setBusy(false);
+    setError(message);
+  }, []);
+  const submit = async () => {
+    const problem = creationProblem(draft);
+    setError(problem);
+    if (problem || busy) return;
+    setBusy(true);
+    const result = await props.port.begin(`${window.location.origin}/`, draft);
+    if (!result.ok) stop(result.message);
+    else if (!creationAction(result.value)) stop("The server named a page that is not on GitHub. Nothing was sent.");
+    else setCreation(result.value);
+  };
+  return <>
+    <p>With its own GitHub App, the server acts under the App's name, only on the repositories you install it on. GitHub shows you the App before it creates it, then sends you back here.</p>
+    <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+      <label htmlFor={`${id}-organization`}>GitHub organization (optional)</label>
+      <input id={`${id}-organization`} value={draft.organization} maxLength={GITHUB_APP_LIMITS.organization} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} aria-describedby={`${id}-organization-hint`} onChange={(event) => setDraft({ ...draft, organization: event.target.value })} />
+      <p id={`${id}-organization-hint`} className="field-hint">The organization that owns your repositories. Empty: the App belongs to your own GitHub account and can be installed only there.</p>
+      <label htmlFor={`${id}-name`}>Name</label>
+      <input id={`${id}-name`} value={draft.name} maxLength={GITHUB_APP_LIMITS.name} autoComplete="off" disabled={busy} aria-describedby={`${id}-name-hint`} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+      <p id={`${id}-name-hint`} className="field-hint">No other App on GitHub may have this name. If GitHub says it is taken, choose another there, or come back and start again.</p>
+      {error ? <p className="access-error" role="alert">{error}</p> : null}
+      <div className="access-actions">
+        <button type="submit" className="button primary" disabled={!props.connected || busy} aria-busy={busy || undefined}>{busy ? "Opening GitHub…" : "Create GitHub App"}</button>
+      </div>
+    </form>
+    {creation ? <ManifestForm creation={creation} onBlocked={stop} /> : null}
+  </>;
+}
+
+/** Sends the browser to GitHub with the manifest, as a real form. */
+export function ManifestForm(props: { creation: GitHubAppCreation; onBlocked: (message: string) => void }) {
+  const { creation, onBlocked } = props;
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    const blocked = (event: SecurityPolicyViolationEvent) => {
+      if (event.effectiveDirective === "form-action") onBlocked("This server's security policy does not let the page open GitHub. Nothing was sent.");
+    };
+    // Back from GitHub without an App: the kept page must offer the form again.
+    const restored = (event: PageTransitionEvent) => { if (event.persisted) onBlocked("The GitHub App was not finished. Start again."); };
+    document.addEventListener("securitypolicyviolation", blocked);
+    window.addEventListener("pageshow", restored);
+    form.current?.submit();
+    return () => {
+      document.removeEventListener("securitypolicyviolation", blocked);
+      window.removeEventListener("pageshow", restored);
+    };
+  }, [creation, onBlocked]);
+  const action = creationAction(creation);
+  if (!action) return null;
+  return <form ref={form} method="post" action={action} hidden>
+    <input type="hidden" name="manifest" value={creation.manifest} />
+  </form>;
+}
+
+function RemoveApp(props: { connected: boolean; onRemove: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const remove = async () => {
+    setBusy(true);
+    await props.onRemove();
+    setBusy(false);
+    setAsking(false);
+  };
+  return <>
+    <p className="field-hint">The server forgets the App and its key and goes back to the personal login. The App itself stays on GitHub; delete it there in its settings.</p>
+    <div className="access-actions">
+      {asking ? <>
+        <button type="button" className="button danger" disabled={!props.connected || busy} aria-busy={busy || undefined} onClick={() => void remove()}>{busy ? "Removing…" : "Yes, remove it"}</button>
+        <button type="button" className="button" disabled={busy} onClick={() => setAsking(false)}>Keep it</button>
+      </> : <button type="button" className="button danger" disabled={!props.connected} onClick={() => setAsking(true)}>Remove GitHub App</button>}
+    </div>
+  </>;
+}

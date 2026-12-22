@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
+import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
@@ -19,6 +20,8 @@ export type ProjectionSource = Readonly<{
   settings?: ProjectSettingsPort | undefined;
   /** Reads and edits for the Team pages; absent when the source cannot. */
   team?: TeamPort | undefined;
+  /** Reads and changes the server's GitHub App; absent when the source cannot. */
+  github?: GitHubAppPort | undefined;
 }>;
 
 export function useProjection(source: ProjectionSource): ProjectionState {

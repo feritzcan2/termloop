@@ -33,7 +33,8 @@
       "run.runtimeList",
       "playbook.get",
       "playbook.runtime",
-      "teamAgent.list"
+      "teamAgent.list",
+      "githubApp.status"
     ],
     "control.hook": [
       "agent.observe"
@@ -1531,6 +1532,38 @@
         "$ref": "#/$defs/gitHostPullRequestChangeListResult"
       }
     },
+    "githubApp.status": {
+      "params": {
+        "$ref": "#/$defs/emptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubAppStatusResult"
+      }
+    },
+    "githubApp.begin": {
+      "params": {
+        "$ref": "#/$defs/githubAppBeginParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubAppBeginResult"
+      }
+    },
+    "githubApp.complete": {
+      "params": {
+        "$ref": "#/$defs/githubAppCompleteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubAppCompleteResult"
+      }
+    },
+    "githubApp.remove": {
+      "params": {
+        "$ref": "#/$defs/emptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubAppRemoveResult"
+      }
+    },
     "integration.statusList": {
       "params": {
         "$ref": "#/$defs/integrationStatusListParams"
@@ -2644,6 +2677,10 @@
         "voice.credentialsSet",
         "gitHost.pullRequestList",
         "gitHost.pullRequestChangeList",
+        "githubApp.status",
+        "githubApp.begin",
+        "githubApp.complete",
+        "githubApp.remove",
         "integration.statusList",
         "integration.azureDevOpsTokenSet",
         "gitHost.pullRequestDiff",
@@ -20522,6 +20559,256 @@
         "refresh": {
           "type": "boolean",
           "description": "Bypass the short-lived probe cache and inspect every provider again."
+        }
+      }
+    },
+    "githubAppConnectionState": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppConnectionState",
+      "description": "notConfigured: GitHub work uses the server's personal login. connected: the App acts where it is installed. unusable: an App is stored but cannot be read; GitHub work fails until an admin removes it.",
+      "type": "string",
+      "enum": [
+        "notConfigured",
+        "connected",
+        "unusable"
+      ]
+    },
+    "githubAppInstallationState": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppInstallationState",
+      "description": "Whether the App can act on a Project's repository; unknown carries a reason.",
+      "type": "string",
+      "enum": [
+        "installed",
+        "notInstalled",
+        "suspended",
+        "unknown"
+      ]
+    },
+    "githubAppUnknownReason": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppUnknownReason",
+      "description": "Why the installation could not be determined.",
+      "type": "string",
+      "enum": [
+        "repositoryUnknown",
+        "credentialsInvalid",
+        "refused",
+        "rateLimited",
+        "timeout",
+        "unreachable",
+        "unexpectedAnswer"
+      ]
+    },
+    "githubAppDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppDto",
+      "description": "The public facts of the server's own GitHub App; never a secret. Text comes from GitHub.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "ownerLogin",
+        "htmlUrl",
+        "installUrl"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "ownerLogin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "htmlUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "installUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Where a repository owner installs the App."
+        }
+      }
+    },
+    "githubAppProjectDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppProjectDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "projectName",
+        "installation"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 201,
+          "description": "owner/name, when the Project's remote names a github.com repository."
+        },
+        "installation": {
+          "$ref": "#/$defs/githubAppInstallationState"
+        },
+        "reason": {
+          "$ref": "#/$defs/githubAppUnknownReason"
+        }
+      }
+    },
+    "githubAppStatusResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppStatusResult",
+      "description": "The server's GitHub App and, while one is connected, where it is installed among the Projects that follow pull requests.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "projects"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/githubAppConnectionState"
+        },
+        "app": {
+          "$ref": "#/$defs/githubAppDto"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/githubAppProjectDto"
+          }
+        }
+      }
+    },
+    "githubAppBeginParams": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppBeginParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "returnUrl"
+      ],
+      "properties": {
+        "returnUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The dashboard's own origin as the browser sees it: https, or http on a loopback host. GitHub sends the browser back there."
+        },
+        "organization": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 39,
+          "description": "GitHub organization that will own the App; absent for the signed-in GitHub user."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 34,
+          "description": "The App's name, unique across GitHub."
+        }
+      }
+    },
+    "githubAppBeginResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppBeginResult",
+      "description": "What the browser posts to GitHub as the form field manifest. The state is single use and expires.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "postUrl",
+        "manifest",
+        "state",
+        "expiresAtEpochMs"
+      ],
+      "properties": {
+        "postUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "The github.com page to post to, without the state."
+        },
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "GitHub App manifest as JSON text."
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "expiresAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "githubAppCompleteParams": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppCompleteParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "state"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The one-time code GitHub returned; only the daemon exchanges it."
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "githubAppCompleteResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppCompleteResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app"
+      ],
+      "properties": {
+        "app": {
+          "$ref": "#/$defs/githubAppDto"
+        }
+      }
+    },
+    "githubAppRemoveResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppRemoveResult",
+      "description": "The server forgot the App and its key. The App still exists on GitHub.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "removed"
+      ],
+      "properties": {
+        "removed": {
+          "type": "boolean"
         }
       }
     },

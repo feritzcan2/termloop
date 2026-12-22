@@ -1,5 +1,6 @@
 import type { TeamsTransport, TeamsTransportEvent } from "../transport/teams-transport.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "./decision.js";
+import type { GitHubAppPort } from "./github-app.js";
 import type { ProjectSettingsPort } from "./project-settings.js";
 import type { ProjectSetupPort } from "./project-setup.js";
 import type { TeamPort } from "./team.js";
@@ -75,12 +76,16 @@ export class ProjectionStore {
   /** Present only when the transport serves the Team pages. */
   readonly team: TeamPort | undefined;
 
+  /** Present only when the transport serves the GitHub page. */
+  readonly github: GitHubAppPort | undefined;
+
   constructor(private readonly transport: TeamsTransport) {
     const decide = transport.decide?.bind(transport);
     this.decide = decide ? (decision) => decide(decision) : undefined;
     this.setup = transport.setup;
     this.settings = transport.settings;
     this.team = transport.team;
+    this.github = transport.github;
   }
 
   start(): void {

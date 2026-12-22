@@ -58,3 +58,11 @@
 .project-settings { max-width: 56rem; }
 .project-setting + .project-setting { margin-top: 1rem; }
 .project-setting > .field-hint { margin-left: 1.9rem; }
+
+/* ---------- The server's GitHub App ---------- */
+.github-app { max-width: 56rem; }
+.github-projects { margin: .6rem 0; }
+.github-dot { width: .5rem; height: .5rem; border-radius: var(--radius-full); background: currentColor; }
+.github-dot.status-passed { color: var(--status-passed); }
+.github-dot.status-waiting { color: var(--status-waiting); }
+.github-dot.status-blocked { color: var(--status-blocked); }

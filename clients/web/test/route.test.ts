@@ -4,6 +4,7 @@ import { parseRoute, routeHref, type Route } from "../src/renderer/state/route.j
 describe("routes", () => {
   it.each<Route>([
     { view: "overview" },
+    { view: "github" },
     { view: "board", projectId: "proj-payments", attentionOnly: false },
     { view: "board", projectId: "proj payments/ü", attentionOnly: true },
     { view: "board", projectId: "p1", attentionOnly: false, layout: "list" },

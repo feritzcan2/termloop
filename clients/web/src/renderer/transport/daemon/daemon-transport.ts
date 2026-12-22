@@ -12,6 +12,7 @@ import {
 import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from "../teams-transport.js";
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
+import { daemonGitHubApp } from "./github-app.js";
 import { daemonProjectSettings } from "./project-settings.js";
 import { daemonProjectSetup } from "./project-setup.js";
 import { daemonTeam } from "./team.js";
@@ -310,9 +311,9 @@ class DaemonSession {
     and reconnects with jittered exponential backoff. The only commands it
     can send that change anything are a hand-given Playbook decision
     (`decide`), on a connection the server reported as full scope, and
-    "Add project" (`setup`) and Team agent edits (`team`) on the same terms.
-    Each subscriber gets its own connection; `decide`, `setup` and `team` use
-    the newest one. */
+    "Add project" (`setup`) and Team agent edits (`team`) and the server's
+    GitHub App (`github`) on the same terms. Each subscriber gets its own
+    connection; all of these use the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
   const resolved: ResolvedOptions = {
     connect: options.connect,
@@ -334,6 +335,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    github: daemonGitHubApp(() => newest()?.live() ?? null),
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);
       sessions.add(session);

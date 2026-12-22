@@ -1,0 +1,91 @@
+import type { ResultFor } from "@termloop/contract/current";
+
+/** The server's own GitHub App. Everyone reads its state; creating,
+    finishing and forgetting it need a full-scope connection, and the daemon
+    refuses them for any other. No secret ever reaches this browser. */
+
+export type GitHubAppStatus = ResultFor<"githubApp.status">;
+export type GitHubAppProject = GitHubAppStatus["projects"][number];
+export type GitHubAppCreation = ResultFor<"githubApp.begin">;
+
+/** Empty text means: the signed-in GitHub user, and the default name. */
+export type GitHubAppDraft = Readonly<{ organization: string; name: string }>;
+
+/** What GitHub put in the address when it sent the browser back. */
+export type GitHubReturn = Readonly<{ code: string; state: string }>;
+
+export type GitHubAppResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
+
+export interface GitHubAppPort {
+  status(): Promise<GitHubAppResult<GitHubAppStatus>>;
+  /** `returnUrl` is the dashboard's own origin, where GitHub comes back to. */
+  begin(returnUrl: string, draft: GitHubAppDraft): Promise<GitHubAppResult<GitHubAppCreation>>;
+  complete(returned: GitHubReturn): Promise<GitHubAppResult<null>>;
+  remove(): Promise<GitHubAppResult<null>>;
+}
+
+export const GITHUB_APP_DEFAULT_NAME = "TermLoop Teams";
+export const GITHUB_APP_LIMITS = { name: 34, organization: 39 } as const;
+
+/** What keeps the form from being sent, or null. The daemon validates
+    strictly. */
+export function creationProblem(draft: GitHubAppDraft): string | null {
+  if (!draft.name.trim()) return "Give the App a name.";
+  const organization = draft.organization.trim();
+  if (organization && !/^[a-z\d]+(?:-[a-z\d]+)*$/i.test(organization)) {
+    return "Enter the organization's login as in its GitHub address: letters, digits and single hyphens.";
+  }
+  return null;
+}
+
+/** A github.com address, or null for anything else. */
+export function githubUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.origin === "https://github.com" && !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the browser posts the manifest: GitHub's page with the one-time
+    state GitHub hands back. */
+export function creationAction(creation: GitHubAppCreation): string | null {
+  const url = githubUrl(creation.postUrl);
+  return url && `${url}?state=${encodeURIComponent(creation.state)}`;
+}
+
+/** Holds what GitHub returned until an admin's page finishes with it, once. */
+export class PendingGitHubReturn {
+  #returned: GitHubReturn | null;
+
+  constructor(returned: GitHubReturn | null) {
+    this.#returned = returned;
+  }
+
+  get waiting(): boolean {
+    return this.#returned !== null;
+  }
+
+  take(): GitHubReturn | null {
+    const returned = this.#returned;
+    this.#returned = null;
+    return returned;
+  }
+}
+
+/** Reads GitHub's return from the address and removes it from the address
+    bar and this history entry at once, before anything else can see it. The
+    page then opens at the GitHub settings. */
+export function receiveGitHubReturn(
+  location: Readonly<{ pathname: string; search: string }>,
+  history: Readonly<{ replaceState: (data: null, unused: string, url: string) => void }>,
+  githubHref: string,
+): PendingGitHubReturn {
+  const query = new URLSearchParams(location.search);
+  const code = query.get("code");
+  const state = query.get("state");
+  if (!code || !state) return new PendingGitHubReturn(null);
+  history.replaceState(null, "", `${location.pathname}${githubHref}`);
+  return new PendingGitHubReturn({ code, state });
+}

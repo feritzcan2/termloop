@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 // - default: the daemon build in dist/. This is what the daemon serves. It
 //   signs in over the access plane of the origin that served it, so its CSP
 //   allows exactly that: connect-src 'self' (which covers ws:/wss: to the same
-//   host and port under CSP Level 3).
+//   host and port under CSP Level 3). Its one form elsewhere is the GitHub App
+//   manifest, posted to github.com.
 // - `--fixture`: the fixture build in dist-fixture/, for development and
 //   tests. It plays in-memory data (`?fixture=empty|error|stale|loading`) and
 //   has no network access at all (connect-src 'none').
@@ -20,7 +21,7 @@ const packageDirectory = path.dirname(fileURLToPath(import.meta.url));
 const serve = process.argv.includes("--serve");
 const fixture = process.argv.includes("--fixture") || (serve && !process.argv.includes("--daemon"));
 
-const DAEMON_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'";
+const DAEMON_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action https://github.com";
 const FIXTURE_CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'none'; font-src 'none'; base-uri 'none'; form-action 'none'";
 
 const flavour = fixture

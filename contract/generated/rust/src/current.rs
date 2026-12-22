@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:08fa3594eec394e9cbd27219f984cd846751594f8692aaf80b2bfce1fd260727";
+    "sha256:9f03619045651cbd67979bab0b6bce43ae004b728ecd0ad878eb11b4b6c1e515";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -460,6 +460,10 @@ pub const METHODS: &[&str] = &[
     "voice.credentialsSet",
     "gitHost.pullRequestList",
     "gitHost.pullRequestChangeList",
+    "githubApp.status",
+    "githubApp.begin",
+    "githubApp.complete",
+    "githubApp.remove",
     "integration.statusList",
     "integration.azureDevOpsTokenSet",
     "gitHost.pullRequestDiff",
@@ -536,6 +540,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "playbook.get",
     "playbook.runtime",
     "teamAgent.list",
+    "githubApp.status",
 ];
 pub const COMPANION_METHODS: &[&str] = &[
     "system.version",
@@ -9436,6 +9441,122 @@ pub struct IntegrationStatusListParams {
     pub refresh: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubAppConnectionState {
+    #[serde(rename = "notConfigured")]
+    NotConfigured,
+    #[serde(rename = "connected")]
+    Connected,
+    #[serde(rename = "unusable")]
+    Unusable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubAppInstallationState {
+    #[serde(rename = "installed")]
+    Installed,
+    #[serde(rename = "notInstalled")]
+    NotInstalled,
+    #[serde(rename = "suspended")]
+    Suspended,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubAppUnknownReason {
+    #[serde(rename = "repositoryUnknown")]
+    RepositoryUnknown,
+    #[serde(rename = "credentialsInvalid")]
+    CredentialsInvalid,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "rateLimited")]
+    RateLimited,
+    #[serde(rename = "timeout")]
+    Timeout,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "unexpectedAnswer")]
+    UnexpectedAnswer,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppDto {
+    pub name: String,
+    #[serde(rename = "ownerLogin")]
+    pub owner_login: String,
+    #[serde(rename = "htmlUrl")]
+    pub html_url: String,
+    #[serde(rename = "installUrl")]
+    pub install_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppProjectDto {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+    pub installation: GitHubAppInstallationState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<GitHubAppUnknownReason>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppStatusResult {
+    pub state: GitHubAppConnectionState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<GitHubAppDto>,
+    pub projects: Vec<GitHubAppProjectDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppBeginParams {
+    #[serde(rename = "returnUrl")]
+    pub return_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub organization: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppBeginResult {
+    #[serde(rename = "postUrl")]
+    pub post_url: String,
+    pub manifest: String,
+    pub state: String,
+    #[serde(rename = "expiresAtEpochMs")]
+    pub expires_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppCompleteParams {
+    pub code: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppCompleteResult {
+    pub app: GitHubAppDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubAppRemoveResult {
+    pub removed: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct IntegrationStatusListResult {
@@ -10669,6 +10790,14 @@ pub type VoiceSettingsGetParams = EmptyParams;
 pub type VoiceSettingsGetResult = VoiceSettingsResult;
 pub type VoiceCredentialsSetResult = VoiceSettingsResult;
 pub type GitHostPullRequestListResult = Vec<GitHostTaskProjectionDto>;
+pub type GithubAppStatusParams = EmptyParams;
+pub type GithubAppStatusResult = GitHubAppStatusResult;
+pub type GithubAppBeginParams = GitHubAppBeginParams;
+pub type GithubAppBeginResult = GitHubAppBeginResult;
+pub type GithubAppCompleteParams = GitHubAppCompleteParams;
+pub type GithubAppCompleteResult = GitHubAppCompleteResult;
+pub type GithubAppRemoveParams = EmptyParams;
+pub type GithubAppRemoveResult = GitHubAppRemoveResult;
 pub type AgentLibraryGetParams = EmptyParams;
 pub type AgentLibraryGetResult = AgentLibraryResult;
 pub type AgentForkSettingsGetParams = EmptyParams;
@@ -11482,6 +11611,10 @@ fn validate_method(value: &Value) -> bool {
             "voice.credentialsSet",
             "gitHost.pullRequestList",
             "gitHost.pullRequestChangeList",
+            "githubApp.status",
+            "githubApp.begin",
+            "githubApp.complete",
+            "githubApp.remove",
             "integration.statusList",
             "integration.azureDevOpsTokenSet",
             "gitHost.pullRequestDiff",
@@ -35293,6 +35426,289 @@ fn validate_integration_status_list_params(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_github_app_connection_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["notConfigured", "connected", "unusable"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_installation_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["installed", "notInstalled", "suspended", "unknown"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_unknown_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "repositoryUnknown",
+            "credentialsInvalid",
+            "refused",
+            "rateLimited",
+            "timeout",
+            "unreachable",
+            "unexpectedAnswer",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("ownerLogin").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("htmlUrl").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+        }) && object.get("installUrl").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+        }) && object
+            .keys()
+            .all(|key| ["name", "ownerLogin", "htmlUrl", "installUrl"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_project_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("projectName")
+            .is_some_and(|field| field.as_str().is_some_and(|text| true))
+            && object.get("repository").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 201)
+            })
+            && object
+                .get("installation")
+                .is_some_and(|field| validate_github_app_installation_state(field))
+            && object
+                .get("reason")
+                .is_none_or(|field| validate_github_app_unknown_reason(field))
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "projectName",
+                    "repository",
+                    "installation",
+                    "reason",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_status_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("state")
+            .is_some_and(|field| validate_github_app_connection_state(field))
+            && object
+                .get("app")
+                .is_none_or(|field| validate_github_app_dto(field))
+            && object.get("projects").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| validate_github_app_project_dto(item))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["state", "app", "projects"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_begin_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("returnUrl").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+        }) && object.get("organization").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 39)
+        }) && object.get("name").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 34)
+        }) && object
+            .keys()
+            .all(|key| ["returnUrl", "organization", "name"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_begin_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("postUrl").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+        }) && object.get("manifest").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object.get("state").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("expiresAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["postUrl", "manifest", "state", "expiresAtEpochMs"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_complete_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("code").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("state").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object
+            .keys()
+            .all(|key| ["code", "state"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_complete_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("app")
+            .is_some_and(|field| validate_github_app_dto(field))
+            && object.keys().all(|key| ["app"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_app_remove_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("removed")
+            .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| ["removed"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_integration_status_list_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("integrations").is_some_and(|field| {
@@ -39093,6 +39509,22 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GitHostPullRequestChangeListParams>(params.clone()).is_ok()
                 && validate_git_host_pull_request_change_list_params(params)
         }
+        "githubApp.status" => {
+            serde_json::from_value::<GithubAppStatusParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "githubApp.begin" => {
+            serde_json::from_value::<GithubAppBeginParams>(params.clone()).is_ok()
+                && validate_github_app_begin_params(params)
+        }
+        "githubApp.complete" => {
+            serde_json::from_value::<GithubAppCompleteParams>(params.clone()).is_ok()
+                && validate_github_app_complete_params(params)
+        }
+        "githubApp.remove" => {
+            serde_json::from_value::<GithubAppRemoveParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListParams>(params.clone()).is_ok()
                 && validate_integration_status_list_params(params)
@@ -40090,6 +40522,22 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "gitHost.pullRequestChangeList" => {
             serde_json::from_value::<GitHostPullRequestChangeListResult>(result.clone()).is_ok()
                 && validate_git_host_pull_request_change_list_result(result)
+        }
+        "githubApp.status" => {
+            serde_json::from_value::<GithubAppStatusResult>(result.clone()).is_ok()
+                && validate_github_app_status_result(result)
+        }
+        "githubApp.begin" => {
+            serde_json::from_value::<GithubAppBeginResult>(result.clone()).is_ok()
+                && validate_github_app_begin_result(result)
+        }
+        "githubApp.complete" => {
+            serde_json::from_value::<GithubAppCompleteResult>(result.clone()).is_ok()
+                && validate_github_app_complete_result(result)
+        }
+        "githubApp.remove" => {
+            serde_json::from_value::<GithubAppRemoveResult>(result.clone()).is_ok()
+                && validate_github_app_remove_result(result)
         }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListResult>(result.clone()).is_ok()

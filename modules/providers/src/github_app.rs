@@ -20,6 +20,7 @@
 
 mod api;
 mod jwt;
+mod manifest;
 mod registration;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -28,6 +29,7 @@ pub use api::{
     GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
     GitHubAppApiResponse,
 };
+pub use manifest::{GitHubAppManifest, GitHubAppManifestError};
 pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
 
 use std::collections::HashMap;

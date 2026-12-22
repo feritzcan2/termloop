@@ -312,6 +312,10 @@ pub enum CoreError {
     /// is fixed admin-facing copy.
     #[error("{0}")]
     ProjectCloneRefused(crate::project::ProjectCloneRefusal),
+    /// The server's GitHub App was not created or removed; the refusal is
+    /// fixed admin-facing copy.
+    #[error("{0}")]
+    GitHubAppRefused(crate::github_app::GitHubAppRefusal),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {

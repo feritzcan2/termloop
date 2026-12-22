@@ -14,6 +14,8 @@ import { OverviewView } from "./Overview.js";
 import { AddProjectView } from "./AddProject.js";
 import { Glyph, type GlyphName } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
+import type { PendingGitHubReturn } from "../state/github-app.js";
+import { GitHubAppView, type GitHubAppAccess } from "./GitHubApp.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js";
 import { TeamView } from "./Team.js";
@@ -22,8 +24,9 @@ import type { TeamAccess } from "./TeamAgent.js";
 /** The dashboard. `account` is present for a daemon-fed build (this
     browser's sign-in); the fixture build has none unless its scenario
     reports an identity. `terminals` watches a change's terminals; without
-    it the change lists them but offers no viewer. */
-export function App(props: { source: ProjectionSource; account?: AccountInfo; terminals?: TerminalViewerPort | null }) {
+    it the change lists them but offers no viewer. `githubReturn` is what
+    GitHub sent this browser back with, if it did. */
+export function App(props: { source: ProjectionSource; account?: AccountInfo; terminals?: TerminalViewerPort | null; githubReturn?: PendingGitHubReturn }) {
   const state = useProjection(props.source);
   const route = useRoute();
   const now = useNow();
@@ -44,7 +47,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
-      else if (route.view === "addProject" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
+      else if (route.view === "addProject" || route.view === "github" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "change" || route.view === "projectSettings") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
@@ -61,7 +64,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} team={teamAccessFor(props.source, state)} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -108,7 +111,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; team: TeamAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -119,6 +122,7 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     }
     return <AddProjectView setup={props.setup} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
   }
+  if (route.view === "github") return <GitHubAppView access={props.github} returned={props.githubReturn} />;
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
       return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel tone="error" title="Can't reach the TermLoop server">
@@ -132,7 +136,7 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -169,7 +173,7 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
       <span className="brand-mark" aria-hidden="true">T</span>
       <span className="brand-name">TermLoop Teams</span>
     </a>
-    <nav className="side-nav" aria-label="Projects and team">
+    <nav className="side-nav" aria-label="Projects, team and server">
       <ul className="nav-list">
         <li><a className="nav-item" href={routeHref({ view: "overview" })} aria-current={route.view === "overview" ? "page" : undefined}>
           <Glyph name="overview" /><span className="nav-label">Overview</span>
@@ -196,9 +200,13 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
         </ul>}
       <h2 className="nav-section">Team</h2>
       <ul className="nav-list">
-        <TeamNavItem href={routeHref({ view: "teamAgents" })} glyph="agent" label="Agents" current={route.view === "teamAgents" || route.view === "teamAgent" || route.view === "newTeamAgent"} />
-        <TeamNavItem href={routeHref({ view: "teamMembers" })} glyph="people" label="Members" current={route.view === "teamMembers"} />
-        <TeamNavItem href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
+        <NavItem href={routeHref({ view: "teamAgents" })} glyph="agent" label="Agents" current={route.view === "teamAgents" || route.view === "teamAgent" || route.view === "newTeamAgent"} />
+        <NavItem href={routeHref({ view: "teamMembers" })} glyph="people" label="Members" current={route.view === "teamMembers"} />
+        <NavItem href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
+      </ul>
+      <h2 className="nav-section">Server</h2>
+      <ul className="nav-list">
+        <NavItem href={routeHref({ view: "github" })} glyph="pullRequest" label="GitHub" current={route.view === "github"} />
       </ul>
     </nav>
     <div className="sidebar-foot">
@@ -213,7 +221,7 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
   </aside>;
 }
 
-function TeamNavItem(props: { href: string; glyph: GlyphName; label: string; current: boolean }) {
+function NavItem(props: { href: string; glyph: GlyphName; label: string; current: boolean }) {
   return <li><a className="nav-item" href={props.href} aria-current={props.current ? "page" : undefined}>
     <Glyph name={props.glyph} /><span className="nav-label">{props.label}</span>
   </a></li>;

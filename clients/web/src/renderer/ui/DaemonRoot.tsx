@@ -5,6 +5,7 @@ import { roleOfScope } from "../access/access-protocol.js";
 import type { BrowserAccess } from "../access/browser-access.js";
 import type { DeviceCredential } from "../access/credential-store.js";
 import type { BrowserProblem } from "../access/device-key.js";
+import type { PendingGitHubReturn } from "../state/github-app.js";
 import { ProjectionStore } from "../state/projection-store.js";
 import { App } from "./App.js";
 import { BrowserProblemScreen, CheckingScreen, FingerprintChangedScreen, PairingScreen, StorageProblemScreen } from "./AccessScreens.js";
@@ -37,7 +38,7 @@ const SIGNED_OUT_NOTICE = "Signed out on this browser. The server still lists th
 /** The daemon build's root: decides between the pairing screen, a problem
     screen, and the dashboard, and owns the one ProjectionStore of the
     signed-in session. */
-export function DaemonRoot(props: { access: BrowserAccess; initial?: GateState }) {
+export function DaemonRoot(props: { access: BrowserAccess; initial?: GateState; githubReturn?: PendingGitHubReturn }) {
   const { access } = props;
   const [gate, setGate] = useState<GateState>(props.initial ?? { kind: "checking" });
   const [scope, setScope] = useState<AccessDeviceScope | null>(null);
@@ -99,6 +100,7 @@ export function DaemonRoot(props: { access: BrowserAccess; initial?: GateState }
       return <SignedIn
         key={gate.credential.deviceId}
         access={access}
+        githubReturn={props.githubReturn}
         credential={gate.credential}
         scope={scope ?? gate.credential.scope}
         onScope={setScope}
@@ -114,6 +116,7 @@ export function DaemonRoot(props: { access: BrowserAccess; initial?: GateState }
 
 function SignedIn(props: {
   access: BrowserAccess;
+  githubReturn: PendingGitHubReturn | undefined;
   credential: DeviceCredential;
   scope: AccessDeviceScope;
   onScope: (scope: AccessDeviceScope) => void;
@@ -136,5 +139,5 @@ function SignedIn(props: {
   const terminals = useMemo(() => access.terminals?.(credential, {
     onAccessProblem: (failure) => latest.current.onAccessProblem(failure),
   }) ?? null, [access, credential, latest]);
-  return <App source={store} terminals={terminals} account={{ role: roleOfScope(props.scope), onSignOut: props.onSignOut }} />;
+  return <App source={store} terminals={terminals} account={{ role: roleOfScope(props.scope), onSignOut: props.onSignOut }} {...(props.githubReturn ? { githubReturn: props.githubReturn } : {})} />;
 }

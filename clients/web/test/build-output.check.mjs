@@ -59,7 +59,7 @@ await checkBundle("dist", {
     "style-src": "'self'",
     "connect-src": "'self'",
     "base-uri": "'none'",
-    "form-action": "'none'",
+    "form-action": "https://github.com",
   },
   required: ["new WebSocket", "tl-access-v1|"],
   // Fixture data must not ship, and the device key must never be exported

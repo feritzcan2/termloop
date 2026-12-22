@@ -6,6 +6,14 @@
 //! or a log. A stored document that cannot be used is never treated as "no
 //! App": that would quietly put a person's name on the App's writes.
 
+mod setup;
+
+pub(crate) use setup::GitHubAppSetup;
+pub use setup::{
+    GITHUB_APP_STATE_TTL_MS, GitHubAppCompletion, GitHubAppRefusal, GitHubAppRemoval,
+    GitHubAppStatusPlan,
+};
+
 use std::path::{Path, PathBuf};
 
 use termloop_providers::GitHubAppRegistration;
@@ -82,7 +90,9 @@ impl CoreRuntime {
         let Some(github) = &self.github_client else {
             return Ok(());
         };
-        let loaded = GitHubAppStore::new(state_directory).load();
+        let store = GitHubAppStore::new(state_directory);
+        let loaded = store.load();
+        self.github_app.store = Some(store);
         let connected = match &loaded {
             Ok(None) => return Ok(()),
             Ok(Some(registration)) => github.app().connect(registration).is_ok(),

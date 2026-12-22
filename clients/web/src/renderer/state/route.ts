@@ -11,10 +11,12 @@
     - `#/team/agents/<agentId>`              one agent
     - `#/team/new-agent`                     add an agent (admins only)
     - `#/team/members`                       who has access
-    - `#/team/runtimes`                      the agent programs on the server */
+    - `#/team/runtimes`                      the agent programs on the server
+    - `#/github`                             the server's GitHub connection */
 export type Route =
   | Readonly<{ view: "overview" }>
   | Readonly<{ view: "addProject" }>
+  | Readonly<{ view: "github" }>
   | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
@@ -53,6 +55,7 @@ export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = raw.split("?", 2);
   const segments = path.split("/").filter(Boolean);
   if (segments[0] === "add-project" && segments.length === 1) return { view: "addProject" };
+  if (segments[0] === "github" && segments.length === 1) return { view: "github" };
   if (segments[0] === "team") return parseTeamRoute(segments);
   if (segments[0] !== "projects" || !segments[1]) return { view: "overview" };
   const projectId = decode(segments[1]);
@@ -80,6 +83,8 @@ export function routeHref(route: Route): string {
       return "#/";
     case "addProject":
       return "#/add-project";
+    case "github":
+      return "#/github";
     case "teamAgents":
       return "#/team/agents";
     case "teamAgent":

@@ -2,6 +2,7 @@ import type { DecisionOutcome, PositionDecision } from "../../state/decision.js"
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
+import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam } from "./fixture-team.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
@@ -95,7 +96,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin") } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

@@ -136,6 +136,8 @@ export function controlRequestTimeoutMs(method: Method): number {
   if (method === "agent.authStatusList") return 45_000;
   // The daemon bounds a clone at 15 minutes; leave room for the reply.
   if (method === "project.cloneGitHubRepository") return 16 * 60_000;
+  // The daemon asks GitHub about each Project for at most 15 seconds.
+  if (method === "githubApp.status") return 25_000;
   return method === "task.cleanupWorktree" || method === "task.discardStaleWorktree" || method === "session.relocateAgentToTask" || method === "session.relocateAgentToProject" || method === "session.jiraTaskProposalApprove" || method === "taskSource.boardList" || method === "taskSource.boardListStored" || method === "taskSource.statusList" || method === "taskSource.statusListStored" || method === "taskSource.refresh" || method === "playbook.update"
     ? LONG_RUNNING_REQUEST_TIMEOUT_MS
     : CONTROL_REQUEST_TIMEOUT_MS;

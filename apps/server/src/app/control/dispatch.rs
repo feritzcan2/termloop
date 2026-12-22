@@ -1937,6 +1937,9 @@ async fn dispatch_inner(
             "agent.attentionAcknowledge" => {
                 agent_attention_acknowledge(request.params, state).await
             }
+            "githubApp.status" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
+                super::handlers::github_app(&request.method, request.params, state).await
+            }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await
             }

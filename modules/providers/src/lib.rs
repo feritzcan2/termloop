@@ -29,7 +29,8 @@ pub use github_app::test_support as github_app_test_support;
 pub use github_app::{
     GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
     GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure,
-    GitHubAppIdentity, GitHubAppInstallation, GitHubAppRegistration,
+    GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest, GitHubAppManifestError,
+    GitHubAppRegistration,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
