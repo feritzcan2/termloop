@@ -11,6 +11,7 @@ pub(crate) mod issue_link;
 mod keep_awake;
 mod mcp_settings;
 pub(crate) mod playbook;
+pub(crate) mod playbook_check;
 pub(crate) mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 pub(crate) mod playbook_manual_move;

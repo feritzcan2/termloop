@@ -4,6 +4,7 @@ pub mod assistant_reset;
 pub mod assistant_session;
 pub(crate) mod finding_disposition;
 pub mod playbook;
+mod playbook_checks;
 pub mod playbook_deterministic;
 pub mod playbook_runtime;
 pub mod playbook_templates;

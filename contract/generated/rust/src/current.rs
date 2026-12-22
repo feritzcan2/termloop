@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:f0aed6cb3aaa34b0f719c8b5649afab8e010e4ff7ebf64d36adbdaef5c2da6a3";
+    "sha256:0bcac5e4c517ceff241ba43144414231b86f53f99fd17dc65a53d9ff58be63d0";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -479,6 +479,9 @@ pub const METHODS: &[&str] = &[
     "agent.profileUpdate",
     "agent.profileDelete",
     "agent.profileFavorite",
+    "playbookCheck.list",
+    "playbookCheck.save",
+    "playbookCheck.delete",
     "teamAgent.list",
     "teamAgent.create",
     "teamAgent.update",
@@ -546,6 +549,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "run.runtimeList",
     "playbook.get",
     "playbook.runtime",
+    "playbookCheck.list",
     "teamAgent.list",
     "agentWork.list",
     "githubApp.status",
@@ -8575,6 +8579,8 @@ pub struct PlaybookMilestoneDto {
     pub on_enter: Option<PlaybookStepOnEnterDto>,
     #[serde(rename = "stewardDelivery", skip_serializing_if = "Option::is_none")]
     pub steward_delivery: Option<PlaybookStewardDelivery>,
+    #[serde(rename = "checkId", skip_serializing_if = "Option::is_none")]
+    pub check_id: Option<String>,
     #[serde(rename = "onYes", skip_serializing_if = "Option::is_none")]
     pub on_yes: Option<PlaybookYesExitDto>,
     #[serde(rename = "onNo", skip_serializing_if = "Option::is_none")]
@@ -8621,6 +8627,8 @@ pub struct PlaybookMilestoneDraftDto {
     pub on_enter: Option<PlaybookStepOnEnterDto>,
     #[serde(rename = "stewardDelivery", skip_serializing_if = "Option::is_none")]
     pub steward_delivery: Option<PlaybookStewardDelivery>,
+    #[serde(rename = "checkId", skip_serializing_if = "Option::is_none")]
+    pub check_id: Option<String>,
     #[serde(rename = "onYes", skip_serializing_if = "Option::is_none")]
     pub on_yes: Option<PlaybookYesExitDto>,
     #[serde(rename = "onNo", skip_serializing_if = "Option::is_none")]
@@ -9623,6 +9631,82 @@ pub struct TeamAgentDto {
     pub reasoning: Option<String>,
     pub permission: TeamAgentPermission,
     pub attachments: Vec<TeamAgentAttachmentDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookCheckKind {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "deterministic")]
+    Deterministic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckDto {
+    pub id: String,
+    pub name: String,
+    pub kind: PlaybookCheckKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    #[serde(rename = "deterministicCheck", skip_serializing_if = "Option::is_none")]
+    pub deterministic_check: Option<PlaybookDeterministicCheckDto>,
+    #[serde(rename = "builtIn")]
+    pub built_in: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckListParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckListResult {
+    pub revision: u64,
+    pub checks: Vec<PlaybookCheckDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckSaveParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub kind: PlaybookCheckKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    #[serde(rename = "deterministicCheck", skip_serializing_if = "Option::is_none")]
+    pub deterministic_check: Option<PlaybookDeterministicCheckDto>,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckSaveResult {
+    pub revision: u64,
+    pub check: PlaybookCheckDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckDeleteParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub id: String,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckDeleteResult {
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12465,6 +12549,9 @@ fn validate_method(value: &Value) -> bool {
             "agent.profileUpdate",
             "agent.profileDelete",
             "agent.profileFavorite",
+            "playbookCheck.list",
+            "playbookCheck.save",
+            "playbookCheck.delete",
             "teamAgent.list",
             "teamAgent.create",
             "teamAgent.update",
@@ -33299,6 +33386,13 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
             && object
                 .get("stewardDelivery")
                 .is_none_or(|field| validate_playbook_steward_delivery(field))
+            && object.get("checkId").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                })
+            })
             && object
                 .get("onYes")
                 .is_none_or(|field| validate_playbook_yes_exit_dto(field))
@@ -33325,6 +33419,7 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
                     "activeHours",
                     "onEnter",
                     "stewardDelivery",
+                    "checkId",
                     "onYes",
                     "onNo",
                 ]
@@ -33416,6 +33511,13 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
             && object
                 .get("stewardDelivery")
                 .is_none_or(|field| validate_playbook_steward_delivery(field))
+            && object.get("checkId").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                })
+            })
             && object
                 .get("onYes")
                 .is_none_or(|field| validate_playbook_yes_exit_dto(field))
@@ -33441,6 +33543,7 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
                     "activeHours",
                     "onEnter",
                     "stewardDelivery",
+                    "checkId",
                     "onYes",
                     "onNo",
                 ]
@@ -36178,6 +36281,254 @@ fn validate_team_agent_dto(value: &Value) -> bool {
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["agent", "deterministic"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 64
+                    && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+            })
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .get("kind")
+            .is_some_and(|field| validate_playbook_check_kind(field))
+            && object.get("question").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 9216 && text.len() <= 9216
+                })
+            })
+            && object
+                .get("deterministicCheck")
+                .is_none_or(|field| validate_playbook_deterministic_check_dto(field))
+            && object
+                .get("builtIn")
+                .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "name",
+                    "kind",
+                    "question",
+                    "deterministicCheck",
+                    "builtIn",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_list_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("projectId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object
+                .keys()
+                .all(|key| ["projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("checks").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100 && items.iter().all(|item| validate_playbook_check_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["revision", "checks"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_save_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("projectId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object.get("id").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                })
+            })
+            && object.get("name").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+            })
+            && object
+                .get("kind")
+                .is_some_and(|field| validate_playbook_check_kind(field))
+            && object.get("question").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 9216 && text.len() <= 9216
+                })
+            })
+            && object
+                .get("deterministicCheck")
+                .is_none_or(|field| validate_playbook_deterministic_check_dto(field))
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "id",
+                    "name",
+                    "kind",
+                    "question",
+                    "deterministicCheck",
+                    "expectedRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_save_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("check")
+            .is_some_and(|field| validate_playbook_check_dto(field))
+            && object
+                .keys()
+                .all(|key| ["revision", "check"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_delete_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("projectId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object.get("id").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                })
+            })
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["projectId", "id", "expectedRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_delete_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["revision"].contains(&key.as_str()))
     })
 }
 
@@ -42362,6 +42713,18 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentProfileFavoriteParams>(params.clone()).is_ok()
                 && validate_agent_profile_favorite_params(params)
         }
+        "playbookCheck.list" => {
+            serde_json::from_value::<PlaybookCheckListParams>(params.clone()).is_ok()
+                && validate_playbook_check_list_params(params)
+        }
+        "playbookCheck.save" => {
+            serde_json::from_value::<PlaybookCheckSaveParams>(params.clone()).is_ok()
+                && validate_playbook_check_save_params(params)
+        }
+        "playbookCheck.delete" => {
+            serde_json::from_value::<PlaybookCheckDeleteParams>(params.clone()).is_ok()
+                && validate_playbook_check_delete_params(params)
+        }
         "teamAgent.list" => {
             serde_json::from_value::<TeamAgentListParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
@@ -43399,6 +43762,18 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agent.profileFavorite" => {
             serde_json::from_value::<AgentProfileFavoriteResult>(result.clone()).is_ok()
                 && validate_agent_library_result(result)
+        }
+        "playbookCheck.list" => {
+            serde_json::from_value::<PlaybookCheckListResult>(result.clone()).is_ok()
+                && validate_playbook_check_list_result(result)
+        }
+        "playbookCheck.save" => {
+            serde_json::from_value::<PlaybookCheckSaveResult>(result.clone()).is_ok()
+                && validate_playbook_check_save_result(result)
+        }
+        "playbookCheck.delete" => {
+            serde_json::from_value::<PlaybookCheckDeleteResult>(result.clone()).is_ok()
+                && validate_playbook_check_delete_result(result)
         }
         "teamAgent.list" => {
             serde_json::from_value::<TeamAgentListResult>(result.clone()).is_ok()

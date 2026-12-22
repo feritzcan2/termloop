@@ -56,6 +56,8 @@ export function applyFixtureDecision(
       runtime: {
         ...runtime,
         steps,
+        ...(runtime.stoppedTasks ? { stoppedTasks: runtime.stoppedTasks.filter((stopped) => stopped.taskId !== decision.taskId) } : {}),
+        ...(runtime.taskRoutes ? { taskRoutes: runtime.taskRoutes.map((route) => route.taskId === decision.taskId ? { taskId: route.taskId, path: ids.slice(0, to + 1), stepEntries: [] } : route) } : {}),
         doneTaskIds: [...runtime.doneTaskIds.filter((id) => id !== decision.taskId), ...(to >= ids.length ? [decision.taskId] : [])],
         lastManualMoves: [...(runtime.lastManualMoves ?? []).filter((value) => value.taskId !== decision.taskId), move],
         stateRevision: runtime.stateRevision + 1,

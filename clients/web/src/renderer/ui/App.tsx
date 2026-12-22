@@ -22,6 +22,7 @@ import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { TeamView } from "./Team.js";
 import type { TeamAccess } from "./TeamAgent.js";
+import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
 
 /** The dashboard. `account` is present for a daemon-fed build (this
     browser's sign-in); the fixture build has none unless its scenario
@@ -44,13 +45,13 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [routeKey]);
 
-  // Escape walks back up: change or settings → board → overview, agent → agents.
+  // Escape walks back up: change, workflow or settings → board → overview, agent → agents.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "addProject" || route.view === "github" || route.view === "work" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
-      else if (route.view === "change" || route.view === "projectSettings") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "change" || route.view === "projectSettings" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
@@ -66,7 +67,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...teamAccessFor(props.source, state), port: props.source.runEnvironment ?? null }} work={{ ...teamAccessFor(props.source, state), port: props.source.work ?? null }} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...teamAccessFor(props.source, state), port: props.source.runEnvironment ?? null }} work={{ ...teamAccessFor(props.source, state), port: props.source.work ?? null }} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...teamAccessFor(props.source, state), port: props.source.workflow ?? null }} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -113,7 +114,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -136,10 +137,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
   }
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} now={now} />;
   if (route.view === "work") return <AgentWorkView snapshot={state.snapshot} access={props.work} now={now} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} runEnvironment={props.runEnvironment} github={props.github} canAdd={props.setup !== null} terminals={props.terminals} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "work" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "work" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -152,6 +153,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
+  if (route.view === "workflow") return <WorkflowView key={route.projectId} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
@@ -194,12 +196,15 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
         ? <p className="nav-empty">{state.snapshot ? "No Projects yet" : "Loading…"}</p>
         : <ul className="nav-list">
           {projects.map((project) => <li key={project.projectId}>
-            <a className="nav-item" href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} aria-current={currentProjectId === project.projectId ? "page" : undefined}>
+            <a className="nav-item" href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} aria-current={currentProjectId === project.projectId && route.view !== "workflow" ? "page" : undefined}>
               <Glyph name="project" /><span className="nav-label">{project.name}</span>
               {project.attentionCount
                 ? <span className="nav-count hot" title={`${project.attentionCount} need a person`}>{project.attentionCount}<span className="visually-hidden"> need a person</span></span>
                 : <span className="nav-count">{project.changeCount}<span className="visually-hidden"> open</span></span>}
             </a>
+            {currentProjectId === project.projectId ? <ul className="nav-list nav-sub">
+              <NavItem href={routeHref({ view: "workflow", projectId: project.projectId })} glyph="workflow" label="Workflow" current={route.view === "workflow"} />
+            </ul> : null}
           </li>)}
         </ul>}
       <h2 className="nav-section">Team</h2>

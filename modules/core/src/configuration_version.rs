@@ -223,6 +223,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
             on_enter: None,
+            check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
         })

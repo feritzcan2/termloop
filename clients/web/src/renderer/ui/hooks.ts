@@ -7,6 +7,7 @@ import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
+import type { WorkflowPort } from "../state/workflow.js";
 import { parseRoute, type Route } from "../state/route.js";
 
 /** What the views need from the projection: the store shape, not the store
@@ -28,6 +29,8 @@ export type ProjectionSource = Readonly<{
   team?: TeamPort | undefined;
   /** Reads and changes the server's GitHub App; absent when the source cannot. */
   github?: GitHubAppPort | undefined;
+  /** Reads Checks and saves workflows; absent when the source cannot. */
+  workflow?: WorkflowPort | undefined;
 }>;
 
 export function useProjection(source: ProjectionSource): ProjectionState {

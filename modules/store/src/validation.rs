@@ -75,6 +75,10 @@ const STATE_RULES: &[StateRule] = &[
         "playbook configurations",
         playbook_configurations_are_invalid,
     ),
+    (
+        "playbook checks",
+        super::records::playbook_check::libraries_are_invalid,
+    ),
     ("playbook step progress", playbook_step_progress_is_invalid),
     (
         "playbook evaluations",

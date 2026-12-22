@@ -115,9 +115,14 @@ pub use playbook_hand_decision::{
     PLAYBOOK_DECISION_DEVICE_NAME_MAX_CHARS, PLAYBOOK_DECISION_REASON_MAX_BYTES,
     PlaybookDecisionActor, PlaybookHandDecision, PlaybookManualMove, valid_decision_reason,
 };
+mod playbook_check;
 mod playbook_evaluation;
 mod playbook_exits;
 mod playbook_waiting;
+pub use playbook_check::{
+    PLAYBOOK_CHECK_NAME_MAX_CHARS, PLAYBOOK_CHECK_QUESTION_MAX_BYTES, PLAYBOOK_CHECKS_MAX,
+    PlaybookCheck, PlaybookCheckContent, PlaybookCheckLibrary, valid_playbook_check_id,
+};
 pub use playbook_evaluation::{
     PLAYBOOK_CRITERIA_MAX, PLAYBOOK_CRITERION_MAX_BYTES, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
     PlaybookAgentReportStatus, PlaybookCriterionCheck, PlaybookCriterionStatus,

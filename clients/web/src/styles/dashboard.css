@@ -2,6 +2,7 @@
 @import "./access.css";
 @import "./terminal.css";
 @import "./team.css";
+@import "./workflow.css";
 
 /* Base size scales from laptop to wall screen: 14px at 1280px wide, up to
    22px on a 4K display, so a board stays readable across a room. */
@@ -161,7 +162,7 @@ a.chip:hover { text-decoration: none; color: var(--foreground); }
 .tone-passed { color: var(--status-passed); }
 .tone-blocked { color: var(--status-blocked); }
 .tone-done { color: var(--status-done); }
-.tone-closedUnmerged { color: var(--status-blocked); }
+.tone-closedUnmerged, .tone-stopped { color: var(--status-blocked); }
 .tone-evaluating circle:first-child { transform-origin: center; animation: spin 3s linear infinite; }
 
 .gate { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -186,7 +187,8 @@ a.pr-ref:hover { color: var(--link); }
 .attention-mark { display: inline-flex; margin-top: .1rem; }
 .attention-mark svg, .attention-chip svg { width: .95rem; height: .95rem; }
 .attention-blocked, .attention.attention-blocked,
-.attention-closedUnmerged, .attention.attention-closedUnmerged { color: var(--danger-text); }
+.attention-closedUnmerged, .attention.attention-closedUnmerged,
+.attention-stopped, .attention.attention-stopped { color: var(--danger-text); }
 .stale-note { font-size: var(--text-caption); color: var(--warning-text); }
 .stale-note::before { content: "↻ "; }
 .stale-note.inline { margin-left: .5rem; }
@@ -263,7 +265,7 @@ a.pr-ref:hover { color: var(--link); }
   border-radius: var(--radius-full); background: var(--warning-wash); color: var(--warning-text);
   font-size: var(--text-caption); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.attention-chip.attention-blocked, .attention-chip.attention-closedUnmerged { background: var(--danger-wash); color: var(--danger-text); }
+.attention-chip.attention-blocked, .attention-chip.attention-closedUnmerged, .attention-chip.attention-stopped { background: var(--danger-wash); color: var(--danger-text); }
 .row-meta { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: .6rem; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .row-meta > * { flex: none; }
 .row-meta > .row-branch { flex: 0 1 auto; }

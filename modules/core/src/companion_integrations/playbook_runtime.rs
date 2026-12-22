@@ -1651,6 +1651,7 @@ pub(crate) mod tests {
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,
+            check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
         }

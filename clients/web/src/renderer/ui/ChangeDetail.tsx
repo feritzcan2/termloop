@@ -1,3 +1,4 @@
+import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
@@ -11,9 +12,9 @@ import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateB
 export type { DecisionControls } from "./DecisionPanel.js";
 
 const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
-  deterministic: "deterministic check",
+  deterministic: "TermLoop's own check",
   routine: "routine",
-  agent: "evaluator agent",
+  agent: "an agent",
   user: "a person",
 };
 
@@ -35,7 +36,8 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
         <header className="detail-head">
           <h2 id="change-title">{change.title}</h2>
           {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
-          {change.attention ? <AttentionNote attention={change.attention} /> : null}
+          {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
+          {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
           {change.closedUnmerged && !change.closed ? <p className="quiet">The Task stays open and nothing lands until a person decides what happens to it.</p> : null}
           {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
         </header>
@@ -43,9 +45,10 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
         <section className="detail-section" aria-labelledby="path-heading">
           <h3 id="path-heading" className="section-title">Path through the Playbook</h3>
           {change.lastManualMove ? <ManualMoveNote move={change.lastManualMove} now={now} /> : null}
+          {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
-            ? <p className="quiet">This Project has no Playbook milestones.</p>
-            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} now={now} />)}</ol>}
+            ? <p className="quiet">This Project has no Playbook steps.</p>
+            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} now={now} />)}</ol>}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
             {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
@@ -124,6 +127,27 @@ function LandingStop(props: { landing: LandingView; index: number; furthest: boo
 
 const VERDICT_WORDS: Partial<Record<StepView["state"], string>> = { passed: "Passed", blocked: "Blocked", waiting: "Answered" };
 
+/** The walk ended before Done. The reason and evidence are the server's
+    record; evidence is untrusted and renders as text. */
+function StoppedNote(props: { stop: StopView; now: number; canMove: boolean }) {
+  const { stop, now } = props;
+  return <div className="stopped-note" role="note" aria-label="Stopped: needs a person">
+    <p><StatusIcon tone="stopped" /><strong>Stopped: needs a person</strong> <span className="quiet">{formatAgo(stop.atEpochMs, now)}</span></p>
+    <p>{stop.reason}</p>
+    {stop.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{stop.evidence}</div> : null}
+    <p className="quiet">{props.canMove ? "Nothing happens until someone passes the step, sends the change back or has it checked again below." : "Nothing happens until an admin moves it."}</p>
+  </div>;
+}
+
+/** The steps this change walked, when that is not simply their order. */
+function RouteNote(props: { route: ChangeRouteView }) {
+  const { walked, lastExit } = props.route;
+  return <div className="route-note" role="note" aria-label="This change's own path">
+    {walked.length ? <p><strong>Its path:</strong> {walked.map((step) => step.arrivals > 1 ? `${step.title} (arrived ${step.arrivals} times)` : step.title).join(" → ")}</p> : null}
+    {lastExit ? <p className="quiet">Last: {lastExit}</p> : null}
+  </div>;
+}
+
 const DIRECTION_WORDS: Record<ManualMoveView["direction"], string> = {
   forward: "moved it forward",
   backward: "sent it back",
@@ -142,7 +166,7 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
   </div>;
 }
 
-function StepItem(props: { step: StepView; index: number; now: number }) {
+function StepItem(props: { step: StepView; index: number; stopped: boolean; now: number }) {
   const { step, now } = props;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
     <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
@@ -151,7 +175,7 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
         <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
         <StepStateBadge state={step.state} />
         <GateBadge gate={step.gate} />
-        {step.isCurrent ? <span className="current-tag">Current step</span> : null}
+        {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       <dl className="path-facts">
         {step.checkLabel ? <div><dt>Check</dt><dd>{step.checkLabel}</dd></div> : null}

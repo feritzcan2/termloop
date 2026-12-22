@@ -656,6 +656,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,
+        check_id: None,
         on_yes: Default::default(),
         on_no: Default::default(),
     };

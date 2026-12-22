@@ -123,6 +123,8 @@ pub(crate) struct PlaybookMilestoneDraft {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) on_enter: Option<termloop_domain::PlaybookStepOnEnter>,
     /// Both absent for every step that leaves in order and stays on a no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) check_id: Option<String>,
     #[serde(
         default,
         skip_serializing_if = "termloop_domain::PlaybookYesExit::is_default"
@@ -906,6 +908,7 @@ fn materialize_pipeline(
             active_hours: draft.active_hours.clone(),
             steward_delivery: draft.steward_delivery,
             on_enter: draft.on_enter.clone(),
+            check_id: draft.check_id.clone(),
             on_yes: draft.on_yes.clone(),
             on_no: draft.on_no.clone(),
         });
@@ -1035,6 +1038,9 @@ fn playbook_projection(
         // The schema has no null for `onEnter`: a step without one omits it.
         if let Some(on_enter) = &value.on_enter {
             projected["onEnter"] = json!(on_enter);
+        }
+        if let Some(check_id) = &value.check_id {
+            projected["checkId"] = json!(check_id);
         }
         if !value.on_yes.is_default() {
             projected["onYes"] = json!(value.on_yes);

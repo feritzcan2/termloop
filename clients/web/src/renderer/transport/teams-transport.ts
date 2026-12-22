@@ -5,6 +5,7 @@ import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
+import type { WorkflowPort } from "../state/workflow.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 
 /** What a transport tells the dashboard. A transport always starts with
@@ -43,7 +44,8 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       other. `team` reads for the Team pages; its three agent writes, and
       `settings`, send on the same terms. So do the three writes of
       `github`, whose status anyone reads, and the save of
-      `runEnvironment` and the two writes of `work`, which anyone reads. */
+      `runEnvironment`, the two writes of `work` and the three of
+      `workflow`, which anyone reads. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
@@ -53,4 +55,5 @@ export interface TeamsTransport {
   work?: AgentWorkPort;
   team?: TeamPort;
   github?: GitHubAppPort;
+  workflow?: WorkflowPort;
 }

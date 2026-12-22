@@ -6,6 +6,7 @@ import type { ProjectSetupPort } from "./project-setup.js";
 import type { AgentWorkPort } from "./agent-work.js";
 import type { RunEnvironmentPort } from "./run-environment.js";
 import type { TeamPort } from "./team.js";
+import type { WorkflowPort } from "./workflow.js";
 import type { TeamsSnapshot } from "./teams-snapshot.js";
 
 export type ConnectionPhase = "connecting" | "live" | "unavailable";
@@ -87,6 +88,9 @@ export class ProjectionStore {
   /** Present only when the transport serves the GitHub page. */
   readonly github: GitHubAppPort | undefined;
 
+  /** Present only when the transport serves the Workflow page. */
+  readonly workflow: WorkflowPort | undefined;
+
   constructor(private readonly transport: TeamsTransport) {
     const decide = transport.decide?.bind(transport);
     this.decide = decide ? (decision) => decide(decision) : undefined;
@@ -96,6 +100,7 @@ export class ProjectionStore {
     this.work = transport.work;
     this.team = transport.team;
     this.github = transport.github;
+    this.workflow = transport.workflow;
   }
 
   start(): void {

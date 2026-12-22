@@ -411,6 +411,9 @@ fn playbook_milestone_snapshot(
     if let Some(on_enter) = &milestone.on_enter {
         snapshot["onEnter"] = json!(on_enter);
     }
+    if let Some(check_id) = &milestone.check_id {
+        snapshot["checkId"] = json!(check_id);
+    }
     if !milestone.on_yes.is_default() {
         snapshot["onYes"] = json!(milestone.on_yes);
     }

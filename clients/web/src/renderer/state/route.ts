@@ -6,6 +6,7 @@
     - `#/projects/<projectId>?attention`     the board, only changes needing a person
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
     - `#/projects/<projectId>/settings`      the Project's settings
+    - `#/projects/<projectId>/workflow`      its steps and where each answer leads
     - `#/add-project`                        add a Project (admins only)
     - `#/work`                               work people asked agents for
     - `#/team/agents`                        the server's Team agents
@@ -22,7 +23,8 @@ export type Route =
   | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
-  | Readonly<{ view: "projectSettings"; projectId: string }>;
+  | Readonly<{ view: "projectSettings"; projectId: string }>
+  | Readonly<{ view: "workflow"; projectId: string }>;
 
 export type TeamRoute =
   | Readonly<{ view: "teamAgents" }>
@@ -73,6 +75,7 @@ export function parseRoute(hash: string): Route {
     };
   }
   if (segments[2] === "settings" && segments.length === 3) return { view: "projectSettings", projectId };
+  if (segments[2] === "workflow" && segments.length === 3) return { view: "workflow", projectId };
   if (segments[2] === "changes" && segments[3] && segments.length === 4) {
     const taskId = decode(segments[3]);
     if (taskId) return { view: "change", projectId, taskId };
@@ -108,5 +111,7 @@ export function routeHref(route: Route): string {
       return `#/projects/${encodeURIComponent(route.projectId)}/changes/${encodeURIComponent(route.taskId)}`;
     case "projectSettings":
       return `#/projects/${encodeURIComponent(route.projectId)}/settings`;
+    case "workflow":
+      return `#/projects/${encodeURIComponent(route.projectId)}/workflow`;
   }
 }

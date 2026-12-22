@@ -1,3 +1,4 @@
+import type { PlaybookDto } from "@termloop/contract/current";
 import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
@@ -7,6 +8,7 @@ import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam, fixtureTeamAgents } from "./fixture-team.js";
+import { fixtureWorkflow } from "./fixture-workflow.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
 import { PLAYBOOK_CHANGED, withStepAgents } from "../../state/step-agents.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
@@ -77,6 +79,19 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   };
   const setup = fixtureProjectSetup(putProject, now);
+  const playbookOf = (projectId: string) => current?.projects.find((value) => value.project.id === projectId)?.playbook ?? null;
+  /** The Playbook as saved: the next revision, listed at once. */
+  const putPlaybook = (edited: PlaybookDto): PlaybookDto => {
+    const at = now();
+    const playbook = { ...edited, revision: edited.revision + 1, updatedAtEpochMs: at };
+    if (!current) return playbook;
+    const projects = current.projects.map((value) => value.project.id === playbook.projectId ? { ...value, playbook } : value);
+    const { agents, revision } = current.teamAgents ?? { agents: [], revision: 1 };
+    // The agents list the steps that name them, so both change at once.
+    current = { ...current, observedAtEpochMs: at, projects, teamAgents: fixtureTeamAgents(projects, agents, revision) };
+    for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
+    return playbook;
+  };
   const settings: ProjectSettingsPort = {
     setPublishResults: async (projectId, sourceId, publish) => {
       const project = current?.projects.find((value) => value.project.id === projectId);
@@ -85,16 +100,8 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       return { ok: true, value: null };
     },
     setStepAgents: async (projectId, playbookRevision, choices) => {
-      const project = current?.projects.find((value) => value.project.id === projectId);
-      if (!current || project?.playbook?.revision !== playbookRevision) return PLAYBOOK_CHANGED;
-      const at = now();
-      const playbook = { ...withStepAgents(project.playbook, choices), revision: playbookRevision + 1, updatedAtEpochMs: at };
-      const projects = current.projects.map((value) => value === project ? { ...project, playbook } : value);
-      const { agents, revision } = current.teamAgents ?? { agents: [], revision: 1 };
-      // The agents list the steps that name them, so both change at once.
-      current = { ...current, observedAtEpochMs: at, projects, teamAgents: fixtureTeamAgents(projects, agents, revision) };
-      for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
-      return { ok: true, playbook };
+      const playbook = playbookOf(projectId);
+      return playbook?.revision === playbookRevision ? { ok: true, playbook: putPlaybook(withStepAgents(playbook, choices)) } : PLAYBOOK_CHANGED;
     },
   };
 
@@ -113,7 +120,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow(scenario === "admin", playbookOf, putPlaybook) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

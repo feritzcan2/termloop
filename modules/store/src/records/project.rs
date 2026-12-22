@@ -238,6 +238,9 @@ impl Store {
             .playbook_configurations
             .retain(|value| value.project_id != project_id);
         self.state
+            .playbook_check_libraries
+            .retain(|library| library.project_id != project_id);
+        self.state
             .playbook_evaluations
             .retain(|value| value.project_id != project_id);
         self.state

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::CoreError;
 use termloop_domain::{TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_PR_REVIEWER_ID};
 
-const PR_REVIEW_CRITERIA: &str = "The pull request's change has been reviewed at its current head commit: it does what its title and description say, follows the repository's existing conventions, adds or updates tests for changed behaviour, and has no defect that should block merging. Report a blocking defect as blocked with the file and reason.";
+pub(crate) const PR_REVIEW_CRITERIA: &str = "The pull request's change has been reviewed at its current head commit: it does what its title and description say, follows the repository's existing conventions, adds or updates tests for changed behaviour, and has no defect that should block merging. Report a blocking defect as blocked with the file and reason.";
 const TITLE_MAX_BYTES: usize = 120;
 const ID_SLUG_MAX_BYTES: usize = 40;
 const BRANCH_MAX_BYTES: usize = 255;

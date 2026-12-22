@@ -77,16 +77,20 @@ export function reasonProblem(reason: string): string | null {
 
 /** How many steps a Task has passed on the pipeline `milestoneIds`, as the
     runtime view places it: the index of the step it waits at, or every step
-    when it is done. Null when the view does not place it. */
+    when it is done, or the step it stopped at. Null when the view does not
+    place it. */
 export function passedMilestoneCount(
   taskId: string,
   milestoneIds: readonly string[],
-  runtime: Pick<PlaybookRuntimeResult, "steps" | "doneTaskIds">,
+  runtime: Pick<PlaybookRuntimeResult, "steps" | "doneTaskIds" | "stoppedTasks">,
 ): number | null {
   for (const step of runtime.steps) {
     if (!step.waitingTaskIds.includes(taskId)) continue;
     const index = milestoneIds.indexOf(step.milestoneId);
     if (index >= 0) return index;
   }
-  return runtime.doneTaskIds.includes(taskId) ? milestoneIds.length : null;
+  if (runtime.doneTaskIds.includes(taskId)) return milestoneIds.length;
+  const stopped = runtime.stoppedTasks?.find((task) => task.taskId === taskId);
+  const index = stopped ? milestoneIds.indexOf(stopped.milestoneId) : -1;
+  return index >= 0 ? index : null;
 }

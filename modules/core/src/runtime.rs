@@ -119,6 +119,9 @@ impl CoreRuntime {
                 crate::companion_integrations::playbook_templates::playbook_template(params)
             }
             "playbook.runtime" => self.playbook_runtime(params),
+            "playbookCheck.list" => self.list_playbook_checks(params),
+            "playbookCheck.save" => self.save_playbook_check(params),
+            "playbookCheck.delete" => self.delete_playbook_check(params),
             "teamAgent.list" => Ok(self.list_team_agents()),
             "teamAgent.create" => self.create_team_agent(params),
             "teamAgent.update" => self.update_team_agent(params),

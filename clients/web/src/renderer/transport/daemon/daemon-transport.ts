@@ -18,6 +18,7 @@ import { daemonProjectSettings } from "./project-settings.js";
 import { daemonRunEnvironment } from "./run-environment.js";
 import { daemonProjectSetup } from "./project-setup.js";
 import { daemonTeam } from "./team.js";
+import { daemonWorkflow } from "./workflow.js";
 
 /** The topics whose `projection.invalidated` events can change what the
     dashboard shows. */
@@ -313,8 +314,8 @@ class DaemonSession {
     and reconnects with jittered exponential backoff. The only commands it
     can send that change anything are a hand-given Playbook decision
     (`decide`), on a connection the server reported as full scope, and
-    "Add project" (`setup`) and Team agent edits (`team`) and the server's
-    GitHub App (`github`) on the same terms. Each subscriber gets its own
+    "Add project" (`setup`), Team agent edits (`team`), the server's GitHub
+    App (`github`) and the workflow (`workflow`) on the same terms. Each subscriber gets its own
     connection; all of these use the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
   const resolved: ResolvedOptions = {
@@ -340,6 +341,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     work: daemonAgentWork(() => newest()?.live() ?? null),
     team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     github: daemonGitHubApp(() => newest()?.live() ?? null),
+    workflow: daemonWorkflow(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);
       sessions.add(session);

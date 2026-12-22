@@ -34,6 +34,7 @@
       "run.runtimeList",
       "playbook.get",
       "playbook.runtime",
+      "playbookCheck.list",
       "teamAgent.list",
       "agentWork.list",
       "githubApp.status"
@@ -1686,6 +1687,18 @@
         "$ref": "#/$defs/agentLibraryResult"
       }
     },
+    "playbookCheck.list": {
+      "params": { "$ref": "#/$defs/playbookCheckListParams" },
+      "result": { "$ref": "#/$defs/playbookCheckListResult" }
+    },
+    "playbookCheck.save": {
+      "params": { "$ref": "#/$defs/playbookCheckSaveParams" },
+      "result": { "$ref": "#/$defs/playbookCheckSaveResult" }
+    },
+    "playbookCheck.delete": {
+      "params": { "$ref": "#/$defs/playbookCheckDeleteParams" },
+      "result": { "$ref": "#/$defs/playbookCheckDeleteResult" }
+    },
     "teamAgent.list": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/teamAgentListResult" }
@@ -2734,6 +2747,9 @@
         "agent.profileUpdate",
         "agent.profileDelete",
         "agent.profileFavorite",
+        "playbookCheck.list",
+        "playbookCheck.save",
+        "playbookCheck.delete",
         "teamAgent.list",
         "teamAgent.create",
         "teamAgent.update",
@@ -18317,6 +18333,13 @@
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
         },
+        "checkId": {
+          "description": "The Check (playbookCheck.list) this step's question was copied from. It only says where the copy came from: the step is judged by its own fields, and keeps them when the Check is edited or deleted. Absent for a question of the step's own.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
+        },
         "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
         "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
       }
@@ -18444,6 +18467,13 @@
         },
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
+        },
+        "checkId": {
+          "description": "The Check (playbookCheck.list) this step's question was copied from. It only says where the copy came from: the step is judged by its own fields, and keeps them when the Check is edited or deleted. Absent for a question of the step's own.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
         },
         "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
         "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
@@ -20070,6 +20100,121 @@
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/teamAgentAttachmentDto" } }
       }
+    },
+    "playbookCheckKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckKind",
+      "description": "agent: an agent answers the question. deterministic: TermLoop reads the answer itself, without an agent.",
+      "type": "string",
+      "enum": ["agent", "deterministic"]
+    },
+    "playbookCheckDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckDto",
+      "description": "A yes/no question Playbook steps can copy. A built-in one is the same for every Project and cannot be changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "builtIn"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "$ref": "#/$defs/playbookCheckKind" },
+        "question": {
+          "description": "What has to be true for a yes. Present exactly for agent; a step takes it as its completeWhen.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 9216,
+          "x-utf8-max-bytes": 9216
+        },
+        "deterministicCheck": {
+          "description": "The fact TermLoop reads itself. Present exactly for deterministic.",
+          "$ref": "#/$defs/playbookDeterministicCheckDto"
+        },
+        "builtIn": { "type": "boolean" }
+      }
+    },
+    "playbookCheckListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": { "projectId": { "type": "string", "minLength": 1 } }
+    },
+    "playbookCheckListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckListResult",
+      "description": "Built-in Checks first, then the Project's own (at most 50). revision counts changes to the Project's own.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "checks"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "checks": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/playbookCheckDto" } }
+      }
+    },
+    "playbookCheckSaveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckSaveParams",
+      "description": "Adds a Check to the Project, or replaces the one id names. Steps that copied it keep their copy.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "name", "kind", "expectedRevision"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "id": {
+          "description": "The Check to replace. Absent adds one.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
+        },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "$ref": "#/$defs/playbookCheckKind" },
+        "question": {
+          "description": "What has to be true for a yes. Present exactly for agent; a step takes it as its completeWhen.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 9216,
+          "x-utf8-max-bytes": 9216
+        },
+        "deterministicCheck": {
+          "description": "The fact TermLoop reads itself. Present exactly for deterministic.",
+          "$ref": "#/$defs/playbookDeterministicCheckDto"
+        },
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookCheckSaveResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckSaveResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "check"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "check": { "$ref": "#/$defs/playbookCheckDto" }
+      }
+    },
+    "playbookCheckDeleteParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckDeleteParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "id", "expectedRevision"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookCheckDeleteResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckDeleteResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision"],
+      "properties": { "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" } }
     },
     "teamAgentListResult": {
       "x-codegen": true,

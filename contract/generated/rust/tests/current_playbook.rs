@@ -699,3 +699,57 @@ fn a_step_takes_two_optional_exits_and_the_playbook_an_entry_limit() {
         );
     }
 }
+
+#[test]
+fn checks_are_strict_and_a_step_may_name_one() {
+    let save = |extra: serde_json::Value| {
+        let mut params = json!({
+            "projectId": "project-1", "name": "Docs updated", "kind": "agent", "expectedRevision": 0
+        });
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        validate_method_params("playbookCheck.save", &params)
+    };
+    assert!(save(json!({"question": "The docs describe it."})));
+    assert!(save(
+        json!({"id": "check-1", "kind": "deterministic", "deterministicCheck": {"kind": "pullRequestMerged", "baseBranch": null}})
+    ));
+    assert!(!save(json!({"question": "x", "builtIn": true})));
+    assert!(!save(json!({"question": "x".repeat(9217)})));
+    assert!(!save(json!({"id": "Not An Id", "question": "x"})));
+
+    // As the daemon answers them.
+    assert!(validate_method_result(
+        "playbookCheck.list",
+        &json!({"revision": 1, "checks": [
+            {"id": "pr-review", "name": "PR review", "kind": "agent", "question": "x", "builtIn": true},
+            {"id": "pr-merged", "name": "PR is merged", "kind": "deterministic",
+             "deterministicCheck": {"kind": "pullRequestMerged", "baseBranch": null}, "builtIn": true}
+        ]})
+    ));
+    assert!(validate_method_params(
+        "playbookCheck.delete",
+        &json!({"projectId": "project-1", "id": "check-1", "expectedRevision": 1})
+    ));
+    assert!(validate_method_result(
+        "playbookCheck.delete",
+        &json!({"revision": 2})
+    ));
+
+    let mut step = milestone_draft();
+    step["checkId"] = json!("check-1");
+    let update = |step: serde_json::Value| {
+        validate_method_params(
+            "playbook.update",
+            &json!({
+                "projectId": "project-1", "activePipelineName": "Ship", "savedPipelines": [],
+                "milestones": [step], "expectedPlaybookRevision": 0, "expectedRevision": 4
+            }),
+        )
+    };
+    assert!(update(step.clone()));
+    step["checkId"] = json!("not an id");
+    assert!(!update(step));
+}

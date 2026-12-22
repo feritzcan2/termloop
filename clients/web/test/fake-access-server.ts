@@ -3,6 +3,7 @@ import {
   CONTRACT_IDENTITY,
   type AccessDeviceScope,
   type ErrorCode,
+  type PlaybookExitProblemDto,
   type ProjectionTopic,
   type SocketLike,
 } from "@termloop/contract/current";
@@ -19,7 +20,7 @@ const subtle = globalThis.crypto.subtle;
 export type Handler = (params: Record<string, unknown>) => unknown;
 
 export class ControlFailure {
-  constructor(readonly code: ErrorCode, readonly message: string) {}
+  constructor(readonly code: ErrorCode, readonly message: string, readonly playbookExit?: PlaybookExitProblemDto) {}
 }
 
 type Device = { deviceId: string; publicKey: string; scope: AccessDeviceScope; revoked: boolean };
@@ -213,7 +214,7 @@ export class FakeAccessServer {
         const handler = this.handlers.get(method);
         const result = handler ? await handler(params) : new ControlFailure("methodNotFound", `${method} is unknown`);
         if (result instanceof ControlFailure) {
-          socket.serverSend({ id, ok: false, error: { code: result.code, message: result.message } });
+          socket.serverSend({ id, ok: false, error: { code: result.code, message: result.message, ...(result.playbookExit ? { playbookExit: result.playbookExit } : {}) } });
           return;
         }
         if (method === "control.subscribe") this.#subscriptions.set(socket, params["topics"] as ProjectionTopic[]);

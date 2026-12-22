@@ -4,7 +4,8 @@ import { candidatesByTask, changeView, gateKind, projectChanges, type AttentionK
 import { cleanLine } from "./untrusted.js";
 
 export type BoardColumn = Readonly<{
-  /** Milestone id, or `done` / `unplaced` for the two synthetic columns. */
+  /** Milestone id, or `done` / `stopped` / `unplaced` for the synthetic
+      columns. */
   id: string;
   title: string;
   gate: GateKind | null;
@@ -33,12 +34,13 @@ export type ProjectBoard = Readonly<{
 }>;
 
 export const DONE_COLUMN_ID = "done";
+export const STOPPED_COLUMN_ID = "stopped";
 export const UNPLACED_COLUMN_ID = "unplaced";
 
 /** Attention first (the kind people act on soonest first), then the oldest.
     A pull request closed without merging comes first: nothing about that
     change moves again until a person decides. */
-const ATTENTION_ORDER: Record<AttentionKind, number> = { closedUnmerged: 0, blocked: 1, noEvaluator: 2, cannotEvaluate: 3, humanGate: 4 };
+const ATTENTION_ORDER: Record<AttentionKind, number> = { closedUnmerged: 0, stopped: 1, blocked: 2, noEvaluator: 3, cannotEvaluate: 4, humanGate: 5 };
 
 export function byUrgency(left: ChangeView, right: ChangeView): number {
   const leftRank = left.attention ? ATTENTION_ORDER[left.attention.kind] ?? 9 : 10;
@@ -47,8 +49,8 @@ export function byUrgency(left: ChangeView, right: ChangeView): number {
 }
 
 /** Changes grouped into one column per Playbook milestone, in Playbook order,
-    then Done. A column for changes the runtime has not placed yet appears
-    only when there are any. */
+    then Done. Columns for changes that stopped, and for ones the runtime has
+    not placed yet, appear only when there are any. */
 export function projectBoard(snapshot: TeamsProjectSnapshot): ProjectBoard {
   const changes = projectChanges(snapshot);
   const milestones = snapshot.playbook?.milestones ?? [];
@@ -68,6 +70,8 @@ export function projectBoard(snapshot: TeamsProjectSnapshot): ProjectBoard {
     ));
   }
   columns.push(column(DONE_COLUMN_ID, "Done", null, changes.filter((change) => change.position.kind === "done")));
+  const stopped = changes.filter((change) => change.position.kind === "stopped");
+  if (stopped.length) columns.push(column(STOPPED_COLUMN_ID, "Stopped", null, stopped));
   return {
     projectId: snapshot.project.id,
     name: cleanLine(snapshot.project.name, 120) || "Unnamed Project",

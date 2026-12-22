@@ -21,6 +21,7 @@ fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMil
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,
+        check_id: None,
         on_yes,
         on_no,
     }

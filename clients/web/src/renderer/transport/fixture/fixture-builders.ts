@@ -8,6 +8,8 @@ import type {
   PlaybookMilestoneDto,
   PlaybookRuntimeResult,
   PlaybookStepProgressDto,
+  PlaybookStoppedTaskDto,
+  PlaybookTaskRouteDto,
   SessionDto,
   TaskDto,
   TaskPullRequestLandingDto,
@@ -32,6 +34,9 @@ export type MilestoneSpec = Readonly<{
   teamAgentId?: string;
   /** The Team agent that fixes what it blocked. */
   fixerTeamAgentId?: string;
+  checkId?: string;
+  onYes?: PlaybookMilestoneDto["onYes"];
+  onNo?: PlaybookMilestoneDto["onNo"];
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -47,9 +52,14 @@ export type ChangeSpec = Readonly<{
   taskId: string;
   title: string;
   createdAtEpochMs: number;
-  /** Milestone id the runtime lists the Task at, `done`, or `unplaced`. */
+  /** Milestone id the runtime lists the Task at, `done`, `stopped`, or
+      `unplaced`. */
   at: string;
   answers: Readonly<Record<string, AnswerSpec>>;
+  /** Why it stopped, for `at: "stopped"`. */
+  stopped?: Readonly<Omit<PlaybookStoppedTaskDto, "taskId">>;
+  /** Its own path, when the workflow has exits. */
+  route?: Readonly<Omit<PlaybookTaskRouteDto, "taskId">>;
   closed?: boolean;
   evaluating?: boolean;
   evaluationReason?: PlaybookEvaluationDto["reason"];
@@ -131,6 +141,9 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     agentReport: "off",
     ...(spec.teamAgentId ? { teamAgentId: spec.teamAgentId } : {}),
     ...(spec.fixerTeamAgentId ? { fixerTeamAgentId: spec.fixerTeamAgentId } : {}),
+    ...(spec.checkId ? { checkId: spec.checkId } : {}),
+    ...(spec.onYes ? { onYes: spec.onYes } : {}),
+    ...(spec.onNo ? { onNo: spec.onNo } : {}),
   };
 }
 
@@ -279,6 +292,12 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       nextAttemptAtEpochMs: null,
     })),
     doneTaskIds: open.filter((change) => change.at === "done").map((change) => change.taskId),
+    ...(open.some((change) => change.stopped) ? {
+      stoppedTasks: open.flatMap((change) => change.stopped ? [{ taskId: change.taskId, ...change.stopped }] : []),
+    } : {}),
+    ...(open.some((change) => change.route) ? {
+      taskRoutes: open.flatMap((change) => change.route ? [{ taskId: change.taskId, ...change.route }] : []),
+    } : {}),
     ...(project.changes.some((change) => change.manualMove) ? {
       lastManualMoves: project.changes.flatMap((change) => change.manualMove
         ? [{ taskId: change.taskId, playbookRevision: FIXTURE_PLAYBOOK_REVISION, ...change.manualMove }]

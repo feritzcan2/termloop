@@ -419,9 +419,9 @@ function mobile(now: number): ProjectSpec {
     folder: "/srv/termloop/repos/mobile-app",
     pipelineName: "Change to TestFlight",
     milestones: [
-      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer" },
+      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", onNo: { kind: "stop" } },
       { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" } },
-      { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed." },
+      { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed.", onNo: { kind: "goTo", milestoneId: "pr-review" } },
     ],
     trackedBranches: ["main"],
     sourceState: "attention",
@@ -461,6 +461,18 @@ function mobile(now: number): ProjectSpec {
           "merged-main": { verdict: "passed", evidence: "Pull request #219 merged into main.", decidedAtEpochMs: now - 6 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.darkHead, pullRequestNumber: 219 },
           "testflight": { verdict: "passed", evidence: `TestFlight build 2.14.0 (412) contains ${OID.darkMain.slice(0, 7)}.`, decidedAtEpochMs: now - 5 * D, nextAttemptAtEpochMs: null },
         },
+      },
+      {
+        taskId: "task-locale",
+        title: "Format prices with the device locale",
+        createdAtEpochMs: now - 2 * D,
+        at: "stopped",
+        pullRequest: { ...repo, number: 238, headBranch: "feat/locale-prices", baseBranch: "main", author: "lin" },
+        answers: {
+          "pr-review": { verdict: "blocked", evidence: "Prices in <b>tr-TR</b> still show a decimal point.", decidedAtEpochMs: now - 5 * H, nextAttemptAtEpochMs: null, pullRequestNumber: 238 },
+        },
+        stopped: { milestoneId: "pr-review", milestoneTitle: "PR review", reason: "stepAnsweredNo", evidence: "Prices in <b>tr-TR</b> still show a decimal point.", stoppedAtEpochMs: now - 5 * H },
+        route: { path: ["pr-review"], stepEntries: [], lastExit: { milestoneId: "pr-review", milestoneTitle: "PR review", answer: "no", to: "stopped", stopReason: "stepAnsweredNo", takenAtEpochMs: now - 5 * H } },
       },
       {
         taskId: "task-offline",

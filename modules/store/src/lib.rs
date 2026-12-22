@@ -170,6 +170,10 @@ struct CurrentState {
     tracker_configurations: Vec<TrackerConfiguration>,
     #[serde(default)]
     playbook_configurations: Vec<PlaybookConfiguration>,
+    /// Projects' own Checks. Omitted when no Project saved one, so state
+    /// without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_check_libraries: Vec<termloop_domain::PlaybookCheckLibrary>,
     #[serde(default)]
     playbook_step_progress: Vec<PlaybookStepProgress>,
     #[serde(default)]
@@ -262,6 +266,7 @@ impl Default for CurrentState {
             steward_conversation_refs: vec![],
             tracker_configurations: vec![],
             playbook_configurations: vec![],
+            playbook_check_libraries: vec![],
             playbook_step_progress: vec![],
             playbook_evaluations: vec![],
             playbook_manual_moves: vec![],

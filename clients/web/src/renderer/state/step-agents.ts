@@ -76,20 +76,29 @@ function milestoneDraft(milestone: PlaybookMilestoneDto): PlaybookMilestoneDraft
   return draft;
 }
 
-/** What keeps the choices from being saved, or null. An agent that is not
+/** What keeps the choices from being saved, by step id. An agent that is not
     listed is left for the server to judge: this list may be older. */
-export function stepAgentsProblem(playbook: PlaybookDto, choices: StepAgentChoices, agents: readonly TeamAgentDto[]): string | null {
-  for (const milestone of playbook.milestones) {
+export function stepAgentProblems(playbook: PlaybookDto, choices: StepAgentChoices, agents: readonly TeamAgentDto[]): Readonly<Record<string, string>> {
+  return Object.fromEntries(playbook.milestones.flatMap((milestone) => {
     const chosen = choices[milestone.id];
-    if (!chosen) continue;
-    const step = cleanLine(milestone.title, 120) || "Untitled step";
-    if (chosen.fixes !== null && chosen.fixes === chosen.decides) return `${step}: the same agent cannot decide the step and fix it.`;
-    const decides = agents.find((agent) => agent.id === chosen.decides);
-    if (decides?.permission === "write") return `${step}: ${cleanLine(decides.name, 80)} may write code, so it cannot decide a step. Choose it as the fixer instead.`;
-    const fixes = agents.find((agent) => agent.id === chosen.fixes);
-    if (fixes && fixes.permission !== "write") return `${step}: ${cleanLine(fixes.name, 80)} may not write code, so it cannot be the fixer.`;
-  }
-  return null;
+    const problem = chosen ? choiceProblem(chosen, agents) : null;
+    return problem ? [[milestone.id, problem]] : [];
+  }));
+}
+
+function choiceProblem(chosen: StepAgents, agents: readonly TeamAgentDto[]): string | null {
+  if (chosen.fixes !== null && chosen.fixes === chosen.decides) return "the same agent cannot decide the step and fix it.";
+  const decides = agents.find((agent) => agent.id === chosen.decides);
+  if (decides?.permission === "write") return `${cleanLine(decides.name, 80)} may write code, so it cannot decide a step. Choose it as the fixer instead.`;
+  const fixes = agents.find((agent) => agent.id === chosen.fixes);
+  return fixes && fixes.permission !== "write" ? `${cleanLine(fixes.name, 80)} may not write code, so it cannot be the fixer.` : null;
+}
+
+/** The first of them, naming its step, or null. */
+export function stepAgentsProblem(playbook: PlaybookDto, choices: StepAgentChoices, agents: readonly TeamAgentDto[]): string | null {
+  const problems = stepAgentProblems(playbook, choices, agents);
+  const milestone = playbook.milestones.find((value) => problems[value.id]);
+  return milestone ? `${cleanLine(milestone.title, 120) || "Untitled step"}: ${problems[milestone.id]}` : null;
 }
 
 /** What the dashboard already reads about the server; null while unknown. */

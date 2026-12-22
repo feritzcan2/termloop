@@ -14,7 +14,7 @@ import {
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { RUN_ENVIRONMENT_SECTION_ID, type RunEnvironmentAccess } from "./RunEnvironment.js";
 
-const DEFAULT_AGENT = "Project default agent";
+export const DEFAULT_AGENT = "Project default agent";
 const NO_FIXER = "No fixer";
 
 /** The active Playbook's steps with the agents they name. Everyone sees
@@ -98,7 +98,8 @@ function StepFacts(props: { chosen: StepAgents; agents: readonly TeamAgentDto[] 
   </dl>;
 }
 
-function AgentSelect(props: { id: string; label: string; step: string; none: string; value: string | null; offered: readonly TeamAgentDto[]; agents: readonly TeamAgentDto[]; disabled: boolean; onChange: (id: string | null) => void }) {
+/** One of a step's agents, chosen from the ones its role takes. */
+export function AgentSelect(props: { id: string; label: string; step: string; none: string; value: string | null; offered: readonly TeamAgentDto[]; agents: readonly TeamAgentDto[]; disabled: boolean; onChange: (id: string | null) => void }) {
   const { value, offered } = props;
   // What the step names now stays visible even when it could not be chosen.
   const misfit = value !== null && !offered.some((agent) => agent.id === value) ? props.agents.find((agent) => agent.id === value) ?? value : null;

@@ -18,6 +18,7 @@ import { createFixtureTransport } from "../src/renderer/transport/fixture/fixtur
 import { App } from "../src/renderer/ui/App.js";
 import { ProjectSettingsView } from "../src/renderer/ui/ProjectSettings.js";
 import { ControlFailure } from "./fake-access-server.js";
+import { CHECK_STEP, FULL, FULL_STEP } from "./full-playbook.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
 const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { deviceId: "a".repeat(32), deviceName: "Ayşe" } };
@@ -28,26 +29,6 @@ const PLAYBOOK = PROJECT.playbook!;
 const FIXER = "agent-code-fixer";
 const RUNNER: TeamAgentDto = { ...SNAPSHOT.teamAgents!.agents[0]!, id: "agent-runner", name: "Test Runner", builtIn: false, permission: "run", attachments: [] };
 const AGENTS = [...SNAPSHOT.teamAgents!.agents, RUNNER];
-
-/** A step with every field the contract has. */
-const FULL_STEP: Required<PlaybookMilestoneDto> = {
-  id: "verify", title: "Verify", gate: "automatic", routineId: "routine-verify", retryDelaySeconds: 900, completeWhen: "It works.",
-  whileWaiting: { mode: "ask", instructions: "Ask the author." }, approver: null, deterministicCheck: null, agentReport: "signal",
-  rewind: { toMilestoneId: "pr-review", when: "A defect was found.", maxTimes: 2 }, restartOnNewPullRequest: true,
-  teamAgentId: "pr-reviewer", fixerTeamAgentId: FIXER, evaluatorModels: { codexModel: null, claudeModel: "opus" },
-  activeHours: { startMinute: 540, endMinute: 1_080, timeZone: "Europe/Istanbul", weekdays: ["monday"] },
-  onEnter: { delaySeconds: 30, instruction: "Say hello." }, stewardDelivery: "everyCheck",
-  onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "pr-review" },
-};
-const CHECK_STEP: PlaybookMilestoneDto = { ...FULL_STEP, id: "merged", title: "Merged", routineId: "routine-merged", rewind: null, activeHours: null, evaluatorModels: null, deterministicCheck: { kind: "pullRequestMerged", baseBranch: "main" } };
-const FULL: Required<PlaybookDto> = {
-  projectId: "p", revision: 6, activePipelineName: "Ship", updatedAtEpochMs: NOW,
-  milestones: [{ ...FULL_STEP, id: "pr-review", routineId: "routine-review", rewind: null }, CHECK_STEP, FULL_STEP],
-  savedPipelines: [{ name: "Old", milestones: [FULL_STEP] }],
-  activeHours: { startMinute: 0, endMinute: 60, timeZone: "UTC", weekdays: null },
-  watches: [{ id: "w", title: "Build", command: "make status" }],
-  maxStepEntries: 5,
-};
 
 /** A settings port over a connection that answers from `answer`. */
 function port(identity: ConnectionIdentity, answer: (method: string, params: unknown) => unknown) {

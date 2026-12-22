@@ -1,5 +1,6 @@
 import type {
   PlaybookDecisionActorDto,
+  PlaybookDeterministicCheckDto,
   PlaybookDeterministicFallbackReason,
   PlaybookManualMoveDto,
   PlaybookEvaluationDto,
@@ -15,6 +16,7 @@ import type {
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
+import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
@@ -27,10 +29,11 @@ export type StepState = "passed" | "waiting" | "blocked" | "notReached" | "notRe
 
 /** The verdict shown on a card for the step the change stands at.
     `closedUnmerged` overrides the step's own verdict: the Task's pull request
-    was closed without merging, so nothing lands until a person decides. */
-export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "closedUnmerged";
+    was closed without merging, so nothing lands until a person decides.
+    `stopped`: an answer ended its walk before Done, until a person moves it. */
+export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "stopped" | "closedUnmerged";
 
-export type AttentionKind = "closedUnmerged" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
+export type AttentionKind = "closedUnmerged" | "stopped" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
 
 export type Attention = Readonly<{ kind: AttentionKind; label: string }>;
 
@@ -71,6 +74,9 @@ export type StepView = Readonly<{
   decisionReason: string;
   /** The agent that changes the pull request after this step was blocked. */
   fixer: StepFixerView | null;
+  /** On the change's own path. Null when the server keeps no path for it:
+      the steps are then walked in order. */
+  walked: boolean | null;
 }>;
 
 /** The last time a person moved the change by hand, as the server keeps it
@@ -103,6 +109,8 @@ export type LandingView = Readonly<{
 export type ChangePosition =
   | Readonly<{ kind: "step"; milestoneId: string; index: number }>
   | Readonly<{ kind: "done" }>
+  /** Ended at a step before Done; `index` is -1 once that step is gone. */
+  | Readonly<{ kind: "stopped"; milestoneId: string; index: number }>
   | Readonly<{ kind: "unplaced" }>;
 
 export type ChangeView = Readonly<{
@@ -128,6 +136,10 @@ export type ChangeView = Readonly<{
   /** The current step's answer was given for an older commit. */
   verdictOnOlderCommit: boolean;
   steps: readonly StepView[];
+  /** Null when the server keeps no path for the change. */
+  route: ChangeRouteView | null;
+  /** Set while the change is stopped and needs a person. */
+  stop: StopView | null;
   /** The agent that fixes, or fixed, the pull request at any step. */
   fix: ChangeFixView | null;
   /** Fixes pushed at steps that have since left the Playbook. */
@@ -221,8 +233,10 @@ export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
 }
 
 export function checkLabel(milestone: PlaybookMilestoneDto): string | null {
-  const check = milestone.deterministicCheck;
-  if (!check) return null;
+  return milestone.deterministicCheck ? deterministicCheckLabel(milestone.deterministicCheck) : null;
+}
+
+export function deterministicCheckLabel(check: PlaybookDeterministicCheckDto): string {
   const base = check.baseBranch ? cleanLine(check.baseBranch, 120) : null;
   switch (check.kind) {
     case "pullRequestOpen": return "Pull request is open";
@@ -278,7 +292,7 @@ function pullRequestView(candidate: TaskSourcePullRequestCandidateDto): PullRequ
 }
 
 /** The runtime is the authority for a Task's position: the first step that
-    lists it as waiting, else done, else not placed yet. */
+    lists it as waiting, else done, else stopped, else not placed yet. */
 export function positionOf(taskId: string, snapshot: TeamsProjectSnapshot): ChangePosition {
   const milestones = snapshot.playbook?.milestones ?? [];
   for (const step of snapshot.runtime?.steps ?? []) {
@@ -287,6 +301,8 @@ export function positionOf(taskId: string, snapshot: TeamsProjectSnapshot): Chan
     if (index >= 0) return { kind: "step", milestoneId: step.milestoneId, index };
   }
   if (snapshot.runtime?.doneTaskIds.includes(taskId)) return { kind: "done" };
+  const stopped = stoppedTask(taskId, snapshot);
+  if (stopped) return { kind: "stopped", milestoneId: stopped.milestoneId, index: milestones.findIndex((milestone) => milestone.id === stopped.milestoneId) };
   return { kind: "unplaced" };
 }
 
@@ -362,12 +378,19 @@ export function changeView(
   const headOid = facts?.headOid ?? null;
   const repository = candidate ? { owner: candidate.repositoryOwner, name: candidate.repositoryName } : null;
   const position = positionOf(task.id, snapshot);
-  const currentIndex = position.kind === "step" ? position.index : position.kind === "done" ? milestones.length : -1;
+  const currentIndex = position.kind === "step" || position.kind === "stopped" ? position.index : position.kind === "done" ? milestones.length : -1;
+
+  const route = taskRoute(task.id, snapshot);
+  const path = route ? walkedSteps(route, milestones[currentIndex]?.id) : [];
+  const stopped = position.kind === "stopped" ? stoppedTask(task.id, snapshot) : null;
+  const stop = stopped && stopView(stopped);
 
   const steps: StepView[] = milestones.map((milestone, index) => {
     const progress = progressFor(snapshot, milestone.id, task.id);
-    const reached = index <= currentIndex;
-    const state: StepState = !reached ? "notReached" : progress ? progress.verdict : index < currentIndex ? "notRecorded" : "waiting";
+    const walked = route ? path.includes(milestone.id) : null;
+    const isCurrent = index === currentIndex;
+    const reached = isCurrent || (walked ?? index <= currentIndex);
+    const state: StepState = !reached ? "notReached" : progress ? progress.verdict : isCurrent ? "waiting" : "notRecorded";
     const reviewed = progress?.reviewedHeadOid ?? null;
     return {
       milestoneId: milestone.id,
@@ -376,7 +399,7 @@ export function changeView(
       approver: milestone.approver ? cleanLine(milestone.approver, 80) : null,
       checkLabel: checkLabel(milestone),
       state,
-      isCurrent: index === currentIndex,
+      isCurrent,
       evaluator: progress?.evaluator ?? null,
       evidence: cleanText(progress?.evidence ?? ""),
       reviewedCommit: shortCommit(reviewed),
@@ -390,10 +413,11 @@ export function changeView(
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),
       fixer: stepFixer(milestone, task.id, snapshot, agents, repository),
+      walked,
     };
   });
 
-  const current = position.kind === "step" ? steps[position.index] : undefined;
+  const current = position.kind === "step" || position.kind === "stopped" ? steps[position.index] : undefined;
   const currentMilestone = position.kind === "step" ? milestones[position.index] : undefined;
   const currentProgress = currentMilestone ? progressFor(snapshot, currentMilestone.id, task.id) : undefined;
   const evaluation = snapshot.runtime?.evaluations.find((value) => value.taskId === task.id);
@@ -406,6 +430,7 @@ export function changeView(
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
     : position.kind === "done" ? "done"
+    : stop ? "stopped"
     : currentProgress?.verdict === "blocked" ? "blocked"
     : evaluating ? "evaluating"
     : currentProgress ? currentProgress.verdict
@@ -413,6 +438,7 @@ export function changeView(
 
   const sinceEpochMs = position.kind === "done"
     ? Math.max(task.updated_at_epoch_ms, ...steps.map((step) => step.decidedAtEpochMs ?? 0))
+    : stop ? stop.atEpochMs
     : currentProgress?.waitingSinceEpochMs ?? currentProgress?.decidedAtEpochMs ?? task.created_at_epoch_ms;
 
   return {
@@ -425,20 +451,23 @@ export function changeView(
     headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
     headCommitReported: shortCommit(headOid) !== null,
     position,
-    positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : "Not placed yet",
+    positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : stop ? `Stopped at ${stop.stepTitle}` : "Not placed yet",
     verdict,
     sinceEpochMs,
     attention: closedUnmerged && !closed ? CLOSED_UNMERGED_ATTENTION
+      : stop && !closed ? { kind: "stopped", label: `Stopped at ${stop.stepTitle}` }
       : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
     verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
     steps,
+    route: changeRoute(route, path, milestones),
+    stop,
     fix: changeFix(task.id, snapshot),
     removedStepFixes: removedStepFixes(milestones, task.id, snapshot, repository),
     landings,
     furthestBranch: landings.at(-1)?.branch ?? null,
     closedUnmerged,
     lastManualMove: manualMove ? manualMoveView(manualMove, milestones, snapshot.playbook?.revision ?? null) : null,
-    decisionBasis: snapshot.playbook && snapshot.runtime && position.kind !== "unplaced"
+    decisionBasis: snapshot.playbook && snapshot.runtime && currentIndex >= 0
       ? { playbookRevision: snapshot.playbook.revision, passedMilestoneCount: currentIndex }
       : null,
     sessions: changeSessions(snapshot, task.id),

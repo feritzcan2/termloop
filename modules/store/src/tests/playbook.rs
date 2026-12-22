@@ -1,8 +1,9 @@
 use super::*;
 use termloop_domain::{
-    PendingRoutineFinding, PlaybookConfiguration, PlaybookGateKind, PlaybookMilestone,
-    PlaybookPipeline, PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling,
-    RoutineTriggerMode, StewardAgentId, StewardConfiguration, TrackerConfiguration,
+    PendingRoutineFinding, PlaybookCheck, PlaybookCheckContent, PlaybookConfiguration,
+    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookStepProgress,
+    PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode, StewardAgentId,
+    StewardConfiguration, TrackerConfiguration,
 };
 
 fn temp_store(label: &str) -> (std::path::PathBuf, Store) {
@@ -94,6 +95,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,
+            check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
         }],
@@ -1707,4 +1709,43 @@ fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
         .unwrap();
     assert!(store.playbook_task_routes().is_empty());
     let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_projects_checks_reload_and_leave_with_the_project() {
+    let (path, mut store) = temp_store("checks");
+    let authority = issue_core_write_authority_for_composition();
+    let check = PlaybookCheck {
+        id: "check-1".into(),
+        name: "Docs updated".into(),
+        content: PlaybookCheckContent::Agent {
+            question: "The docs describe the change.".into(),
+        },
+    };
+    assert!(matches!(
+        store.save_playbook_check(&authority, "p", check.clone(), 0),
+        Err(StoreError::NotFound)
+    ));
+    store.insert_project(&authority, project("p")).unwrap();
+    assert_eq!(
+        store
+            .save_playbook_check(&authority, "p", check.clone(), 0)
+            .unwrap(),
+        1
+    );
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_checks("p").unwrap().checks, [check]);
+    // An emptied library keeps counting, so an old client still conflicts.
+    assert_eq!(
+        store
+            .delete_playbook_check(&authority, "p", "check-1", 1)
+            .unwrap(),
+        2
+    );
+    assert_eq!(store.playbook_checks("p").unwrap().revision, 2);
+    store
+        .delete_project_and_related_records(&authority, "p")
+        .unwrap();
+    assert!(store.playbook_checks("p").is_none());
+    std::fs::remove_file(path).unwrap();
 }

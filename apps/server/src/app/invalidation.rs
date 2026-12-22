@@ -435,7 +435,10 @@ pub(super) fn fallback_mutation_impact(method: &str) -> Option<CommitImpact> {
         Some(CommitImpact::Workflow)
     } else if method.starts_with("routine.configuration") || method == "routine.contextUpdate" {
         Some(CommitImpact::Routine)
-    } else if method.starts_with("playbook.") || method.starts_with("teamAgent.") {
+    } else if method.starts_with("playbook.")
+        || method.starts_with("playbookCheck.")
+        || method.starts_with("teamAgent.")
+    {
         Some(CommitImpact::Playbook)
     } else if method.starts_with("companion.transcript") {
         Some(CommitImpact::Companion)
@@ -590,7 +593,13 @@ mod tests {
 
     #[test]
     fn fallback_policy_contains_only_lifecycles_dispatched_through_core_handle() {
-        for method in ["teamAgent.create", "teamAgent.update", "teamAgent.delete"] {
+        for method in [
+            "playbookCheck.save",
+            "playbookCheck.delete",
+            "teamAgent.create",
+            "teamAgent.update",
+            "teamAgent.delete",
+        ] {
             assert_eq!(
                 fallback_mutation_impact(method),
                 Some(CommitImpact::Playbook)

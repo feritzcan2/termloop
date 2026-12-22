@@ -365,7 +365,7 @@ class AuthenticatedControl implements ControlConnection {
       const pending = this.#settle(response.id);
       if (!pending) return;
       if (response.ok !== true) {
-        pending.reject(new TermLoopControlError(response.error?.message ?? "request failed", response.error?.code, response.error?.details));
+        pending.reject(new TermLoopControlError(response.error?.message ?? "request failed", response.error?.code, response.error?.details, response.error?.playbookExit));
       } else if (!validateMethodResult(pending.method, response.result)) {
         pending.reject(new TermLoopControlError(`${pending.method} returned an invalid result`, "invalidMessage", undefined));
       } else {

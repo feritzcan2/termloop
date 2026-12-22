@@ -1,5 +1,5 @@
 import type { TaskSourceFailureReason } from "@termloop/contract/current";
-import { DONE_COLUMN_ID, UNPLACED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
+import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, UNPLACED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
@@ -24,6 +24,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
   return <div className="board-view">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
+      <a className="button" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
       <a className="button" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
     </PageHead>
     <div className="view-bar">
@@ -47,7 +48,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
     </div>
     {board.pipelineName === null
       ? <div className="page-body"><StatePanel title="This Project has no Playbook">
-        <p>Changes appear in columns once the Project has a Playbook with milestones.</p>
+        <p>Changes appear in columns once the Project has a Playbook with steps.</p>
       </StatePanel></div>
       : board.changeCount === 0
         ? <div className="page-body"><StatePanel title="No open changes">
@@ -72,7 +73,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
 function ColumnHead(props: { column: BoardColumn }) {
   const { column } = props;
   return <header className="column-head">
-    <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === UNPLACED_COLUMN_ID ? "pending" : "waiting"} />
+    <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === STOPPED_COLUMN_ID ? "stopped" : column.id === UNPLACED_COLUMN_ID ? "pending" : "waiting"} />
     <h3 id={`col-${column.id}`} title={column.title}>{column.title}</h3>
     <span className="column-count">{column.changes.length}</span>
     {column.attentionCount ? <span className="hot-count" title={`${column.attentionCount} need a person`}>{column.attentionCount}<span className="visually-hidden"> need a person</span></span> : null}

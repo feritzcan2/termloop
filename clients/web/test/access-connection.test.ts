@@ -5,7 +5,7 @@ import { createBrowserAccess, type BrowserAccess } from "../src/renderer/access/
 import { createMemoryCredentialStore, type DeviceCredential } from "../src/renderer/access/credential-store.js";
 import { signWithDeviceKey } from "../src/renderer/access/device-key.js";
 import { accessProblemOutcome } from "../src/renderer/ui/DaemonRoot.js";
-import { FakeAccessServer, settle } from "./fake-access-server.js";
+import { ControlFailure, FakeAccessServer, settle } from "./fake-access-server.js";
 
 const subtle = globalThis.crypto.subtle;
 const ENDPOINTS = sameOriginEndpoints({ protocol: "https:", host: "teams.example.com" });
@@ -193,6 +193,16 @@ describe("signing in on later visits", () => {
     await expect(pending).rejects.toThrow(/closed/);
     await settle();
     expect(reasons).toHaveLength(1);
+  });
+
+  it("passes on which step a refused workflow fails at", async () => {
+    const { server, access } = setup();
+    server.issueCode("ABCD-EF23", "full");
+    const connection = await connect(server, await access.pair({ pairingCode: "ABCD-EF23" }));
+    const playbookExit = { problem: "unknownStep", milestoneId: "review", answer: "no" } as const;
+    server.handle("playbook.get", () => new ControlFailure("invalidMessage", "refused", playbookExit));
+    await expect(connection.call("playbook.get", { projectId: "p" })).rejects.toMatchObject({ code: "invalidMessage", playbookExit });
+    connection.close();
   });
 
   it("rejects a result that does not match the generated contract", async () => {

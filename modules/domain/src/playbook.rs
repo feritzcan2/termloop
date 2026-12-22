@@ -111,6 +111,10 @@ pub struct PlaybookMilestone {
     /// this step for a while. `None` for every step that only observes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_enter: Option<crate::PlaybookStepOnEnter>,
+    /// The Check the question was copied from. For people only: the step is
+    /// judged by its own fields, and the Check may be gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check_id: Option<String>,
     /// Where a yes and a no lead. The defaults walk the steps in order, and
     /// a document with only those is stored exactly as before exits existed.
     #[serde(default, skip_serializing_if = "crate::PlaybookYesExit::is_default")]
@@ -666,6 +670,10 @@ impl PlaybookMilestone {
                 .team_agent_id
                 .as_deref()
                 .is_none_or(crate::valid_team_agent_id)
+            && self
+                .check_id
+                .as_deref()
+                .is_none_or(crate::valid_playbook_check_id)
             && self.fixer_team_agent_id.as_deref().is_none_or(|fixer| {
                 crate::valid_team_agent_id(fixer) && self.team_agent_id.as_deref() != Some(fixer)
             })
@@ -856,6 +864,7 @@ mod tests {
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
             on_enter: None,
+            check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
         }

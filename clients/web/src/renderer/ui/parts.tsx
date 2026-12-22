@@ -11,6 +11,7 @@ const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   evaluating: "Checking",
   pending: "Not checked yet",
   done: "Done",
+  stopped: "Stopped: needs a person",
   closedUnmerged: "Closed without merging",
 };
 
@@ -23,9 +24,9 @@ const STEP_LABELS: Record<StepState, string> = {
 };
 
 const GATE_LABELS: Record<GateKind, string> = {
-  automatic: "Automatic gate",
-  human: "Human gate",
-  deterministic: "Deterministic check",
+  automatic: "Checked by an agent",
+  human: "Needs approval",
+  deterministic: "Checked by TermLoop",
 };
 
 export function verdictLabel(verdict: CurrentVerdict): string {
@@ -48,7 +49,7 @@ export function StepStateBadge(props: { state: StepState }) {
 
 export function GateBadge(props: { gate: GateKind; compact?: boolean }) {
   const label = GATE_LABELS[props.gate];
-  return <span className={`gate gate-${props.gate}${props.compact ? " compact" : ""}`} title={`Gate: ${label}`}>
+  return <span className={`gate gate-${props.gate}${props.compact ? " compact" : ""}`} title={label}>
     <GateIcon gate={props.gate} />
     {props.compact ? <span className="visually-hidden">{label}</span> : <span>{label}</span>}
   </span>;
