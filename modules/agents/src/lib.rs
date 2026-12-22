@@ -16,7 +16,8 @@ mod opencode;
 mod pending_wakes;
 pub use conversation::{
     ConversationMessage, ConversationPage, bridge_agent_conversation,
-    claude_conversation_transcript_exists, read_agent_conversation,
+    claude_conversation_transcript_exists, last_agent_conversation_activity,
+    read_agent_conversation,
 };
 pub use opencode::opencode_uses_server_configuration;
 pub use pending_wakes::{

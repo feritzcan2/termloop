@@ -1,8 +1,10 @@
 //! Private serialized command/transaction runtime.
 
 mod agent_accounts;
+mod agent_activity;
 mod agent_attention;
 pub use agent_accounts::AgentAccountSwitchPlan;
+pub use agent_activity::{AgentActivityBackfillPlan, ObservedAgentActivity};
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
 pub(crate) mod playbook_evaluation;

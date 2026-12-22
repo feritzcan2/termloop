@@ -31,8 +31,8 @@ pub(in crate::app) use dispatch::resume_agent_for_delivery;
 use dispatch::{DispatchOutcome, PostResponseAction, dispatch};
 use errors::error_response;
 pub(super) use handlers::git_host_pull_request_list_background;
-pub(super) use handlers::reconcile_agent_resumes_after_start;
 pub(in crate::app) use handlers::{IntegrationStatusCache, load_azure_devops_credential};
+pub(super) use handlers::{backfill_agent_activity, reconcile_agent_resumes_after_start};
 pub(in crate::app) use handlers::{
     close_task, launch_automated_task_workflow, launch_playbook_evaluation_fork,
     launch_task_session, preview_steward_task_agent_session, preview_task_agent_session,

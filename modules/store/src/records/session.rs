@@ -114,6 +114,55 @@ impl Store {
         self.commit_or_restore(previous)
     }
 
+    /// Moves an Agent's last activity forward. An older time changes nothing.
+    pub fn record_agent_activity(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        session_id: &str,
+        at_epoch_ms: u64,
+    ) -> Result<u64, StoreError> {
+        let readiness_index = self
+            .state
+            .agent_conversation_readiness
+            .iter()
+            .position(|record| record.session_id == session_id)
+            .ok_or(StoreError::ConstraintViolation)?;
+        if self.state.agent_conversation_readiness[readiness_index].last_activity_at_epoch_ms
+            >= Some(at_epoch_ms)
+        {
+            return Ok(self.state.revision);
+        }
+        let previous = self.state.clone();
+        self.state.agent_conversation_readiness[readiness_index].last_activity_at_epoch_ms =
+            Some(at_epoch_ms);
+        self.commit_or_restore(previous)
+    }
+
+    /// Fills in activity recovered from provider history in one commit. A
+    /// Session that has since reported its own activity keeps that value.
+    pub fn fill_missing_agent_activity(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        activities: &[(String, u64)],
+    ) -> Result<u64, StoreError> {
+        let previous = self.state.clone();
+        let mut changed = false;
+        for record in &mut self.state.agent_conversation_readiness {
+            if record.last_activity_at_epoch_ms.is_none()
+                && let Some((_, at_epoch_ms)) = activities
+                    .iter()
+                    .find(|(session_id, _)| session_id == &record.session_id)
+            {
+                record.last_activity_at_epoch_ms = Some(*at_epoch_ms);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(self.state.revision);
+        }
+        self.commit_or_restore(previous)
+    }
+
     pub fn mark_session_exited(
         &mut self,
         _authority: &CoreWriteAuthority,

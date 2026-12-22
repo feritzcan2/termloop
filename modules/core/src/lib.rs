@@ -48,13 +48,13 @@ pub use error::{
 };
 pub(crate) use error::{json_error, required_string, store_error, terminal_error};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
-pub use runtime::AgentAccountSwitchPlan;
 pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryCancelCause, GeneratedInputDeliveryDiagnostics,
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
+pub use runtime::{AgentAccountSwitchPlan, AgentActivityBackfillPlan, ObservedAgentActivity};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,
@@ -951,6 +951,7 @@ impl CoreRuntime {
             capability.defer_generated_input_until_hook_response = true;
         }
         let capability_runtime_epoch = capability.runtime_epoch;
+        let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(
@@ -995,6 +996,7 @@ impl CoreRuntime {
             || pending_wakes_changed
             || subagents_changed
             || plan_changed
+            || activity_changed
             || readiness_changed
             || generated_input_confirmed
             || generated_input_progress_confirmed;
@@ -1299,6 +1301,7 @@ impl CoreRuntime {
         capability.observation = Some(next);
         capability.last_signal = Some(signal);
         capability.last_notification_type = None;
+        let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(session_id, runtime_epoch, next.sequence)?
@@ -1320,6 +1323,7 @@ impl CoreRuntime {
             self.resume_ready.insert(session_id.to_owned());
         }
         let projection_changed = observation_projection_changed(previous, next)
+            || activity_changed
             || readiness_changed
             || generated_input_confirmed
             || generated_input_progress_confirmed;
@@ -2363,7 +2367,13 @@ impl CoreRuntime {
         );
         capability.observation = Some(next);
         self.claude_turn_watches.remove(&check.session_id);
-        Ok(observation_projection_changed(previous, next))
+        let activity_changed = self.record_agent_activity(
+            &check.session_id,
+            previous,
+            termloop_agents::AgentSignal::Interrupted,
+            next,
+        )?;
+        Ok(activity_changed || observation_projection_changed(previous, next))
     }
 
     /// Moves the watch onto a newer turn the transcript proved started after
@@ -2575,6 +2585,7 @@ impl CoreRuntime {
                     "observedAtEpochMs": observed_at_epoch_ms,
                     "attentionAcknowledgedAtEpochMs":
                         self.agent_attention_acknowledged_at(&session.id),
+                    "lastActivityAtEpochMs": self.store.agent_last_activity_at(&session.id),
                     "plan": plan,
                     "generatedInputDelivery": generated_input_delivery,
                     "pendingWakes": pending_wakes,

@@ -111,8 +111,8 @@ export function activeAgentSections(
   const favoriteOrder = (left: Session, right: Session) =>
     Number(favoriteSessionIds.has(right.id)) - Number(favoriteSessionIds.has(left.id));
   const activityOrder = (left: Session, right: Session) =>
-    Math.max(agentLastKnownActivityAtEpochMs(statusesById.get(right.id)), rememberedActivityBySessionId.get(right.id) ?? 0)
-      - Math.max(agentLastKnownActivityAtEpochMs(statusesById.get(left.id)), rememberedActivityBySessionId.get(left.id) ?? 0);
+    agentLastKnownActivityAtEpochMs(statusesById.get(right.id), rememberedActivityBySessionId.get(right.id))
+      - agentLastKnownActivityAtEpochMs(statusesById.get(left.id), rememberedActivityBySessionId.get(left.id));
   const favoriteThenActivityOrder = (left: Session, right: Session) =>
     favoriteOrder(left, right) || activityOrder(left, right);
   const actionNeeded = [...needsInput, ...needsReview].sort((left, right) =>
@@ -190,10 +190,7 @@ function activeAgentGroupSections(
 
   const latestObservation = (group: AgentSessionCluster) => Math.max(
     ...agentSessionClusterMembers(group).map(
-      (session) => Math.max(
-        agentLastKnownActivityAtEpochMs(statusesById.get(session.id)),
-        rememberedActivityBySessionId.get(session.id) ?? 0,
-      ),
+      (session) => agentLastKnownActivityAtEpochMs(statusesById.get(session.id), rememberedActivityBySessionId.get(session.id)),
     ),
   );
   const favoriteOrder = (left: AgentSessionCluster, right: AgentSessionCluster) => {
