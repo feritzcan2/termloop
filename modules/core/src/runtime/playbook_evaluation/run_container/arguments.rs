@@ -5,10 +5,13 @@ use std::time::Duration;
 
 use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
+use super::cache::{CACHE_FOLDER, RunCacheMount};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
 
 pub(super) const LABEL_SERVER: &str = "dev.termloop.server";
 pub(super) const LABEL_RUN: &str = "dev.termloop.run";
+/// Marks a dependency cache, with its Project.
+pub(super) const LABEL_CACHE: &str = "dev.termloop.cache";
 pub(super) const LABEL_PROJECT: &str = "dev.termloop.project";
 pub(super) const HOME: &str = "/home/termloop";
 /// Used when the checkout's owner is root or unknown; never root.
@@ -52,6 +55,19 @@ pub(super) fn run_volumes(
             (format!("{name}-home"), HOME),
         ],
     }
+}
+
+/// The volumes a run may write, which are readied for its user before it
+/// starts and measured while it lasts. A warm-up's cache outlives it.
+pub(super) fn writable_volumes(
+    name: &str,
+    request: &RunContainerRequest,
+) -> Vec<(String, &'static str)> {
+    let mut volumes = run_volumes(name, request);
+    if let RunCacheMount::Fill(volume) = &request.cache {
+        volumes.push((volume.clone(), CACHE_FOLDER));
+    }
+    volumes
 }
 
 pub(super) fn prepare_name(name: &str) -> String {
@@ -179,14 +195,24 @@ pub(super) fn create_arguments(
         container_user(termloop_platform::path_owner(&request.source)),
     ]);
     arguments.extend(confinement(request));
-    let volumes = run_volumes(name, request);
-    if volumes.is_empty() {
+    if run_volumes(name, request).is_empty() {
         for path in ["/workspace", HOME] {
             arguments.extend(["--tmpfs".into(), folder(path, 2)]);
         }
     }
-    for (volume, path) in &volumes {
+    for (volume, path) in writable_volumes(name, request) {
         arguments.extend(["--volume".into(), format!("{volume}:{path}:rw,nocopy")]);
+    }
+    match &request.cache {
+        RunCacheMount::None | RunCacheMount::Fill(_) => {}
+        RunCacheMount::Empty => arguments.extend([
+            "--tmpfs".into(),
+            format!("{CACHE_FOLDER}:ro,noexec,nosuid,nodev,size=4k,mode=755"),
+        ]),
+        RunCacheMount::ReadOnly(volume) => arguments.extend([
+            "--volume".into(),
+            format!("{volume}:{CACHE_FOLDER}:ro,nocopy"),
+        ]),
     }
     arguments.extend([
         "--tmpfs".into(),

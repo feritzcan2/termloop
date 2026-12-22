@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, PROTECTED_PATH_PATTERN_MAX_BYTES,
     PROTECTED_PATHS_DEFAULT, PROTECTED_PATHS_MAX, valid_protected_path_pattern,
+    valid_tracked_branch_name,
 };
 
 pub const RUN_IMAGE_MAX_BYTES: usize = 255;
@@ -81,6 +82,21 @@ pub struct ProjectRunEnvironment {
     /// `None` is [`RUN_DISK_DEFAULT_MB`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_mb: Option<u32>,
+    /// Commands that fill the Project's dependency cache. Without any there
+    /// is no cache. Bounded like the setup commands.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_up_commands: Option<Vec<String>>,
+    /// The network of the warm-up alone. `None` is [`RunNetwork::None`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_up_network: Option<RunNetwork>,
+    /// The tracked branch whose tip the warm-up runs at. `None`, like an
+    /// empty name, is the Project's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_up_branch: Option<String>,
+    /// Whether each run starts with a writable copy of the cache of its own,
+    /// which only a run on disk may.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_copy: Option<bool>,
 }
 
 impl ProjectRunEnvironment {
@@ -100,6 +116,10 @@ impl ProjectRunEnvironment {
             fixer_attempts_max: None,
             workspace_storage: None,
             disk_mb: None,
+            warm_up_commands: None,
+            warm_up_network: None,
+            warm_up_branch: None,
+            cache_copy: None,
         }
     }
 
@@ -121,6 +141,33 @@ impl ProjectRunEnvironment {
         self.disk_mb.unwrap_or(RUN_DISK_DEFAULT_MB)
     }
 
+    pub fn effective_warm_up_network(&self) -> RunNetwork {
+        self.warm_up_network.unwrap_or_default()
+    }
+
+    pub fn copies_cache(&self) -> bool {
+        self.cache_copy.unwrap_or_default()
+    }
+
+    /// Whether the Project has a dependency cache, filled yet or not.
+    pub fn has_cache(&self) -> bool {
+        self.warm_up_commands
+            .as_ref()
+            .is_some_and(|commands| !commands.is_empty())
+    }
+
+    /// How the cache warm-up runs: like any run, with commands and a network
+    /// of its own.
+    pub fn for_warm_up(&self) -> Self {
+        Self {
+            setup_commands: self.warm_up_commands.clone().unwrap_or_default(),
+            network: self.effective_warm_up_network(),
+            warm_up_branch: self.warm_up_branch.clone(),
+            cache_copy: Some(false),
+            ..self.for_commands()
+        }
+    }
+
     /// Only what decides how commands run, a default like the same value
     /// chosen: changing the rules for changes does not end the runs under way.
     pub fn for_commands(&self) -> Self {
@@ -129,6 +176,10 @@ impl ProjectRunEnvironment {
             fixer_attempts_max: None,
             workspace_storage: Some(self.effective_workspace_storage()),
             disk_mb: Some(self.effective_disk_mb()),
+            warm_up_commands: None,
+            warm_up_network: None,
+            warm_up_branch: None,
+            cache_copy: Some(self.copies_cache()),
             ..self.clone()
         }
     }
@@ -188,10 +239,27 @@ impl ProjectRunEnvironment {
                 "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
             );
         }
-        if self.setup_commands.len() > RUN_SETUP_COMMANDS_MAX {
-            return Some(format!(
-                "setupCommands: at most {RUN_SETUP_COMMANDS_MAX} commands"
-            ));
+        for (name, commands) in [
+            ("setupCommands", Some(&self.setup_commands)),
+            ("warmUpCommands", self.warm_up_commands.as_ref()),
+        ] {
+            if let Some(problem) = commands.and_then(|commands| commands_problem(name, commands)) {
+                return Some(problem);
+            }
+        }
+        if self
+            .warm_up_branch
+            .as_ref()
+            .is_some_and(|branch| !branch.is_empty() && !valid_tracked_branch_name(branch))
+        {
+            return Some("warmUpBranch: name one of the Project's tracked branches".into());
+        }
+        if self.copies_cache() && self.effective_workspace_storage() == RunWorkspaceStorage::Memory
+        {
+            return Some(
+                "cacheCopy: a run can only have its own copy of the cache when it keeps its files on disk"
+                    .into(),
+            );
         }
         if self.protected_paths.as_ref().is_some_and(|paths| {
             paths.len() > PROTECTED_PATHS_MAX
@@ -209,19 +277,24 @@ impl ProjectRunEnvironment {
                 "fixerAttemptsMax: must be between 0 and {FIXER_ATTEMPTS_LIMIT}"
             ));
         }
-        self.setup_commands
-            .iter()
-            .any(|command| {
-                command.trim().is_empty()
-                    || command.len() > RUN_SETUP_COMMAND_MAX_BYTES
-                    || command.chars().any(char::is_control)
-            })
-            .then(|| {
-                format!(
-                    "setupCommands: each command is one line of 1 to {RUN_SETUP_COMMAND_MAX_BYTES} bytes"
-                )
-            })
+        None
     }
+}
+
+fn commands_problem(name: &str, commands: &[String]) -> Option<String> {
+    if commands.len() > RUN_SETUP_COMMANDS_MAX {
+        return Some(format!("{name}: at most {RUN_SETUP_COMMANDS_MAX} commands"));
+    }
+    commands
+        .iter()
+        .any(|command| {
+            command.trim().is_empty()
+                || command.len() > RUN_SETUP_COMMAND_MAX_BYTES
+                || command.chars().any(char::is_control)
+        })
+        .then(|| {
+            format!("{name}: each command is one line of 1 to {RUN_SETUP_COMMAND_MAX_BYTES} bytes")
+        })
 }
 
 /// `[host[:port]/]path[:tag][@sha256:digest]`, strictly: it becomes one
@@ -360,7 +433,12 @@ mod tests {
         assert!(environment().is_valid());
         assert!(ProjectRunEnvironment::unconfigured("project").is_valid());
         type Change = fn(&mut ProjectRunEnvironment);
-        let changes: [Change; 19] = [
+        let changes: [Change; 24] = [
+            |value| value.warm_up_commands = Some(vec!["true".into(); RUN_SETUP_COMMANDS_MAX + 1]),
+            |value| value.warm_up_commands = Some(vec!["a\nb".into()]),
+            |value| value.warm_up_branch = Some("--upload-pack=x".into()),
+            |value| value.warm_up_branch = Some(" main".into()),
+            |value| value.cache_copy = Some(true),
             |value| value.disk_mb = Some(RUN_DISK_MIN_MB - 1),
             |value| value.disk_mb = Some(RUN_DISK_MAX_MB + 1),
             |value| value.protected_paths = Some(vec!["../x".into()]),
@@ -397,5 +475,36 @@ mod tests {
         assert_eq!(chosen.for_commands(), environment().for_commands());
         chosen.workspace_storage = Some(RunWorkspaceStorage::Disk);
         assert_ne!(chosen.for_commands(), environment().for_commands());
+    }
+
+    #[test]
+    fn a_warm_up_runs_like_a_run_with_its_own_commands_and_network() {
+        let mut value = environment();
+        assert!(!value.has_cache());
+        value.warm_up_commands = Some(vec![]);
+        assert!(!value.has_cache());
+        value.warm_up_commands = Some(vec!["npm ci --cache /cache".into()]);
+        value.warm_up_network = Some(RunNetwork::Open);
+        value.warm_up_branch = Some(String::new());
+        value.workspace_storage = Some(RunWorkspaceStorage::Disk);
+        value.cache_copy = Some(true);
+        assert!(value.is_valid() && value.has_cache());
+        let run = value.for_commands();
+        assert_eq!(run.network, RunNetwork::None);
+        assert!(run.copies_cache() && !run.has_cache());
+        let warm_up = value.for_warm_up();
+        assert_eq!(warm_up.setup_commands, ["npm ci --cache /cache"]);
+        assert_eq!(warm_up.network, RunNetwork::Open);
+        assert!(!warm_up.copies_cache());
+        assert_eq!(
+            ProjectRunEnvironment {
+                setup_commands: run.setup_commands.clone(),
+                network: run.network,
+                warm_up_branch: None,
+                cache_copy: run.cache_copy,
+                ..warm_up
+            },
+            run
+        );
     }
 }

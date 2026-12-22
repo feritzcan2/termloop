@@ -4,6 +4,7 @@ use super::*;
 use termloop_domain::RunNetwork;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
+mod cache;
 mod disk;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
@@ -127,6 +128,7 @@ fn request(folders: &Folders, environment: ProjectRunEnvironment) -> RunContaine
         run_id: "check-1".into(),
         environment,
         source: folders.source(),
+        cache: RunCacheMount::None,
     }
 }
 
@@ -174,6 +176,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
             ..environment()
         },
         source,
+        cache: RunCacheMount::None,
     };
     let arguments =
         create_arguments(ContainerProgram::Docker, "server-1", "name-1", &request).unwrap();
@@ -476,7 +479,8 @@ fn every_failed_start_is_typed_and_leaves_no_container() {
             RunContainerFailure::ImageMissing,
             RunContainerFailure::CreateFailed,
             RunContainerFailure::CopyFailed,
-            RunContainerFailure::DiskLimit
+            RunContainerFailure::DiskLimit,
+            RunContainerFailure::CacheMissing
         ]
         .map(RunContainerFailure::reason),
         [
@@ -484,7 +488,8 @@ fn every_failed_start_is_typed_and_leaves_no_container() {
             "runImageMissing",
             "runContainerFailed",
             "runContainerFailed",
-            "runDiskLimit"
+            "runDiskLimit",
+            "runCacheMissing"
         ]
     );
 }
@@ -599,6 +604,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
         parts: container.parts.clone(),
         disk: None,
         environment: container.environment.clone(),
+        reads_cache: false,
         ends_at_epoch_ms: 0,
         ends_at: Instant::now() + left,
         state: Mutex::default(),
@@ -788,6 +794,7 @@ fn a_real_engine_isolates_a_run() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source: folders.source(),
+            cache: RunCacheMount::None,
         })
         .expect("the container starts");
     struct Removed(Arc<RunContainer>);
@@ -878,6 +885,7 @@ fn a_real_engine_isolates_a_run() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source: folders.source(),
+            cache: RunCacheMount::None,
         })
         .unwrap();
     let _cleanup = Removed(left_behind.container.clone());
@@ -915,6 +923,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source,
+            cache: RunCacheMount::None,
         })
         .expect("the container starts");
     struct Removed(Arc<RunContainer>);

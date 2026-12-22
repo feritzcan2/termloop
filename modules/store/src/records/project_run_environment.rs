@@ -24,8 +24,9 @@ impl Store {
         &self.state.project_run_environments
     }
 
-    /// Replaces the Project's run environment. An unchanged one commits
-    /// nothing. Returns the state revision.
+    /// Replaces the Project's run environment; one without a cache forgets the
+    /// Project's cache with it. An unchanged one commits nothing. Returns the
+    /// state revision.
     pub fn set_project_run_environment(
         &mut self,
         _authority: &CoreWriteAuthority,
@@ -45,6 +46,11 @@ impl Store {
             return Err(StoreError::ConstraintViolation);
         }
         let previous = self.state.clone();
+        if !environment.has_cache() {
+            self.state
+                .project_run_caches
+                .retain(|cache| cache.project_id != environment.project_id);
+        }
         match self
             .state
             .project_run_environments

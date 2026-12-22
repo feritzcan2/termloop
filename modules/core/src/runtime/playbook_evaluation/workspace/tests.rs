@@ -46,7 +46,10 @@ pub(crate) fn install_fake(
     runtime: &mut CoreRuntime,
     claim: &StewardRoutineClaim,
 ) -> Arc<FakeWorkspaces> {
-    let project_id = &claim.capability.as_ref().unwrap().project_id;
+    install_fake_for(runtime, &claim.capability.as_ref().unwrap().project_id)
+}
+
+pub(crate) fn install_fake_for(runtime: &mut CoreRuntime, project_id: &str) -> Arc<FakeWorkspaces> {
     let folder = runtime
         .store
         .projects()
@@ -178,6 +181,7 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 prepared: None,
                 session_id: None,
                 run: None,
+                cache: None,
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),
@@ -202,6 +206,7 @@ pub(crate) fn occupy_with_containers(
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
+                cache: None,
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),

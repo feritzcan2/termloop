@@ -461,6 +461,7 @@ const EVALUATION_REASONS: Record<string, string> = {
   runImageMissing: "the image of the Project's run environment is not on the server; pull it there",
   runContainerFailed: "the container for the step's commands could not be started; the daemon log has the reason",
   runDiskLimit: "the run used more disk than the Project's run environment allows and was stopped; raise its limit in the dashboard settings",
+  runCacheMissing: "the Project's dependency cache is gone from the server's container engine; warm it again in the dashboard settings",
   evaluationCapacity: "all evaluator slots are busy; it starts when one finishes",
   noUnambiguousTaskAgent: "the Task has no single Task Agent to fork",
   forkUnsupported: "the Task Agent cannot be forked",

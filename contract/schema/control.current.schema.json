@@ -361,6 +361,14 @@
         "$ref": "#/$defs/projectRunEnvironmentSetResult"
       }
     },
+    "project.runCacheWarm": {
+      "params": {
+        "$ref": "#/$defs/projectIdParams"
+      },
+      "result": {
+        "$ref": "#/$defs/projectRunCacheWarmResult"
+      }
+    },
     "project.worktreeSummary": {
       "params": {
         "$ref": "#/$defs/projectIdParams"
@@ -2541,6 +2549,7 @@
         "project.taskAutomationSet",
         "project.runEnvironmentGet",
         "project.runEnvironmentSet",
+        "project.runCacheWarm",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -3626,7 +3635,29 @@
           "minimum": 1024,
           "maximum": 524288,
           "x-rust-type": "u32"
-        }
+        },
+          "warmUpCommands": {
+            "description": "Commands that fill the Project's dependency cache, which every run finds read-only at /cache. With none there is no cache, and saving none removes one. Left out of a set request, the saved ones stay.",
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            }
+          },
+          "warmUpNetwork": {
+            "$ref": "#/$defs/projectRunNetwork"
+          },
+          "warmUpBranch": {
+            "description": "The tracked branch whose tip the warm-up runs at. Empty is the Project's first. Left out of a set request, the saved one stays.",
+            "type": "string",
+            "maxLength": 255
+          },
+          "cacheCopy": {
+            "description": "Whether each run starts with a writable copy of the cache of its own at $HOME/cache. Only with disk storage. Left out of a set request, the saved choice stays.",
+            "type": "boolean"
+          }
       }
     },
     "projectRunWorkspaceStorage": {
@@ -3654,6 +3685,196 @@
         "state": { "$ref": "#/$defs/containerRuntimeState" }
       }
     },
+    "projectRunCacheDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheDto",
+      "description": "The Project's dependency cache. warmingSinceEpochMs is there while a warm-up runs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branches"
+      ],
+      "properties": {
+        "branches": {
+          "description": "The branches the Project tracks, which a warm-up may run at.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          }
+        },
+        "warmingSinceEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "current": {
+          "$ref": "#/$defs/projectRunCacheCurrentDto"
+        },
+        "lastWarmUp": {
+          "$ref": "#/$defs/projectRunCacheWarmUpDto"
+        }
+      }
+    },
+    "projectRunCacheCurrentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheCurrentDto",
+      "description": "What runs read now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "commit",
+        "warmedAtEpochMs"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "warmedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "projectRunCacheWarmUpDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheWarmUpDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "startedAtEpochMs",
+        "finishedAtEpochMs",
+        "outcome",
+        "commands"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "startedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "finishedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "outcome": {
+          "$ref": "#/$defs/projectRunCacheWarmUpOutcome"
+        },
+        "commands": {
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/projectRunCacheCommandDto"
+          }
+        }
+      }
+    },
+    "projectRunCacheWarmUpOutcome": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheWarmUpOutcome",
+      "description": "Only succeeded replaces what runs read.",
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "commandFailed",
+        "workspaceFailed",
+        "configurationChanged",
+        "containerRuntimeUnavailable",
+        "runImageMissing",
+        "runContainerFailed",
+        "runDiskLimit"
+      ]
+    },
+    "projectRunCacheCommandDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheCommandDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "outcome",
+        "output"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "outcome": {
+          "$ref": "#/$defs/projectRunCacheCommandOutcome"
+        },
+        "exitCode": {
+          "type": "integer",
+          "x-rust-type": "i32"
+        },
+        "output": {
+          "description": "Its bounded output, written by the repository's code.",
+          "type": "string"
+        }
+      }
+    },
+    "projectRunCacheCommandOutcome": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheCommandOutcome",
+      "type": "string",
+      "enum": [
+        "exited",
+        "timedOut",
+        "notRun"
+      ]
+    },
+    "projectRunCacheWarmResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheWarmResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "started"
+      ],
+      "properties": {
+        "started": {
+          "type": "boolean"
+        },
+        "reason": {
+          "$ref": "#/$defs/projectRunCacheWarmRefusal"
+        }
+      }
+    },
+    "projectRunCacheWarmRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunCacheWarmRefusal",
+      "type": "string",
+      "enum": [
+        "runEnvironmentMissing",
+        "noWarmUpCommands",
+        "branchNotTracked",
+        "alreadyWarming",
+        "evaluationCapacity",
+        "containerRuntimeUnavailable"
+      ]
+    },
     "projectRunEnvironmentGetResult": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentGetResult",
@@ -3663,7 +3884,10 @@
       "properties": {
         "configuration": { "$ref": "#/$defs/projectRunEnvironmentDto" },
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
-        "runtime": { "$ref": "#/$defs/containerRuntimeDto" }
+        "runtime": { "$ref": "#/$defs/containerRuntimeDto" },
+          "cache": {
+            "$ref": "#/$defs/projectRunCacheDto"
+          }
       }
     },
     "projectRunEnvironmentSetParams": {
@@ -18610,7 +18834,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing"]
             },
             { "type": "null" }
           ]
@@ -18677,6 +18901,7 @@
         "runImageMissing",
         "runContainerFailed",
         "runDiskLimit",
+        "runCacheMissing",
         "workspaceFailed",
         "githubAppMissing",
         "githubAppNotInstalled",

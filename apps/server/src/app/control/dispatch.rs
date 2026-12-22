@@ -1920,6 +1920,9 @@ async fn dispatch_inner(
             "project.runEnvironmentGet" => {
                 super::super::playbook_run_command::get_environment(request.params, state).await
             }
+            "project.runCacheWarm" => {
+                super::super::playbook_run_command::warm_cache(request.params, state).await
+            }
             "project.worktreeSummary" => project_worktree_summary(request.params, state).await,
             "project.worktreeChangeList" => {
                 project_worktree_change_list(request.params, state).await

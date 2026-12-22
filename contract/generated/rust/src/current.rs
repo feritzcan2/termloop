@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:4d71cab3549467517459115dbc13eb168bae8c428e652b4de2a718783493d211";
+    "sha256:c62f39441e1acfe0e0e3ba2659f1125b125b4d4bb66ae73188fb64f6ed311d80";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -307,6 +307,7 @@ pub const METHODS: &[&str] = &[
     "project.taskAutomationSet",
     "project.runEnvironmentGet",
     "project.runEnvironmentSet",
+    "project.runCacheWarm",
     "project.worktreeSummary",
     "project.worktreeChangeList",
     "project.worktreeDiff",
@@ -1514,6 +1515,14 @@ pub struct ProjectRunEnvironmentDto {
     pub workspace_storage: Option<ProjectRunWorkspaceStorage>,
     #[serde(rename = "diskMb", skip_serializing_if = "Option::is_none")]
     pub disk_mb: Option<u32>,
+    #[serde(rename = "warmUpCommands", skip_serializing_if = "Option::is_none")]
+    pub warm_up_commands: Option<Vec<String>>,
+    #[serde(rename = "warmUpNetwork", skip_serializing_if = "Option::is_none")]
+    pub warm_up_network: Option<ProjectRunNetwork>,
+    #[serde(rename = "warmUpBranch", skip_serializing_if = "Option::is_none")]
+    pub warm_up_branch: Option<String>,
+    #[serde(rename = "cacheCopy", skip_serializing_if = "Option::is_none")]
+    pub cache_copy: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1543,11 +1552,115 @@ pub struct ContainerRuntimeDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct ProjectRunCacheDto {
+    pub branches: Vec<String>,
+    #[serde(
+        rename = "warmingSinceEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub warming_since_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<ProjectRunCacheCurrentDto>,
+    #[serde(rename = "lastWarmUp", skip_serializing_if = "Option::is_none")]
+    pub last_warm_up: Option<ProjectRunCacheWarmUpDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunCacheCurrentDto {
+    pub branch: String,
+    pub commit: String,
+    #[serde(rename = "warmedAtEpochMs")]
+    pub warmed_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunCacheWarmUpDto {
+    pub branch: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(rename = "startedAtEpochMs")]
+    pub started_at_epoch_ms: u64,
+    #[serde(rename = "finishedAtEpochMs")]
+    pub finished_at_epoch_ms: u64,
+    pub outcome: ProjectRunCacheWarmUpOutcome,
+    pub commands: Vec<ProjectRunCacheCommandDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunCacheWarmUpOutcome {
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "commandFailed")]
+    CommandFailed,
+    #[serde(rename = "workspaceFailed")]
+    WorkspaceFailed,
+    #[serde(rename = "configurationChanged")]
+    ConfigurationChanged,
+    #[serde(rename = "containerRuntimeUnavailable")]
+    ContainerRuntimeUnavailable,
+    #[serde(rename = "runImageMissing")]
+    RunImageMissing,
+    #[serde(rename = "runContainerFailed")]
+    RunContainerFailed,
+    #[serde(rename = "runDiskLimit")]
+    RunDiskLimit,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunCacheCommandDto {
+    pub command: String,
+    pub outcome: ProjectRunCacheCommandOutcome,
+    #[serde(rename = "exitCode", skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunCacheCommandOutcome {
+    #[serde(rename = "exited")]
+    Exited,
+    #[serde(rename = "timedOut")]
+    TimedOut,
+    #[serde(rename = "notRun")]
+    NotRun,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunCacheWarmResult {
+    pub started: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ProjectRunCacheWarmRefusal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunCacheWarmRefusal {
+    #[serde(rename = "runEnvironmentMissing")]
+    RunEnvironmentMissing,
+    #[serde(rename = "noWarmUpCommands")]
+    NoWarmUpCommands,
+    #[serde(rename = "branchNotTracked")]
+    BranchNotTracked,
+    #[serde(rename = "alreadyWarming")]
+    AlreadyWarming,
+    #[serde(rename = "evaluationCapacity")]
+    EvaluationCapacity,
+    #[serde(rename = "containerRuntimeUnavailable")]
+    ContainerRuntimeUnavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ProjectRunEnvironmentGetResult {
     pub configuration: ProjectRunEnvironmentDto,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
     pub runtime: ContainerRuntimeDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<ProjectRunCacheDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8740,6 +8853,8 @@ pub enum PlaybookFixerWaitReason {
     RunContainerFailed,
     #[serde(rename = "runDiskLimit")]
     RunDiskLimit,
+    #[serde(rename = "runCacheMissing")]
+    RunCacheMissing,
     #[serde(rename = "workspaceFailed")]
     WorkspaceFailed,
     #[serde(rename = "githubAppMissing")]
@@ -10940,6 +11055,7 @@ pub type ProjectTaskAutomationGetParams = ProjectIdParams;
 pub type ProjectTaskAutomationGetResult = ProjectTaskAutomationResult;
 pub type ProjectTaskAutomationSetResult = ProjectTaskAutomationResult;
 pub type ProjectRunEnvironmentGetParams = ProjectIdParams;
+pub type ProjectRunCacheWarmParams = ProjectIdParams;
 pub type ProjectWorktreeSummaryParams = ProjectIdParams;
 pub type ProjectWorktreeSummaryResult = ProjectWorktreeSummaryDto;
 pub type ProjectWorktreeChangeListParams = ProjectIdParams;
@@ -11738,6 +11854,7 @@ fn validate_method(value: &Value) -> bool {
             "project.taskAutomationSet",
             "project.runEnvironmentGet",
             "project.runEnvironmentSet",
+            "project.runCacheWarm",
             "project.worktreeSummary",
             "project.worktreeChangeList",
             "project.worktreeDiff",
@@ -13639,6 +13756,27 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number <= 524288_u64))
                 })
             })
+            && object.get("warmUpCommands").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 10
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 1000
+                            })
+                        })
+                })
+            })
+            && object
+                .get("warmUpNetwork")
+                .is_none_or(|field| validate_project_run_network(field))
+            && object.get("warmUpBranch").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 255)
+            })
+            && object
+                .get("cacheCopy")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -13654,6 +13792,10 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
                     "fixerAttemptsMax",
                     "workspaceStorage",
                     "diskMb",
+                    "warmUpCommands",
+                    "warmUpNetwork",
+                    "warmUpBranch",
+                    "cacheCopy",
                 ]
                 .contains(&key.as_str())
             })
@@ -13723,6 +13865,244 @@ fn validate_container_runtime_dto(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_project_run_cache_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("branches").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.iter().all(|item| {
+                    item.as_str().is_some_and(|text| {
+                        text.chars().count() >= 1 && text.chars().count() <= 255
+                    })
+                })
+            })
+        }) && object.get("warmingSinceEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("current")
+            .is_none_or(|field| validate_project_run_cache_current_dto(field))
+            && object
+                .get("lastWarmUp")
+                .is_none_or(|field| validate_project_run_cache_warm_up_dto(field))
+            && object.keys().all(|key| {
+                ["branches", "warmingSinceEpochMs", "current", "lastWarmUp"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_current_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("branch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("commit").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("warmedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["branch", "commit", "warmedAtEpochMs"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_warm_up_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("branch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("commit").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("startedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("finishedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("outcome")
+            .is_some_and(|field| validate_project_run_cache_warm_up_outcome(field))
+            && object.get("commands").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 10
+                        && items
+                            .iter()
+                            .all(|item| validate_project_run_cache_command_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "branch",
+                    "commit",
+                    "startedAtEpochMs",
+                    "finishedAtEpochMs",
+                    "outcome",
+                    "commands",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_warm_up_outcome(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "succeeded",
+            "commandFailed",
+            "workspaceFailed",
+            "configurationChanged",
+            "containerRuntimeUnavailable",
+            "runImageMissing",
+            "runContainerFailed",
+            "runDiskLimit",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_command_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("command").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 1000)
+        }) && object
+            .get("outcome")
+            .is_some_and(|field| validate_project_run_cache_command_outcome(field))
+            && object.get("exitCode").is_none_or(|field| {
+                field
+                    .as_number()
+                    .is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()))
+            })
+            && object
+                .get("output")
+                .is_some_and(|field| field.as_str().is_some_and(|text| true))
+            && object
+                .keys()
+                .all(|key| ["command", "outcome", "exitCode", "output"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_command_outcome(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["exited", "timedOut", "notRun"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_warm_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("started")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("reason")
+                .is_none_or(|field| validate_project_run_cache_warm_refusal(field))
+            && object
+                .keys()
+                .all(|key| ["started", "reason"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_cache_warm_refusal(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "runEnvironmentMissing",
+            "noWarmUpCommands",
+            "branchNotTracked",
+            "alreadyWarming",
+            "evaluationCapacity",
+            "containerRuntimeUnavailable",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_project_run_environment_get_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object
@@ -13738,8 +14118,11 @@ fn validate_project_run_environment_get_result(value: &Value) -> bool {
                 .get("runtime")
                 .is_some_and(|field| validate_container_runtime_dto(field))
             && object
-                .keys()
-                .all(|key| ["configuration", "stateRevision", "runtime"].contains(&key.as_str()))
+                .get("cache")
+                .is_none_or(|field| validate_project_run_cache_dto(field))
+            && object.keys().all(|key| {
+                ["configuration", "stateRevision", "runtime", "cache"].contains(&key.as_str())
+            })
     })
 }
 
@@ -33197,6 +33580,7 @@ fn validate_playbook_evaluation_dto(value: &Value) -> bool {
                     "runImageMissing",
                     "runContainerFailed",
                     "runDiskLimit",
+                    "runCacheMissing",
                 ]
                 .contains(&text)
             }) || field.is_null())
@@ -33379,6 +33763,7 @@ fn validate_playbook_fixer_wait_reason(value: &Value) -> bool {
             "runImageMissing",
             "runContainerFailed",
             "runDiskLimit",
+            "runCacheMissing",
             "workspaceFailed",
             "githubAppMissing",
             "githubAppNotInstalled",
@@ -39871,6 +40256,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<ProjectRunEnvironmentSetParams>(params.clone()).is_ok()
                 && validate_project_run_environment_set_params(params)
         }
+        "project.runCacheWarm" => {
+            serde_json::from_value::<ProjectRunCacheWarmParams>(params.clone()).is_ok()
+                && validate_project_id_params(params)
+        }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryParams>(params.clone()).is_ok()
                 && validate_project_id_params(params)
@@ -40870,6 +41259,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "project.runEnvironmentSet" => {
             serde_json::from_value::<ProjectRunEnvironmentSetResult>(result.clone()).is_ok()
                 && validate_project_run_environment_set_result(result)
+        }
+        "project.runCacheWarm" => {
+            serde_json::from_value::<ProjectRunCacheWarmResult>(result.clone()).is_ok()
+                && validate_project_run_cache_warm_result(result)
         }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryResult>(result.clone()).is_ok()

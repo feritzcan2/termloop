@@ -1,16 +1,18 @@
-import type { ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 
 /** How one Project's agents run commands, as the server has it, and whether
     the server could run any now. */
-export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto }>;
+export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto; cache?: ProjectRunCacheDto }>;
 
 export type RunEnvironmentResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
-/** Everyone reads it; the daemon refuses `save` for a read-only device. */
+/** Everyone reads it; the daemon refuses the rest for a read-only device. */
 export interface RunEnvironmentPort {
   read(projectId: string): Promise<RunEnvironmentResult<RunEnvironmentStatus>>;
   /** Saves `next`, unless the server no longer has `base`. */
   save(base: ProjectRunEnvironmentDto, next: ProjectRunEnvironmentDto): Promise<RunEnvironmentResult<ProjectRunEnvironmentDto>>;
+  /** Starts filling the Project's dependency cache in the background. */
+  warmCache(projectId: string): Promise<RunEnvironmentResult<null>>;
 }
 
 /** The server's bounds, repeated so the form can say them. */
@@ -32,6 +34,43 @@ export const OPEN_NETWORK_NOTE = "Commands can reach the internet and this serve
 /** Said wherever the disk budget is shown: it is watched, not enforced by the engine. */
 export const DISK_BUDGET_NOTE = "The server measures it every few seconds and after each command, and stops a run that is over. It is a watchdog, not a hard quota: a run can use more for a few seconds, so leave free space on the server.";
 
+/** How the package managers find the cache. The daemon knows none of them. */
+export const CACHE_EXAMPLES: readonly Readonly<{ tool: string; warmUp: string; run: string; note?: string }>[] = [
+  { tool: "npm", warmUp: "npm ci --cache /cache/npm", run: "npm ci --cache /cache/npm --prefer-offline" },
+  { tool: "pnpm", warmUp: "pnpm install --frozen-lockfile --store-dir /cache/pnpm/store --cache-dir /cache/pnpm/meta", run: "pnpm install --frozen-lockfile --prefer-offline --store-dir ~/cache/pnpm/store --cache-dir ~/cache/pnpm/meta", note: "needs the writable copy" },
+  { tool: "NuGet", warmUp: "NUGET_PACKAGES=/cache/nuget dotnet restore", run: "NUGET_FALLBACK_PACKAGES=/cache/nuget dotnet restore" },
+  { tool: "Maven", warmUp: "mvn -B -Dmaven.repo.local=/cache/maven package", run: "mvn -B -Dmaven.repo.local.tail=/cache/maven package", note: "3.9 or newer; older ones use the writable copy with -Dmaven.repo.local=$HOME/cache/maven" },
+  { tool: "Gradle", warmUp: "GRADLE_USER_HOME=/cache/gradle ./gradlew build", run: "GRADLE_RO_DEP_CACHE=/cache/gradle/caches ./gradlew build" },
+];
+
+const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
+  runEnvironmentMissing: "Turn the run environment on and save it first.",
+  noWarmUpCommands: "Save at least one warm-up command first.",
+  branchNotTracked: "The Project does not track the branch the warm-up should run at. Choose another one, or connect a pull request source.",
+  alreadyWarming: "The cache is being warmed already.",
+  evaluationCapacity: "Every place for a run is taken on the server. Try again when one has ended.",
+  containerRuntimeUnavailable: "This server cannot run containers now.",
+};
+
+export function warmRefusal(reason: ProjectRunCacheWarmRefusal | undefined): string {
+  return (reason && WARM_REFUSALS[reason]) || "The server did not start it.";
+}
+
+const WARM_UP_OUTCOMES: Readonly<Record<ProjectRunCacheWarmUpOutcome, string>> = {
+  succeeded: "succeeded",
+  commandFailed: "failed: a command did not succeed",
+  workspaceFailed: "failed: the branch could not be checked out on the server",
+  configurationChanged: "was not used: the run environment was changed while it ran",
+  containerRuntimeUnavailable: "failed: the server cannot run containers",
+  runImageMissing: "failed: the container image is not on the server; an admin must pull it",
+  runContainerFailed: "failed: its container could not be started",
+  runDiskLimit: "was stopped: it used more disk than allowed",
+};
+
+export function warmUpOutcome(outcome: ProjectRunCacheWarmUpOutcome): string {
+  return WARM_UP_OUTCOMES[outcome] ?? "ended in a way this dashboard does not know";
+}
+
 /** The form's fields as typed. */
 export type RunEnvironmentDraft = Readonly<{
   enabled: boolean;
@@ -49,6 +88,12 @@ export type RunEnvironmentDraft = Readonly<{
   /** Null when the server sent none, as an older one does. */
   workspaceStorage: "memory" | "disk" | null;
   diskMb: string | null;
+  /** One command per line; null, like the three after it, when the server sent none. */
+  warmUpCommands: string | null;
+  warmUpNetwork: ProjectRunEnvironmentDto["network"] | null;
+  /** Empty for the first tracked branch. */
+  warmUpBranch: string | null;
+  cacheCopy: boolean | null;
 }>;
 
 export function runEnvironmentDraft(value: ProjectRunEnvironmentDto): RunEnvironmentDraft {
@@ -65,6 +110,10 @@ export function runEnvironmentDraft(value: ProjectRunEnvironmentDto): RunEnviron
     fixerAttemptsMax: value.fixerAttemptsMax === undefined ? null : String(value.fixerAttemptsMax),
     workspaceStorage: value.workspaceStorage ?? null,
     diskMb: value.diskMb === undefined ? null : String(value.diskMb),
+    warmUpCommands: value.warmUpCommands?.join("\n") ?? null,
+    warmUpNetwork: value.warmUpNetwork ?? null,
+    warmUpBranch: value.warmUpBranch ?? null,
+    cacheCopy: value.cacheCopy ?? null,
   };
 }
 
@@ -88,14 +137,12 @@ export function runEnvironmentOf(projectId: string, draft: RunEnvironmentDraft):
     numbers[key] = value;
   }
   if (numbers.commandTimeoutSeconds > numbers.totalSeconds) return { ok: false, message: "One command cannot take longer than the whole run." };
-  const setupCommands = draft.setupCommands.split("\n").map((line) => line.trim()).filter(Boolean);
-  if (setupCommands.length > RUN_ENVIRONMENT_LIMITS.setupCommands) return { ok: false, message: `At most ${RUN_ENVIRONMENT_LIMITS.setupCommands} setup commands fit.` };
-  if (setupCommands.some((command) => new TextEncoder().encode(command).length > RUN_ENVIRONMENT_LIMITS.setupCommandBytes)) {
-    return { ok: false, message: `A setup command can be at most ${RUN_ENVIRONMENT_LIMITS.setupCommandBytes} bytes long.` };
-  }
+  const setupCommands = lines(draft.setupCommands);
+  const setupProblem = commandsProblem("setup", setupCommands);
+  if (setupProblem) return { ok: false, message: setupProblem };
   const fixing: Pick<ProjectRunEnvironmentDto, "protectedPaths" | "fixerAttemptsMax"> = {};
   if (draft.protectedPaths !== null) {
-    fixing.protectedPaths = draft.protectedPaths.split("\n").map((line) => line.trim()).filter(Boolean);
+    fixing.protectedPaths = lines(draft.protectedPaths);
     if (fixing.protectedPaths.length > RUN_ENVIRONMENT_LIMITS.protectedPaths) return { ok: false, message: `At most ${RUN_ENVIRONMENT_LIMITS.protectedPaths} protected paths fit.` };
     if (fixing.protectedPaths.some((path) => new TextEncoder().encode(path).length > RUN_ENVIRONMENT_LIMITS.protectedPathBytes)) {
       return { ok: false, message: `A protected path can be at most ${RUN_ENVIRONMENT_LIMITS.protectedPathBytes} bytes long.` };
@@ -115,7 +162,27 @@ export function runEnvironmentOf(projectId: string, draft: RunEnvironmentDraft):
     if (!(value >= min && value <= max)) return { ok: false, message: `Disk per run: write a whole number from ${min} to ${max}.` };
     storage.diskMb = value;
   }
-  return { ok: true, value: { projectId, enabled: draft.enabled, image, network: draft.network, ...numbers, setupCommands, ...fixing, ...storage } };
+  const cache: Pick<ProjectRunEnvironmentDto, "warmUpCommands" | "warmUpNetwork" | "warmUpBranch" | "cacheCopy"> = {};
+  if (draft.warmUpCommands !== null) {
+    cache.warmUpCommands = lines(draft.warmUpCommands);
+    const problem = commandsProblem("warm-up", cache.warmUpCommands);
+    if (problem) return { ok: false, message: problem };
+  }
+  if (draft.warmUpNetwork !== null) cache.warmUpNetwork = draft.warmUpNetwork;
+  if (draft.warmUpBranch !== null) cache.warmUpBranch = draft.warmUpBranch;
+  // Only a run on disk has room for a copy.
+  if (draft.cacheCopy !== null) cache.cacheCopy = draft.cacheCopy && draft.workspaceStorage === "disk";
+  return { ok: true, value: { projectId, enabled: draft.enabled, image, network: draft.network, ...numbers, setupCommands, ...fixing, ...storage, ...cache } };
+}
+
+function lines(typed: string): string[] {
+  return typed.split("\n").map((line) => line.trim()).filter(Boolean);
+}
+
+function commandsProblem(kind: string, commands: readonly string[]): string | null {
+  if (commands.length > RUN_ENVIRONMENT_LIMITS.setupCommands) return `At most ${RUN_ENVIRONMENT_LIMITS.setupCommands} ${kind} commands fit.`;
+  return commands.some((command) => new TextEncoder().encode(command).length > RUN_ENVIRONMENT_LIMITS.setupCommandBytes)
+    ? `A ${kind} command can be at most ${RUN_ENVIRONMENT_LIMITS.setupCommandBytes} bytes long.` : null;
 }
 
 function wholeNumber(typed: string): number {
@@ -127,7 +194,9 @@ export function sameRunEnvironment(left: ProjectRunEnvironmentDto, right: Projec
     && left.memoryMb === right.memoryMb && left.cpus === right.cpus && left.commandTimeoutSeconds === right.commandTimeoutSeconds
     && left.totalSeconds === right.totalSeconds && sameLines(left.setupCommands, right.setupCommands)
     && left.fixerAttemptsMax === right.fixerAttemptsMax && sameLines(left.protectedPaths, right.protectedPaths)
-    && left.workspaceStorage === right.workspaceStorage && left.diskMb === right.diskMb;
+    && left.workspaceStorage === right.workspaceStorage && left.diskMb === right.diskMb
+    && sameLines(left.warmUpCommands, right.warmUpCommands) && left.warmUpNetwork === right.warmUpNetwork
+    && left.warmUpBranch === right.warmUpBranch && left.cacheCopy === right.cacheCopy;
 }
 
 function sameLines(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {

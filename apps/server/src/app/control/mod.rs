@@ -1125,18 +1125,17 @@ mod tests {
             ClientScope::ReadOnly,
             "project.runEnvironmentGet"
         ));
-        assert!(scope_allows_method(
-            ClientScope::Full,
-            "project.runEnvironmentSet"
-        ));
-        for scope in [
-            ClientScope::ReadOnly,
-            ClientScope::Companion,
-            ClientScope::Hook,
-        ] {
-            assert!(!scope_allows_method(scope, "project.runEnvironmentSet"));
+        for method in ["project.runEnvironmentSet", "project.runCacheWarm"] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
         }
-        assert!(!cancellation_safe_method("project.runEnvironmentSet"));
         // Everyone paired sees the server's GitHub App; only an admin device
         // creates, completes, or removes it.
         assert!(scope_allows_method(

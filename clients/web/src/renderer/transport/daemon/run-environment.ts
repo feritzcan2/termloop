@@ -2,14 +2,14 @@ import { TermLoopControlError, type AccessDeviceScope } from "@termloop/contract
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
-import { sameRunEnvironment, type RunEnvironmentPort } from "../../state/run-environment.js";
+import { sameRunEnvironment, warmRefusal, type RunEnvironmentPort } from "../../state/run-environment.js";
 
 /** Open to a viewer, like the rest of a Project's settings. */
 export const RUN_ENVIRONMENT_READ_METHODS = ["project.runEnvironmentGet"] as const;
 
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends it, and the daemon refuses it for any other. */
-export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet"] as const;
+export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet", "project.runCacheWarm"] as const;
 
 export type RunEnvironmentMethod = (typeof RUN_ENVIRONMENT_READ_METHODS)[number] | (typeof RUN_ENVIRONMENT_ADMIN_METHODS)[number];
 
@@ -39,8 +39,8 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
       const live = current();
       if (!live) return NOT_CONNECTED;
       try {
-        const { configuration, runtime } = await live.connection.call("project.runEnvironmentGet", { projectId });
-        return { ok: true, value: { configuration, runtime } };
+        const { configuration, runtime, cache } = await live.connection.call("project.runEnvironmentGet", { projectId });
+        return { ok: true, value: { configuration, runtime, ...(cache ? { cache } : {}) } };
       } catch (error) {
         return failure(error, "Reading the run environment");
       }
@@ -59,6 +59,18 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
         return { ok: true, value: result.configuration };
       } catch (error) {
         return failure(error, "Saving the run environment");
+      }
+    },
+    warmCache: async (projectId) => {
+      const live = current();
+      if (!live) return NOT_CONNECTED;
+      const { connection, identity } = live;
+      if (!runEnvironmentAllowed("project.runCacheWarm", connection.scope, identity)) return { ok: false, message: "This device can only view, so it cannot warm the cache." };
+      try {
+        const { started, reason } = await connection.call("project.runCacheWarm", { projectId });
+        return started ? { ok: true, value: null } : { ok: false, message: warmRefusal(reason) };
+      } catch (error) {
+        return failure(error, "Warming the cache");
       }
     },
   };

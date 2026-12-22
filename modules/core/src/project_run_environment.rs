@@ -20,15 +20,13 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         let configuration = self
-            .store
-            .project_run_environments()
-            .iter()
-            .find(|environment| environment.project_id == project_id)
+            .saved_run_environment(&project_id)
             .cloned()
             .unwrap_or_else(|| ProjectRunEnvironment::unconfigured(&project_id));
         Ok(json!({
             "configuration": with_effective_settings(configuration),
             "stateRevision": self.store.revision(),
+            "cache": self.run_cache_status(&project_id),
         }))
     }
 
@@ -47,12 +45,7 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         // A client that does not know a setting keeps it.
-        if let Some(saved) = self
-            .store
-            .project_run_environments()
-            .iter()
-            .find(|saved| saved.project_id == configuration.project_id)
-        {
+        if let Some(saved) = self.saved_run_environment(&configuration.project_id) {
             if configuration.protected_paths.is_none() {
                 configuration.protected_paths = saved.protected_paths.clone();
             }
@@ -62,12 +55,27 @@ impl CoreRuntime {
             configuration.workspace_storage =
                 configuration.workspace_storage.or(saved.workspace_storage);
             configuration.disk_mb = configuration.disk_mb.or(saved.disk_mb);
+            if configuration.warm_up_commands.is_none() {
+                configuration.warm_up_commands = saved.warm_up_commands.clone();
+            }
+            configuration.warm_up_network = configuration.warm_up_network.or(saved.warm_up_network);
+            if configuration.warm_up_branch.is_none() {
+                configuration.warm_up_branch = saved.warm_up_branch.clone();
+            }
+            configuration.cache_copy = configuration.cache_copy.or(saved.cache_copy);
         }
         for path in configuration.protected_paths.iter_mut().flatten() {
             *path = path.trim().to_owned();
         }
         configuration.image = configuration.image.trim().to_owned();
-        for command in &mut configuration.setup_commands {
+        if let Some(branch) = &mut configuration.warm_up_branch {
+            *branch = branch.trim().to_owned();
+        }
+        for command in configuration
+            .setup_commands
+            .iter_mut()
+            .chain(configuration.warm_up_commands.iter_mut().flatten())
+        {
             *command = command.trim().to_owned();
         }
         if let Some(problem) = configuration.problem() {
@@ -98,5 +106,9 @@ fn with_effective_settings(mut configuration: ProjectRunEnvironment) -> ProjectR
     configuration.fixer_attempts_max = Some(configuration.effective_fixer_attempts_max());
     configuration.workspace_storage = Some(configuration.effective_workspace_storage());
     configuration.disk_mb = Some(configuration.effective_disk_mb());
+    configuration.warm_up_commands.get_or_insert_with(Vec::new);
+    configuration.warm_up_network = Some(configuration.effective_warm_up_network());
+    configuration.warm_up_branch.get_or_insert_with(String::new);
+    configuration.cache_copy = Some(configuration.copies_cache());
     configuration
 }

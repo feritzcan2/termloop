@@ -58,6 +58,7 @@ pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
+pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
 pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
 pub use runtime::playbook_evaluation::run_container::{
     ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,

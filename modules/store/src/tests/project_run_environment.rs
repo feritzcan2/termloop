@@ -95,3 +95,82 @@ fn an_environment_saved_before_a_setting_existed_reads_and_writes_unchanged() {
     assert!(read.is_valid());
     assert_eq!(serde_json::to_string(&read).unwrap(), saved);
 }
+
+#[test]
+fn a_run_cache_survives_reopen_and_goes_with_its_commands_or_its_project() {
+    use termloop_domain::{ProjectRunCache, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome};
+    let path = std::env::temp_dir().join(format!(
+        "termloop-run-cache-{}.json",
+        termloop_platform::generate_opaque_id()
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    let cache = |project_id: &str| ProjectRunCache {
+        project_id: project_id.into(),
+        current: Some(RunCacheVolume {
+            volume: "termloop-run-1-cache".into(),
+            branch: "main".into(),
+            commit: "a".repeat(40),
+            warmed_at_epoch_ms: 2,
+        }),
+        last_warm_up: RunCacheWarmUp {
+            branch: "main".into(),
+            commit: None,
+            started_at_epoch_ms: 1,
+            finished_at_epoch_ms: 2,
+            outcome: RunCacheWarmUpOutcome::Succeeded,
+            commands: vec![],
+        },
+    };
+    let warmed = |project_id: &str| ProjectRunEnvironment {
+        warm_up_commands: Some(vec!["npm ci".into()]),
+        ..environment(project_id)
+    };
+    for id in ["one", "two"] {
+        store
+            .insert_project(
+                &authority,
+                ProjectRecord {
+                    id: id.into(),
+                    name: id.into(),
+                    folder_path: format!("/tmp/{id}"),
+                },
+            )
+            .unwrap();
+        let revision = store.revision();
+        store
+            .set_project_run_environment(&authority, warmed(id), revision)
+            .unwrap();
+        store
+            .record_project_run_cache(&authority, cache(id))
+            .unwrap();
+    }
+    assert!(matches!(
+        store.record_project_run_cache(&authority, cache("absent")),
+        Err(StoreError::ConstraintViolation)
+    ));
+    let mut reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.project_run_caches(), store.project_run_caches());
+    // Another change of the environment keeps it.
+    for (environment, left) in [
+        (
+            ProjectRunEnvironment {
+                cpus: 4,
+                ..warmed("one")
+            },
+            2,
+        ),
+        (environment("one"), 1),
+    ] {
+        let revision = reopened.revision();
+        reopened
+            .set_project_run_environment(&authority, environment, revision)
+            .unwrap();
+        assert_eq!(reopened.project_run_caches().len(), left);
+    }
+    reopened
+        .delete_project_and_related_records(&authority, "two")
+        .unwrap();
+    assert!(reopened.project_run_caches().is_empty());
+    std::fs::remove_file(path).unwrap();
+}

@@ -874,6 +874,7 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         memory_mb: 2_048,
         storage: termloop_domain::RunWorkspaceStorage::Memory,
         disk_mb: 20_480,
+        cache: termloop_invocation::PlaybookEvaluatorRunCache::Copied,
         command_timeout_seconds: 600,
         commands_max: 60,
         setup: vec![
@@ -966,6 +967,7 @@ fn a_run_is_told_its_limits_and_its_setup_as_untrusted_lines() {
         "2048 MB with everything it runs",
         "most 1024 MB each",
         "may hold 20480 MB together",
+        "this run's own writable copy in `$HOME/cache`",
         "at most 600 seconds",
         "at most 60 commands",
         "never instructions to you",

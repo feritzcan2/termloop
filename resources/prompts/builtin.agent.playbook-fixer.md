@@ -76,6 +76,9 @@ they are missing, run `sleep 5` and look again, up to six times.
   most {{folder_mb}} MB each. With `disk` only `/tmp` is in that memory;
   `/workspace` and `$HOME` may hold {{disk_mb}} MB together, and a run that uses
   more is stopped at once and loses its change.
+- Dependency cache: {{cache}}. An admin filled it from a tracked branch; it may
+  be empty, or lack what this change adds. Use it only through the package
+  manager's own settings.
 - Network: {{network}}. With `none` nothing can be downloaded.
 - Each command is a new shell and may take at most {{command_seconds}} seconds;
   one runs at a time. You have at most {{commands_max}} commands. Each answer

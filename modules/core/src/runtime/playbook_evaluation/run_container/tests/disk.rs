@@ -36,6 +36,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         run_id: "check-1".into(),
         environment: on_disk(),
         source: "/state/slot".into(),
+        cache: RunCacheMount::None,
     };
     let volumes = run_volumes("name-1", &request);
     assert_eq!(
@@ -462,6 +463,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
                     ..on_disk()
                 },
                 source: folders.source(),
+                cache: RunCacheMount::None,
             })
             .expect("the container starts")
             .container

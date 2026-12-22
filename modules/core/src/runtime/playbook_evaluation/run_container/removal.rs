@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes};
+use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,7 +22,7 @@ impl RunParts {
     pub(super) fn of(name: &str, request: &RunContainerRequest) -> Self {
         let volumes = run_volumes(name, request);
         let mut containers = vec![name.to_owned()];
-        if !volumes.is_empty() {
+        if !writable_volumes(name, request).is_empty() {
             containers.push(prepare_name(name));
         }
         Self {

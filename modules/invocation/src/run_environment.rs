@@ -25,9 +25,19 @@ pub struct PlaybookEvaluatorRunEnvironment {
     pub memory_mb: u32,
     pub storage: termloop_domain::RunWorkspaceStorage,
     pub disk_mb: u32,
+    pub cache: PlaybookEvaluatorRunCache,
     pub command_timeout_seconds: u32,
     pub commands_max: u32,
     pub setup: Vec<PlaybookEvaluatorSetupCommand>,
+}
+
+/// The Project's dependency cache, as the run finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybookEvaluatorRunCache {
+    None,
+    ReadOnly,
+    /// Read-only, and copied to a folder of the run's own.
+    Copied,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +116,17 @@ pub(super) fn bind_run_environment(
         ("memory_mb", environment.memory_mb.to_string()),
         ("folder_mb", (environment.memory_mb / 2).to_string()),
         ("disk_mb", environment.disk_mb.to_string()),
+        (
+            "cache",
+            match environment.cache {
+                PlaybookEvaluatorRunCache::None => "this Project has none",
+                PlaybookEvaluatorRunCache::ReadOnly => "`/cache`, read-only",
+                PlaybookEvaluatorRunCache::Copied => {
+                    "`/cache`, read-only, and this run's own writable copy in `$HOME/cache`"
+                }
+            }
+            .to_owned(),
+        ),
         (
             "network",
             match environment.network {

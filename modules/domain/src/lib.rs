@@ -71,6 +71,11 @@ pub use playbook_fixer::{
 };
 mod playbook_run_commands;
 pub use playbook_run_commands::PlaybookRunCommands;
+mod run_cache;
+pub use run_cache::{
+    ProjectRunCache, RUN_CACHE_OUTPUT_MAX_BYTES, RunCacheCommand, RunCacheCommandOutcome,
+    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
+};
 mod run_environment;
 pub use run_environment::{
     ProjectRunEnvironment, RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,

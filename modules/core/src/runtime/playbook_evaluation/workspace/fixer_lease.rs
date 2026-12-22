@@ -8,6 +8,7 @@ use termloop_domain::{PlaybookRunCommands, ProjectRunEnvironment};
 
 use super::{
     EvaluationCommit, EvaluationWorkspacePlan, Lease, NO_FREE_WORKSPACE, PreparedEvaluation,
+    RunContainerPlan,
 };
 use crate::CoreRuntime;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
@@ -39,6 +40,7 @@ impl CoreRuntime {
             .free_slot(project_id)
             .filter(|_| !pool.containers_are_full())
             .ok_or(NO_FREE_WORKSPACE)?;
+        let cache = self.run_cache_mount(project_id);
         let request = self
             .evaluation_workspace_request(
                 run_id,
@@ -59,6 +61,7 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
+                cache: cache.volume().map(str::to_owned),
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),
@@ -68,7 +71,11 @@ impl CoreRuntime {
             provider,
             ci_source,
             request,
-            run: Some((containers, environment)),
+            run: Some(RunContainerPlan {
+                containers,
+                environment,
+                cache,
+            }),
         })
     }
 

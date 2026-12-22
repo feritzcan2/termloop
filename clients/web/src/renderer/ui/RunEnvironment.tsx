@@ -2,10 +2,13 @@ import { useEffect, useId, useState } from "react";
 import type { ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import {
-  DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
+  CACHE_EXAMPLES, DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
   type RunEnvironmentDraft, type RunEnvironmentPort, type RunEnvironmentStatus,
 } from "../state/run-environment.js";
 import { loadedFrom, type Loaded } from "./parts.js";
+import { RunCachePanel } from "./RunCache.js";
+
+type Network = ProjectRunEnvironmentDto["network"];
 
 /** Where other parts of the settings page point to. */
 export const RUN_ENVIRONMENT_SECTION_ID = "run-environment";
@@ -36,11 +39,14 @@ export function RunEnvironmentSection(props: { projectId: string; access: RunEnv
 
 export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess; onSaved?: (() => void) | undefined }) {
   const { status, access } = props;
+  const [saved, setSaved] = useState(status.configuration);
   return <>
     <p className={status.runtime.state === "available" ? "field-hint" : "access-notice"} role="status">{runtimeSentence(status.runtime)}</p>
     {access.admin && access.port
-      ? <RunEnvironmentForm saved={status.configuration} port={access.port} connected={access.connected} onSaved={props.onSaved} />
+      ? <RunEnvironmentForm saved={status.configuration} branches={status.cache?.branches ?? []} onSaved={(value) => { setSaved(value); props.onSaved?.(); }} port={access.port} connected={access.connected} />
       : <RunEnvironmentFacts value={status.configuration} />}
+    {status.cache && saved.enabled && saved.warmUpCommands?.length
+      ? <RunCachePanel projectId={saved.projectId} cache={status.cache} port={access.port} admin={access.admin} connected={access.connected} /> : null}
   </>;
 }
 
@@ -70,6 +76,10 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
       <p className="field-hint">Setup commands</p>
       <pre className="team-instructions">{value.setupCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
     </> : null}
+    {value.warmUpCommands?.length ? <>
+      <p className="field-hint">Warm-up commands, which fill the dependency cache at /cache (network: {value.warmUpNetwork === "open" ? OPEN_NETWORK_NOTE : "none"}){value.cacheCopy ? ". Each run gets its own writable copy at ~/cache." : ""}</p>
+      <pre className="team-instructions">{value.warmUpCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
+    </> : null}
     {value.fixerAttemptsMax !== undefined ? <p className="field-hint">Fix attempts for each blocked step of a change: {value.fixerAttemptsMax}</p> : null}
     {value.protectedPaths?.length ? <>
       <p className="field-hint">Paths no agent may change</p>
@@ -78,7 +88,21 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
   </>;
 }
 
-function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunEnvironmentPort; connected: boolean; onSaved: (() => void) | undefined }) {
+function NetworkChoice(props: { legend: string; name: string; value: Network; disabled: boolean; onChange: (value: Network) => void }) {
+  return <fieldset className="setup-fieldset team-permissions">
+    <legend>{props.legend}</legend>
+    <ul className="setup-options">
+      {([["none", "None", "Commands reach no network. The image or the setup must hold what they need."], ["open", "Open", OPEN_NETWORK_NOTE]] as const).map(([value, label, hint]) => <li key={value}>
+        <label className="setup-option setup-template">
+          <input type="radio" name={props.name} checked={props.value === value} disabled={props.disabled} onChange={() => props.onChange(value)} />
+          <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
+        </label>
+      </li>)}
+    </ul>
+  </fieldset>;
+}
+
+function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; branches: readonly string[]; onSaved: (value: ProjectRunEnvironmentDto) => void; port: RunEnvironmentPort; connected: boolean }) {
   const [base, setBase] = useState(props.saved);
   const [draft, setDraft] = useState(() => runEnvironmentDraft(props.saved));
   const [error, setError] = useState<string | null>(null);
@@ -90,6 +114,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
     setError(null);
     setDone(false);
   };
+  const warmsCache = Boolean(draft.warmUpCommands?.trim());
   const next = runEnvironmentOf(base.projectId, draft);
   const unchanged = next.ok && sameRunEnvironment(next.value, base);
   const submit = () => {
@@ -100,9 +125,9 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
       setBusy(false);
       if (!result.ok) { setError(result.message); return; }
       setBase(result.value);
+      props.onSaved(result.value);
       setDraft(runEnvironmentDraft(result.value));
       setDone(true);
-      props.onSaved?.();
     });
   };
   const number = (key: "memoryMb" | "cpus" | "commandTimeoutSeconds" | "totalSeconds", label: string) => <>
@@ -117,17 +142,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
     <label htmlFor={`${id}-image`}>Container image</label>
     <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />
     <p id={`${id}-image-hint`} className="field-hint">With the tools the Project's build and tests need, and a shell. TermLoop never downloads it: pull it on the server first, and again to update it.</p>
-    <fieldset className="setup-fieldset team-permissions">
-      <legend>Network</legend>
-      <ul className="setup-options">
-        {([["none", "None", "Commands reach no network. The image or the setup must hold what they need."], ["open", "Open", OPEN_NETWORK_NOTE]] as const).map(([value, label, hint]) => <li key={value}>
-          <label className="setup-option setup-template">
-            <input type="radio" name={`${id}-network`} checked={draft.network === value} disabled={busy} onChange={() => edit({ network: value })} />
-            <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
-          </label>
-        </li>)}
-      </ul>
-    </fieldset>
+    <NetworkChoice legend="Network" name={`${id}-network`} value={draft.network} disabled={busy} onChange={(network) => edit({ network })} />
     <div className="setup-selects team-selects">
       {number("memoryMb", "Memory (MB)")}
       {number("cpus", "CPUs")}
@@ -149,8 +164,8 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
             </li>)}
           </ul>
         </fieldset>
-        {draft.workspaceStorage === "disk" ? <>
-          <label htmlFor={`${id}-disk`}>Disk per run (MB)</label>
+        {draft.workspaceStorage === "disk" || warmsCache ? <>
+          <label htmlFor={`${id}-disk`}>Disk per run{warmsCache ? " and for the cache" : ""} (MB)</label>
           <input id={`${id}-disk`} inputMode="numeric" autoComplete="off" value={draft.diskMb} disabled={busy} aria-describedby={`${id}-disk-hint`} onChange={(event) => edit({ diskMb: event.target.value })} />
           <p id={`${id}-disk-hint`} className="field-hint">{DISK_BUDGET_NOTE}</p>
         </> : null}
@@ -158,6 +173,32 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
     <label htmlFor={`${id}-setup`}>Setup commands</label>
     <textarea id={`${id}-setup`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={draft.setupCommands} disabled={busy} aria-describedby={`${id}-setup-hint`} onChange={(event) => edit({ setupCommands: event.target.value })} />
     <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run in the container before the agent starts. The agent sees how they went; a failed one does not stop the run.</p>
+    {draft.warmUpCommands !== null ? <>
+      <label htmlFor={`${id}-warm-up`}>Warm-up commands</label>
+      <textarea id={`${id}-warm-up`} className="setup-select team-instructions-input" rows={3} spellCheck={false} value={draft.warmUpCommands} disabled={busy} aria-describedby={`${id}-warm-up-hint`} onChange={(event) => edit({ warmUpCommands: event.target.value })} />
+      <p id={`${id}-warm-up-hint`} className="field-hint">Optional, one per line. They fill a dependency cache at /cache that every run can read and none can change. They run when you warm the cache, on a tracked branch and never on a pull request's code. Removing them removes the cache.</p>
+      <details>
+        <summary>How package managers use it</summary>
+        <ul className="team-list">{CACHE_EXAMPLES.map((example) => <li key={example.tool}>
+          <span>{example.tool}{example.note ? ` (${example.note})` : ""}</span>
+          <span>Warm-up: <code className="setup-command">{example.warmUp}</code><br />Setup or agent: <code className="setup-command">{example.run}</code></span>
+        </li>)}</ul>
+      </details>
+    </> : null}
+    {warmsCache ? <>
+      {draft.warmUpNetwork !== null ? <NetworkChoice legend="Network of the warm-up" name={`${id}-warm-up-network`} value={draft.warmUpNetwork} disabled={busy} onChange={(warmUpNetwork) => edit({ warmUpNetwork })} /> : null}
+      {draft.warmUpBranch !== null ? <>
+        <label htmlFor={`${id}-branch`}>Branch the warm-up runs at</label>
+        <select id={`${id}-branch`} className="setup-select" value={draft.warmUpBranch} disabled={busy} onChange={(event) => edit({ warmUpBranch: event.target.value })}>
+          <option value="">First tracked branch{props.branches[0] ? ` (${cleanLine(props.branches[0], 255)})` : ""}</option>
+          {[...new Set([...props.branches, draft.warmUpBranch])].filter(Boolean).map((branch) => <option key={branch} value={branch}>{cleanLine(branch, 255)}</option>)}
+        </select>
+      </> : null}
+      {draft.cacheCopy !== null ? <label className="setup-option setup-template">
+        <input type="checkbox" checked={draft.cacheCopy && draft.workspaceStorage === "disk"} disabled={busy || draft.workspaceStorage !== "disk"} onChange={(event) => edit({ cacheCopy: event.target.checked })} />
+        <span><strong>Give each run its own writable copy</strong><span className="field-hint">For tools that must write their cache. TermLoop copies /cache to ~/cache in the container before the setup commands. It counts towards the run's disk, and needs files on disk.</span></span>
+      </label> : null}
+    </> : null}
     {draft.fixerAttemptsMax !== null ? <>
       <label htmlFor={`${id}-attempts`}>Fix attempts</label>
       <input id={`${id}-attempts`} inputMode="numeric" autoComplete="off" value={draft.fixerAttemptsMax} disabled={busy} aria-describedby={`${id}-attempts-hint`} onChange={(event) => edit({ fixerAttemptsMax: event.target.value })} />

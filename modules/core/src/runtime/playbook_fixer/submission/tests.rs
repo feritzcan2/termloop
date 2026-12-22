@@ -214,6 +214,7 @@ impl Fixture {
                 ..ProjectRunEnvironment::unconfigured("project")
             },
             source: self.root.join("source"),
+            cache: Default::default(),
         })
         .unwrap()
         .container

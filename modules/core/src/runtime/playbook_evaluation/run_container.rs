@@ -15,16 +15,20 @@ use termloop_domain::ProjectRunEnvironment;
 use termloop_platform::{CommandOutputTail, CommandRequest, CommandTermination};
 
 mod arguments;
+pub mod cache;
 pub(crate) mod changed_files;
 mod disk;
 mod removal;
 
-use super::run_commands::{RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING};
+use super::run_commands::{
+    RUN_CACHE_MISSING, RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING,
+};
 use super::run_output::{bounded_output, split};
 use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
-    volume_arguments,
+    volume_arguments, writable_volumes,
 };
+use cache::{COPY_CACHE, RunCacheMount, cache_volume_arguments};
 use disk::DiskBudget;
 use removal::RunParts;
 
@@ -109,6 +113,8 @@ pub enum RunContainerFailure {
     CopyFailed,
     /// The copy of the commit or the setup was over the disk budget.
     DiskLimit,
+    /// The engine no longer has the Project's cache volume.
+    CacheMissing,
 }
 
 impl RunContainerFailure {
@@ -119,6 +125,7 @@ impl RunContainerFailure {
             Self::ImageMissing => RUN_IMAGE_MISSING,
             Self::CreateFailed | Self::CopyFailed => RUN_CONTAINER_FAILED,
             Self::DiskLimit => RUN_DISK_LIMIT,
+            Self::CacheMissing => RUN_CACHE_MISSING,
         }
     }
 }
@@ -304,6 +311,11 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
+        if let RunCacheMount::ReadOnly(volume) = &request.cache
+            && !self.has_volume(volume)?
+        {
+            return Err(RunContainerFailure::CacheMissing);
+        }
         let name = format!(
             "{}{}",
             self.name_prefix,
@@ -317,7 +329,7 @@ impl ContainerRuntime {
             return Err(failure);
         }
         let total = Duration::from_secs(request.environment.total_seconds.into());
-        let folders = run_volumes(&name, request)
+        let folders = writable_volumes(&name, request)
             .into_iter()
             .map(|(_, folder)| folder)
             .collect();
@@ -327,6 +339,7 @@ impl ContainerRuntime {
             parts,
             disk: DiskBudget::new(folders, request.environment.effective_disk_mb()),
             environment: request.environment.clone(),
+            reads_cache: request.cache.is_for_reading(),
             ends_at_epoch_ms: termloop_platform::current_epoch_ms()
                 .saturating_add(total.as_millis() as u64),
             ends_at: Instant::now() + total,
@@ -355,16 +368,29 @@ impl ContainerRuntime {
     ) -> Result<(), RunContainerFailure> {
         let arguments = create_arguments(self.program, server_id, name, request)
             .ok_or(RunContainerFailure::CreateFailed)?;
-        let volumes = run_volumes(name, request);
-        for (volume, _) in &volumes {
-            self.created(&volume_arguments(server_id, volume, request))?;
+        for (volume, _) in run_volumes(name, request) {
+            self.created(&volume_arguments(server_id, &volume, request))?;
         }
+        if let RunCacheMount::Fill(volume) = &request.cache {
+            self.created(&cache_volume_arguments(
+                server_id,
+                volume,
+                &request.environment.project_id,
+            ))?;
+        }
+        let volumes = writable_volumes(name, request);
         if !volumes.is_empty() {
             self.created(&prepare_arguments(server_id, name, request, &volumes))?;
         }
         self.created(&arguments)?;
-        self.call(&["exec", "--", name, "sh", "-c", COPY], COPY_TIMEOUT)
-            .is_some_and(|answer| answer.success())
+        let copies_cache = request.cache.is_for_reading() && request.environment.copies_cache();
+        [Some(COPY), copies_cache.then_some(COPY_CACHE)]
+            .into_iter()
+            .flatten()
+            .all(|script| {
+                self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
+                    .is_some_and(|answer| answer.success())
+            })
             .then_some(())
             .ok_or(RunContainerFailure::CopyFailed)
     }
@@ -397,6 +423,7 @@ pub struct RunContainerRequest {
     pub environment: ProjectRunEnvironment,
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
+    pub cache: RunCacheMount,
 }
 
 /// A container ready for its evaluator, with how its setup went.
@@ -469,6 +496,7 @@ pub struct RunContainer {
     /// `None` when nothing of it is on disk.
     disk: Option<DiskBudget>,
     environment: ProjectRunEnvironment,
+    reads_cache: bool,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
     state: Mutex<RunState>,
@@ -500,11 +528,17 @@ impl RunContainer {
         &self,
         setup: &[termloop_invocation::PlaybookEvaluatorSetupCommand],
     ) -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
+        use termloop_invocation::PlaybookEvaluatorRunCache as Cache;
         termloop_invocation::PlaybookEvaluatorRunEnvironment {
             network: self.environment.network,
             memory_mb: self.environment.memory_mb,
             storage: self.environment.effective_workspace_storage(),
             disk_mb: self.environment.effective_disk_mb(),
+            cache: match (self.reads_cache, self.environment.copies_cache()) {
+                (false, _) => Cache::None,
+                (true, false) => Cache::ReadOnly,
+                (true, true) => Cache::Copied,
+            },
             command_timeout_seconds: self.environment.command_timeout_seconds,
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
@@ -523,17 +557,30 @@ impl RunContainer {
     }
 
     fn set_up(&self) -> Vec<termloop_invocation::PlaybookEvaluatorSetupCommand> {
+        // Setup may use half of the run; the rest is for the agent.
+        let time = Duration::from_secs(self.environment.total_seconds.into()) / 2;
+        self.run_configured(time, RUN_SETUP_OUTPUT_MAX_BYTES, false)
+    }
+
+    /// Runs the commands an admin configured, in order, within `time` and
+    /// with `output_max_bytes` of output between them. The caller has the
+    /// container to itself.
+    fn run_configured(
+        &self,
+        time: Duration,
+        output_max_bytes: usize,
+        stop_at_failure: bool,
+    ) -> Vec<termloop_invocation::PlaybookEvaluatorSetupCommand> {
         use termloop_invocation::PlaybookEvaluatorSetupOutcome as Outcome;
         let commands = &self.environment.setup_commands;
-        let output_max_bytes = RUN_SETUP_OUTPUT_MAX_BYTES / commands.len().max(1);
-        // Setup may use half of the run; the rest is for the agent.
-        let ends_at =
-            Instant::now() + Duration::from_secs(self.environment.total_seconds.into()) / 2;
+        let output_max_bytes = output_max_bytes / commands.len().max(1);
+        let ends_at = Instant::now() + time;
+        let mut stopped = false;
         commands
             .iter()
             .map(|command| {
                 let left = ends_at.saturating_duration_since(Instant::now());
-                let ran = (left >= Duration::from_secs(1) && !self.is_closed())
+                let ran = (!stopped && left >= Duration::from_secs(1) && !self.is_closed())
                     .then(|| {
                         let timeout = left.min(self.command_timeout());
                         self.execute(command, timeout, output_max_bytes).ok()
@@ -544,6 +591,7 @@ impl RunContainer {
                     Some((None, output, _)) => (Outcome::TimedOut, output),
                     Some((Some(code), output, _)) => (Outcome::Exited(code), output),
                 };
+                stopped |= stop_at_failure && outcome != Outcome::Exited(0);
                 termloop_invocation::PlaybookEvaluatorSetupCommand {
                     command: command.clone(),
                     outcome,

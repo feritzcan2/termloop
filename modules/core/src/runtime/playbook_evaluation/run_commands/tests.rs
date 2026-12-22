@@ -26,7 +26,7 @@ pub(crate) struct Run {
     pub(crate) runtime: CoreRuntime,
     pub(crate) root: PathBuf,
     pub(crate) project: String,
-    cli: Arc<FakeCli>,
+    pub(crate) cli: Arc<FakeCli>,
 }
 
 impl Drop for Run {
@@ -35,7 +35,7 @@ impl Drop for Run {
     }
 }
 
-fn configuration(project: &str) -> ProjectRunEnvironment {
+pub(crate) fn configuration(project: &str) -> ProjectRunEnvironment {
     ProjectRunEnvironment {
         enabled: true,
         image: "node:22".into(),
@@ -111,7 +111,7 @@ impl Run {
             .unwrap();
     }
 
-    fn save(&mut self, configuration: ProjectRunEnvironment) {
+    pub(crate) fn save(&mut self, configuration: ProjectRunEnvironment) {
         let revision = self.runtime.state_revision();
         self.runtime
             .handle(
@@ -132,7 +132,7 @@ impl Run {
     }
 
     /// The wait reason of a claimed step that gets no workspace.
-    fn wait_reason(&mut self, claim: &StewardRoutineClaim) -> String {
+    pub(crate) fn wait_reason(&mut self, claim: &StewardRoutineClaim) -> String {
         let EvaluationWorkspaceStep::Answered(result) =
             self.runtime.lease_evaluation_workspace(claim).unwrap()
         else {
@@ -321,6 +321,7 @@ fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
         (RunContainerFailure::CreateFailed, RUN_CONTAINER_FAILED),
         (RunContainerFailure::CopyFailed, RUN_CONTAINER_FAILED),
         (RunContainerFailure::DiskLimit, RUN_DISK_LIMIT),
+        (RunContainerFailure::CacheMissing, RUN_CACHE_MISSING),
     ] {
         let mut run = Run::new("run");
         run.enable();
@@ -609,6 +610,10 @@ fn the_configuration_is_validated_and_revision_checked() {
             fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
             workspace_storage: Some(RunWorkspaceStorage::Memory),
             disk_mb: Some(termloop_domain::RUN_DISK_DEFAULT_MB),
+            warm_up_commands: Some(vec![]),
+            warm_up_network: Some(RunNetwork::None),
+            warm_up_branch: Some(String::new()),
+            cache_copy: Some(false),
             ..configuration(&project)
         })
         .unwrap()
@@ -625,6 +630,10 @@ fn the_configuration_is_validated_and_revision_checked() {
     fixing.fixer_attempts_max = Some(0);
     fixing.workspace_storage = Some(RunWorkspaceStorage::Disk);
     fixing.disk_mb = Some(50_000);
+    fixing.warm_up_commands = Some(vec![" npm ci ".into()]);
+    fixing.warm_up_network = Some(RunNetwork::Open);
+    fixing.warm_up_branch = Some("main".into());
+    fixing.cache_copy = Some(true);
     let revision = run.runtime.state_revision();
     set(&mut run, revision, &fixing).unwrap();
     let revision = run.runtime.state_revision();
@@ -634,6 +643,10 @@ fn the_configuration_is_validated_and_revision_checked() {
     assert_eq!(kept["fixerAttemptsMax"], 0);
     assert_eq!(kept["workspaceStorage"], "disk");
     assert_eq!(kept["diskMb"], 50_000);
+    assert_eq!(kept["warmUpCommands"], json!(["npm ci"]));
+    assert_eq!(kept["warmUpNetwork"], "open");
+    assert_eq!(kept["warmUpBranch"], "main");
+    assert_eq!(kept["cacheCopy"], true);
     let revision = run.runtime.state_revision();
     for (paths, attempts, field) in [
         (vec!["/etc/**".to_owned()], 1, "protectedPaths: "),

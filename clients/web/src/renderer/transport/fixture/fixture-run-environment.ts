@@ -1,4 +1,4 @@
-import type { ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ProjectRunCacheDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
 
 export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto {
@@ -8,15 +8,40 @@ export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto 
     commandTimeoutSeconds: 600, totalSeconds: 1_800, setupCommands: enabled ? ["npm ci --offline"] : [],
     protectedPaths: [".github/**", "**/CLAUDE.md"], fixerAttemptsMax: 2,
     workspaceStorage: enabled ? "disk" : "memory", diskMb: 20_480,
+    warmUpCommands: enabled ? ["npm ci --cache /cache/npm"] : [], warmUpNetwork: enabled ? "open" : "none", warmUpBranch: "", cacheCopy: enabled,
+  };
+}
+
+export function fixtureCache(projectId: string, now: number): ProjectRunCacheDto {
+  if (projectId !== "proj-payments") return { branches: ["main"] };
+  const at = now - 3 * 3_600_000;
+  return {
+    branches: ["main", "release/2.0"],
+    current: { branch: "main", commit: "3f2a9c41d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0", warmedAtEpochMs: at },
+    lastWarmUp: {
+      branch: "main", commit: "3f2a9c41d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0", startedAtEpochMs: at - 42_000, finishedAtEpochMs: at, outcome: "succeeded",
+      commands: [{ command: "npm ci --cache /cache/npm", outcome: "exited", exitCode: 0, output: "added 412 packages in 38s" }],
+    },
   };
 }
 
 /** Run environments in memory, on a server whose container engine answers. */
 export function fixtureRunEnvironment(admin: boolean): RunEnvironmentPort {
   const saved = new Map<string, ProjectRunEnvironmentDto>();
+  const warming = new Map<string, number>();
   const settle = <T>(value: RunEnvironmentResult<T>) => new Promise<RunEnvironmentResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   return {
-    read: (projectId) => settle({ ok: true, value: { configuration: saved.get(projectId) ?? fixtureEnvironment(projectId), runtime: { program: "docker", state: "available" } } }),
+    read: (projectId) => {
+      const since = warming.get(projectId);
+      const still = since !== undefined && Date.now() - since < 4_000;
+      const cache = { ...fixtureCache(projectId, Date.now()), ...(still ? { warmingSinceEpochMs: since } : {}) };
+      return settle({ ok: true, value: { configuration: saved.get(projectId) ?? fixtureEnvironment(projectId), runtime: { program: "docker", state: "available" }, cache } });
+    },
+    warmCache: (projectId) => {
+      if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot warm the cache." });
+      warming.set(projectId, Date.now());
+      return settle({ ok: true, value: null });
+    },
     save: (_base, next) => {
       if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot change settings." });
       saved.set(next.projectId, next);

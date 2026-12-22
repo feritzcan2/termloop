@@ -16,6 +16,7 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   runImageMissing: "The run environment's image is not on the server.",
   runContainerFailed: "The container for this step's commands could not be started.",
   runDiskLimit: "This step's run used more disk than the run environment allows and was stopped.",
+  runCacheMissing: "The Project's dependency cache is gone from the container engine and must be warmed again.",
 };
 
 export function PlaybookEvaluationStatus(props: {

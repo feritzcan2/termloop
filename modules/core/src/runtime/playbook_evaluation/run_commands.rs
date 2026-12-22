@@ -17,7 +17,7 @@ use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
 
-/// Runs with a container, of all Projects together and those being removed
+/// Runs and cache warm-ups with a container, of all Projects together and those being removed
 /// included. The short container that readies a run's volumes belongs to its
 /// run and exists only before the run's own.
 pub const RUN_CONTAINERS_MAX: usize = 4;
@@ -32,15 +32,18 @@ pub(crate) const RUN_IMAGE_MISSING: &str = "runImageMissing";
 pub(crate) const RUN_CONTAINER_FAILED: &str = "runContainerFailed";
 /// The run used more disk than its Project allows, or could not be measured.
 pub(crate) const RUN_DISK_LIMIT: &str = "runDiskLimit";
+/// The Project's cache is gone from the engine; warming it again makes one.
+pub(crate) const RUN_CACHE_MISSING: &str = "runCacheMissing";
 const RUN_ENDED_OVER_DISK_LIMIT: &str =
     "The run used more disk than the Project's run environment allows and was stopped.";
 /// What an admin fixes with the Project's run environment.
-const RUN_ENVIRONMENT_REASONS: [&str; 5] = [
+const RUN_ENVIRONMENT_REASONS: [&str; 6] = [
     RUN_ENVIRONMENT_MISSING,
     CONTAINER_RUNTIME_UNAVAILABLE,
     RUN_IMAGE_MISSING,
     RUN_CONTAINER_FAILED,
     RUN_DISK_LIMIT,
+    RUN_CACHE_MISSING,
 ];
 
 /// A container whose run is over. Its workspace and its place among
@@ -99,10 +102,8 @@ impl CoreRuntime {
         &self,
         project_id: &str,
     ) -> Result<ProjectRunEnvironment, &'static str> {
-        self.store
-            .project_run_environments()
-            .iter()
-            .find(|environment| environment.project_id == project_id && environment.enabled)
+        self.saved_run_environment(project_id)
+            .filter(|environment| environment.enabled)
             .map(ProjectRunEnvironment::for_commands)
             .ok_or(RUN_ENVIRONMENT_MISSING)
     }

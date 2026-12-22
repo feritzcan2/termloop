@@ -27,6 +27,7 @@ fn context() -> PlaybookFixerContext {
                 memory_mb: 2_048,
                 storage: termloop_domain::RunWorkspaceStorage::Memory,
                 disk_mb: 20_480,
+                cache: termloop_invocation::PlaybookEvaluatorRunCache::Copied,
                 command_timeout_seconds: 300,
                 commands_max: 40,
                 setup: vec![],

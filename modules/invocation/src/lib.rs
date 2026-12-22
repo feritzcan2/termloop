@@ -43,7 +43,8 @@ pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
 pub use run_environment::{
-    PlaybookEvaluatorRunEnvironment, PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome,
+    PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment, PlaybookEvaluatorSetupCommand,
+    PlaybookEvaluatorSetupOutcome,
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 

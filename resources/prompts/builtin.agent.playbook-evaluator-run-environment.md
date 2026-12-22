@@ -21,6 +21,9 @@ stays limited as described above; never try to build or test with it.
   most {{folder_mb}} MB each. With `disk` only `/tmp` is in that memory;
   `/workspace` and `$HOME` may hold {{disk_mb}} MB together, and a run that uses
   more is stopped at once and can run nothing more.
+- Dependency cache: {{cache}}. An admin filled it from a tracked branch; it may
+  be empty, or lack what this change adds. Use it only through the package
+  manager's own settings.
 - Network: {{network}}. With `none` nothing can be downloaded: a command that
   needs a dependency the image or the setup did not provide fails for that
   reason, not because of the change.

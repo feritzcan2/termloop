@@ -30,6 +30,7 @@ use termloop_domain::{
 
 use super::commit_ci::{CommitCiSource, read_commit_ci};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
+use super::run_container::cache::RunCacheMount;
 use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
     RunContainerFailure, RunContainerRequest,
@@ -187,6 +188,8 @@ pub(super) struct Lease {
     pub(super) session_id: Option<String>,
     /// The run environment the step's agent needed when it was leased.
     run: Option<ProjectRunEnvironment>,
+    /// The cache volume the run reads or fills, which stays until then.
+    pub(super) cache: Option<String>,
     /// Taken when the run ends; the lease then lasts until it is removed.
     pub(super) container: Option<Arc<RunContainer>>,
     /// Its container is being removed.
@@ -195,9 +198,32 @@ pub(super) struct Lease {
     commands: PlaybookRunCommands,
 }
 
+impl Lease {
+    /// One no evaluator settles: the warm-up itself ends it.
+    pub(super) fn for_warm_up(
+        project_id: String,
+        slot: usize,
+        commit: EvaluationCommit,
+        environment: ProjectRunEnvironment,
+        cache: String,
+    ) -> Self {
+        Self {
+            project_id,
+            slot,
+            commit,
+            prepared: None,
+            session_id: None,
+            run: Some(environment),
+            cache: Some(cache),
+            container: None,
+            ending: false,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct EvaluationWorkspacePool {
-    provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
+    pub(super) provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
     /// Where CI results are read. Without it they are given as not read.
     pub(super) ci_source: Option<Arc<dyn CommitCiSource>>,
     /// By run: the step check an evaluator answers.
@@ -206,11 +232,12 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) containers: Option<Arc<ContainerRuntime>>,
     /// Containers of ended runs, until the server takes them to remove them.
     pub(super) ended_containers: Vec<EndedRunContainer>,
+    pub(super) caches: super::cache_warm_up::RunCaches,
 }
 
 impl EvaluationWorkspacePool {
     /// Every place for a container is taken, those being removed included.
-    fn containers_are_full(&self) -> bool {
+    pub(super) fn containers_are_full(&self) -> bool {
         self.leases
             .values()
             .filter(|lease| lease.run.is_some())
@@ -218,7 +245,7 @@ impl EvaluationWorkspacePool {
             >= RUN_CONTAINERS_MAX
     }
 
-    fn free_slot(&self, project_id: &str) -> Option<usize> {
+    pub(super) fn free_slot(&self, project_id: &str) -> Option<usize> {
         (0..EVALUATION_WORKSPACES_PER_PROJECT).find(|slot| {
             !self
                 .leases
@@ -242,7 +269,14 @@ pub struct EvaluationWorkspacePlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
     ci_source: Option<Arc<dyn CommitCiSource>>,
     request: EvaluationWorkspaceRequest,
-    run: Option<(Arc<ContainerRuntime>, ProjectRunEnvironment)>,
+    run: Option<RunContainerPlan>,
+}
+
+/// The container a leased run gets.
+pub(super) struct RunContainerPlan {
+    pub(super) containers: Arc<ContainerRuntime>,
+    pub(super) environment: ProjectRunEnvironment,
+    pub(super) cache: RunCacheMount,
 }
 
 impl EvaluationWorkspacePlan {
@@ -259,11 +293,12 @@ impl EvaluationWorkspacePlan {
         );
         let run = self
             .run
-            .map(|(containers, environment)| {
-                containers.start(&RunContainerRequest {
+            .map(|run| {
+                run.containers.start(&RunContainerRequest {
                     run_id: self.request.run_id.clone(),
-                    environment,
+                    environment: run.environment,
                     source: PathBuf::from(&workspace.directory),
+                    cache: run.cache,
                 })
             })
             .transpose()
@@ -335,10 +370,11 @@ impl CoreRuntime {
             Some(environment) => {
                 let containers = pool.containers.clone();
                 match environment.and_then(|environment| {
-                    Ok((
-                        containers.ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?,
+                    Ok(RunContainerPlan {
+                        containers: containers.ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?,
                         environment,
-                    ))
+                        cache: self.run_cache_mount(&capability.project_id),
+                    })
                 }) {
                     Ok(run) => Some(run),
                     Err(reason) => {
@@ -385,13 +421,16 @@ impl CoreRuntime {
                 commit: request.commit.clone(),
                 prepared: None,
                 session_id: None,
-                run: run.as_ref().map(|(_, environment)| environment.clone()),
+                run: run.as_ref().map(|run| run.environment.clone()),
+                cache: run
+                    .as_ref()
+                    .and_then(|run| run.cache.volume().map(str::to_owned)),
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),
             },
         );
-        if let Some((_, environment)) = &run {
+        if let Some(RunContainerPlan { environment, .. }) = &run {
             self.set_check_deadline(
                 capability,
                 now.saturating_add(RUN_PREPARATION_ALLOWANCE_MS)

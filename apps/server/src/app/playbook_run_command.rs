@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
-    ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES,
-    RunCommandRefusal,
+    CacheWarmUpEnd, ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError,
+    RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
 };
 
 use super::AppState;
@@ -89,25 +89,104 @@ pub(super) async fn run(
 /// Records that the caller's run ended for its disk use, then stops its agent
 /// and lets clients see why the step waits.
 async fn end_over_disk_limit(token: &str, state: &AppState) {
-    let state_revision = {
-        let mut core = state.core.lock().await;
-        core.end_run_over_disk_limit(token);
-        core.state_revision()
-    };
+    state.core.lock().await.end_run_over_disk_limit(token);
     tracing::warn!("a run used more disk than its Project allows and was stopped");
-    super::invalidation::queue_invalidation(
-        &state.invalidation_requests,
-        super::invalidation::InvalidationRequest {
-            topics: vec![ProjectionTopic::Routine, ProjectionTopic::Playbook],
-            state_revision,
-            observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
-        },
+    invalidate(
+        state,
+        vec![ProjectionTopic::Routine, ProjectionTopic::Playbook],
     )
     .await;
     let state = state.clone();
     tokio::spawn(async move {
         super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
         state.tracker_runtime_wake.notify_one();
+    });
+}
+
+async fn invalidate(state: &AppState, topics: Vec<ProjectionTopic>) {
+    let state_revision = state.core.lock().await.state_revision();
+    super::invalidation::queue_invalidation(
+        &state.invalidation_requests,
+        super::invalidation::InvalidationRequest {
+            topics,
+            state_revision,
+            observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+        },
+    )
+    .await;
+}
+
+/// `project.runCacheWarm`: starts filling the Project's dependency cache in
+/// the background, or says why not.
+pub(super) async fn warm_cache(params: Value, state: &AppState) -> Result<Value, CoreError> {
+    let plan = match state.core.lock().await.begin_cache_warm_up(&params)? {
+        Ok(plan) => plan,
+        Err(reason) => return Ok(json!({ "started": false, "reason": reason })),
+    };
+    let project_id = plan.project_id().to_owned();
+    let run_id = plan.run_id().to_owned();
+    invalidate(state, vec![ProjectionTopic::Project]).await;
+    let state = state.clone();
+    tokio::spawn(async move {
+        let end = tokio::task::spawn_blocking(move || plan.run())
+            .await
+            .unwrap_or_else(|_| CacheWarmUpEnd::lost());
+        let finished = state
+            .core
+            .lock()
+            .await
+            .finish_cache_warm_up(&project_id, &run_id, end);
+        if let Err(error) = finished {
+            tracing::warn!(%error, "the end of a cache warm-up could not be recorded");
+        }
+        invalidate(
+            &state,
+            vec![
+                ProjectionTopic::Project,
+                ProjectionTopic::Routine,
+                ProjectionTopic::Playbook,
+            ],
+        )
+        .await;
+        remove_ended_containers(&state).await;
+        state.tracker_runtime_wake.notify_one();
+    });
+    Ok(json!({ "started": true }))
+}
+
+/// Removes the cache volumes nobody reads any more, in the background.
+async fn collect_caches(state: &AppState) {
+    let runtime = {
+        let mut core = state.core.lock().await;
+        if !core.cache_collection_is_due() {
+            return;
+        }
+        core.run_containers()
+    };
+    let Some(runtime) = runtime else {
+        return;
+    };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let listing = runtime.clone();
+        let Ok(Some(listed)) = tokio::task::spawn_blocking(move || listing.cache_volumes()).await
+        else {
+            return;
+        };
+        // Asked after the listing, so a volume made meanwhile is not in it.
+        let unneeded = state.core.lock().await.unneeded_cache_volumes(listed);
+        let removed = tokio::task::spawn_blocking(move || {
+            unneeded.iter().fold(true, |gone, volume| {
+                runtime.remove_cache_volume(volume) && gone
+            })
+        })
+        .await
+        .unwrap_or(false);
+        if removed {
+            state.core.lock().await.cache_collection_succeeded();
+        } else {
+            tracing::warn!("a dependency cache nobody reads could not be removed yet");
+        }
     });
 }
 
@@ -132,7 +211,9 @@ pub(super) fn streamed(work: impl Future<Output = Response> + Send + 'static) ->
 }
 
 /// Removes the containers of runs that ended, then frees their workspaces.
+/// Also the regular look for dependency caches nobody reads any more.
 pub(super) async fn remove_ended_containers(state: &AppState) {
+    collect_caches(state).await;
     let ended = state.core.lock().await.take_ended_run_containers();
     for ended in ended {
         let state = state.clone();
