@@ -22,6 +22,7 @@ mod task;
 pub(crate) mod task_branch;
 pub(crate) mod task_landing;
 mod task_source;
+mod team_agent;
 mod terminal_restore;
 mod tracker;
 pub(crate) mod verdict_publication;

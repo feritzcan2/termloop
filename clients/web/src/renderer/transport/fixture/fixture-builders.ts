@@ -27,6 +27,8 @@ export type MilestoneSpec = Readonly<{
   approver?: string;
   check?: PlaybookDeterministicCheckDto;
   completeWhen?: string;
+  /** The Team agent that decides it. */
+  teamAgentId?: string;
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -94,6 +96,7 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     approver: spec.approver ?? null,
     deterministicCheck: spec.check ?? null,
     agentReport: "off",
+    ...(spec.teamAgentId ? { teamAgentId: spec.teamAgentId } : {}),
   };
 }
 
@@ -145,7 +148,7 @@ function candidate(spec: ChangeSpec, sourceId: string): TaskSourcePullRequestCan
 
 function progress(taskId: string, answer: AnswerSpec, gate: PlaybookMilestoneDto): PlaybookStepProgressDto {
   return {
-    evaluator: answer.evaluator ?? (gate.deterministicCheck ? "deterministic" : gate.gate === "human" ? "user" : "agent"),
+    evaluator: answer.evaluator ?? (gate.deterministicCheck ? "deterministic" : gate.gate === "human" ? "user" : gate.teamAgentId ? "routine" : "agent"),
     deterministicFallback: answer.deterministicFallback ?? null,
     taskId,
     verdict: answer.verdict,

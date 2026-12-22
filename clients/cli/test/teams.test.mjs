@@ -205,6 +205,11 @@ test("a refused Playbook names the rules the file breaks; other errors pass thro
     (error) => error.code === "revisionConflict" && !/Problems found/.test(error.message),
   );
   assert.throws(() => playbookDocumentFrom("{"), /not JSON/);
+  // A shown Playbook applies again with the Team agent each step names.
+  const shown = { ...EXAMPLE_PLAYBOOK, milestones: [{ ...EXAMPLE_PLAYBOOK.milestones[0], routineId: "r", teamAgentId: "pr-reviewer" }] };
+  const [step] = playbookDocumentFrom(JSON.stringify(shown)).milestones;
+  assert.equal(step.teamAgentId, "pr-reviewer");
+  assert.equal("routineId" in step, false);
   assert.throws(() => playbookDocumentFrom("{}"), /"milestones" list/);
 });
 

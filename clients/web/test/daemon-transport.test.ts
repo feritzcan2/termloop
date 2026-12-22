@@ -39,6 +39,7 @@ function serve(server: FakeAccessServer, snapshot: TeamsSnapshot): void {
   server.handle("control.subscribe", (params) => ({ topics: params["topics"], stateRevision: 1, observationSequence: 1, runtimeEpoch: 1 }));
   server.handle("project.list", () => snapshot.projects.map((value) => value.project));
   server.handle("session.list", () => snapshot.projects.flatMap((value) => value.sessions ?? []));
+  server.handle("teamAgent.list", () => snapshot.teamAgents);
   server.handle("task.list", (params) => {
     const tasks = project(params).tasks;
     const start = params["cursor"] ? Number(params["cursor"]) : 0;

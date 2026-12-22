@@ -442,7 +442,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
       const check = milestone.deterministicCheck;
       const decidedBy = milestone.gate === "human"
         ? `person (${plain(milestone.approver)})`
-        : check ? `check ${check.kind}${check.baseBranch ? ` ${plain(check.baseBranch)}` : ""}` : "evaluator agent";
+        : check ? `check ${check.kind}${check.baseBranch ? ` ${plain(check.baseBranch)}` : ""}` : milestone.teamAgentId ? `Team agent ${plain(milestone.teamAgentId)}` : "evaluator agent";
       return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}, rechecked every ${milestone.retryDelaySeconds}s`;
     }),
     "  Then: done.",
@@ -453,6 +453,8 @@ function playbookLines(result: PlaybookGetResult): string[] {
 const EVALUATION_REASONS: Record<string, string> = {
   noEvaluatorAgent: "no evaluator agent is configured, or the configured one cannot run here",
   evaluatorUnavailable: "the evaluator could not start for this Task; the daemon log has the reason (Task Playbook evaluator unavailable)",
+  teamAgentMissing: "the step names a Team agent this server does not have; choose another in the Playbook",
+  teamAgentUnavailable: "the Team agent the step names uses a provider that cannot run here",
   evaluationCapacity: "all evaluator slots are busy; it starts when one finishes",
   noUnambiguousTaskAgent: "the Task has no single Task Agent to fork",
   forkUnsupported: "the Task Agent cannot be forked",
@@ -571,7 +573,7 @@ function evaluatorLines(projectId: string, facts: EvaluatorFacts): StatusLine[] 
     return [{
       check,
       ok: false,
-      detail: "none: pull-request Tasks wait with noEvaluatorAgent.",
+      detail: "none: pull-request Tasks wait with noEvaluatorAgent at every step that names no Team agent.",
       next: `termloopctl evaluator set --project ${projectId} --agent <claude|codex> --model <model> [--reasoning <level>] [--create-worktree --base-ref refs/remotes/origin/<branch>]`,
     }];
   }

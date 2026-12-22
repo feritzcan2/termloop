@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import type { TeamPort } from "../state/team.js";
 import { parseRoute, type Route } from "../state/route.js";
 
 /** What the views need from the projection: the store shape, not the store
@@ -13,6 +14,8 @@ export type ProjectionSource = Readonly<{
   decide?: ((decision: PositionDecision) => Promise<DecisionOutcome>) | undefined;
   /** Adds Projects ("Add project"); absent when the source cannot. */
   setup?: ProjectSetupPort | undefined;
+  /** Reads and edits for the Team pages; absent when the source cannot. */
+  team?: TeamPort | undefined;
 }>;
 
 export function useProjection(source: ProjectionSource): ProjectionState {

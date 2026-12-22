@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::CoreError;
+use termloop_domain::{TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_PR_REVIEWER_ID};
 
 const PR_REVIEW_CRITERIA: &str = "The pull request's change has been reviewed at its current head commit: it does what its title and description say, follows the repository's existing conventions, adds or updates tests for changed behaviour, and has no defect that should block merging. Report a blocking defect as blocked with the file and reason.";
 const TITLE_MAX_BYTES: usize = 120;
@@ -16,11 +17,11 @@ const BRANCHES_MAX: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybookTemplate {
-    /// An evaluator reviews the pull request; one deterministic step per
+    /// The PR Reviewer agent reviews the pull request; one deterministic step per
     /// tracked branch waits for the change to reach it.
     ReviewAndMerges,
-    /// The same, plus an evaluator step after each merge that verifies the
-    /// change where that branch deploys.
+    /// The same, plus a step after each merge in which the Environment
+    /// Verifier agent verifies the change where that branch deploys.
     ReviewMergesAndEnvironmentChecks,
 }
 
@@ -79,6 +80,7 @@ pub fn build_playbook_template(
         PR_REVIEW_CRITERIA.to_owned(),
         600,
         Value::Null,
+        Some(TEAM_AGENT_PR_REVIEWER_ID),
     )];
     for (index, branch) in tracked_branches.iter().enumerate() {
         milestones.push(milestone(
@@ -87,6 +89,7 @@ pub fn build_playbook_template(
             format!("The change has reached the {branch} branch."),
             if index == 0 { 300 } else { 600 },
             json!({ "kind": "changeReachedBranch", "baseBranch": branch }),
+            None,
         ));
         if template == PlaybookTemplate::ReviewMergesAndEnvironmentChecks {
             milestones.push(milestone(
@@ -97,6 +100,7 @@ pub fn build_playbook_template(
                 ),
                 900,
                 Value::Null,
+                Some(TEAM_AGENT_ENVIRONMENT_VERIFIER_ID),
             ));
         }
     }
@@ -114,8 +118,9 @@ fn milestone(
     complete_when: String,
     retry_delay_seconds: u64,
     deterministic_check: Value,
+    team_agent_id: Option<&str>,
 ) -> Value {
-    json!({
+    let mut milestone = json!({
         "id": id,
         "title": title,
         "gate": "automatic",
@@ -125,7 +130,11 @@ fn milestone(
         "approver": null,
         "deterministicCheck": deterministic_check,
         "agentReport": "off",
-    })
+    });
+    if let Some(team_agent_id) = team_agent_id {
+        milestone["teamAgentId"] = json!(team_agent_id);
+    }
+    milestone
 }
 
 /// A step id segment from a branch name: `[A-Za-z0-9_-]` only, bounded.
@@ -202,6 +211,8 @@ mod tests {
             json!({ "kind": "changeReachedBranch", "baseBranch": "master" })
         );
         assert_eq!(milestones[1]["id"], "merged-to-development");
+        assert_eq!(milestones[0]["teamAgentId"], "pr-reviewer");
+        assert!(milestones[1].get("teamAgentId").is_none());
     }
 
     #[test]
@@ -224,6 +235,7 @@ mod tests {
         let milestones = document["milestones"].as_array().unwrap();
         assert!(milestones[2]["deterministicCheck"].is_null());
         assert_eq!(milestones[2]["retryDelaySeconds"], 900);
+        assert_eq!(milestones[2]["teamAgentId"], "environment-verifier");
     }
 
     #[test]

@@ -1,16 +1,9 @@
-import type {
-  AgentAuthStatusDto,
-  AgentCapabilityDto,
-  IntegrationStatusDto,
-  PlaybookTemplateKind,
-  ProjectDto,
-  ProjectLocalBranchListResult,
-} from "@termloop/contract/current";
-import { cleanLine } from "../model/untrusted.js";
+import type { PlaybookTemplateKind, ProjectDto, ProjectLocalBranchListResult } from "@termloop/contract/current";
+import type { SetupReadiness } from "./server-readiness.js";
 
 /** Adding a Project from the dashboard (admin only): clone a github.com
     repository on the server, pick the branches to follow, a Playbook
-    template and an evaluator agent. The daemon refuses every step for a
+    template and a default agent. The daemon refuses every step for a
     read-only device; the dashboard only offers it to a full-scope one. */
 
 export type SetupTemplate = PlaybookTemplateKind;
@@ -19,33 +12,17 @@ export const SETUP_TEMPLATES: readonly Readonly<{ id: SetupTemplate; title: stri
   {
     id: "reviewAndMerges",
     title: "Review and follow merges",
-    description: "An evaluator agent reviews each pull request, then each tracked branch is a step that passes on its own once the change reaches it.",
+    description: "The PR Reviewer agent reviews each pull request, then each tracked branch is a step that passes on its own once the change reaches it.",
   },
   {
     id: "reviewMergesAndEnvironmentChecks",
     title: "Review, merges and environment checks",
-    description: "The same, plus an evaluator step after each merge that checks the change works where that branch is deployed.",
+    description: "The same, plus a step after each merge where the Environment Verifier agent checks the change works where that branch is deployed.",
   },
 ];
 
 /** The most branches one pull-request source may track. */
 export const TRACKED_BRANCHES_MAX = 10;
-
-/** One thing the server needs before a Project can run on its own. `ok` is
-    null when the dashboard could not tell. `next` is what to run on the
-    server, as the OS user the daemon runs as. */
-export type SetupCheck = Readonly<{ ok: boolean | null; title: string; detail: string; next?: string }>;
-
-export type SetupAgent = Readonly<{
-  agentId: string;
-  label: string;
-  models: readonly string[];
-  /** Installed and signed in (or sign-in state unknown). */
-  usable: boolean;
-  check: SetupCheck;
-}>;
-
-export type SetupReadiness = Readonly<{ github: SetupCheck; agents: readonly SetupAgent[] }>;
 
 export type SetupPlan = Readonly<{
   projectId: string;
@@ -69,59 +46,6 @@ export interface ProjectSetupPort {
   cloneRepository(repository: string): Promise<SetupResult<ProjectDto>>;
   remoteBranches(projectId: string): Promise<SetupResult<readonly string[]>>;
   finish(plan: SetupPlan): Promise<SetupResult<SetupFinished>>;
-}
-
-const GH_SIGN_IN = "As the OS user the daemon runs as, run gh auth login, then check with gh auth status. For private repositories also run gh auth setup-git so Git can clone with that sign-in.";
-
-/** GitHub sign-in, read the same way `termloopctl teams status` reads it:
-    a `connected` GitHub integration counts. */
-export function githubCheck(integrations: readonly IntegrationStatusDto[] | null): SetupCheck {
-  const title = "GitHub sign-in on the server";
-  if (!integrations) return { ok: null, title, detail: "The dashboard could not read it.", next: GH_SIGN_IN };
-  const github = integrations.filter((entry) => entry.provider === "github");
-  const connected = github.find((entry) => entry.state === "connected");
-  if (connected) return { ok: true, title, detail: `Connected${connected.account ? ` as ${cleanLine(connected.account, 80)}` : ""}.` };
-  const state = github[0]?.state ?? "notConfigured";
-  return {
-    ok: false,
-    title,
-    detail: state === "notInstalled" ? "The GitHub CLI (gh) is not installed on the server." : "Not signed in.",
-    next: state === "notInstalled" ? `Install the GitHub CLI (gh) on the daemon's PATH. ${GH_SIGN_IN}` : GH_SIGN_IN,
-  };
-}
-
-/** Each agent the server offers, with whether it can evaluate now, read
-    the same way `termloopctl teams status` reads the evaluator agent. */
-export function agentChoices(capabilities: readonly AgentCapabilityDto[], auth: readonly AgentAuthStatusDto[] | null): readonly SetupAgent[] {
-  return capabilities.filter((capability) => capability.models.length > 0).map((capability) => {
-    const label = cleanLine(capability.label, 60) || cleanLine(capability.agent_id, 60);
-    const known = capability.agent_id === "claude" || capability.agent_id === "codex";
-    if (!capability.available) {
-      return {
-        agentId: capability.agent_id, label, models: capability.models, usable: false,
-        check: {
-          ok: false, title: label, detail: "Not installed on the server.",
-          next: known ? `termloopctl agent install --agent ${capability.agent_id}, then termloopctl agent status` : `Install the ${label} CLI on the daemon's PATH and restart the daemon.`,
-        },
-      };
-    }
-    const state = auth?.find((entry) => entry.agentId === capability.agent_id)?.authState;
-    if (state === "signedOut") {
-      return {
-        agentId: capability.agent_id, label, models: capability.models, usable: false,
-        check: {
-          ok: false, title: label, detail: "Installed, not signed in.",
-          next: known ? `termloopctl agent login --agent ${capability.agent_id}` : `Sign in ${label} as the OS user the daemon runs as.`,
-        },
-      };
-    }
-    return {
-      agentId: capability.agent_id, label, models: capability.models, usable: true,
-      check: state === "signedIn"
-        ? { ok: true, title: label, detail: "Installed and signed in." }
-        : { ok: null, title: label, detail: "Installed; the server could not tell whether it is signed in." },
-    };
-  });
 }
 
 /** The branches on the clone's `origin`, as plain names, in the server's

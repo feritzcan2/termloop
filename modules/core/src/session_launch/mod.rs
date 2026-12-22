@@ -2981,4 +2981,6 @@ fn launch_directory(params: &Value) -> Result<String, CoreError> {
 }
 
 #[cfg(test)]
+mod team_agent_launch_tests;
+#[cfg(test)]
 mod tests;

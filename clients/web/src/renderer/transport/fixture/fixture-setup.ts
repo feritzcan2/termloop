@@ -1,5 +1,6 @@
 import type { ProjectDto } from "@termloop/contract/current";
-import { agentChoices, githubCheck, type ProjectSetupPort } from "../../state/project-setup.js";
+import type { ProjectSetupPort } from "../../state/project-setup.js";
+import { agentChoices, githubCheck, type SetupAgent } from "../../state/server-readiness.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** "Add project" against nothing, for looking at the UI without a daemon:
@@ -14,10 +15,7 @@ export function fixtureProjectSetup(addProject: (project: TeamsProjectSnapshot) 
       ok: true,
       value: {
         github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }]),
-        agents: agentChoices([
-          fixtureAgent("claude", "Claude Code", true, ["claude-opus-4-7", "claude-sonnet-4-6"]),
-          fixtureAgent("codex", "Codex", false, ["gpt-5.5"]),
-        ], [{ agentId: "claude", label: "Claude Code", installed: true, version: null, authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" }]),
+        agents: fixtureAgents(true),
       },
     } as const),
     cloneRepository: (repository) => {
@@ -34,10 +32,19 @@ export function fixtureProjectSetup(addProject: (project: TeamsProjectSnapshot) 
   };
 }
 
+/** The agent programs of the fixture server. Without `signInKnown` they read
+    as they do for a device that may not see sign-in states. */
+export function fixtureAgents(signInKnown: boolean): readonly SetupAgent[] {
+  return agentChoices([
+    fixtureAgent("claude", "Claude Code", true, ["default", "opus", "sonnet"]),
+    fixtureAgent("codex", "Codex", false, ["default", "gpt-6-sol"]),
+  ], signInKnown ? [{ agentId: "claude", label: "Claude Code", installed: true, version: null, authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" }] : null);
+}
+
 function fixtureAgent(agentId: string, label: string, available: boolean, models: string[]) {
   return {
     agent_id: agentId, label, available, version: available ? "1.0.0" : null, integration_level: "full" as const, degraded_reason: null, models,
-    permissions: ["plan" as const], reasoning: ["default" as const], observation_supported: true, quick_action_supported: true,
+    permissions: ["plan" as const], reasoning: ["default" as const, "medium" as const, "high" as const], observation_supported: true, quick_action_supported: true,
     tracked_helpers_supported: true, resume_supported: true, native_fork_supported: false,
   };
 }

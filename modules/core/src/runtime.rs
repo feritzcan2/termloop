@@ -115,6 +115,10 @@ impl CoreRuntime {
                 crate::companion_integrations::playbook_templates::playbook_template(params)
             }
             "playbook.runtime" => self.playbook_runtime(params),
+            "teamAgent.list" => Ok(self.list_team_agents()),
+            "teamAgent.create" => self.create_team_agent(params),
+            "teamAgent.update" => self.update_team_agent(params),
+            "teamAgent.delete" => self.delete_team_agent(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),
             "routine.runtimeList" => self.list_tracker_runtime(params),

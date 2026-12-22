@@ -65,6 +65,7 @@ const PART_LABELS: Record<string, string> = {
   "taskSource.list": "pull request sources",
   "taskSource.candidateList": "pull request details",
   "session.list": "terminals",
+  "teamAgent.list": "Team agents",
 };
 
 /** Says which parts the server would not let this browser read, so an empty

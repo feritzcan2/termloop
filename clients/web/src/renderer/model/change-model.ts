@@ -282,6 +282,8 @@ function attentionFor(
 ): Attention | null {
   const title = cleanLine(milestone.title, 120);
   if (progress?.verdict === "blocked") return { kind: "blocked", label: `Blocked at ${title}` };
+  if (evaluation?.reason === "teamAgentMissing") return { kind: "noEvaluator", label: `The agent ${title} names is not on this server` };
+  if (evaluation?.reason === "teamAgentUnavailable") return { kind: "noEvaluator", label: `The agent ${title} names cannot run on this server` };
   if (evaluation?.reason && NO_EVALUATOR_REASONS.has(evaluation.reason)) {
     return { kind: "noEvaluator", label: `No evaluator agent can check ${title}` };
   }

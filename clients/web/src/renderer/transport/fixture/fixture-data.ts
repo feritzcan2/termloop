@@ -1,5 +1,6 @@
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snapshot.js";
 import { projectSnapshot, type MilestoneSpec, type ProjectSpec } from "./fixture-builders.js";
+import { fixtureTeamAgents } from "./fixture-team.js";
 
 const M = 60_000;
 const H = 60 * M;
@@ -37,9 +38,9 @@ const OID = {
 export const FIXTURE_ADMIN = { kind: "device", deviceId: "a".repeat(32), deviceName: "Ayşe Demir" } as const;
 
 const PR_PIPELINE: readonly MilestoneSpec[] = [
-  { id: "pr-review", title: "PR review", completeWhen: "An evaluator agent reviewed the diff and found no blocking problems." },
+  { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", completeWhen: "The diff was reviewed and has no blocking problems." },
   { id: "merged-dev", title: "Merged to development", check: { kind: "pullRequestMerged", baseBranch: "development" } },
-  { id: "verified-dev", title: "Verified on dev", completeWhen: "The change behaves as described on the dev environment." },
+  { id: "verified-dev", title: "Verified on dev", teamAgentId: "environment-verifier", completeWhen: "The change behaves as described on the dev environment." },
   { id: "reached-master", title: "Reached master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
   { id: "verified-prod", title: "Verified in production", gate: "human", approver: "release captain" },
 ];
@@ -410,7 +411,7 @@ function mobile(now: number): ProjectSpec {
     folder: "/srv/termloop/repos/mobile-app",
     pipelineName: "Change to TestFlight",
     milestones: [
-      { id: "pr-review", title: "PR review" },
+      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer" },
       { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" } },
       { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed." },
     ],
@@ -483,14 +484,12 @@ function infrastructure(): ProjectSpec {
 /** The demo dataset, with every time relative to `now` so durations stay
     realistic whenever the fixture is opened. */
 export function demoSnapshot(now: number): TeamsSnapshot {
-  return {
-    observedAtEpochMs: now,
-    projects: [payments(now), storefront(now), mobile(now), infrastructure()].map((spec) => projectSnapshot(spec, now)),
-  };
+  const projects = [payments(now), storefront(now), mobile(now), infrastructure()].map((spec) => projectSnapshot(spec, now));
+  return { observedAtEpochMs: now, projects, teamAgents: fixtureTeamAgents(projects) };
 }
 
 export function emptySnapshot(now: number): TeamsSnapshot {
-  return { observedAtEpochMs: now, projects: [] };
+  return { observedAtEpochMs: now, projects: [], teamAgents: fixtureTeamAgents([]) };
 }
 
 /** One scripted update: the evaluating refunds change passes review and moves

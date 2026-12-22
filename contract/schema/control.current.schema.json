@@ -32,7 +32,8 @@
       "workflow.configurationList",
       "run.runtimeList",
       "playbook.get",
-      "playbook.runtime"
+      "playbook.runtime",
+      "teamAgent.list"
     ],
     "control.hook": [
       "agent.observe"
@@ -1626,6 +1627,22 @@
         "$ref": "#/$defs/agentLibraryResult"
       }
     },
+    "teamAgent.list": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/teamAgentListResult" }
+    },
+    "teamAgent.create": {
+      "params": { "$ref": "#/$defs/teamAgentCreateParams" },
+      "result": { "$ref": "#/$defs/teamAgentSaveResult" }
+    },
+    "teamAgent.update": {
+      "params": { "$ref": "#/$defs/teamAgentUpdateParams" },
+      "result": { "$ref": "#/$defs/teamAgentSaveResult" }
+    },
+    "teamAgent.delete": {
+      "params": { "$ref": "#/$defs/teamAgentDeleteParams" },
+      "result": { "$ref": "#/$defs/teamAgentDeleteResult" }
+    },
     "workflow.creatorPreview": {
       "params": { "$ref": "#/$defs/workflowCreatorParams" },
       "result": { "$ref": "#/$defs/quickActionPreviewResult" }
@@ -2639,6 +2656,10 @@
         "agent.profileUpdate",
         "agent.profileDelete",
         "agent.profileFavorite",
+        "teamAgent.list",
+        "teamAgent.create",
+        "teamAgent.update",
+        "teamAgent.delete",
         "workflow.creatorPreview",
         "workflow.creatorLaunch",
         "workflow.creatorDraftGet",
@@ -17607,6 +17628,13 @@
           "description": "Opt-in: once a Task passed this step, a newer pull request from its branch sends it back here from any later step, and later pull request checks follow the recorded pull request.",
           "type": "boolean"
         },
+        "teamAgentId": {
+          "description": "The Team agent (teamAgent.list) that decides this step for a Task without an Agent of its own. Its provider, model, reasoning and instructions are used, and evaluatorModels is not. Absent or null follows the Project's settings.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
+        },
         "evaluatorModels": {
           "description": "This step's own evaluator model per provider, overriding the Project's Playbook evaluator settings. Null follows the Project setting.",
           "anyOf": [
@@ -17718,6 +17746,13 @@
         "restartOnNewPullRequest": {
           "description": "Opt-in: once a Task passed this step, a newer pull request from its branch sends it back here from any later step, and later pull request checks follow the recorded pull request.",
           "type": "boolean"
+        },
+        "teamAgentId": {
+          "description": "The Team agent (teamAgent.list) that decides this step for a Task without an Agent of its own. Its provider, model, reasoning and instructions are used, and evaluatorModels is not. Absent or null follows the Project's settings.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
         },
         "evaluatorModels": {
           "description": "This step's own evaluator model per provider, overriding the Project's Playbook evaluator settings. Null follows the Project setting.",
@@ -17993,6 +18028,12 @@
         "sourceName": { "type": ["string", "null"], "minLength": 1, "maxLength": 4096 },
         "sessionId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "agentId": { "$ref": "#/$defs/stewardAgentId" },
+        "teamAgentId": {
+          "description": "The Team agent this check ran as, when its step named one.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
         "model": { "type": "string", "minLength": 1, "maxLength": 80 },
         "permission": { "$ref": "#/$defs/assistantPermission" },
         "startedAtEpochMs": { "type": "integer", "minimum": 0 },
@@ -18385,7 +18426,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable"]
             },
             { "type": "null" }
           ]
@@ -19035,6 +19076,177 @@
           "minLength": 1,
           "maxLength": 65536
         }
+      }
+    },
+    "teamAgentPermission": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentPermission",
+      "description": "What a Team agent may do while it decides a step. read: read the checkout and the pull request, change nothing. More levels may be added.",
+      "type": "string",
+      "enum": ["read"]
+    },
+    "teamAgentAttachmentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentAttachmentDto",
+      "description": "One Playbook step that names the agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "projectName", "milestoneId", "milestoneTitle", "pipelineName", "active"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "projectName": { "type": "string" },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "pipelineName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "active": { "description": "False for a step of a saved pipeline that is not the one in use.", "type": "boolean" }
+      }
+    },
+    "teamAgentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "builtIn", "name", "description", "instructions", "provider", "model", "reasoning", "permission", "attachments"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "builtIn": { "description": "A built-in agent can be edited but not deleted.", "type": "boolean" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "instructions": {
+          "description": "Plain text added to what the agent is told when it decides a step.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-utf8-max-bytes": 8192
+        },
+        "provider": { "$ref": "#/$defs/stewardAgentId" },
+        "model": {
+          "description": "Null uses the provider's default model.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reasoning": {
+          "description": "Null uses the provider's default reasoning.",
+          "anyOf": [
+            { "type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"] },
+            { "type": "null" }
+          ]
+        },
+        "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/teamAgentAttachmentDto" } }
+      }
+    },
+    "teamAgentListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentListResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "agents"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "agents": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/teamAgentDto" } }
+      }
+    },
+    "teamAgentCreateParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentCreateParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "description", "instructions", "provider", "model", "reasoning", "expectedRevision"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "instructions": {
+          "description": "Plain text added to what the agent is told when it decides a step.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-utf8-max-bytes": 8192
+        },
+        "provider": { "$ref": "#/$defs/stewardAgentId" },
+        "model": {
+          "description": "Null uses the provider's default model.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reasoning": {
+          "description": "Null uses the provider's default reasoning.",
+          "anyOf": [
+            { "type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"] },
+            { "type": "null" }
+          ]
+        },
+        "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "teamAgentUpdateParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentUpdateParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "instructions", "provider", "model", "reasoning", "expectedRevision"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "instructions": {
+          "description": "Plain text added to what the agent is told when it decides a step.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-utf8-max-bytes": 8192
+        },
+        "provider": { "$ref": "#/$defs/stewardAgentId" },
+        "model": {
+          "description": "Null uses the provider's default model.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reasoning": {
+          "description": "Null uses the provider's default reasoning.",
+          "anyOf": [
+            { "type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"] },
+            { "type": "null" }
+          ]
+        },
+        "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "teamAgentDeleteParams": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentDeleteParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "expectedRevision"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
+      }
+    },
+    "teamAgentSaveResult": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentSaveResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "agent"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 },
+        "agent": { "$ref": "#/$defs/teamAgentDto" }
+      }
+    },
+    "teamAgentDeleteResult": {
+      "x-codegen": true,
+      "x-codegen-name": "TeamAgentDeleteResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0 }
       }
     },
     "agentLibraryResult": {

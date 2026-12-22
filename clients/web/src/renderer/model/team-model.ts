@@ -1,0 +1,110 @@
+import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contract/current";
+import type { TeamsSnapshot } from "../state/teams-snapshot.js";
+import { TEAM_AGENT_PERMISSIONS } from "../state/team.js";
+import type { StatusTone } from "../ui/icons.js";
+import { cleanLine, cleanText, pullRequestRef } from "./untrusted.js";
+
+const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
+
+export function providerLabel(provider: string): string {
+  return PROVIDER_LABELS[provider] ?? cleanLine(provider, 60);
+}
+
+/** "Claude · opus · high reasoning"; what is not chosen is the default. */
+export function engineLabel(agent: Pick<TeamAgentDto, "provider" | "model" | "reasoning">): string {
+  return [
+    providerLabel(agent.provider),
+    agent.model ? cleanLine(agent.model, 80) : "default model",
+    ...(agent.reasoning ? [`${cleanLine(agent.reasoning, 20)} reasoning`] : []),
+  ].join(" · ");
+}
+
+export function permissionLabel(permission: string): string {
+  return TEAM_AGENT_PERMISSIONS.find((level) => level.id === permission)?.label ?? cleanLine(permission, 40);
+}
+
+const OUTCOMES: Record<PlaybookEvaluationRecordDto["outcome"], Readonly<{ label: string; tone: StatusTone }>> = {
+  inProgress: { label: "Running", tone: "evaluating" },
+  passed: { label: "Passed", tone: "passed" },
+  waiting: { label: "Waiting", tone: "waiting" },
+  blocked: { label: "Blocked", tone: "blocked" },
+  failed: { label: "Did not finish", tone: "blocked" },
+  interrupted: { label: "Interrupted", tone: "notRecorded" },
+  rewound: { label: "Sent back", tone: "waiting" },
+};
+
+/** One decision an agent made (or is making) about a change. */
+export type AgentRunView = Readonly<{
+  key: string;
+  projectId: string;
+  projectName: string;
+  taskId: string;
+  changeTitle: string;
+  /** False once the change left the server: there is no page to open. */
+  changeExists: boolean;
+  stepTitle: string;
+  label: string;
+  tone: StatusTone;
+  evidence: string;
+  pullRequest: string | null;
+  atEpochMs: number;
+}>;
+
+function changeFacts(snapshot: TeamsSnapshot, projectId: string, taskId: string) {
+  const project = snapshot.projects.find((value) => value.project.id === projectId);
+  const task = project?.tasks.find((value) => value.id === taskId);
+  const candidate = project?.pullRequestCandidates.find((value) => value.taskId === taskId);
+  return {
+    projectName: cleanLine(project?.project.name, 120) || "Unnamed Project",
+    title: task ? cleanLine(task.title, 200) : null,
+    pullRequest: candidate ? pullRequestRef(candidate.repositoryOwner, candidate.repositoryName, candidate.number) : null,
+  };
+}
+
+/** The runs the server recorded as this agent's, newest first. */
+export function recordedRuns(snapshot: TeamsSnapshot, agentId: string, records: readonly PlaybookEvaluationRecordDto[]): readonly AgentRunView[] {
+  return records.filter((record) => record.teamAgentId === agentId).map((record) => {
+    const facts = changeFacts(snapshot, record.projectId, record.taskId);
+    const outcome = OUTCOMES[record.outcome] ?? { label: cleanLine(record.outcome, 40), tone: "notRecorded" as const };
+    return {
+      key: record.id,
+      projectId: record.projectId,
+      projectName: facts.projectName,
+      taskId: record.taskId,
+      changeTitle: facts.title ?? (cleanLine(record.taskTitle, 200) || "Untitled change"),
+      changeExists: facts.title !== null,
+      stepTitle: cleanLine(record.milestoneTitle, 120),
+      label: outcome.label,
+      tone: outcome.tone,
+      evidence: cleanText(record.evidence, 600),
+      pullRequest: facts.pullRequest ?? (record.pullRequestNumber ? `#${record.pullRequestNumber}` : null),
+      atEpochMs: record.finishedAtEpochMs ?? record.startedAtEpochMs,
+    };
+  });
+}
+
+/** What a device without access to the recorded runs can still see: the
+    latest verdict each change has at a step that names this agent now. */
+export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): readonly AgentRunView[] {
+  return agent.attachments.filter((attachment) => attachment.active).flatMap((attachment) => {
+    const step = snapshot.projects.find((value) => value.project.id === attachment.projectId)?.runtime?.steps.find((value) => value.milestoneId === attachment.milestoneId);
+    return (step?.progress ?? []).filter((progress) => progress.evaluator === "routine").map((progress): AgentRunView => {
+      const facts = changeFacts(snapshot, attachment.projectId, progress.taskId);
+      const outcome = OUTCOMES[progress.verdict] ?? OUTCOMES.interrupted;
+      return {
+        key: `${attachment.projectId}:${attachment.milestoneId}:${progress.taskId}`,
+        projectId: attachment.projectId,
+        projectName: facts.projectName,
+        taskId: progress.taskId,
+        changeTitle: facts.title ?? "Untitled change",
+        changeExists: facts.title !== null,
+        stepTitle: cleanLine(attachment.milestoneTitle, 120),
+        label: outcome.label,
+        tone: outcome.tone,
+        evidence: cleanText(progress.evidence, 600),
+        pullRequest: facts.pullRequest,
+        atEpochMs: progress.decidedAtEpochMs,
+      };
+    });
+  }).sort((left, right) => right.atEpochMs - left.atEpochMs);
+}

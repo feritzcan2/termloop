@@ -116,58 +116,61 @@ static CONTRACT_PATTERN_30: std::sync::LazyLock<regex::Regex> = std::sync::LazyL
     regex::Regex::new("^[^\\s\\x00-\\x1f\\x7f]+$").expect("generated contract pattern")
 });
 static CONTRACT_PATTERN_31: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new("^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$").expect("generated contract pattern")
+    regex::Regex::new("^[a-z0-9-]{1,64}$").expect("generated contract pattern")
 });
 static CONTRACT_PATTERN_32: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new("^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$").expect("generated contract pattern")
+});
+static CONTRACT_PATTERN_33: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_33: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_34: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^[a-z](?:[a-z0-9]|-[a-z0-9])*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_34: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_35: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://(?:github\\.com|dev\\.azure\\.com)/")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_35: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https?://").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/heads/").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/remotes/[^/]+/.+").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_47: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sha256:[0-9a-f]{64}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_47: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_48: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sk-\\S+$").expect("generated contract pattern")
 });
 
@@ -218,39 +221,40 @@ fn contract_pattern_matches(pattern: &str, text: &str) -> bool {
         "^[A-Za-z_][A-Za-z0-9_]*$" => CONTRACT_PATTERN_28.is_match(text),
         "^[^-\\s][^\\s]*$" => CONTRACT_PATTERN_29.is_match(text),
         "^[^\\s\\x00-\\x1f\\x7f]+$" => CONTRACT_PATTERN_30.is_match(text),
-        "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$" => CONTRACT_PATTERN_31.is_match(text),
-        "^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$" => CONTRACT_PATTERN_32.is_match(text),
-        "^[a-z](?:[a-z0-9]|-[a-z0-9])*$" => CONTRACT_PATTERN_33.is_match(text),
-        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_34.is_match(text),
+        "^[a-z0-9-]{1,64}$" => CONTRACT_PATTERN_31.is_match(text),
+        "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$" => CONTRACT_PATTERN_32.is_match(text),
+        "^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$" => CONTRACT_PATTERN_33.is_match(text),
+        "^[a-z](?:[a-z0-9]|-[a-z0-9])*$" => CONTRACT_PATTERN_34.is_match(text),
+        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_35.is_match(text),
         "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$" => {
-            CONTRACT_PATTERN_35.is_match(text)
-        }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_36.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_37.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_38.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
             CONTRACT_PATTERN_39.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
             CONTRACT_PATTERN_40.is_match(text)
         }
-        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_41.is_match(text)
         }
-        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
             CONTRACT_PATTERN_42.is_match(text)
         }
-        "^https?://" => CONTRACT_PATTERN_43.is_match(text),
-        "^refs/heads/" => CONTRACT_PATTERN_44.is_match(text),
-        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_45.is_match(text),
-        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_46.is_match(text),
-        "^sk-\\S+$" => CONTRACT_PATTERN_47.is_match(text),
+        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+            CONTRACT_PATTERN_43.is_match(text)
+        }
+        "^https?://" => CONTRACT_PATTERN_44.is_match(text),
+        "^refs/heads/" => CONTRACT_PATTERN_45.is_match(text),
+        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_46.is_match(text),
+        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_47.is_match(text),
+        "^sk-\\S+$" => CONTRACT_PATTERN_48.is_match(text),
         _ => false,
     }
 }
@@ -259,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:cfa7894eccdb42089313238fc7c385f44841186d06675f83e38577b1a15c4a50";
+    "sha256:08fa3594eec394e9cbd27219f984cd846751594f8692aaf80b2bfce1fd260727";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -468,6 +472,10 @@ pub const METHODS: &[&str] = &[
     "agent.profileUpdate",
     "agent.profileDelete",
     "agent.profileFavorite",
+    "teamAgent.list",
+    "teamAgent.create",
+    "teamAgent.update",
+    "teamAgent.delete",
     "workflow.creatorPreview",
     "workflow.creatorLaunch",
     "workflow.creatorDraftGet",
@@ -527,6 +535,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "run.runtimeList",
     "playbook.get",
     "playbook.runtime",
+    "teamAgent.list",
 ];
 pub const COMPANION_METHODS: &[&str] = &[
     "system.version",
@@ -8074,6 +8083,8 @@ pub struct PlaybookMilestoneDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub restart_on_new_pull_request: Option<bool>,
+    #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
     #[serde(rename = "evaluatorModels", skip_serializing_if = "Option::is_none")]
     pub evaluator_models: Option<PlaybookStepEvaluatorModelsDto>,
     #[serde(rename = "activeHours", skip_serializing_if = "Option::is_none")]
@@ -8112,6 +8123,8 @@ pub struct PlaybookMilestoneDraftDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub restart_on_new_pull_request: Option<bool>,
+    #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
     #[serde(rename = "evaluatorModels", skip_serializing_if = "Option::is_none")]
     pub evaluator_models: Option<PlaybookStepEvaluatorModelsDto>,
     #[serde(rename = "activeHours", skip_serializing_if = "Option::is_none")]
@@ -8232,6 +8245,8 @@ pub struct PlaybookEvaluationRecordDto {
     pub session_id: String,
     #[serde(rename = "agentId")]
     pub agent_id: StewardAgentId,
+    #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
     pub model: String,
     pub permission: AssistantPermission,
     #[serde(rename = "startedAtEpochMs")]
@@ -8793,6 +8808,109 @@ pub struct AgentForkSettingsResult {
     pub system_prompt: String,
     #[serde(rename = "activeSourcePrompt")]
     pub active_source_prompt: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum TeamAgentPermission {
+    #[serde(rename = "read")]
+    Read,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentAttachmentDto {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "projectName")]
+    pub project_name: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "milestoneTitle")]
+    pub milestone_title: String,
+    #[serde(rename = "pipelineName")]
+    pub pipeline_name: String,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentDto {
+    pub id: String,
+    #[serde(rename = "builtIn")]
+    pub built_in: bool,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub provider: StewardAgentId,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub reasoning: Option<String>,
+    pub permission: TeamAgentPermission,
+    pub attachments: Vec<TeamAgentAttachmentDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentListResult {
+    pub revision: u64,
+    pub agents: Vec<TeamAgentDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentCreateParams {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub provider: StewardAgentId,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub reasoning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<TeamAgentPermission>,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentUpdateParams {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub provider: StewardAgentId,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "deserialize_required_nullable")]
+    pub reasoning: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission: Option<TeamAgentPermission>,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentDeleteParams {
+    pub id: String,
+    #[serde(rename = "expectedRevision")]
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentSaveResult {
+    pub revision: u64,
+    pub agent: TeamAgentDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct TeamAgentDeleteResult {
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10560,6 +10678,9 @@ pub type AgentProfileCreateResult = AgentLibraryResult;
 pub type AgentProfileUpdateResult = AgentLibraryResult;
 pub type AgentProfileDeleteResult = AgentLibraryResult;
 pub type AgentProfileFavoriteResult = AgentLibraryResult;
+pub type TeamAgentListParams = EmptyParams;
+pub type TeamAgentCreateResult = TeamAgentSaveResult;
+pub type TeamAgentUpdateResult = TeamAgentSaveResult;
 pub type WorkflowCreatorPreviewParams = WorkflowCreatorParams;
 pub type WorkflowCreatorPreviewResult = QuickActionPreviewResult;
 pub type WorkflowCreatorLaunchResult = SessionDto;
@@ -11373,6 +11494,10 @@ fn validate_method(value: &Value) -> bool {
             "agent.profileUpdate",
             "agent.profileDelete",
             "agent.profileFavorite",
+            "teamAgent.list",
+            "teamAgent.create",
+            "teamAgent.update",
+            "teamAgent.delete",
             "workflow.creatorPreview",
             "workflow.creatorLaunch",
             "workflow.creatorDraftGet",
@@ -31112,6 +31237,13 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
             && object
                 .get("restartOnNewPullRequest")
                 .is_none_or(|field| field.is_boolean())
+            && object.get("teamAgentId").is_none_or(|field| {
+                (field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                }) || field.is_null())
+            })
             && object.get("evaluatorModels").is_none_or(|field| {
                 (validate_playbook_step_evaluator_models_dto(field) || field.is_null())
             })
@@ -31138,6 +31270,7 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
                     "agentReport",
                     "rewind",
                     "restartOnNewPullRequest",
+                    "teamAgentId",
                     "evaluatorModels",
                     "activeHours",
                     "onEnter",
@@ -31205,6 +31338,13 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
             && object
                 .get("restartOnNewPullRequest")
                 .is_none_or(|field| field.is_boolean())
+            && object.get("teamAgentId").is_none_or(|field| {
+                (field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+                }) || field.is_null())
+            })
             && object.get("evaluatorModels").is_none_or(|field| {
                 (validate_playbook_step_evaluator_models_dto(field) || field.is_null())
             })
@@ -31230,6 +31370,7 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
                     "agentReport",
                     "rewind",
                     "restartOnNewPullRequest",
+                    "teamAgentId",
                     "evaluatorModels",
                     "activeHours",
                     "onEnter",
@@ -31535,6 +31676,11 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
         }) && object
             .get("agentId")
             .is_some_and(|field| validate_steward_agent_id(field))
+            && object.get("teamAgentId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
             && object.get("model").is_some_and(|field| {
                 field
                     .as_str()
@@ -31609,6 +31755,7 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
                     "sourceName",
                     "sessionId",
                     "agentId",
+                    "teamAgentId",
                     "model",
                     "permission",
                     "startedAtEpochMs",
@@ -32345,6 +32492,8 @@ fn validate_playbook_evaluation_dto(value: &Value) -> bool {
                     "evaluatorUnavailable",
                     "evaluationCapacity",
                     "noEvaluatorAgent",
+                    "teamAgentMissing",
+                    "teamAgentUnavailable",
                 ]
                 .contains(&text)
             }) || field.is_null())
@@ -33156,6 +33305,376 @@ fn validate_agent_fork_settings_result(value: &Value) -> bool {
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_permission(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| ["read"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_attachment_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object
+            .get("projectName")
+            .is_some_and(|field| field.as_str().is_some_and(|text| true))
+            && object.get("milestoneId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("milestoneTitle").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+            })
+            && object.get("pipelineName").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+            })
+            && object.get("active").is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "projectName",
+                    "milestoneId",
+                    "milestoneTitle",
+                    "pipelineName",
+                    "active",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 64
+                    && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+            })
+        }) && object
+            .get("builtIn")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("name").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+            })
+            && object.get("description").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 240)
+            })
+            && object.get("instructions").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+                })
+            })
+            && object
+                .get("provider")
+                .is_some_and(|field| validate_steward_agent_id(field))
+            && object.get("model").is_some_and(|field| {
+                (field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+                    || field.is_null())
+            })
+            && object.get("reasoning").is_some_and(|field| {
+                (field.as_str().is_some_and(|text| {
+                    ["default", "low", "medium", "high", "xhigh", "max"].contains(&text)
+                }) || field.is_null())
+            })
+            && object
+                .get("permission")
+                .is_some_and(|field| validate_team_agent_permission(field))
+            && object.get("attachments").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| validate_team_agent_attachment_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "builtIn",
+                    "name",
+                    "description",
+                    "instructions",
+                    "provider",
+                    "model",
+                    "reasoning",
+                    "permission",
+                    "attachments",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("agents").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 50 && items.iter().all(|item| validate_team_agent_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["revision", "agents"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_create_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object.get("description").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 240)
+        }) && object.get("instructions").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+            })
+        }) && object
+            .get("provider")
+            .is_some_and(|field| validate_steward_agent_id(field))
+            && object.get("model").is_some_and(|field| {
+                (field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+                    || field.is_null())
+            })
+            && object.get("reasoning").is_some_and(|field| {
+                (field.as_str().is_some_and(|text| {
+                    ["default", "low", "medium", "high", "xhigh", "max"].contains(&text)
+                }) || field.is_null())
+            })
+            && object
+                .get("permission")
+                .is_none_or(|field| validate_team_agent_permission(field))
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "name",
+                    "description",
+                    "instructions",
+                    "provider",
+                    "model",
+                    "reasoning",
+                    "permission",
+                    "expectedRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_update_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 64
+                    && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+            })
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object.get("description").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 240)
+        }) && object.get("instructions").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+            })
+        }) && object
+            .get("provider")
+            .is_some_and(|field| validate_steward_agent_id(field))
+            && object.get("model").is_some_and(|field| {
+                (field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+                    || field.is_null())
+            })
+            && object.get("reasoning").is_some_and(|field| {
+                (field.as_str().is_some_and(|text| {
+                    ["default", "low", "medium", "high", "xhigh", "max"].contains(&text)
+                }) || field.is_null())
+            })
+            && object
+                .get("permission")
+                .is_none_or(|field| validate_team_agent_permission(field))
+            && object.get("expectedRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "name",
+                    "description",
+                    "instructions",
+                    "provider",
+                    "model",
+                    "reasoning",
+                    "permission",
+                    "expectedRevision",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_delete_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 64
+                    && contract_pattern_matches("^[a-z0-9-]{1,64}$", text)
+            })
+        }) && object.get("expectedRevision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["id", "expectedRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_save_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("agent")
+            .is_some_and(|field| validate_team_agent_dto(field))
+            && object
+                .keys()
+                .all(|key| ["revision", "agent"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_team_agent_delete_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("revision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["revision"].contains(&key.as_str()))
     })
 }
 
@@ -38622,6 +39141,22 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentProfileFavoriteParams>(params.clone()).is_ok()
                 && validate_agent_profile_favorite_params(params)
         }
+        "teamAgent.list" => {
+            serde_json::from_value::<TeamAgentListParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "teamAgent.create" => {
+            serde_json::from_value::<TeamAgentCreateParams>(params.clone()).is_ok()
+                && validate_team_agent_create_params(params)
+        }
+        "teamAgent.update" => {
+            serde_json::from_value::<TeamAgentUpdateParams>(params.clone()).is_ok()
+                && validate_team_agent_update_params(params)
+        }
+        "teamAgent.delete" => {
+            serde_json::from_value::<TeamAgentDeleteParams>(params.clone()).is_ok()
+                && validate_team_agent_delete_params(params)
+        }
         "workflow.creatorPreview" => {
             serde_json::from_value::<WorkflowCreatorPreviewParams>(params.clone()).is_ok()
                 && validate_workflow_creator_params(params)
@@ -39603,6 +40138,22 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agent.profileFavorite" => {
             serde_json::from_value::<AgentProfileFavoriteResult>(result.clone()).is_ok()
                 && validate_agent_library_result(result)
+        }
+        "teamAgent.list" => {
+            serde_json::from_value::<TeamAgentListResult>(result.clone()).is_ok()
+                && validate_team_agent_list_result(result)
+        }
+        "teamAgent.create" => {
+            serde_json::from_value::<TeamAgentCreateResult>(result.clone()).is_ok()
+                && validate_team_agent_save_result(result)
+        }
+        "teamAgent.update" => {
+            serde_json::from_value::<TeamAgentUpdateResult>(result.clone()).is_ok()
+                && validate_team_agent_save_result(result)
+        }
+        "teamAgent.delete" => {
+            serde_json::from_value::<TeamAgentDeleteResult>(result.clone()).is_ok()
+                && validate_team_agent_delete_result(result)
         }
         "workflow.creatorPreview" => {
             serde_json::from_value::<WorkflowCreatorPreviewResult>(result.clone()).is_ok()

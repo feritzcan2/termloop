@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import type { ProjectDto } from "@termloop/contract/current";
+import type { ProjectDto, TeamAgentDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import {
   repositoryInputProblem,
@@ -7,30 +7,28 @@ import {
   suggestedBranches,
   TRACKED_BRANCHES_MAX,
   type ProjectSetupPort,
-  type SetupAgent,
-  type SetupCheck,
   type SetupFinished,
-  type SetupReadiness,
   type SetupTemplate,
 } from "../state/project-setup.js";
+import type { SetupAgent, SetupReadiness } from "../state/server-readiness.js";
+import { engineLabel, providerLabel } from "../model/team-model.js";
 import { routeHref } from "../state/route.js";
-import { PageHead, StatePanel } from "./parts.js";
+import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
+import { CheckRow } from "./readiness.js";
 
 const CRUMBS = [{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }] as const;
 
 /** Whether the server is ready enough to add a Project: GitHub is not known
-    to be signed out and at least one agent can evaluate. */
+    to be signed out and at least one agent can run. */
 export function readinessBlocks(readiness: SetupReadiness): boolean {
   return readiness.github.ok === false || !readiness.agents.some((agent) => agent.usable);
 }
 
-type Loaded<T> = Readonly<{ kind: "loading" }> | Readonly<{ kind: "ready"; value: T }> | Readonly<{ kind: "failed"; message: string }>;
-
 /** "Add project": clone a github.com repository on the server, then choose
-    the branches to follow, a Playbook template and the evaluator. Shown
+    the branches to follow, a Playbook template and the default agent. Shown
     only to a session the server reported as full scope; the daemon refuses
     every step for any other. */
-export function AddProjectView(props: { setup: ProjectSetupPort; connected: boolean; initialProject?: ProjectDto }) {
+export function AddProjectView(props: { setup: ProjectSetupPort; connected: boolean; initialProject?: ProjectDto; teamAgents?: readonly TeamAgentDto[] | undefined }) {
   const { setup } = props;
   const [readiness, setReadiness] = useState<Loaded<SetupReadiness>>({ kind: "loading" });
   const [project, setProject] = useState<ProjectDto | null>(props.initialProject ?? null);
@@ -38,7 +36,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; connected: bool
 
   const check = useCallback(() => {
     setReadiness({ kind: "loading" });
-    void setup.readiness().then((result) => setReadiness(result.ok ? { kind: "ready", value: result.value } : { kind: "failed", message: result.message }));
+    void setup.readiness().then((result) => setReadiness(loadedFrom(result)));
   }, [setup]);
   useEffect(check, [check]);
 
@@ -53,22 +51,10 @@ export function AddProjectView(props: { setup: ProjectSetupPort; connected: bool
       {finished && project
         ? <SetupDone project={project} finished={finished} onAgain={() => { setProject(null); setFinished(null); }} />
         : project
-          ? <ConfigureStep setup={setup} project={project} agents={readiness.kind === "ready" ? readiness.value.agents : null} connected={props.connected} onFinished={setFinished} />
+          ? <ConfigureStep setup={setup} project={project} agents={readiness.kind === "ready" ? readiness.value.agents : null} teamAgents={props.teamAgents ?? []} connected={props.connected} onFinished={setFinished} />
           : <RepositoryStep setup={setup} connected={props.connected} blocked={readiness.kind === "ready" && readinessBlocks(readiness.value)} onCloned={setProject} />}
     </div>
   </>;
-}
-
-function CheckRow(props: { check: SetupCheck }) {
-  const { check } = props;
-  const tone = check.ok === true ? "passed" : check.ok === false ? "blocked" : "waiting";
-  return <li className={`setup-check setup-check-${tone}`}>
-    <span className={`setup-dot status-${tone}`} aria-hidden="true" />
-    <div>
-      <p><strong>{check.title}</strong>: {check.detail}<span className="visually-hidden">{check.ok === true ? " Ready." : check.ok === false ? " Not ready." : " Unknown."}</span></p>
-      {check.next ? <p className="field-hint">On the server: <code className="setup-command">{check.next}</code></p> : null}
-    </div>
-  </li>;
 }
 
 function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: () => void }) {
@@ -85,10 +71,10 @@ function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: (
       <ul className="setup-checks">
         <CheckRow check={readiness.value.github} />
         {readiness.value.agents.map((agent) => <CheckRow key={agent.agentId} check={agent.check} />)}
-        {readiness.value.agents.length === 0 ? <CheckRow check={{ ok: false, title: "Evaluator agents", detail: "This server offers none.", next: "termloopctl agent install --agent claude, then termloopctl agent login --agent claude" }} /> : null}
+        {readiness.value.agents.length === 0 ? <CheckRow check={{ ok: false, title: "Agents", detail: "This server offers none.", next: "termloopctl agent install --agent claude, then termloopctl agent login --agent claude" }} /> : null}
       </ul>
       {readinessBlocks(readiness.value)
-        ? <p className="access-notice" role="status">Finish the server setup above, then press Check again. Adding a Project needs GitHub signed in and at least one agent ready to evaluate.</p>
+        ? <p className="access-notice" role="status">Finish the server setup above, then press Check again. Adding a Project needs GitHub signed in and at least one agent ready to run.</p>
         : null}
     </> : null}
   </section>;
@@ -151,7 +137,7 @@ export function moveBranch(list: readonly string[], name: string, by: -1 | 1): r
   return next;
 }
 
-function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; agents: readonly SetupAgent[] | null; connected: boolean; onFinished: (finished: SetupFinished) => void }) {
+function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; agents: readonly SetupAgent[] | null; teamAgents: readonly TeamAgentDto[]; connected: boolean; onFinished: (finished: SetupFinished) => void }) {
   const { setup, project } = props;
   const [branches, setBranches] = useState<Loaded<readonly string[]>>({ kind: "loading" });
   const [tracked, setTracked] = useState<readonly string[]>([]);
@@ -242,11 +228,12 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
     </section>
 
     <section className="detail-section setup-section" aria-labelledby={`${ids.agent}-heading`}>
-      <h3 id={`${ids.agent}-heading`} className="section-title">4. Evaluator</h3>
+      <h3 id={`${ids.agent}-heading`} className="section-title">4. Agents</h3>
+      <TemplateAgents template={template} teamAgents={props.teamAgents} runtimes={props.agents} />
       {props.agents === null ? <p className="quiet">Waiting for the server setup check…</p> : usable.length === 0
-        ? <p className="access-error" role="alert">No agent on this server can evaluate yet. Finish the server setup above.</p>
+        ? <p className="access-error" role="alert">No agent on this server can run yet. Finish the server setup above.</p>
         : <div className="setup-selects">
-          <label htmlFor={ids.agent} className="decide-label">Agent</label>
+          <label htmlFor={ids.agent} className="decide-label">Default agent</label>
           <select id={ids.agent} className="setup-select" value={agent?.agentId ?? ""} disabled={busy} onChange={(event) => { setAgentId(event.target.value); setModel(""); }}>
             {usable.map((entry) => <option key={entry.agentId} value={entry.agentId}>{entry.label}</option>)}
           </select>
@@ -255,6 +242,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
             <option value="">Default ({agent?.models[0] ?? "agent default"})</option>
             {(agent?.models ?? []).map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
+          <p className="field-hint setup-selects-hint">Decides the steps that name no agent of the team.</p>
         </div>}
     </section>
 
@@ -265,6 +253,28 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
       </button>
     </div>
   </>;
+}
+
+/** The built-in agents the server attaches to each template's steps. */
+const TEMPLATE_AGENT_IDS: Record<SetupTemplate, readonly string[]> = {
+  reviewAndMerges: ["pr-reviewer"],
+  reviewMergesAndEnvironmentChecks: ["pr-reviewer", "environment-verifier"],
+};
+
+/** Which of the team's agents the chosen template uses, and which of them
+    cannot run yet because its program is not ready on the server. */
+export function TemplateAgents(props: { template: SetupTemplate; teamAgents: readonly TeamAgentDto[]; runtimes: readonly SetupAgent[] | null }) {
+  const attached = props.teamAgents.filter((agent) => TEMPLATE_AGENT_IDS[props.template].includes(agent.id));
+  if (!attached.length) return null;
+  return <ul className="setup-checks">
+    {attached.map((agent) => {
+      const ready = props.runtimes === null ? null : props.runtimes.some((runtime) => runtime.agentId === agent.provider && runtime.usable);
+      return <li key={agent.id}>
+        <p><a href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a> <span className="quiet">{engineLabel(agent)}</span></p>
+        {ready === false ? <p className="access-notice" role="status">{providerLabel(agent.provider)} is not ready on this server, so the steps of {cleanLine(agent.name, 80)} will wait. Sign it in, or choose another engine for this agent.</p> : null}
+      </li>;
+    })}
+  </ul>;
 }
 
 /** The step titles a template makes, for the preview line. The server

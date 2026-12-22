@@ -96,6 +96,11 @@ impl CoreRuntime {
         plan.mcp_role = AgentMcpRole::PlaybookEvaluator {
             check_id: capability.check_id.clone(),
         };
+        // A Team agent brings its own model and permission.
+        let team_agent = plan
+            .playbook_evaluator_context
+            .as_ref()
+            .is_some_and(|context| context.team_agent.is_some());
         let settings = self
             .store
             .steward_configurations()
@@ -114,10 +119,12 @@ impl CoreRuntime {
             _ => None,
         });
         let selection = plan.interactive_options.get_or_insert_default();
-        if let Some(model) = model {
-            selection.model = model;
+        if !team_agent {
+            if let Some(model) = model {
+                selection.model = model;
+            }
+            selection.permission = settings.permission;
         }
-        selection.permission = settings.permission;
         // The generated Session name; a fresh evaluator is not a fork.
         plan.fork_name = Some("Playbook evaluation".into());
         match self.reserve_playbook_evaluation(
@@ -203,7 +210,7 @@ impl CoreRuntime {
 
     /// Whether `agent_id` can run an evaluator: a known executable whose
     /// provider carries the evaluator's MCP tools.
-    pub(super) fn can_run_playbook_evaluator(&self, agent_id: &str) -> bool {
+    pub(crate) fn can_run_playbook_evaluator(&self, agent_id: &str) -> bool {
         termloop_agents::executable_for(agent_id).is_some()
             && self
                 .observation_transport
@@ -341,6 +348,17 @@ impl CoreRuntime {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
+            team_agent_id: plan
+                .playbook_evaluator_context
+                .as_ref()
+                .filter(|context| context.team_agent.is_some())
+                .and_then(|_| {
+                    self.assigned_team_agent_id(
+                        &evaluation.capability.project_id,
+                        &evaluation.assignment,
+                    )
+                })
+                .map(str::to_owned),
         };
         self.store
             .start_playbook_evaluation(&self.write_authority, record)

@@ -75,14 +75,21 @@ impl CoreRuntime {
     /// Whether checking this Task now starts an unattended evaluator, which
     /// needs a workspace first. A Task with an Agent of its own is evaluated
     /// through that Agent, and without an evaluator agent nothing starts.
+    /// A Team agent the step names is that agent; when it cannot run, the
+    /// step waits and no workspace is leased for it.
     pub(crate) fn starts_unattended_evaluator(
         &self,
         project_id: &str,
         task_id: &str,
+        assignment: &Value,
         now: u64,
     ) -> Result<bool, CoreError> {
+        let has_agent = match self.assigned_team_agent(project_id, assignment) {
+            Some(agent) => agent.is_ok(),
+            None => self.unattended_evaluator_agent(project_id).is_some(),
+        };
         Ok(self.task_is_pull_request_import(task_id)
-            && self.unattended_evaluator_agent(project_id).is_some()
+            && has_agent
             && self
                 .select_playbook_source(project_id, task_id, now)?
                 .is_none())
@@ -100,9 +107,16 @@ impl CoreRuntime {
         assignment: &Value,
     ) -> Result<Result<AgentLaunchPlan, &'static str>, CoreError> {
         let project_id = &capability.project_id;
-        let Some((agent_id, selection)) = self.unattended_evaluator_agent(project_id) else {
-            return Ok(Err(NO_EVALUATOR_AGENT));
-        };
+        // A Team agent the step names decides alone; it is never replaced.
+        let (agent_id, selection, team_agent) =
+            match self.assigned_team_agent(project_id, assignment) {
+                Some(Err(reason)) => return Ok(Err(reason)),
+                Some(Ok((agent, selection))) => (agent.provider.clone(), selection, Some(agent)),
+                None => match self.unattended_evaluator_agent(project_id) {
+                    Some((agent_id, selection)) => (agent_id, selection, None),
+                    None => return Ok(Err(NO_EVALUATOR_AGENT)),
+                },
+            };
         let Some((workspace, reason)) = self.evaluation_workspace(&capability.check_id) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
@@ -112,7 +126,7 @@ impl CoreRuntime {
             reason,
         };
         let head_oid = self.claimed_step_head_oid(capability);
-        let Some(context) =
+        let Some(mut context) =
             self.unattended_evaluator_context(task_id, assignment, head_oid, checkout)
         else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
@@ -127,6 +141,11 @@ impl CoreRuntime {
         else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
+        context.team_agent =
+            team_agent.map(|agent| termloop_invocation::PlaybookEvaluatorTeamAgent {
+                name: agent.name,
+                instructions: agent.instructions,
+            });
         plan.playbook_evaluator_context = Some(context);
         Ok(Ok(plan))
     }
@@ -156,6 +175,7 @@ impl CoreRuntime {
             pull_request_url: link.and_then(|link| link.url.clone()),
             pull_request_head_commit: head_oid,
             checkout,
+            team_agent: None,
         })
     }
 }

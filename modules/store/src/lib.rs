@@ -162,6 +162,13 @@ struct CurrentState {
     /// state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     playbook_manual_moves: Vec<termloop_domain::PlaybookManualMove>,
+    /// The server's Team agents: added ones and edited built-ins. Omitted
+    /// until one is saved, so state without any serializes exactly as before.
+    #[serde(
+        default,
+        skip_serializing_if = "termloop_domain::TeamAgentLibrary::is_unused"
+    )]
+    team_agents: termloop_domain::TeamAgentLibrary,
     /// Migration-only input. Schema 51 never writes persistent Worker state.
     #[serde(default, skip_serializing)]
     worker_configurations: Vec<serde_json::Value>,
@@ -234,6 +241,7 @@ impl Default for CurrentState {
             playbook_step_progress: vec![],
             playbook_evaluations: vec![],
             playbook_manual_moves: vec![],
+            team_agents: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],
             workflow_configurations: vec![],

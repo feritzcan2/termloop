@@ -6,6 +6,7 @@ import type {
   TaskDto,
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
+  TeamAgentListResult,
 } from "@termloop/contract/current";
 
 /** Per-Task facts the dashboard needs that the generated protocol does not
@@ -52,5 +53,8 @@ export type TeamsSnapshot = Readonly<{
       the dashboard's own clock, not this. */
   observedAtEpochMs: number;
   projects: readonly TeamsProjectSnapshot[];
+  /** The server's Team agents and their list revision (`teamAgent.list`).
+      Absent when the source could not read them. */
+  teamAgents?: TeamAgentListResult;
   unavailable?: readonly UnavailablePart[];
 }>;

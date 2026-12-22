@@ -13,6 +13,7 @@ import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
 import { daemonProjectSetup } from "./project-setup.js";
+import { daemonTeam } from "./team.js";
 
 /** The topics whose `projection.invalidated` events can change what the
     dashboard shows. */
@@ -305,11 +306,12 @@ class DaemonSession {
     snapshot from read methods, keeps it fresh from the control channel's
     `projection.invalidated` notifications (debounced full reloads, plus a
     slow safety reload; interval polling if the subscription is refused),
-    and reconnects with jittered exponential backoff. The only command it
-    can send that changes anything is a hand-given Playbook decision
+    and reconnects with jittered exponential backoff. The only commands it
+    can send that change anything are a hand-given Playbook decision
     (`decide`), on a connection the server reported as full scope, and
-    "Add project" (`setup`) on the same terms. Each subscriber gets its own
-    connection; `decide` and `setup` use the newest one. */
+    "Add project" (`setup`) and Team agent edits (`team`) on the same terms.
+    Each subscriber gets its own connection; `decide`, `setup` and `team` use
+    the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
   const resolved: ResolvedOptions = {
     connect: options.connect,
@@ -329,6 +331,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
   const newest = () => [...sessions].at(-1);
   return {
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);
       sessions.add(session);

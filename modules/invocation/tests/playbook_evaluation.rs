@@ -147,6 +147,7 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
             base_commit: Some("89abcdef0123456789abcdef0123456789abcdef".into()),
             reason: termloop_invocation::PlaybookEvaluatorCheckoutReason::PullRequestHead,
         },
+        team_agent: None,
     }
 }
 
@@ -582,4 +583,53 @@ fn only_the_read_only_selection_runs_headless() {
         }
     }
     assert!(headless_launch("gemini", "plan").is_err());
+}
+
+#[test]
+fn a_team_agent_adds_only_its_own_section() {
+    let launch = |team_agent| {
+        termloop_invocation::playbook_evaluator_headless(
+            "claude",
+            "/tmp/project",
+            &AgentLaunchSelection {
+                model: "default".into(),
+                permission: "plan".into(),
+                ..Default::default()
+            },
+            AgentConversationLaunch::Fresh { resume_ref: None },
+            None,
+            AgentMcpLaunch {
+                endpoint: "http://127.0.0.1:4567/mcp",
+                token: "private-test-token",
+                claude_config_path: "/tmp/agent-mcp.json",
+                profile: AgentMcpProfile::PlaybookEvaluator,
+            },
+            false,
+            &termloop_invocation::PlaybookEvaluatorTaskContext {
+                team_agent,
+                ..task_context()
+            },
+        )
+    };
+    let plain = launch(None).unwrap();
+    let agent = |instructions: &str| termloop_invocation::PlaybookEvaluatorTeamAgent {
+        name: "PR Reviewer".into(),
+        instructions: instructions.into(),
+    };
+    let named = launch(Some(agent("Read the change twice."))).unwrap();
+    let (plain, prompt) = (
+        plain.delivered_prompt().unwrap(),
+        named.delivered_prompt().unwrap(),
+    );
+    assert!(!plain.contains("Team agent"));
+    let start = prompt
+        .find("\n\n## The Team agent you run as")
+        .unwrap_or_else(|| panic!("{prompt}"));
+    let end = prompt.find("instructions end here.").unwrap() + "instructions end here.".len();
+    assert!(prompt[start..end].contains("PR Reviewer"));
+    assert!(prompt[start..end].contains("Read the change twice."));
+    // Everything around the section is the launch without a Team agent.
+    assert_eq!(format!("{}{}", &prompt[..start], &prompt[end..]), plain);
+    assert!(launch(Some(agent(" "))).is_err());
+    assert!(launch(Some(agent(&"x".repeat(8 * 1024 + 1)))).is_err());
 }

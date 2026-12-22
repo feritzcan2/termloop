@@ -5,12 +5,37 @@
     - `#/projects/<projectId>`               a Project's board
     - `#/projects/<projectId>?attention`     the board, only changes needing a person
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
-    - `#/add-project`                        add a Project (admins only) */
+    - `#/add-project`                        add a Project (admins only)
+    - `#/team/agents`                        the server's Team agents
+    - `#/team/agents/<agentId>`              one agent
+    - `#/team/new-agent`                     add an agent (admins only)
+    - `#/team/members`                       who has access
+    - `#/team/runtimes`                      the agent programs on the server */
 export type Route =
   | Readonly<{ view: "overview" }>
   | Readonly<{ view: "addProject" }>
+  | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>;
+
+export type TeamRoute =
+  | Readonly<{ view: "teamAgents" }>
+  | Readonly<{ view: "teamAgent"; agentId: string }>
+  | Readonly<{ view: "newTeamAgent" }>
+  | Readonly<{ view: "teamMembers" }>
+  | Readonly<{ view: "teamRuntimes" }>;
+
+export function isTeamRoute(route: Route): route is TeamRoute {
+  return route.view === "teamAgents" || route.view === "teamAgent" || route.view === "newTeamAgent" || route.view === "teamMembers" || route.view === "teamRuntimes";
+}
+
+function parseTeamRoute(segments: readonly string[]): TeamRoute {
+  if (segments[1] === "members") return { view: "teamMembers" };
+  if (segments[1] === "runtimes") return { view: "teamRuntimes" };
+  if (segments[1] === "new-agent") return { view: "newTeamAgent" };
+  const agentId = segments[1] === "agents" && segments[2] && segments.length === 3 ? decode(segments[2]) : null;
+  return agentId ? { view: "teamAgent", agentId } : { view: "teamAgents" };
+}
 
 function decode(segment: string): string | null {
   try {
@@ -26,6 +51,7 @@ export function parseRoute(hash: string): Route {
   const [path = "", query = ""] = raw.split("?", 2);
   const segments = path.split("/").filter(Boolean);
   if (segments[0] === "add-project" && segments.length === 1) return { view: "addProject" };
+  if (segments[0] === "team") return parseTeamRoute(segments);
   if (segments[0] !== "projects" || !segments[1]) return { view: "overview" };
   const projectId = decode(segments[1]);
   if (!projectId) return { view: "overview" };
@@ -51,6 +77,16 @@ export function routeHref(route: Route): string {
       return "#/";
     case "addProject":
       return "#/add-project";
+    case "teamAgents":
+      return "#/team/agents";
+    case "teamAgent":
+      return `#/team/agents/${encodeURIComponent(route.agentId)}`;
+    case "newTeamAgent":
+      return "#/team/new-agent";
+    case "teamMembers":
+      return "#/team/members";
+    case "teamRuntimes":
+      return "#/team/runtimes";
     case "board": {
       const flags = [route.attentionOnly ? "attention" : "", route.layout === "list" ? "list" : ""].filter(Boolean);
       return `#/projects/${encodeURIComponent(route.projectId)}${flags.length ? `?${flags.join("&")}` : ""}`;

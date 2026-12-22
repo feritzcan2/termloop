@@ -25,6 +25,7 @@ export const DASHBOARD_METHODS = [
   "taskSource.list",
   "taskSource.candidateList",
   "session.list",
+  "teamAgent.list",
   "control.subscribe",
 ] as const;
 
@@ -140,8 +141,9 @@ export async function loadDaemonSnapshot(reads: DashboardReads, now: () => numbe
   // Sessions are listed once for every Project; the dashboard keeps only
   // their identity, kind and lifecycle to offer watching their terminals.
   const sessions = projects.length ? await part<SessionDto[] | null>(unavailable, "session.list", null, () => reads.call("session.list", {}), null) : null;
+  const teamAgents = await part(unavailable, "teamAgent.list", null, () => reads.call("teamAgent.list", {}), null);
   const snapshots: TeamsProjectSnapshot[] = [];
   for (const project of projects) snapshots.push(await loadProject(reads, unavailable, project, sessions));
   const parts = unavailable.parts();
-  return { observedAtEpochMs: now(), projects: snapshots, ...(parts.length ? { unavailable: parts } : {}) };
+  return { observedAtEpochMs: now(), projects: snapshots, ...(teamAgents ? { teamAgents } : {}), ...(parts.length ? { unavailable: parts } : {}) };
 }

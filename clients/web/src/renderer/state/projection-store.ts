@@ -1,6 +1,7 @@
 import type { TeamsTransport, TeamsTransportEvent } from "../transport/teams-transport.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "./decision.js";
 import type { ProjectSetupPort } from "./project-setup.js";
+import type { TeamPort } from "./team.js";
 import type { TeamsSnapshot } from "./teams-snapshot.js";
 
 export type ConnectionPhase = "connecting" | "live" | "unavailable";
@@ -67,10 +68,14 @@ export class ProjectionStore {
   /** Present only when the transport can add Projects at all. */
   readonly setup: ProjectSetupPort | undefined;
 
+  /** Present only when the transport serves the Team pages. */
+  readonly team: TeamPort | undefined;
+
   constructor(private readonly transport: TeamsTransport) {
     const decide = transport.decide?.bind(transport);
     this.decide = decide ? (decision) => decide(decision) : undefined;
     this.setup = transport.setup;
+    this.team = transport.team;
   }
 
   start(): void {

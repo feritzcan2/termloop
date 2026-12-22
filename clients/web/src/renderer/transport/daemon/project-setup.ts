@@ -3,14 +3,13 @@ import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
 import {
-  agentChoices,
-  githubCheck,
   originBranches,
   type ProjectSetupPort,
   type SetupFinished,
   type SetupPlan,
   type SetupResult,
 } from "../../state/project-setup.js";
+import { agentChoices, githubCheck } from "../../state/server-readiness.js";
 
 /** Every control method "Add project" sends, kept apart from the
     dashboard's reads and its one decision write so neither list widens
@@ -129,7 +128,7 @@ export function daemonProjectSetup(
 }
 
 /** Creates the pull-request source (unless the Project already has one),
-    applies the template as the Project's Playbook and sets the evaluator,
+    applies the template as the Project's Playbook and sets the default agent,
     each through the same operations the CLI uses. Safe to run again after
     a partial failure. */
 async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFinished> {

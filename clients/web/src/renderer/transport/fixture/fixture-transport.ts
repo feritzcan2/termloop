@@ -3,6 +3,7 @@ import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
+import { fixtureTeam } from "./fixture-team.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
 /** Which canned situation the fixture plays, chosen with `?fixture=` when
@@ -13,7 +14,7 @@ import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixtu
     - `stale`: data arrives, then the source drops (stale banner).
     - `loading`: never delivers a snapshot.
     - `admin`: the demo data, signed in as a full-scope device that can
-      decide by hand and add Projects; both apply in memory.
+      decide by hand, add Projects and edit agents; all apply in memory.
     - `viewer`: the demo data, signed in as a read-only device. */
 export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
 
@@ -69,8 +70,20 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   }, now);
 
+  const team = fixtureTeam({
+    admin: scenario === "admin",
+    snapshot: () => current,
+    publish: (teamAgents) => {
+      if (!current) return;
+      current = { ...current, observedAtEpochMs: now(), teamAgents };
+      for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
+    },
+    now,
+  });
+
   return {
     ...(scenario === "admin" ? { decide, setup } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

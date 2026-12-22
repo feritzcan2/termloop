@@ -215,6 +215,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             rewind: None,
             restart_on_new_pull_request: false,
             evaluator_models: None,
+            team_agent_id: None,
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
             on_enter: None,

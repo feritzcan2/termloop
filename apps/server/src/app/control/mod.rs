@@ -1105,6 +1105,20 @@ mod tests {
             assert!(!scope_allows_method(ClientScope::ReadOnly, method));
             assert!(!cancellation_safe_method(method));
         }
+        // Everyone paired reads the Team agents; only an admin device changes
+        // them.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "teamAgent.list"));
+        for method in ["teamAgent.create", "teamAgent.update", "teamAgent.delete"] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         assert!(!read_only_method("task.create"));
         assert!(!read_only_method("task.bindBranch"));
         assert!(!read_only_method("task.provisionWorktree"));

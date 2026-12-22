@@ -13,6 +13,7 @@ mod settings_improvement;
 mod skills;
 mod source_control;
 mod task_source;
+mod team_agents;
 mod workflow;
 mod workspace_files;
 pub use run_configuration::RunConfigurationImproverBindings;

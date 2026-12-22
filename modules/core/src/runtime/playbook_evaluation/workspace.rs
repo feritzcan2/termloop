@@ -223,7 +223,12 @@ impl CoreRuntime {
         self.validate_current_check(capability, now)?;
         let run_id = &capability.check_id;
         if self.playbook_evaluation.evaluations.contains_key(run_id)
-            || !self.starts_unattended_evaluator(&capability.project_id, &task_id, now)?
+            || !self.starts_unattended_evaluator(
+                &capability.project_id,
+                &task_id,
+                &claim.result,
+                now,
+            )?
         {
             return Ok(EvaluationWorkspaceStep::NotNeeded);
         }

@@ -393,6 +393,9 @@ fn playbook_milestone_snapshot(
     if let Some(models) = &milestone.evaluator_models {
         snapshot["evaluatorModels"] = json!(models);
     }
+    if let Some(team_agent_id) = &milestone.team_agent_id {
+        snapshot["teamAgentId"] = json!(team_agent_id);
+    }
     if let Some(hours) = &milestone.active_hours {
         snapshot["activeHours"] = json!(hours);
     }

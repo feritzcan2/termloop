@@ -1,0 +1,344 @@
+//! The server's Team agents: named, instructed agents that decide the
+//! Playbook steps naming them. Built-ins are compiled defaults overlaid by
+//! their saved edit; a step without one behaves as the Project configures.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use termloop_domain::{
+    AgentLaunchSelection, PlaybookMilestone, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES, TEAM_AGENTS_MAX,
+    TeamAgent, TeamAgentPermission, is_built_in_team_agent,
+};
+
+use crate::{CoreError, CoreRuntime, error::display_name, store_error};
+
+/// The typed wait reason when a step names a Team agent this server lacks.
+pub(crate) const TEAM_AGENT_MISSING: &str = "teamAgentMissing";
+/// The typed wait reason when the named agent's provider cannot run a check.
+pub(crate) const TEAM_AGENT_UNAVAILABLE: &str = "teamAgentUnavailable";
+
+/// Read-only: the selection every unattended check runs under.
+const READ_PERMISSION: &str = "plan";
+/// Steps a refused deletion names before it only counts the rest.
+const NAMED_ATTACHMENTS_MAX: usize = 5;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TeamAgentDraft {
+    name: String,
+    description: String,
+    instructions: String,
+    provider: String,
+    model: Option<String>,
+    reasoning: Option<String>,
+    #[serde(default)]
+    permission: TeamAgentPermission,
+    expected_revision: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct TeamAgentDelete {
+    id: String,
+    expected_revision: u64,
+}
+
+/// One Playbook step that names a Team agent.
+struct Attachment<'a> {
+    project_id: &'a str,
+    project_name: &'a str,
+    pipeline_name: &'a str,
+    active: bool,
+    milestone: &'a PlaybookMilestone,
+}
+
+impl CoreRuntime {
+    /// Every Team agent as it stands: built-ins first, then added ones.
+    fn effective_team_agents(&self) -> Vec<TeamAgent> {
+        let saved = &self.store.team_agents().agents;
+        let mut agents = termloop_invocation::built_in_team_agents();
+        for agent in &mut agents {
+            if let Some(edited) = saved.iter().find(|edited| edited.id == agent.id) {
+                *agent = edited.clone();
+            }
+        }
+        agents.extend(
+            saved
+                .iter()
+                .filter(|agent| !is_built_in_team_agent(&agent.id))
+                .cloned(),
+        );
+        agents
+    }
+
+    fn team_agent_attachments<'a>(&'a self, id: &'a str) -> impl Iterator<Item = Attachment<'a>> {
+        self.store.projects().iter().flat_map(move |project| {
+            let playbook = self.store.playbook_for_project(&project.id);
+            let active = playbook.into_iter().map(|playbook| {
+                (
+                    playbook.active_pipeline_name.as_str(),
+                    true,
+                    &playbook.milestones,
+                )
+            });
+            let saved = playbook
+                .into_iter()
+                .flat_map(|playbook| &playbook.saved_pipelines)
+                .map(|pipeline| (pipeline.name.as_str(), false, &pipeline.milestones));
+            active
+                .chain(saved)
+                .flat_map(move |(pipeline_name, active, milestones)| {
+                    milestones
+                        .iter()
+                        .filter(move |milestone| milestone.team_agent_id.as_deref() == Some(id))
+                        .map(move |milestone| Attachment {
+                            project_id: &project.id,
+                            project_name: &project.name,
+                            pipeline_name,
+                            active,
+                            milestone,
+                        })
+                })
+        })
+    }
+
+    fn team_agent_projection(&self, agent: &TeamAgent) -> Value {
+        json!({
+            "id": agent.id,
+            "builtIn": is_built_in_team_agent(&agent.id),
+            "name": agent.name,
+            "description": agent.description,
+            "instructions": agent.instructions,
+            "provider": agent.provider,
+            "model": agent.model,
+            "reasoning": agent.reasoning,
+            "permission": agent.permission,
+            "attachments": self
+                .team_agent_attachments(&agent.id)
+                .map(|attachment| json!({
+                    "projectId": attachment.project_id,
+                    "projectName": attachment.project_name,
+                    "milestoneId": attachment.milestone.id,
+                    "milestoneTitle": attachment.milestone.title,
+                    "pipelineName": attachment.pipeline_name,
+                    "active": attachment.active,
+                }))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    pub(crate) fn list_team_agents(&self) -> Value {
+        json!({
+            "revision": self.store.team_agents().revision,
+            "agents": self
+                .effective_team_agents()
+                .iter()
+                .map(|agent| self.team_agent_projection(agent))
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    pub(crate) fn create_team_agent(&mut self, params: Value) -> Result<Value, CoreError> {
+        let id = format!("agent-{}", termloop_platform::generate_opaque_id());
+        self.save_team_agent(id, params, true)
+    }
+
+    pub(crate) fn update_team_agent(&mut self, mut params: Value) -> Result<Value, CoreError> {
+        let id = params
+            .as_object_mut()
+            .and_then(|params| params.remove("id"))
+            .and_then(|id| id.as_str().map(str::to_owned))
+            .ok_or_else(|| CoreError::InvalidParams("id".into()))?;
+        self.save_team_agent(id, params, false)
+    }
+
+    fn save_team_agent(
+        &mut self,
+        id: String,
+        params: Value,
+        create: bool,
+    ) -> Result<Value, CoreError> {
+        let draft: TeamAgentDraft = serde_json::from_value(params)
+            .map_err(|_| CoreError::InvalidParams("team agent".into()))?;
+        let agents = self.effective_team_agents();
+        if draft.expected_revision != self.store.team_agents().revision {
+            return Err(CoreError::RevisionConflict);
+        }
+        if create && agents.len() >= TEAM_AGENTS_MAX {
+            return Err(CoreError::InvalidParams(format!(
+                "a server has at most {TEAM_AGENTS_MAX} agents; delete one first"
+            )));
+        }
+        if !create && !agents.iter().any(|agent| agent.id == id) {
+            return Err(CoreError::NotFound);
+        }
+        let expected_revision = draft.expected_revision;
+        let agent = validated_team_agent(id, draft)?;
+        if let Some(other) = agents
+            .iter()
+            .find(|other| other.id != agent.id && same_name(&other.name, &agent.name))
+        {
+            return Err(CoreError::InvalidParams(format!(
+                "name: another agent is already named \"{}\"",
+                other.name
+            )));
+        }
+        // Saving an agent as it already is, an untouched built-in included,
+        // changes nothing.
+        let revision = if agents.contains(&agent) {
+            expected_revision
+        } else {
+            self.store
+                .save_team_agent(&self.write_authority, agent.clone(), expected_revision)
+                .map_err(store_error)?
+        };
+        Ok(json!({ "revision": revision, "agent": self.team_agent_projection(&agent) }))
+    }
+
+    pub(crate) fn delete_team_agent(&mut self, params: Value) -> Result<Value, CoreError> {
+        let params: TeamAgentDelete = serde_json::from_value(params)
+            .map_err(|_| CoreError::InvalidParams("team agent".into()))?;
+        let agents = self.effective_team_agents();
+        let agent = agents
+            .iter()
+            .find(|agent| agent.id == params.id)
+            .ok_or(CoreError::NotFound)?;
+        if is_built_in_team_agent(&agent.id) {
+            return Err(CoreError::InvalidParams(format!(
+                "\"{}\" is a built-in agent: it can be edited but not deleted",
+                agent.name
+            )));
+        }
+        let used_by = self
+            .team_agent_attachments(&agent.id)
+            .map(|attachment| {
+                format!(
+                    "\"{}\" in {} ({})",
+                    attachment.milestone.title, attachment.project_name, attachment.pipeline_name
+                )
+            })
+            .collect::<Vec<_>>();
+        if !used_by.is_empty() {
+            let named = used_by[..used_by.len().min(NAMED_ATTACHMENTS_MAX)].join(", ");
+            let more = match used_by.len().saturating_sub(NAMED_ATTACHMENTS_MAX) {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
+            return Err(CoreError::InvalidParams(format!(
+                "\"{}\" still decides {named}{more}. Choose another agent for those Playbook steps first",
+                agent.name
+            )));
+        }
+        let revision = self
+            .store
+            .delete_team_agent(&self.write_authority, &params.id, params.expected_revision)
+            .map_err(store_error)?;
+        Ok(json!({ "revision": revision }))
+    }
+
+    /// Refuses a Playbook whose step names an agent this server lacks.
+    /// `steps` pairs each such step's title with its agent id.
+    pub(crate) fn require_known_team_agents<'a>(
+        &self,
+        steps: impl Iterator<Item = (&'a str, &'a str)>,
+    ) -> Result<(), CoreError> {
+        let mut agents = None;
+        for (title, id) in steps {
+            let agents = agents.get_or_insert_with(|| self.effective_team_agents());
+            if !agents.iter().any(|agent| agent.id == id) {
+                return Err(CoreError::InvalidParams(format!(
+                    "teamAgentId: step \"{title}\" names an agent this server does not have"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// The Team agent id the claimed step names, from the claim's assignment.
+    pub(crate) fn assigned_team_agent_id(
+        &self,
+        project_id: &str,
+        assignment: &Value,
+    ) -> Option<&str> {
+        let milestone_id = assignment["step"]["milestoneId"].as_str()?;
+        self.store
+            .playbook_for_project(project_id)?
+            .milestones
+            .iter()
+            .find(|milestone| milestone.id == milestone_id)?
+            .team_agent_id
+            .as_deref()
+    }
+
+    /// The Team agent that decides the claimed step, with the selection it
+    /// runs under. `None` when the step names none. A named agent that is
+    /// missing or cannot run is a typed wait: no other agent is substituted.
+    pub(crate) fn assigned_team_agent(
+        &self,
+        project_id: &str,
+        assignment: &Value,
+    ) -> Option<Result<(TeamAgent, AgentLaunchSelection), &'static str>> {
+        let id = self.assigned_team_agent_id(project_id, assignment)?;
+        let Some(agent) = self
+            .effective_team_agents()
+            .into_iter()
+            .find(|agent| agent.id == id)
+        else {
+            return Some(Err(TEAM_AGENT_MISSING));
+        };
+        if !self.can_run_playbook_evaluator(&agent.provider) {
+            return Some(Err(TEAM_AGENT_UNAVAILABLE));
+        }
+        let permission = match agent.permission {
+            TeamAgentPermission::Read => READ_PERMISSION,
+        };
+        let selection = AgentLaunchSelection::new(
+            agent.model.as_deref().unwrap_or("default"),
+            permission,
+            agent.reasoning.as_deref().unwrap_or("default"),
+        );
+        Some(Ok((agent, selection)))
+    }
+}
+
+fn same_name(left: &str, right: &str) -> bool {
+    left.to_lowercase() == right.to_lowercase()
+}
+
+fn validated_team_agent(id: String, draft: TeamAgentDraft) -> Result<TeamAgent, CoreError> {
+    let chosen = |value: Option<String>| value.filter(|value| value != "default");
+    let agent = TeamAgent {
+        id,
+        name: display_name("name", &draft.name)?.trim().to_owned(),
+        description: display_name("description", &draft.description)?
+            .trim()
+            .to_owned(),
+        instructions: draft.instructions.replace("\r\n", "\n").trim().to_owned(),
+        provider: draft.provider,
+        model: chosen(draft.model),
+        reasoning: chosen(draft.reasoning),
+        permission: draft.permission,
+    };
+    if agent.instructions.is_empty() || agent.instructions.len() > TEAM_AGENT_INSTRUCTIONS_MAX_BYTES
+    {
+        return Err(CoreError::InvalidParams(format!(
+            "instructions: write 1 to {TEAM_AGENT_INSTRUCTIONS_MAX_BYTES} bytes"
+        )));
+    }
+    if !agent.is_valid() {
+        return Err(CoreError::InvalidParams(
+            "team agent: check its name, description, instructions, and provider".into(),
+        ));
+    }
+    termloop_invocation::validate_agent_configuration(
+        &agent.provider,
+        agent.model.as_deref().unwrap_or("default"),
+        READ_PERMISSION,
+        agent.reasoning.as_deref().unwrap_or("default"),
+    )
+    .map_err(|error| CoreError::InvalidParams(error.to_string()))?;
+    Ok(agent)
+}
+
+#[cfg(test)]
+#[path = "team_agents/tests.rs"]
+mod tests;

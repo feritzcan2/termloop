@@ -52,6 +52,9 @@ pub struct PlaybookEvaluationRecord {
     /// Whether this check's verdict asked the Steward to act, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steward_wake: Option<PlaybookStewardWake>,
+    /// The Team agent this check ran as, when its step named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
 }
 
 /// Whether a finished check asked the Steward to act, and why. A requested
@@ -234,6 +237,10 @@ impl PlaybookEvaluationRecord {
                 .as_ref()
                 .is_none_or(PlaybookEvaluationAgentReport::is_valid)
             && playbook_criteria_are_valid(&self.criteria)
+            && self
+                .team_agent_id
+                .as_deref()
+                .is_none_or(crate::valid_team_agent_id)
             && self.pull_request_number.is_none_or(|number| number > 0)
             // Only a send-back names where it sent the Task.
             && match &self.rewound_to {
@@ -289,6 +296,7 @@ mod tests {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
+            team_agent_id: None,
         }
     }
 

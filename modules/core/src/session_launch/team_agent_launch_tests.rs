@@ -1,0 +1,212 @@
+//! The unattended launch of a Playbook step that names a Team agent.
+
+use super::PlaybookEvaluationLaunch;
+use crate::companion_integrations::playbook_runtime::tests::{
+    HEAD_A, import_pull_request_task, pipeline_runtime_with_steward,
+};
+use crate::{CoreRuntime, team_agents};
+use serde_json::{Value, json};
+use termloop_invocation::LaunchPayload;
+
+/// A Teams Project whose imported pull request stands at a step naming
+/// `agent_id`. Its Task automation agent and the step's own model both name
+/// something else, so a launch that follows either shows.
+fn runtime_with_step_agent(agent_id: Option<&str>) -> (CoreRuntime, std::path::PathBuf, String) {
+    let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+    runtime.configure_agent_observations(crate::test_agent_observation_transport(root.clone()));
+    import_pull_request_task(&mut runtime, &root, &project, Some(HEAD_A));
+    let revision = runtime.state_revision();
+    runtime
+        .store
+        .set_project_task_automation_configuration(
+            &runtime.write_authority,
+            termloop_domain::ProjectTaskAutomationConfiguration {
+                project_id: project.clone(),
+                create_worktree: true,
+                worktree_prefix: "termloop".into(),
+                base_ref: None,
+                agent_id: Some("claude".into()),
+                workflow_id: None,
+                model: Some("haiku".into()),
+                permission: Some("acceptEdits".into()),
+                reasoning: Some("low".into()),
+                kickoff_message: None,
+            },
+            revision,
+        )
+        .unwrap();
+    let mut playbook = runtime
+        .store
+        .playbook_for_project(&project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    for milestone in &mut playbook.milestones {
+        milestone.team_agent_id = agent_id.map(str::to_owned);
+        milestone.evaluator_models = Some(termloop_domain::PlaybookStepEvaluatorModels {
+            claude_model: Some("fable".into()),
+            codex_model: Some("gpt-5.5".into()),
+        });
+    }
+    let revision = runtime.state_revision();
+    runtime
+        .store
+        .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+        .unwrap();
+    (runtime, root, project)
+}
+
+fn claim(
+    runtime: &mut CoreRuntime,
+    project: &str,
+) -> crate::companion_integrations::tracker_runtime::StewardRoutineClaim {
+    runtime
+        .claim_next_playbook_step_or_idle(
+            project,
+            "evaluation-check".into(),
+            termloop_platform::current_epoch_ms(),
+        )
+        .unwrap()
+}
+
+fn launch(runtime: &mut CoreRuntime, project: &str) -> PlaybookEvaluationLaunch {
+    let claim = claim(runtime, project);
+    crate::runtime::playbook_evaluation::workspace::tests::lease_for_test(runtime, &claim);
+    runtime.plan_playbook_evaluation(&claim).unwrap()
+}
+
+fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
+    let (observation, mcp) = super::preview_transport_bindings(plan);
+    super::playbook_evaluation::playbook_evaluator_launch(
+        plan,
+        termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+        observation,
+        mcp.unwrap(),
+        false,
+    )
+    .unwrap()
+}
+
+fn wait_reason(runtime: &mut CoreRuntime, project: &str) -> Value {
+    let claim = claim(runtime, project);
+    // A step whose agent cannot run takes no workspace from the pool.
+    assert!(matches!(
+        runtime.lease_evaluation_workspace(&claim).unwrap(),
+        crate::runtime::playbook_evaluation::workspace::EvaluationWorkspaceStep::NotNeeded
+    ));
+    let PlaybookEvaluationLaunch::Skipped(result) =
+        runtime.plan_playbook_evaluation(&claim).unwrap()
+    else {
+        panic!("another agent must not stand in for the named one");
+    };
+    assert!(runtime.store.playbook_evaluations().is_empty());
+    result["evaluation"]["reason"].clone()
+}
+
+#[test]
+fn a_step_runs_as_the_team_agent_it_names() {
+    for (provider, model) in [("claude", "sonnet"), ("codex", "gpt-6-sol")] {
+        let (mut runtime, root, project) = runtime_with_step_agent(Some("pr-reviewer"));
+        runtime
+            .handle(
+                "teamAgent.update",
+                json!({
+                    "id": "pr-reviewer",
+                    "name": "Careful Reviewer",
+                    "description": "Reviews",
+                    "instructions": "Look at the {{migration}} first.",
+                    "provider": provider,
+                    "model": model,
+                    "reasoning": "high",
+                    "expectedRevision": 0,
+                }),
+            )
+            .unwrap();
+        let PlaybookEvaluationLaunch::Fresh { plan, .. } = launch(&mut runtime, &project) else {
+            panic!("the step starts its agent");
+        };
+        assert_eq!(plan.agent_id, provider);
+        let selection = plan.interactive_options.as_ref().unwrap();
+        assert_eq!(
+            (
+                selection.model.as_str(),
+                selection.permission.as_str(),
+                selection.reasoning.as_str()
+            ),
+            (model, "plan", "high")
+        );
+        assert!(plan.runs_headless_playbook_evaluator());
+        let launch = delivered(&plan);
+        assert!(
+            launch
+                .args()
+                .windows(2)
+                .any(|pair| pair == ["--model", model])
+        );
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(prompt.contains("that agent: Careful Reviewer."));
+        assert!(prompt.contains("Look at the {{migration}} first."));
+        let record = &runtime.store.playbook_evaluations()[0];
+        assert_eq!(record.team_agent_id.as_deref(), Some("pr-reviewer"));
+        assert_eq!(
+            (record.agent_id.as_str(), record.model.as_str()),
+            (provider, model)
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_step_without_a_team_agent_follows_the_project_as_before() {
+    let (mut runtime, root, project) = runtime_with_step_agent(None);
+    let PlaybookEvaluationLaunch::Fresh { plan, .. } = launch(&mut runtime, &project) else {
+        panic!("the Task automation agent evaluates");
+    };
+    assert_eq!(plan.agent_id, "claude");
+    let selection = plan.interactive_options.as_ref().unwrap();
+    // The step's own model over the automation model, as before Team agents.
+    assert_eq!(
+        (
+            selection.model.as_str(),
+            selection.permission.as_str(),
+            selection.reasoning.as_str()
+        ),
+        ("fable", "plan", "low")
+    );
+    assert!(
+        !delivered(&plan)
+            .delivered_prompt()
+            .unwrap()
+            .contains("Team agent")
+    );
+    assert!(
+        runtime.store.playbook_evaluations()[0]
+            .team_agent_id
+            .is_none()
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_missing_or_unrunnable_team_agent_is_a_typed_wait() {
+    let (mut runtime, root, project) = runtime_with_step_agent(Some("agent-gone"));
+    assert_eq!(
+        wait_reason(&mut runtime, &project),
+        team_agents::TEAM_AGENT_MISSING
+    );
+    std::fs::remove_dir_all(root).unwrap();
+
+    let (mut runtime, root, project) = runtime_with_step_agent(Some("pr-reviewer"));
+    let mut transport = crate::test_agent_observation_transport(root.clone());
+    transport
+        .agents
+        .get_mut("claude")
+        .unwrap()
+        .mcp_http_supported = false;
+    runtime.configure_agent_observations(transport);
+    assert_eq!(
+        wait_reason(&mut runtime, &project),
+        team_agents::TEAM_AGENT_UNAVAILABLE
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}

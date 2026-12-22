@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { cleanLine } from "../model/untrusted.js";
-import { routeHref, type Route } from "../state/route.js";
+import { isTeamRoute, routeHref, type Route, type TeamRoute } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
 import { useAppearance, type AppearancePreference } from "./appearance.js";
@@ -12,9 +12,11 @@ import { AccountPanel, UnavailableNotice, type AccountInfo } from "./AccountPane
 import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
 import { OverviewView } from "./Overview.js";
 import { AddProjectView } from "./AddProject.js";
-import { Glyph } from "./icons.js";
+import { Glyph, type GlyphName } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import { TeamView } from "./Team.js";
+import type { TeamAccess } from "./TeamAgent.js";
 
 /** The dashboard. `account` is present for a daemon-fed build (this
     browser's sign-in); the fixture build has none unless its scenario
@@ -36,11 +38,12 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [routeKey]);
 
-  // Escape walks back up: change → board → overview.
+  // Escape walks back up: change → board → overview, agent → agents.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (route.view === "addProject") window.location.hash = routeHref({ view: "overview" });
+      if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
+      else if (route.view === "addProject" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "change") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
@@ -57,7 +60,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} team={teamAccessFor(props.source, state)} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -88,7 +91,17 @@ export function setupFor(source: ProjectionSource, state: ProjectionState): Proj
   return source.setup;
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; terminals: TerminalViewerPort | null }) {
+/** What the Team pages may do: anyone reads, only a connection the server
+    reported as full scope edits. */
+export function teamAccessFor(source: ProjectionSource, state: ProjectionState): TeamAccess {
+  return {
+    port: source.team ?? null,
+    admin: state.identity.kind === "reported" && state.identity.identity.scope === "full",
+    connected: state.phase === "live",
+  };
+}
+
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; team: TeamAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -97,7 +110,7 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
         <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
       </StatePanel></PanelPage>;
     }
-    return <AddProjectView setup={props.setup} connected={state.phase === "live"} />;
+    return <AddProjectView setup={props.setup} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
   }
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
@@ -108,10 +121,11 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     }
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
+  if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} now={now} />;
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" }>; now: number; decide: DecisionControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | TeamRoute>; now: number; decide: DecisionControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -141,13 +155,13 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
   const { state, route } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const projects = model?.projects ?? [];
-  const currentProjectId = route.view === "overview" || route.view === "addProject" ? null : route.projectId;
+  const currentProjectId = "projectId" in route ? route.projectId : null;
   return <aside className="sidebar">
     <a className="brand" href={routeHref({ view: "overview" })}>
       <span className="brand-mark" aria-hidden="true">T</span>
       <span className="brand-name">TermLoop Teams</span>
     </a>
-    <nav className="side-nav" aria-label="Projects">
+    <nav className="side-nav" aria-label="Projects and team">
       <ul className="nav-list">
         <li><a className="nav-item" href={routeHref({ view: "overview" })} aria-current={route.view === "overview" ? "page" : undefined}>
           <Glyph name="overview" /><span className="nav-label">Overview</span>
@@ -172,6 +186,12 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
             </a>
           </li>)}
         </ul>}
+      <h2 className="nav-section">Team</h2>
+      <ul className="nav-list">
+        <TeamNavItem href={routeHref({ view: "teamAgents" })} glyph="agent" label="Agents" current={route.view === "teamAgents" || route.view === "teamAgent" || route.view === "newTeamAgent"} />
+        <TeamNavItem href={routeHref({ view: "teamMembers" })} glyph="people" label="Members" current={route.view === "teamMembers"} />
+        <TeamNavItem href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
+      </ul>
     </nav>
     <div className="sidebar-foot">
       {props.account || props.state.identity.kind === "reported"
@@ -183,6 +203,12 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
       </button>
     </div>
   </aside>;
+}
+
+function TeamNavItem(props: { href: string; glyph: GlyphName; label: string; current: boolean }) {
+  return <li><a className="nav-item" href={props.href} aria-current={props.current ? "page" : undefined}>
+    <Glyph name={props.glyph} /><span className="nav-label">{props.label}</span>
+  </a></li>;
 }
 
 function ConnectionPill(props: { state: ProjectionState }) {

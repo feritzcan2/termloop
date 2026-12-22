@@ -16,6 +16,7 @@ pub use playbook_evaluation::{
     playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
 };
 mod project_workflow;
+mod team_agent;
 pub use agent_fork::{
     agent_fork_active_source_template, agent_fork_notice_template,
     interactive_agent_fork_for_conversation,
@@ -29,6 +30,7 @@ pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
+pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
 pub use profiles::{AgentProfile, agent_profile, agent_profiles};
 use std::path::Path;
@@ -145,7 +147,7 @@ const ROUTINE_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const PLAYBOOK_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.playbook",
-    version: 37,
+    version: 38,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook.md"),
 };
 
@@ -300,6 +302,9 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
+        team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
+        team_agent::PR_REVIEWER_TEMPLATE,
+        team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,
         ASK_TO_REPLY_TEMPLATE,
         ASK_TO_RESUME_TEMPLATE,

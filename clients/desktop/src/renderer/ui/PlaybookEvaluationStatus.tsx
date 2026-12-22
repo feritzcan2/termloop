@@ -9,6 +9,8 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   evaluatorUnavailable: "The evaluator could not start.",
   evaluationCapacity: "All task evaluation slots are busy.",
   noEvaluatorAgent: "No agent configured for this Project can run the evaluator.",
+  teamAgentMissing: "The Team agent this step names does not exist on this server.",
+  teamAgentUnavailable: "The Team agent this step names cannot run on this server.",
 };
 
 export function PlaybookEvaluationStatus(props: {

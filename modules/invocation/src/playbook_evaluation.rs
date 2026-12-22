@@ -119,6 +119,8 @@ pub struct PlaybookEvaluatorTaskContext {
     pub pull_request_head_commit: Option<String>,
     /// The commit the evaluator's own checkout stands at.
     pub checkout: PlaybookEvaluatorCheckout,
+    /// The Team agent the step names, when it names one.
+    pub team_agent: Option<PlaybookEvaluatorTeamAgent>,
 }
 
 /// The checkout prepared for one unattended evaluation. The commits are
@@ -488,13 +490,13 @@ fn bind_task_context(
         .map(|(name, value)| (*name, value.as_str()))
         .collect::<Vec<_>>();
     let rendered = bind_ordered(template.body(), &ordered)?;
-    Ok((
-        bindings
-            .into_iter()
-            .map(|(name, value)| (name.to_owned(), value))
-            .collect(),
-        rendered.trim_end().to_owned(),
-    ))
+    let mut rendered = rendered.trim_end().to_owned();
+    let mut bindings = bindings
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    team_agent::append_team_agent(context.team_agent.as_ref(), &mut bindings, &mut rendered)?;
+    Ok((bindings, rendered))
 }
 
 /// The number of an `OWNER/REPO#N` pull request reference: the one form of

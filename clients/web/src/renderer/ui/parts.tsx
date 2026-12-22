@@ -87,6 +87,13 @@ export function StatePanel(props: { tone?: "neutral" | "error"; title: string; c
   </section>;
 }
 
+/** Something a view asked the server for. */
+export type Loaded<T> = Readonly<{ kind: "loading" }> | Readonly<{ kind: "ready"; value: T }> | Readonly<{ kind: "failed"; message: string }>;
+
+export function loadedFrom<T>(result: Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>): Loaded<T> {
+  return result.ok ? { kind: "ready", value: result.value } : { kind: "failed", message: result.message };
+}
+
 export type Crumb = Readonly<{ label: string; href?: string }>;
 
 /** The bar at the top of every page: where you are, and the view's tools. */

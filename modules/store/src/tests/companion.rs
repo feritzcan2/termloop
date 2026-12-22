@@ -651,6 +651,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         rewind: None,
         restart_on_new_pull_request: false,
         evaluator_models: None,
+        team_agent_id: None,
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,
