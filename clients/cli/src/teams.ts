@@ -17,26 +17,29 @@ import type {
   TermLoopControlClient,
 } from "@termloop/contract/current";
 import { EXAMPLE_PLAYBOOK, playbookDocumentFrom, playbookProblems } from "./teams-playbook.js";
+import { WORK_METHODS, isWorkCommand, isWorkParams, parseWorkArgs, runWork, type WorkCommand, type WorkParams } from "./work.js";
 
 /// The commands an admin needs to set up a TermLoop Teams Project from a shell.
 export type TeamsCommand =
   | "source-create" | "source-update" | "source-list" | "source-delete" | "source-refresh"
   | "playbook-apply" | "playbook-show" | "playbook-runtime"
   | "evaluator-show" | "evaluator-set" | "evaluator-clear"
-  | "teams-status";
+  | "teams-status"
+  | WorkCommand;
 
 export const TEAMS_COMMANDS: TeamsCommand[] = [
   "source-create", "source-update", "source-list", "source-delete", "source-refresh",
   "playbook-apply", "playbook-show", "playbook-runtime",
   "evaluator-show", "evaluator-set", "evaluator-clear",
   "teams-status",
+  "work-start", "work-list", "work-cancel",
 ];
 
 export function isTeamsCommand(value: string): value is TeamsCommand {
   return (TEAMS_COMMANDS as string[]).includes(value);
 }
 
-export const TEAMS_GROUPS = ["source", "playbook", "evaluator", "teams"] as const;
+export const TEAMS_GROUPS = ["source", "playbook", "evaluator", "teams", "work"] as const;
 
 type Permission = NonNullable<ProjectTaskAutomationConfigurationDto["permission"]>;
 type Reasoning = NonNullable<ProjectTaskAutomationConfigurationDto["reasoning"]>;
@@ -52,6 +55,7 @@ export type SourceChanges = {
 };
 
 export type TeamsParams =
+  | WorkParams
   | { command: "source-create"; projectId: string; name: string; trackedBranches: string[]; importPolicy: TaskSourceImportPolicy; autoImportActiveTaskLimit: number; refreshIntervalSeconds: number; publishVerdicts: boolean }
   | { command: "source-update"; sourceId: string; changes: SourceChanges }
   | { command: "source-delete" | "source-refresh"; sourceId: string }
@@ -95,6 +99,7 @@ export function parseTeamsArgs(command: TeamsCommand, argv: string[]): TeamsPara
     if (raw !== "autoAdd" && raw !== "review") throw new Error("--import-policy must be autoAdd or review");
     return raw;
   };
+  if (isWorkCommand(command)) return parseWorkArgs(command, required);
   switch (command) {
     case "source-create": {
       const trackedBranches = repeated("--branch");
@@ -178,6 +183,7 @@ export const TEAMS_METHODS: Record<TeamsCommand, Method | undefined> = {
   "evaluator-set": "project.taskAutomationSet",
   "evaluator-clear": "project.taskAutomationSet",
   "teams-status": undefined,
+  ...WORK_METHODS,
 };
 
 export type TeamsOutput = { json: unknown; human: string };
@@ -188,6 +194,7 @@ export function examplePlaybookText(): string {
 }
 
 export async function runTeams(client: ControlCaller, params: TeamsParams, readFile: FileReader): Promise<TeamsOutput> {
+  if (isWorkParams(params)) return runWork(client, params, readFile);
   switch (params.command) {
     case "source-create": {
       const { stateRevision } = await client.call("taskSource.list", { projectId: params.projectId });

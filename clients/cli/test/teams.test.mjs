@@ -394,3 +394,23 @@ test("daemon text is printed without control, line-break, or bidi characters", a
   assert.doesNotMatch(status.human, unsafe);
   assert.doesNotMatch(safeJson(status.json), unsafe);
 });
+
+test("work commands ask for work from a file, list it, and say why the daemon refused", async () => {
+  const params = parseArgs(["work", "start", "--project", PROJECT, "--base", "main", "--title", "Do it", "--agent", "writer", "--file", "ask.md"], {}).params;
+  assert.equal(methodFor("work-start"), "agentWork.start");
+  assert.throws(() => parseArgs(["work", "start", "--project", PROJECT], {}), /missing --base/);
+  const work = {
+    id: "w1", projectId: PROJECT, source: "cli", requestedBy: { kind: "local" }, baseBranch: "main", title: "Do\u001b[2J it", instructions: "All of it.",
+    teamAgentId: "writer", teamAgentName: "Writer", createdAtEpochMs: 1, state: "queued", waitReason: "projectLimit",
+  };
+  const client = fakeClient({ "agentWork.start": { accepted: true, work }, "agentWork.list": { work: [work] }, "agentWork.cancel": { cancelled: false, refusal: "alreadyOver", work } });
+  await runTeams(client, params, async () => "All of it.\n");
+  const { requestId, ...sent } = client.calls[0].params;
+  assert.match(requestId, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(sent, { projectId: PROJECT, baseBranch: "main", title: "Do it", teamAgentId: "writer", instructions: "All of it.", source: "cli" });
+  const listed = await runTeams(client, { command: "work-list", projectId: PROJECT }, noFile);
+  assert.match(listed.human, /queued, projectLimit/);
+  assert.doesNotMatch(listed.human, /\u001b/);
+  await assert.rejects(runTeams(client, { command: "work-cancel", projectId: PROJECT, id: "w1" }, noFile), /alreadyOver/);
+  await assert.rejects(runTeams(fakeClient({ "agentWork.start": { accepted: false, refusal: "tooManyOpen" } }), params, async () => "x"), /tooManyOpen/);
+});
