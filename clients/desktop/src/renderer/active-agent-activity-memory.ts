@@ -71,6 +71,26 @@ export function updateActiveAgentActivityMemory(
   return next;
 }
 
+/// Records every Project the Sessions belong to, so an Agent's last activity is
+/// known after a restart even when its Project was never selected.
+export function updateAllProjectsActivityMemory(
+  memory: ActiveAgentActivityMemory,
+  sessions: readonly Session[],
+  statuses: readonly AgentStatus[],
+): ActiveAgentActivityMemory {
+  const sessionsByProjectId = new Map<string, Session[]>();
+  for (const session of sessions) {
+    const projectSessions = sessionsByProjectId.get(session.project_id);
+    if (projectSessions) projectSessions.push(session);
+    else sessionsByProjectId.set(session.project_id, [session]);
+  }
+  let next = memory;
+  for (const [projectId, projectSessions] of sessionsByProjectId) {
+    next = updateActiveAgentActivityMemory(next, projectId, projectSessions, statuses);
+  }
+  return next;
+}
+
 export function writeActiveAgentActivityMemory(
   memory: ActiveAgentActivityMemory,
   storage?: Pick<Storage, "setItem">,

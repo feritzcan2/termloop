@@ -435,6 +435,31 @@ export function agentActivityIsOlder(
       && nowEpochMs - observedAtEpochMs > AGENT_RECENT_ACTIVITY_WINDOW_MS);
 }
 
+/// How long ago an Agent was last active, by local calendar day, so yesterday
+/// evening's work is not "today" the next morning. An Agent with no known
+/// activity counts as older.
+export function agentActivityRecency(
+  lastActivityAtEpochMs: number,
+  nowEpochMs: number,
+): "earlierToday" | "lastWeek" | "older" {
+  const dayStart = new Date(nowEpochMs);
+  dayStart.setHours(0, 0, 0, 0);
+  if (lastActivityAtEpochMs >= dayStart.getTime()) return "earlierToday";
+  dayStart.setDate(dayStart.getDate() - 7);
+  return lastActivityAtEpochMs >= dayStart.getTime() ? "lastWeek" : "older";
+}
+
+/// A row's compact age: "now", "25m", "3h", "2d". Nothing when the last
+/// activity is unknown.
+export function agentActivityAge(lastActivityAtEpochMs: number, nowEpochMs: number): string | undefined {
+  if (lastActivityAtEpochMs <= 0) return undefined;
+  const minutes = Math.floor((nowEpochMs - lastActivityAtEpochMs) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / (24 * 60))}d`;
+}
+
 /// The presence dot's tooltip, and the only place the status *source* is stated.
 /// Provenance belongs in a tooltip rather than in row copy or an accessible name,
 /// and `tests/e2e/f1/agent-status.mjs` asserts this exact `<state> · <source>`

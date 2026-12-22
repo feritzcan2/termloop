@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { AgentStatus, Project, Session } from "../model.js";
 import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
-import { agentActivityPriority, sessionState } from "../session-presentation.js";
+import { agentActivityAge, agentActivityPriority, agentActivityRecency, agentLastKnownActivityAtEpochMs, sessionState } from "../session-presentation.js";
 import { ALL_PROJECTS_STATE_IDS, type AllProjectsGrouping, type AllProjectsStateId } from "../all-projects-view-memory.js";
 import { activeAgentSections, focusSearchField, type ActiveAgentSections } from "./ActiveAgentRail.js";
 import { isAssistantSession } from "./AssistantRail.js";
@@ -9,24 +9,31 @@ import { SessionRowButton, SessionRowClose, sessionRelationshipLabel } from "./S
 
 /// Within a Project, rows follow the Agents rail's state buckets in this
 /// order: who waits on the user, who was interrupted, who works, who rests,
-/// then the quiet tail. Grouped by state, the same order heads the view.
-const STATE_ORDER = ALL_PROJECTS_STATE_IDS satisfies readonly (keyof ActiveAgentSections)[];
+/// then the quiet tail.
+const SECTION_ORDER = ["actionNeeded", "interrupted", "inProgress", "resting", "older", "stopped"] as const satisfies readonly (keyof ActiveAgentSections)[];
+/// Grouped by state, the same order heads the view, with the rail's one "older"
+/// bucket split by recency so today's work does not sink among last week's.
+const STATE_ORDER = ALL_PROJECTS_STATE_IDS;
 type AllProjectsAgentState = AllProjectsStateId;
 const STATE_LABELS: Record<AllProjectsAgentState, string> = {
   actionNeeded: "Action needed",
   interrupted: "Interrupted",
   inProgress: "In progress",
   resting: "Idle / paused",
-  older: "10m+ ago",
+  earlierToday: "Earlier today",
+  lastWeek: "Last 7 days",
+  older: "Older",
   stopped: "Stopped",
 };
-const QUIET_STATES: ReadonlySet<AllProjectsAgentState> = new Set(["older", "stopped"]);
+const QUIET_STATES: ReadonlySet<AllProjectsAgentState> = new Set(["lastWeek", "older", "stopped"]);
 
 export type AllProjectsRow = Readonly<{
   session: Session;
   state: AllProjectsAgentState;
   /// Idle for long or no longer running: listed, but set back visually.
   quiet: boolean;
+  /// Zero when no activity was ever observed.
+  lastActivityAtEpochMs: number;
 }>;
 
 export type AllProjectsGroup = Readonly<{
@@ -126,35 +133,45 @@ export function allProjectsAgents(input: {
       || projectsById.get(session.project_id)!.name.toLowerCase().includes(normalizedQuery)
       || basename(session.process.cwd).toLowerCase().includes(normalizedQuery);
   });
+  const nowEpochMs = input.nowEpochMs ?? Date.now();
   const sections = activeAgentSections(
     shown,
     input.statusesById,
     input.reviewReadySessionIds,
     input.favoriteSessionIds,
-    input.nowEpochMs,
+    nowEpochMs,
     input.rememberedActivityBySessionId,
   );
   const rowsByProjectId = new Map<string, AllProjectsRow[]>();
-  const stateGroups: AllProjectsStateGroup[] = [];
+  const rowsByState = new Map<AllProjectsAgentState, AllProjectsRow[]>();
   let pinned: AllProjectsRow | undefined;
-  for (const state of STATE_ORDER) {
-    const stateRows: AllProjectsRow[] = [];
-    for (const session of sections[state]) {
-      const row = { session, state, quiet: QUIET_STATES.has(state) };
-      if (session.id === input.pinnedSessionId) pinned = row;
-      else stateRows.push(row);
+  for (const section of SECTION_ORDER) {
+    for (const session of sections[section]) {
+      const lastActivityAtEpochMs = Math.max(
+        agentLastKnownActivityAtEpochMs(input.statusesById.get(session.id)),
+        input.rememberedActivityBySessionId?.get(session.id) ?? 0,
+      );
+      const state = section === "older" ? agentActivityRecency(lastActivityAtEpochMs, nowEpochMs) : section;
+      const stateRow = { session, state, quiet: QUIET_STATES.has(state), lastActivityAtEpochMs };
+      if (session.id === input.pinnedSessionId) pinned = stateRow;
+      else rowsByState.set(state, [...rowsByState.get(state) ?? [], stateRow]);
+      /// Under a Project heading no recency heading explains the difference, so
+      /// the whole older bucket is set back there.
+      const row = { ...stateRow, quiet: section === "older" || section === "stopped" };
       const rows = rowsByProjectId.get(session.project_id) ?? [];
       rows.push(row);
       rowsByProjectId.set(session.project_id, rows);
     }
-    if (stateRows.length > 0) stateGroups.push({ state, rows: stateRows });
   }
   return {
     groups: input.projects.flatMap((project) => {
       const rows = rowsByProjectId.get(project.id);
       return rows ? [{ project, rows, attentionCount: rows.filter((row) => row.state === "actionNeeded").length }] : [];
     }),
-    sections: stateGroups,
+    sections: STATE_ORDER.flatMap((state) => {
+      const rows = rowsByState.get(state);
+      return rows ? [{ state, rows }] : [];
+    }),
     ...(pinned ? { pinned } : {}),
     agentCount: agents.length,
   };
@@ -287,7 +304,7 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
   /// Grouped by Project the heading names it, so a row leaves it out; grouped
   /// by state the Project leads the title where the Agents rail prints a
   /// ticket key, so a narrow row never drops where it would take the user.
-  const renderRow = ({ session, quiet }: AllProjectsRow, project: Project, namesProject: boolean) => {
+  const renderRow = ({ session, state, quiet, lastActivityAtEpochMs }: AllProjectsRow, project: Project, namesProject: boolean) => {
     const sourceId = session.ask_to_source_session_id ?? session.fork_source_session_id;
     const source = sourceId ? sessionsById.get(sourceId) : undefined;
     return (
@@ -302,6 +319,8 @@ export function AllProjectsRail(props: AllProjectsRailProps) {
             /// The folder line says only what the Project does not: a worktree.
             subtitle={session.process.cwd === project.folder_path ? "" : basename(session.process.cwd)}
             {...(source?.kind === "Agent" ? { relationshipLabel: sessionRelationshipLabel(source, session) } : {})}
+            /// A working Agent is active now, whenever its status last changed.
+            activityAge={state === "inProgress" ? undefined : agentActivityAge(lastActivityAtEpochMs, nowEpochMs)}
             active={session.id === props.selectedSession?.id}
             visible={props.visibleSessionIds.has(session.id)}
             menuOpen={session.id === props.menuSessionId}

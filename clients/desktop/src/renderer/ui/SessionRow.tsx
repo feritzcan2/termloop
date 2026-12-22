@@ -170,7 +170,7 @@ export function SessionRowClose({ session, dismiss, archive, resume }: { session
 /// context menu it opens.
 export type SessionPresenceBadge = { glyph: string; title: string; open(): void };
 
-export function SessionRowButton({ session, agentStatus, reviewReady = false, subtitle, agentGlyph = false, displayName, titleKey, openTitleKey, presenceBadge, relationshipLabel, active, visible, menuOpen, runCommand, dragAttributes, dragListeners, select, openMenu }: {
+export function SessionRowButton({ session, agentStatus, reviewReady = false, subtitle, agentGlyph = false, displayName, titleKey, openTitleKey, presenceBadge, relationshipLabel, activityAge, active, visible, menuOpen, runCommand, dragAttributes, dragListeners, select, openMenu }: {
   session: Session;
   agentStatus: AgentStatus | undefined;
   reviewReady?: boolean;
@@ -187,6 +187,8 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
   /// as the Playbook evaluation fork checking this agent's work.
   presenceBadge?: SessionPresenceBadge | undefined;
   relationshipLabel?: string;
+  /// How long ago the Agent was last active, already formatted.
+  activityAge?: string | undefined;
   active: boolean;
   visible: boolean;
   menuOpen: boolean;
@@ -220,6 +222,7 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
         accessibleName,
         planProgress ? `${planProgress.completed} of ${planProgress.total} todos completed` : undefined,
         subagentSummary,
+        activityAge ? `last active ${activityAge === "now" ? "just now" : `${activityAge} ago`}` : undefined,
       ].filter(Boolean).join(", ")}
       aria-pressed={active}
       aria-busy={forking || undefined}
@@ -257,7 +260,7 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
         openMenu(rect.left + 28, rect.top + rect.height / 2, event.currentTarget);
       }}
     >
-      <SessionRowContent session={session} agentStatus={liveAgentStatus} plan={plan} state={state} reviewReady={reviewReady} subtitle={subtitle} agentGlyph={agentGlyph} displayName={displayName} titleKey={titleKey} titleKeyLinked={Boolean(openTitleKey)} presenceBadge={presenceBadge} visible={visible} active={active} runCommand={runCommand} forking={forking} />
+      <SessionRowContent session={session} agentStatus={liveAgentStatus} plan={plan} state={state} reviewReady={reviewReady} subtitle={subtitle} agentGlyph={agentGlyph} displayName={displayName} titleKey={titleKey} titleKeyLinked={Boolean(openTitleKey)} presenceBadge={presenceBadge} visible={visible} active={active} runCommand={runCommand} forking={forking} activityAge={activityAge} />
     </button>
   );
 }
@@ -447,7 +450,7 @@ function AgentTodoTooltip({ plan }: { plan: AgentPlan }) {
   </span>;
 }
 
-function SessionRowContent({ session, agentStatus, plan, state, reviewReady, subtitle, agentGlyph = false, displayName, titleKey, titleKeyLinked = false, presenceBadge, visible, active, runCommand, forking = false }: {
+function SessionRowContent({ session, agentStatus, plan, state, reviewReady, subtitle, agentGlyph = false, displayName, titleKey, titleKeyLinked = false, presenceBadge, visible, active, runCommand, forking = false, activityAge }: {
   session: Session;
   agentStatus: AgentStatus | undefined;
   plan: AgentPlan | undefined;
@@ -463,6 +466,7 @@ function SessionRowContent({ session, agentStatus, plan, state, reviewReady, sub
   active: boolean;
   runCommand?: string | undefined;
   forking?: boolean;
+  activityAge?: string | undefined;
 }) {
   const provenance = sessionProvenance(session, subtitle, displayName);
   /// A run is a service the Project starts, not a conversation or a shell the
@@ -508,6 +512,7 @@ function SessionRowContent({ session, agentStatus, plan, state, reviewReady, sub
           {run ? <span className="row-run-kind">Run</span> : null}
           {improver ? <span className="row-improve-kind">Improver</span> : null}
           {state.label ? <em className={`row-state ${state.tone}`} title={state.summary}>{state.label}</em> : null}
+          {activityAge ? <span className="row-age" title="Time since the last activity">{activityAge}</span> : null}
           {runner ? <span className={`row-agent${session.process.agent_id ? ` agent-${session.process.agent_id}` : ""}`}>{runner}</span> : null}
           {run && runCommand
             ? <code className="row-run-command" title={runCommand}>{runCommand}</code>
