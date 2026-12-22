@@ -52,7 +52,7 @@ mod terminal_plane;
 mod tracker_runtime;
 mod voice;
 
-use control::{control_upgrade, reconcile_agent_resumes_after_start};
+use control::{backfill_agent_activity, control_upgrade, reconcile_agent_resumes_after_start};
 use core_lock::{CoreProjectionSnapshot, MonitoredMutex};
 use gates::{
     AGENT_RESUME_SHUTDOWN_TIMEOUT, AgentResumeGates, FairObservationGate, GitHostQueryScheduler,
@@ -697,6 +697,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     state.access_plane.start_if_enabled(state.clone()).await;
 
+    tokio::spawn(backfill_agent_activity(state.clone()));
     tokio::spawn(reconcile_agent_resumes_after_start(state.clone()));
     {
         let core = state.core.lock().await;

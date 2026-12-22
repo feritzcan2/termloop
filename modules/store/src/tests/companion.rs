@@ -724,6 +724,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             session_id: session.id.clone(),
             readiness: AgentConversationReadiness::Unconfirmed,
             resume_after_restart: false,
+            last_activity_at_epoch_ms: None,
         })
         .collect();
     assert!(crate::validation::validate_current_state(&store.state).is_ok());
@@ -964,6 +965,7 @@ fn restart_reconcile_resumes_current_assistants_and_sweeps_only_obsolete_debris(
                 AgentConversationReadiness::Unconfirmed
             },
             resume_after_restart: false,
+            last_activity_at_epoch_ms: None,
         })
         .collect();
 

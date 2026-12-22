@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:5f246ca6c6c950cf41372123ebb1620a0e953797088422c214a904fb6a8c5209";
+    "sha256:841b1876eb276e95c9067b59617deea0f3363078fd86586cff96ae6b80e32373";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -4454,6 +4454,11 @@ pub struct AgentStatusDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub attention_acknowledged_at_epoch_ms: Option<u64>,
+    #[serde(
+        rename = "lastActivityAtEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_activity_at_epoch_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<AgentPlanDto>,
     #[serde(
@@ -20813,6 +20818,12 @@ fn validate_agent_status_dto(value: &Value) -> bool {
                             && (number.as_u64().is_some_and(|number| number >= 0_u64))
                     }) || field.is_null())
                 })
+            && object.get("lastActivityAtEpochMs").is_none_or(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                }) || field.is_null())
+            })
             && object
                 .get("plan")
                 .is_none_or(|field| (validate_agent_plan_dto(field) || field.is_null()))
@@ -20834,6 +20845,7 @@ fn validate_agent_status_dto(value: &Value) -> bool {
                     "source",
                     "observedAtEpochMs",
                     "attentionAcknowledgedAtEpochMs",
+                    "lastActivityAtEpochMs",
                     "plan",
                     "generatedInputDelivery",
                     "pendingWakes",

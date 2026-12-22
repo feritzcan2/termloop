@@ -5,7 +5,8 @@ export type ActiveAgentActivityMemory = Readonly<
   Record<string, Readonly<Record<string, number>>>
 >;
 
-const ACTIVE_AGENT_ACTIVITY_KEY = "termloop.activeAgentActivity.v1";
+/// v1 also remembered the moment a restart resumed an Agent, so it is not read.
+const ACTIVE_AGENT_ACTIVITY_KEY = "termloop.activeAgentActivity.v2";
 const MAX_PROJECT_AGENT_ACTIVITIES = 512;
 
 function validEpochMs(value: unknown): value is number {

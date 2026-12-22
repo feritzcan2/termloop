@@ -400,11 +400,21 @@ export function agentGroupActivityPriority(
 
 export const AGENT_RECENT_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 
-/// The live observation is the freshest daemon-owned activity signal. A
-/// structured plan is durable; callers may additionally compare the returned
-/// value with their bounded client-local memory after an app restart.
-export function agentLastKnownActivityAtEpochMs(status: AgentStatus | undefined): number {
-  return Math.max(status?.observedAtEpochMs ?? 0, status?.plan?.updatedAtEpochMs ?? 0);
+/// When the Agent was last used. The daemon records that durably, apart from
+/// the status observation, which is also renewed whenever a restart resumes the
+/// Agent. `null` means it has no record. A daemon too old to send the field
+/// leaves only the observation, the durable plan, and what this client
+/// remembers from before a restart.
+export function agentLastKnownActivityAtEpochMs(
+  status: AgentStatus | undefined,
+  rememberedActivityAtEpochMs = 0,
+): number {
+  if (status?.lastActivityAtEpochMs !== undefined) return status.lastActivityAtEpochMs ?? 0;
+  return Math.max(
+    status?.observedAtEpochMs ?? 0,
+    status?.plan?.updatedAtEpochMs ?? 0,
+    rememberedActivityAtEpochMs,
+  );
 }
 
 /// A currently working/resuming Agent remains active even when its last status
@@ -426,13 +436,8 @@ export function agentActivityIsOlder(
   /// A missing/unknown observation is not evidence of inactivity. It is most
   /// often the short window between launch and the first provider status.
   if (!status || status.status === "unknown") return false;
-  const observedAtEpochMs = Math.max(
-    agentLastKnownActivityAtEpochMs(status),
-    rememberedActivityAtEpochMs,
-  );
-  return observedAtEpochMs === undefined
-    || (nowEpochMs >= observedAtEpochMs
-      && nowEpochMs - observedAtEpochMs > AGENT_RECENT_ACTIVITY_WINDOW_MS);
+  const lastActivityAtEpochMs = agentLastKnownActivityAtEpochMs(status, rememberedActivityAtEpochMs);
+  return nowEpochMs - lastActivityAtEpochMs > AGENT_RECENT_ACTIVITY_WINDOW_MS;
 }
 
 /// How long ago an Agent was last active, by local calendar day, so yesterday

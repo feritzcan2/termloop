@@ -86,6 +86,122 @@ pub fn read_agent_conversation(
     ConversationPage::default()
 }
 
+/// When each conversation last recorded a user or assistant message, from the
+/// provider's own timestamps. Claude rewrites a transcript when it merely
+/// resumes, so the file's modification time says nothing. Each provider root is
+/// walked once however many conversations it holds; an unknown time is `None`.
+pub fn last_agent_conversation_activity(
+    conversations: &[(AgentAccountContext, ResumeRef)],
+    cancellation: &AtomicBool,
+) -> Vec<Option<u64>> {
+    let mut roots = std::collections::HashMap::new();
+    conversations
+        .iter()
+        .map(|(account, resume)| {
+            let (provider, directories, depth) = match resume.provider {
+                ResumeProvider::Codex => ("codex", &["sessions", "archived_sessions"][..], 5),
+                ResumeProvider::Claude => ("claude", &["projects"][..], 3),
+                _ => return None,
+            };
+            if !resume.validate() || account.agent_id != provider {
+                return None;
+            }
+            let root = account
+                .config_directory
+                .clone()
+                .or_else(|| user_home_directory().map(|home| home.join(format!(".{provider}"))))?;
+            let files = roots.entry(root.clone()).or_insert_with(|| {
+                directories
+                    .iter()
+                    .flat_map(|directory| {
+                        discover_bounded_history_files_cancellable(
+                            &root.join(directory),
+                            "jsonl",
+                            depth,
+                            20_000,
+                            cancellation,
+                        )
+                        .unwrap_or_default()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let suffix = format!("{}.jsonl", resume.native_session_id);
+            files
+                .iter()
+                .filter(|file| {
+                    file.path()
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| {
+                            name == suffix
+                                || provider == "codex" && name.ends_with(&format!("-{suffix}"))
+                        })
+                })
+                .find_map(|file| {
+                    // Most transcripts end in a message; only one that ends in
+                    // large records needs the wide window.
+                    [256 * 1024, WINDOW_BYTES].into_iter().find_map(|limit| {
+                        if cancellation.load(Ordering::Acquire) {
+                            return None;
+                        }
+                        let window =
+                            read_bounded_history_file_window(file, None, 256 * 1024, limit).ok()?;
+                        identifies_conversation(&window.head, resume)
+                            .then(|| last_message_epoch_ms(&window.bytes, resume))
+                            .flatten()
+                    })
+                })
+        })
+        .collect()
+}
+
+fn last_message_epoch_ms(bytes: &[u8], resume: &ResumeRef) -> Option<u64> {
+    bytes
+        .rsplit(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<Value>(line).ok())
+        .filter(|record| match resume.provider {
+            ResumeProvider::Codex => {
+                record.get("type").and_then(Value::as_str) == Some("response_item")
+            }
+            _ => {
+                record.get("sessionId").and_then(Value::as_str) == Some(&resume.native_session_id)
+                    && record.get("isSidechain").and_then(Value::as_bool) != Some(true)
+                    && record.get("isMeta").and_then(Value::as_bool) != Some(true)
+                    && matches!(
+                        record.get("type").and_then(Value::as_str),
+                        Some("user" | "assistant")
+                    )
+            }
+        })
+        .find_map(|record| utc_timestamp_epoch_ms(record.get("timestamp")?.as_str()?))
+}
+
+/// Both providers stamp records as `YYYY-MM-DDTHH:MM:SS[.fff]Z`.
+fn utc_timestamp_epoch_ms(value: &str) -> Option<u64> {
+    let (date, time) = value.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let (time, fraction) = time.split_once('.').unwrap_or((time, ""));
+    let mut time = time.splitn(3, ':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (time.next()??, time.next()??, time.next()??);
+    if !(1970..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..24).contains(&hour)
+        || !(0..60).contains(&minute)
+        || !(0..=60).contains(&second)
+        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let millis = format!("{fraction:0<3}").get(..3)?.parse::<i64>().ok()?;
+    // Days since 1970-01-01, counting years from March so a leap day ends one.
+    let year = if month <= 2 { year - 1 } else { year };
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = 365 * year + year / 4 - year / 100 + year / 400 + day_of_year - 719_468;
+    u64::try_from((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + millis).ok()
+}
+
 /// Makes one provider conversation resumable from another account of the same
 /// provider by linking its transcript to the same relative path below the new
 /// account's provider root. Both accounts then share one file, so history keeps
@@ -563,6 +679,85 @@ mod tests {
         let page = parse_page(b"{broken\n", 0, &resume);
         assert!(page.incomplete);
         assert_eq!(page.next_before, None);
+    }
+
+    #[test]
+    fn utc_timestamps_become_epoch_milliseconds() {
+        assert_eq!(utc_timestamp_epoch_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            utc_timestamp_epoch_ms("2024-02-29T12:00:00.5Z"),
+            Some(1_709_208_000_500)
+        );
+        assert_eq!(
+            utc_timestamp_epoch_ms("2026-12-22T14:06:05.492718Z"),
+            Some(1_797_948_365_492)
+        );
+        for invalid in [
+            "",
+            "2026-12-22",
+            "2026-13-01T00:00:00Z",
+            "2026-12-22T14:06:05+01:00",
+        ] {
+            assert_eq!(utc_timestamp_epoch_ms(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn last_activity_is_the_newest_real_message_not_what_a_resume_appends() {
+        let root = std::env::temp_dir().join(format!("termloop-activity-{}", uuid::Uuid::new_v4()));
+        let used = resume(ResumeProvider::Claude);
+        let mut absent = used.clone();
+        absent.native_session_id = uuid::Uuid::new_v4().to_string();
+        let account = AgentAccountContext {
+            agent_id: "claude".into(),
+            account_id: "work".into(),
+            name: "Work".into(),
+            config_directory: Some(root.clone()),
+        };
+        let folder = root.join("projects").join("repo");
+        std::fs::create_dir_all(&folder).unwrap();
+        let record = |kind: &str, timestamp: &str, extra: Value| {
+            let mut record = json!({
+                "type": kind, "sessionId": used.native_session_id, "timestamp": timestamp,
+            });
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            format!("{record}\n")
+        };
+        std::fs::write(
+            folder.join(format!("{}.jsonl", used.native_session_id)),
+            [
+                record("user", "2026-12-20T10:00:00.000Z", json!({})),
+                record("assistant", "2026-12-20T10:01:00.000Z", json!({})),
+                record(
+                    "assistant",
+                    "2026-12-22T09:00:00.000Z",
+                    json!({"isSidechain": true}),
+                ),
+                record("user", "2026-12-22T09:00:00.000Z", json!({"isMeta": true})),
+                record("system", "2026-12-22T09:00:00.000Z", json!({})),
+                // A large trailing record pushes the message out of the first window.
+                record(
+                    "system",
+                    "2026-12-22T09:00:00.000Z",
+                    json!({"content": "x".repeat(300 * 1024)}),
+                ),
+            ]
+            .concat(),
+        )
+        .unwrap();
+        let conversations = [(account.clone(), used), (account, absent)];
+        assert_eq!(
+            last_agent_conversation_activity(&conversations, &AtomicBool::new(false)),
+            [utc_timestamp_epoch_ms("2026-12-20T10:01:00.000Z"), None]
+        );
+        assert_eq!(
+            last_agent_conversation_activity(&conversations, &AtomicBool::new(true)),
+            [None, None]
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

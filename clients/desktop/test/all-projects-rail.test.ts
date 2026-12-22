@@ -184,6 +184,34 @@ describe("agents across all Projects", () => {
     expect(view.groups[0]!.rows.every((row) => row.quiet)).toBe(true);
   });
 
+  it("goes by the daemon's last activity, not by a restart that renewed every status", () => {
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const resumed = (id: string, lastActivityAtEpochMs: number | null | undefined) =>
+      ({ ...status(id, "idle", NOW), ...(lastActivityAtEpochMs === undefined ? {} : { lastActivityAtEpochMs }) }) as AgentStatus;
+    const ids = ["today", "lastWeek", "older", "noRecord", "olderDaemon"];
+    const view = allProjectsAgents({
+      projects: [alpha],
+      sessions: ids.map((id) => agent(id, "alpha")),
+      statusesById: new Map([
+        resumed("today", at(22, 9)),
+        resumed("lastWeek", at(20, 9)),
+        resumed("older", at(2, 9)),
+        resumed("noRecord", null),
+        resumed("olderDaemon", undefined),
+      ].map((value) => [value.sessionId, value])),
+      reviewReadySessionIds: new Set(),
+      /// Remembered by a build that counted the restart itself.
+      rememberedActivityBySessionId: new Map([["older", NOW], ["noRecord", NOW]]),
+      nowEpochMs: NOW,
+    });
+    expect(view.sections.map((section) => [section.state, section.rows.map((row) => row.session.id)])).toEqual([
+      ["resting", ["olderDaemon"]],
+      ["earlierToday", ["today"]],
+      ["lastWeek", ["lastWeek"]],
+      ["older", ["older", "noRecord"]],
+    ]);
+  });
+
   it("shows how long ago each agent was active, but not on one that is working", async () => {
     const { container, root } = await renderRail(railProps({ groupBy: "state" }));
     const age = (id: string) => container.querySelector(`[data-session-id="${id}"] .row-age`)?.textContent;

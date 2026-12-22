@@ -441,6 +441,13 @@ impl Store {
             .find(|record| record.session_id == session_id)
             .map(|record| record.readiness)
     }
+    pub fn agent_last_activity_at(&self, session_id: &str) -> Option<u64> {
+        self.state
+            .agent_conversation_readiness
+            .iter()
+            .find(|record| record.session_id == session_id)
+            .and_then(|record| record.last_activity_at_epoch_ms)
+    }
     pub fn agent_accounts(&self) -> &[termloop_domain::AgentAccount] {
         &self.state.agent_accounts
     }

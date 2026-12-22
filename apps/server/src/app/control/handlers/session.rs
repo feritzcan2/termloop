@@ -2178,6 +2178,36 @@ async fn run_client_launch_restarts(
     run_automatic_resume_lanes(state, candidates, true, "clientLaunch").await;
 }
 
+/// Agents used before the daemon recorded activity get their last one from
+/// provider history. Once filled in, later starts find nothing left to read.
+pub(in crate::app) async fn backfill_agent_activity(state: AppState) {
+    let plan = state.core.lock().await.plan_agent_activity_backfill();
+    if plan.is_empty() {
+        return;
+    }
+    let observed = match tokio::task::spawn_blocking(move || {
+        plan.observe(&std::sync::atomic::AtomicBool::new(false))
+    })
+    .await
+    {
+        Ok(observed) => observed,
+        Err(error) => {
+            tracing::warn!(%error, "Agent activity backfill was interrupted");
+            return;
+        }
+    };
+    let result = state
+        .core
+        .lock()
+        .await
+        .apply_agent_activity_backfill(observed);
+    match result {
+        Ok(true) => publish_session_invalidation(&state).await,
+        Ok(false) => {}
+        Err(error) => tracing::warn!(%error, "Agent activity backfill could not be saved"),
+    }
+}
+
 pub(in crate::app) async fn reconcile_agent_resumes_after_start(state: AppState) {
     let candidates = match state.core.lock().await.startup_resume_session_ids() {
         Ok(candidates) => candidates,

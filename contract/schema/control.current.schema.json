@@ -9987,6 +9987,14 @@
           "minimum": 0,
           "x-rust-type": "u64"
         },
+        "lastActivityAtEpochMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
         "plan": {
           "anyOf": [
             {

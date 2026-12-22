@@ -147,9 +147,9 @@ export function allProjectsAgents(input: {
   let pinned: AllProjectsRow | undefined;
   for (const section of SECTION_ORDER) {
     for (const session of sections[section]) {
-      const lastActivityAtEpochMs = Math.max(
-        agentLastKnownActivityAtEpochMs(input.statusesById.get(session.id)),
-        input.rememberedActivityBySessionId?.get(session.id) ?? 0,
+      const lastActivityAtEpochMs = agentLastKnownActivityAtEpochMs(
+        input.statusesById.get(session.id),
+        input.rememberedActivityBySessionId?.get(session.id),
       );
       const state = section === "older" ? agentActivityRecency(lastActivityAtEpochMs, nowEpochMs) : section;
       const stateRow = { session, state, quiet: QUIET_STATES.has(state), lastActivityAtEpochMs };

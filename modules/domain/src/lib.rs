@@ -967,6 +967,10 @@ pub struct AgentConversationReadinessRecord {
     /// daemon start resumes this conversation. Older state has no value.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub resume_after_restart: bool,
+    /// When a prompt was last submitted or a turn last ended. Starting or
+    /// resuming the provider process is not activity. Older state has no value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_activity_at_epoch_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
