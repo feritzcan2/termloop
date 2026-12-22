@@ -443,7 +443,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
       const decidedBy = milestone.gate === "human"
         ? `person (${plain(milestone.approver)})`
         : check ? `check ${check.kind}${check.baseBranch ? ` ${plain(check.baseBranch)}` : ""}` : milestone.teamAgentId ? `Team agent ${plain(milestone.teamAgentId)}` : "evaluator agent";
-      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}, rechecked every ${milestone.retryDelaySeconds}s`;
+      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}${milestone.fixerTeamAgentId ? `, fixed by Team agent ${plain(milestone.fixerTeamAgentId)}` : ""}, rechecked every ${milestone.retryDelaySeconds}s`;
     }),
     "  Then: done.",
     ...(playbook.savedPipelines.length > 0 ? [`Saved pipelines: ${playbook.savedPipelines.map((pipeline) => JSON.stringify(plain(pipeline.name))).join(", ")}`] : []),
@@ -463,6 +463,17 @@ const EVALUATION_REASONS: Record<string, string> = {
   noUnambiguousTaskAgent: "the Task has no single Task Agent to fork",
   forkUnsupported: "the Task Agent cannot be forked",
   forkUnavailable: "the Task Agent fork is unavailable",
+};
+
+const FIXER_REASONS: Record<string, string> = {
+  fixerCannotWrite: "the Team agent the step names as its fixer has no permission to write code",
+  workspaceFailed: "the code of the commit could not be prepared; the daemon log has the reason",
+  githubAppMissing: "the server has no GitHub App, and a fix is never pushed as a person; create one on the dashboard's GitHub page",
+  githubAppNotInstalled: "the server's GitHub App is not installed on the repository",
+  githubAppSuspended: "the server's GitHub App is suspended on the repository",
+  githubAppContentsRead: "the server's GitHub App may only read the repository; raise Contents to read and write on GitHub and accept it on the installation",
+  githubUnavailable: "GitHub did not answer; the daemon tries again",
+  pullRequestRefused: "the pull request is closed or moved on, or its branch is a tracked, default or protected one",
 };
 
 function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: PlaybookRuntimeResult, titles: Map<string, string>): string[] {
@@ -494,6 +505,14 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
         lines.push(evaluation ? `    Last result: ${answer}` : `  - ${task(taskId)}: ${answer}`);
         if (progress.evidence) lines.push(`    Evidence: ${plain(progress.evidence)}`);
       }
+      const here = (entry: { taskId: string; milestoneId: string }) => entry.taskId === taskId && entry.milestoneId === milestone.id;
+      const run = runtime.fixerRuns?.find(here);
+      if (run) {
+        const result = run.outcome === "pushed" ? `pushed ${plain(run.pushedCommit ?? "")}${run.summary ? `: ${plain(run.summary)}` : ""}` : run.outcome === "inProgress" ? "working on a fix now" : `pushed nothing: ${plain(run.reason ?? "")}`;
+        lines.push(`    Fixer ${plain(run.teamAgentName)}, attempt ${run.attempt}: ${result}`);
+      }
+      const wait = runtime.fixerWaits?.find(here);
+      if (wait) lines.push(`    Fixer has not started: ${wait.reason ? `${FIXER_REASONS[wait.reason] ?? EVALUATION_REASONS[wait.reason] ?? "waiting"} (${plain(wait.reason)})` : "it starts soon"}`);
     }
   });
   if (runtime.doneTaskIds.length > 0) lines.push(`Done: ${runtime.doneTaskIds.map(task).join(", ")}`);

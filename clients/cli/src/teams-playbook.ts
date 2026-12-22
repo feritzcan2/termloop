@@ -74,7 +74,7 @@ export const EXAMPLE_PLAYBOOK: PlaybookDocument = {
 
 const MILESTONE_KEYS = [
   "id", "title", "gate", "completeWhen", "whileWaiting", "retryDelaySeconds", "approver", "deterministicCheck",
-  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "activeHours", "onEnter", "stewardDelivery",
+  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery",
 ] as const;
 
 /// Reads a Playbook file: either a document like `EXAMPLE_PLAYBOOK`, or the

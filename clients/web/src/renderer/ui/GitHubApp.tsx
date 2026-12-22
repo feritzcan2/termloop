@@ -128,6 +128,16 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
       </ul>}
       <p className="field-hint">After installing it on GitHub, check again here. It can take half a minute to show.</p>
     </section>
+    {projects.some((project) => project.contentsPermission === "readOnly") ? <section className="detail-section">
+      <h3 className="section-title">Letting agents push fixes</h3>
+      <p className="field-hint">On some Projects above the App may only read code, because it was created before TermLoop asked for more or its new permission was not accepted there yet. Until that changes, agents with the "Write code" permission do not start there; everything else keeps working.</p>
+      <ol className="github-steps">
+        <li>On GitHub, open the App's settings{page ? <> from <a href={page} target="_blank" rel="noopener noreferrer nofollow">its page</a></> : null}, then "Permissions &amp; events".</li>
+        <li>Under "Repository permissions", set Contents to "Read and write" and save.</li>
+        <li>The account that installed the App gets a request for the new permission. Open its installation on GitHub, review the request and accept it.</li>
+        <li>Check again here: the Project above then says "Read and write".</li>
+      </ol>
+    </section> : null}
     {admin ? <section className="detail-section">
       <h3 className="section-title">Remove from this server</h3>
       <RemoveApp connected={connected} onRemove={props.onRemove} />
@@ -144,6 +154,7 @@ function ProjectRow(props: { project: GitHubAppProject }) {
       <p className="team-agent-name">{cleanLine(project.projectName, 120) || "Unnamed Project"}</p>
       {project.repository ? <p className="quiet team-agent-description">{cleanLine(project.repository, 201)}</p> : null}
       {project.reason ? <p className="field-hint">{REASONS[project.reason]}</p> : null}
+      {project.contentsPermission ? <p className="field-hint">{project.contentsPermission === "write" ? "Contents: Read and write. Agents that write code can push here." : "Contents: Read-only. Agents that write code cannot push here yet."}</p> : null}
     </div>
     <span className="permission-badge"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>
   </li>;
@@ -172,6 +183,7 @@ function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
   };
   return <>
     <p>With its own GitHub App, the server acts under the App's name, only on the repositories you install it on. GitHub shows you the App before it creates it, then sends you back here.</p>
+    <p className="field-hint">It asks for write access to code, so that agents you give the "Write code" permission can push fixes to a pull request's own branch. Nothing else uses it.</p>
     <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label htmlFor={`${id}-organization`}>GitHub organization (optional)</label>
       <input id={`${id}-organization`} value={draft.organization} maxLength={GITHUB_APP_LIMITS.organization} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} aria-describedby={`${id}-organization-hint`} onChange={(event) => setDraft({ ...draft, organization: event.target.value })} />

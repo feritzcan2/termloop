@@ -1,4 +1,5 @@
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
+import type { StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
@@ -167,6 +168,27 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
       {step.evidence
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
         : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
+      {step.fixer ? <StepFixer fixer={step.fixer} now={now} /> : null}
     </div>
   </li>;
+}
+
+/** The step's fixer and what each of its runs did. Agent text and paths are
+    untrusted and render as text. */
+function StepFixer(props: { fixer: StepFixerView; now: number }) {
+  const { fixer, now } = props;
+  return <div className="step-fixer">
+    <p className="field-hint">{fixer.agentName ? <><strong>{fixer.agentName}</strong> may change the pull request when this step is blocked.</> : fixer.runs.length ? "Fixes tried at this step" : "An agent may change the pull request when this step is blocked."}</p>
+    {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}</p> : null}
+    {fixer.runs.length ? <ul className="team-runs" aria-label="Fixer runs">
+      {fixer.runs.map((run) => <li key={run.key}>
+        <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
+        <div className="team-run-main">
+          <p>{run.agentName} <span className="quiet">attempt {run.attempt}{run.headCommit ? <> on <span className="mono">{run.headCommit}</span></> : null}</span>{run.pushedCommit ? <>: <span className="mono">{run.pushedCommit}</span></> : null}</p>
+          {run.detail ? <p className="team-run-evidence">{run.detail}</p> : null}
+        </div>
+        <Elapsed since={run.atEpochMs} now={now} />
+      </li>)}
+    </ul> : null}
+  </div>;
 }

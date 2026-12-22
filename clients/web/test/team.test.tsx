@@ -137,13 +137,14 @@ describe("the agents", () => {
     expect(page({ view: "teamAgents" }, false)).not.toContain(routeHref({ view: "newTeamAgent" }));
   });
 
-  it("lets an admin choose to run commands, with writing code shown but closed", () => {
+  it("lets an admin choose to run commands, or to write code, with what each needs", () => {
     const html = page({ view: "teamAgent", agentId: "pr-reviewer" }, true);
     expect(html).toContain("Save changes");
     expect(html).toContain("Run commands");
     expect(html).toContain("The Project needs a run environment in its settings");
-    expect(html.match(/Not available yet/g)).toHaveLength(1);
-    expect(html.match(/type="radio"[^>]*disabled/g)).toHaveLength(1);
+    expect(html).toContain("never decides a step itself");
+    expect(html).toContain("an App that may write contents");
+    expect(html).not.toMatch(/type="radio"[^>]*disabled/);
     expect(html.match(/type="radio"[^>]*checked/g)).toHaveLength(1);
     // A built-in cannot be deleted.
     expect(html).not.toContain("Delete agent");

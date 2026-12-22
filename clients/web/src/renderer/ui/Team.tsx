@@ -68,7 +68,7 @@ function AgentsView(props: { agents: readonly TeamAgentDto[]; admin: boolean }) 
                 {agent.builtIn ? <span className="chip">Built in</span> : null}
               </p>
               <p className="quiet team-agent-description">{cleanLine(agent.description, 240)}</p>
-              <p className="field-hint">{attached ? `Decides ${attached}` : "Not attached to a step yet"}</p>
+              <p className="field-hint">{attached ? `${agent.permission === "write" ? "Fixes" : "Decides"} ${attached}` : "Not attached to a step yet"}</p>
             </div>
             <span className="team-agent-engine">{engineLabel(agent)}</span>
             <PermissionBadge permission={agent.permission} />

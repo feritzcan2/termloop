@@ -34,7 +34,7 @@ export interface TeamPort {
 export const TEAM_AGENT_PERMISSIONS: readonly Readonly<{ id: string; label: string; description: string; available: boolean }>[] = [
   { id: "read", label: "Read only", description: "Reads the checkout and the pull request. Changes nothing.", available: true },
   { id: "run", label: "Run commands", description: "Also builds and tests the change, in a container of its own for each run and never on the server itself. The Project needs a run environment in its settings; without one its steps wait.", available: true },
-  { id: "write", label: "Write code", description: "Commits changes of its own.", available: false },
+  { id: "write", label: "Write code", description: "Changes the pull request after a step's own agent blocked it, and never decides a step itself. It works in such a container; the server commits and pushes the result as its GitHub App. Needs a run environment in the Project and an App that may write contents.", available: true },
 ];
 
 export const TEAM_AGENT_LIMITS = { name: 80, description: 240, instructionsBytes: 8 * 1024 } as const;

@@ -70,11 +70,22 @@ describe("a run environment draft", () => {
     expect(runEnvironmentOf("proj-payments", { ...draft, setupCommands: "\n make deps \n\n" })).toMatchObject({ ok: true, value: { setupCommands: ["make deps"] } });
   });
 
+  it("carries what fixers may do only when the server knows it", () => {
+    const draft = runEnvironmentDraft(SAVED);
+    expect(runEnvironmentOf("p", { ...draft, protectedPaths: " deploy/** \n\n", fixerAttemptsMax: "0" })).toMatchObject({ value: { protectedPaths: ["deploy/**"], fixerAttemptsMax: 0 } });
+    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, ...older } = SAVED;
+    const kept = runEnvironmentOf(SAVED.projectId, runEnvironmentDraft(older));
+    expect(kept).toEqual({ ok: true, value: older });
+    expect(render({ ...READY, configuration: older }, true)).not.toContain("Fix attempts");
+    for (const admin of [true, false]) expect(render(READY, admin)).toContain("**/CLAUDE.md");
+  });
+
   it("is refused outside the server's bounds", () => {
     const draft = runEnvironmentDraft(SAVED);
     for (const broken of [
       { image: " " }, { memoryMb: "255" }, { memoryMb: "1e4" }, { cpus: "0" }, { cpus: "1.5" }, { commandTimeoutSeconds: "" }, { totalSeconds: "7201" },
       { commandTimeoutSeconds: "900", totalSeconds: "600" }, { setupCommands: "true\n".repeat(11) }, { setupCommands: "ş".repeat(501) },
+      { fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) },
     ]) expect(runEnvironmentOf("p", { ...draft, ...broken }).ok, JSON.stringify(broken).slice(0, 80)).toBe(false);
   });
 });

@@ -9,7 +9,7 @@ export const FIXTURE_GITHUB_APP: GitHubAppStatus = {
     installUrl: "https://github.com/apps/termloop-teams-acme/installations/new",
   },
   projects: [
-    { projectId: "proj-payments", projectName: "Payments API", repository: "acme/payments", installation: "installed" },
+    { projectId: "proj-payments", projectName: "Payments API", repository: "acme/payments", installation: "installed", contentsPermission: "readOnly" },
     { projectId: "proj-storefront", projectName: "Storefront", repository: "acme/storefront", installation: "notInstalled" },
     { projectId: "proj-legacy", projectName: "Legacy", installation: "unknown", reason: "repositoryUnknown" },
   ],

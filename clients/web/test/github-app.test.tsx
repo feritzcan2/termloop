@@ -106,6 +106,7 @@ describe("the GitHub page", () => {
     const admin = render(NONE, true);
     expect(admin).toContain("Create GitHub App");
     expect(admin).toContain("value=\"TermLoop Teams\"");
+    expect(admin).toContain("It asks for write access to code");
     const viewer = render(NONE, false);
     expect(viewer).toContain("Personal login");
     expect(viewer).toContain("Only an admin can change the GitHub connection.");
@@ -114,7 +115,10 @@ describe("the GitHub page", () => {
 
   it("shows where the App is installed, and removal only to an admin", () => {
     const admin = render(FIXTURE_GITHUB_APP, true);
-    for (const text of ["TermLoop Teams Acme", "Install on your repositories", "Installed", "Not installed", "acme/storefront", "no github.com remote", "stays on GitHub", "Remove GitHub App"]) expect(admin).toContain(text);
+    for (const text of ["TermLoop Teams Acme", "Install on your repositories", "Installed", "Not installed", "acme/storefront", "no github.com remote", "stays on GitHub", "Remove GitHub App", "Contents: Read-only", "set Contents to &quot;Read and write&quot;", "accept it"]) expect(admin).toContain(text);
+    const writable = { ...FIXTURE_GITHUB_APP, projects: FIXTURE_GITHUB_APP.projects.map((project) => project.contentsPermission ? { ...project, contentsPermission: "write" as const } : project) };
+    expect(render(writable, true)).toContain("Contents: Read and write");
+    expect(render(writable, true)).not.toContain("Letting agents push fixes");
     const viewer = render(FIXTURE_GITHUB_APP, false);
     expect(viewer).toContain("acme/storefront");
     expect(viewer).not.toContain("<button");

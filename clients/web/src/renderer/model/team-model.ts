@@ -2,6 +2,7 @@ import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contra
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { TEAM_AGENT_PERMISSIONS } from "../state/team.js";
 import type { StatusTone } from "../ui/icons.js";
+import { fixerRunView } from "./fixer-model.js";
 import { cleanLine, cleanText, pullRequestRef } from "./untrusted.js";
 
 const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
@@ -83,10 +84,32 @@ export function recordedRuns(snapshot: TeamsSnapshot, agentId: string, records: 
   });
 }
 
+/** What an agent that writes code did, newest first. */
+export function fixerRuns(snapshot: TeamsSnapshot, agentId: string): readonly AgentRunView[] {
+  return snapshot.projects.flatMap(({ project, runtime }) => (runtime?.fixerRuns ?? []).filter((run) => run.teamAgentId === agentId).map((run): AgentRunView => {
+    const facts = changeFacts(snapshot, project.id, run.taskId);
+    const view = fixerRunView(run);
+    return {
+      key: view.key,
+      projectId: project.id,
+      projectName: facts.projectName,
+      taskId: run.taskId,
+      changeTitle: facts.title ?? "Untitled change",
+      changeExists: facts.title !== null,
+      stepTitle: cleanLine(run.milestoneTitle, 120),
+      label: view.label,
+      tone: view.tone,
+      evidence: view.pushedCommit ? [view.pushedCommit, view.detail].filter(Boolean).join(": ") : view.detail,
+      pullRequest: facts.pullRequest,
+      atEpochMs: view.atEpochMs,
+    };
+  })).sort((left, right) => right.atEpochMs - left.atEpochMs);
+}
+
 /** What a device without access to the recorded runs can still see: the
     latest verdict each change has at a step that names this agent now. */
 export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): readonly AgentRunView[] {
-  return agent.attachments.filter((attachment) => attachment.active).flatMap((attachment) => {
+  return agent.attachments.filter((attachment) => attachment.active && attachment.role !== "fixes").flatMap((attachment) => {
     const step = snapshot.projects.find((value) => value.project.id === attachment.projectId)?.runtime?.steps.find((value) => value.milestoneId === attachment.milestoneId);
     return (step?.progress ?? []).filter((progress) => progress.evaluator === "routine").map((progress): AgentRunView => {
       const facts = changeFacts(snapshot, attachment.projectId, progress.taskId);

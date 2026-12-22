@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contract/current";
-import { engineLabel, latestVerdicts, permissionLabel, providerLabel, recordedRuns, type AgentRunView } from "../model/team-model.js";
+import { engineLabel, fixerRuns, latestVerdicts, permissionLabel, providerLabel, recordedRuns, type AgentRunView } from "../model/team-model.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import { routeHref } from "../state/route.js";
 import type { SetupAgent } from "../state/server-readiness.js";
@@ -69,11 +69,11 @@ function Attachments(props: { agent: TeamAgentDto }) {
     {agent.attachments.length ? <ul className="team-list">
       {agent.attachments.map((attachment) => <li key={`${attachment.projectId}:${attachment.pipelineName}:${attachment.milestoneId}`}>
         <a href={routeHref({ view: "board", projectId: attachment.projectId, attentionOnly: false })}>{cleanLine(attachment.projectName, 120)}</a>
-        <span>{cleanLine(attachment.milestoneTitle, 120)}</span>
+        <span>{attachment.role === "fixes" ? "Fixes " : null}{cleanLine(attachment.milestoneTitle, 120)}</span>
         {attachment.active ? null : <span className="chip">Saved pipeline {cleanLine(attachment.pipelineName, 80)}, not in use</span>}
       </li>)}
     </ul> : <p className="quiet">No Playbook step names this agent yet.</p>}
-    <p className="field-hint team-note">A step names it with <code className="setup-command">"teamAgentId": "{agent.id}"</code> in the Project's Playbook (termloopctl playbook apply).</p>
+    <p className="field-hint team-note">A step names it with <code className="setup-command">"{agent.permission === "write" ? "fixerTeamAgentId" : "teamAgentId"}": "{agent.id}"</code> in the Project's Playbook (termloopctl playbook apply).</p>
   </section>;
 }
 
@@ -81,18 +81,20 @@ function Runs(props: { agent: TeamAgentDto; snapshot: TeamsSnapshot; access: Tea
   const { agent, snapshot, access } = props;
   const port = access.admin ? access.port : null;
   const { connected } = access;
+  // A fixer decides nothing, so its runs are part of what everyone reads.
+  const fixes = agent.permission === "write";
   const [records, setRecords] = useState<Loaded<readonly PlaybookEvaluationRecordDto[]>>({ kind: "loading" });
   // Each new snapshot means something may have run; the shown runs stay
   // until the next answer arrives.
   useEffect(() => {
-    if (!port || !connected) return;
+    if (!port || !connected || fixes) return;
     let current = true;
     void port.runs(snapshot.projects.map((value) => value.project.id)).then((result) => { if (current) setRecords(loadedFrom(result)); });
     return () => { current = false; };
-  }, [port, connected, snapshot]);
+  }, [port, connected, fixes, snapshot]);
   return <section className="detail-section">
-    <h3 className="section-title">{port ? "Recent runs" : "Latest verdicts"}</h3>
-    {!port ? <>
+    <h3 className="section-title">{port || fixes ? "Recent runs" : "Latest verdicts"}</h3>
+    {fixes ? <RunList runs={fixerRuns(snapshot, agent.id)} now={props.now} empty="This agent has not run yet." /> : !port ? <>
       <RunList runs={latestVerdicts(snapshot, agent)} now={props.now} empty="No verdict at its steps yet." />
       <p className="field-hint team-note">The latest verdict of each change at this agent's steps. Only an admin can see every run.</p>
     </> : records.kind === "loading" ? <p className="quiet" aria-busy="true">Reading the runs…</p>
@@ -238,7 +240,7 @@ function AgentForm(props: {
     <input id={`${id}-description`} value={draft.description} maxLength={TEAM_AGENT_LIMITS.description} autoComplete="off" disabled={busy} onChange={(event) => edit({ description: event.target.value })} />
     <label htmlFor={`${id}-instructions`}>Instructions</label>
     <textarea id={`${id}-instructions`} className="setup-select team-instructions-input" rows={12} value={draft.instructions} disabled={busy} aria-describedby={`${id}-instructions-hint`} onChange={(event) => edit({ instructions: event.target.value })} />
-    <p id={`${id}-instructions-hint`} className="field-hint">Plain text the agent is given with every step it decides. The step's own completion rule still says when it passes.</p>
+    <p id={`${id}-instructions-hint`} className="field-hint">Plain text the agent is given with every step it works on. The step's own completion rule still says when it passes.</p>
     <div className="setup-selects team-selects">
       <label htmlFor={`${id}-engine`}>Engine</label>
       <select id={`${id}-engine`} className="setup-select" value={draft.provider} disabled={busy} onChange={(event) => edit({ provider: event.target.value === "codex" ? "codex" : "claude", model: null, reasoning: null })}>
@@ -255,13 +257,13 @@ function AgentForm(props: {
         {[...new Set([...(draft.reasoning ? [draft.reasoning] : []), ...levels])].map((level) => <option key={level} value={level}>{level}</option>)}
       </select>
     </div>
-    {runtime && !runtime.usable ? <p className="access-notice" role="status">{runtime.label} is not ready on this server, so this agent cannot decide steps yet. <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></p> : null}
+    {runtime && !runtime.usable ? <p className="access-notice" role="status">{runtime.label} is not ready on this server, so this agent cannot work yet. <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></p> : null}
     <fieldset className="setup-fieldset team-permissions">
       <legend>Permission</legend>
       <ul className="setup-options">
         {TEAM_AGENT_PERMISSIONS.map((level) => <li key={level.id}>
           <label className="setup-option setup-template">
-            <input type="radio" name={`${id}-permission`} checked={draft.permission === level.id} disabled={busy || !level.available} onChange={() => { if (level.id === "read" || level.id === "run") edit({ permission: level.id }); }} />
+            <input type="radio" name={`${id}-permission`} checked={draft.permission === level.id} disabled={busy || !level.available} onChange={() => { if (level.id === "read" || level.id === "run" || level.id === "write") edit({ permission: level.id }); }} />
             <span><strong>{level.label}</strong><span className="field-hint">{level.available ? level.description : `${level.description} Not available yet.`}</span></span>
           </label>
         </li>)}

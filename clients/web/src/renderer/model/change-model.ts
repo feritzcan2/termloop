@@ -11,8 +11,10 @@ import type {
   TaskDto,
   TaskPullRequestLandingDto,
   TaskSourcePullRequestCandidateDto,
+  TeamAgentDto,
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import { stepFixer, type StepFixerView } from "./fixer-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
@@ -67,6 +69,8 @@ export type StepView = Readonly<{
   decidedBy: string | null;
   /** The reason given with a hand-given answer (cleaned), or "". */
   decisionReason: string;
+  /** The agent that changes the pull request after this step was blocked. */
+  fixer: StepFixerView | null;
 }>;
 
 /** The last time a person moved the change by hand, as the server keeps it
@@ -341,6 +345,7 @@ export function changeView(
   task: TaskDto,
   snapshot: TeamsProjectSnapshot,
   candidate: TaskSourcePullRequestCandidateDto | undefined,
+  agents: readonly TeamAgentDto[] = [],
 ): ChangeView {
   const milestones = snapshot.playbook?.milestones ?? [];
   const watches = snapshot.playbook?.watches ?? [];
@@ -374,6 +379,7 @@ export function changeView(
       rewindCount: progress?.rewindCount ?? 0,
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),
+      fixer: stepFixer(milestone, task.id, snapshot, agents),
     };
   });
 

@@ -66,6 +66,11 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
       <p className="field-hint">Setup commands</p>
       <pre className="team-instructions">{value.setupCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
     </> : null}
+    {value.fixerAttemptsMax !== undefined ? <p className="field-hint">Fix attempts for each blocked step of a change: {value.fixerAttemptsMax}</p> : null}
+    {value.protectedPaths?.length ? <>
+      <p className="field-hint">Paths no agent may change</p>
+      <pre className="team-instructions">{value.protectedPaths.map((path) => cleanLine(path, 200)).join("\n")}</pre>
+    </> : null}
   </>;
 }
 
@@ -128,6 +133,16 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
     <label htmlFor={`${id}-setup`}>Setup commands</label>
     <textarea id={`${id}-setup`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={draft.setupCommands} disabled={busy} aria-describedby={`${id}-setup-hint`} onChange={(event) => edit({ setupCommands: event.target.value })} />
     <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run in the container before the agent starts. The agent sees how they went; a failed one does not stop the run.</p>
+    {draft.fixerAttemptsMax !== null ? <>
+      <label htmlFor={`${id}-attempts`}>Fix attempts</label>
+      <input id={`${id}-attempts`} inputMode="numeric" autoComplete="off" value={draft.fixerAttemptsMax} disabled={busy} aria-describedby={`${id}-attempts-hint`} onChange={(event) => edit({ fixerAttemptsMax: event.target.value })} />
+      <p id={`${id}-attempts-hint`} className="field-hint">How often an agent with the "Write code" permission may try to fix one blocked step of a change, at most {RUN_ENVIRONMENT_LIMITS.fixerAttemptsMax[1]}. After that the step waits for a person. 0 turns fixing off.</p>
+    </> : null}
+    {draft.protectedPaths !== null ? <>
+      <label htmlFor={`${id}-protected`}>Paths no agent may change</label>
+      <textarea id={`${id}-protected`} className="setup-select team-instructions-input" rows={8} spellCheck={false} value={draft.protectedPaths} disabled={busy} aria-describedby={`${id}-protected-hint`} onChange={(event) => edit({ protectedPaths: event.target.value })} />
+      <p id={`${id}-protected-hint`} className="field-hint">One pattern per line, matched without regard to case; ** stands for any folders. A fix that touches one of them is refused as a whole. Files that run in your CI or steer agents belong here.</p>
+    </> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     <div className="access-actions">
       <button type="submit" className="button primary" disabled={busy || !props.connected || unchanged} aria-busy={busy || undefined}>{busy ? "Saving…" : "Save run environment"}</button>

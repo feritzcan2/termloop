@@ -1,0 +1,84 @@
+import type { PlaybookFixerRunDto, PlaybookFixerWaitReason, PlaybookMilestoneDto, TeamAgentDto } from "@termloop/contract/current";
+import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import type { StatusTone } from "../ui/icons.js";
+import { cleanLine, shortCommit } from "./untrusted.js";
+
+/** What a step's fixer did, or why it has not started, for one change. */
+export type FixerRunView = Readonly<{
+  key: string;
+  agentName: string;
+  attempt: number;
+  label: string;
+  tone: StatusTone;
+  /** What the agent says it changed, or why nothing was pushed. */
+  detail: string;
+  /** The commit the step was blocked at. */
+  headCommit: string | null;
+  pushedCommit: string | null;
+  atEpochMs: number;
+}>;
+
+export type StepFixerView = Readonly<{
+  /** Null when the step names a fixer this dashboard cannot name. */
+  agentName: string | null;
+  runs: readonly FixerRunView[];
+  waiting: string | null;
+}>;
+
+const OUTCOMES: Record<PlaybookFixerRunDto["outcome"], Readonly<{ label: string; tone: StatusTone }>> = {
+  inProgress: { label: "Working on a fix", tone: "evaluating" },
+  pushed: { label: "Pushed a commit", tone: "passed" },
+  nothingPushed: { label: "Pushed nothing", tone: "blocked" },
+};
+
+const WAITS: Record<PlaybookFixerWaitReason, string> = {
+  evaluationCapacity: "Every agent place on this server is in use. It starts when one is free.",
+  teamAgentMissing: "The agent the step names as its fixer is not on this server. Name another in the Playbook.",
+  teamAgentUnavailable: "The fixer's engine cannot run on this server. See Runtimes.",
+  fixerCannotWrite: "The agent the step names as its fixer may not write code. Change its permission or name another.",
+  runEnvironmentMissing: "This Project has no run environment turned on. An admin sets it up in the Project's settings.",
+  containerRuntimeUnavailable: "The server cannot run containers now.",
+  runImageMissing: "The run environment's image is not on the server.",
+  runContainerFailed: "The container it works in could not be started.",
+  workspaceFailed: "The code of this commit could not be prepared on the server.",
+  githubAppMissing: "This server has no GitHub App, and a fix is never pushed as a person. An admin creates the App on the GitHub page.",
+  githubAppNotInstalled: "The server's GitHub App is not installed on this repository. Install it from the GitHub page.",
+  githubAppSuspended: "The server's GitHub App is suspended on this repository. Unsuspend it on GitHub.",
+  githubAppContentsRead: "The server's GitHub App may only read this repository. Raise Contents to \"Read and write\" and accept it on the installation; the GitHub page says how.",
+  githubUnavailable: "GitHub did not answer. The server tries again.",
+  pullRequestRefused: "Nothing is pushed to this pull request: it is closed or moved on, or its branch is a tracked, default or protected one.",
+};
+
+export function fixerWaitLabel(reason: PlaybookFixerWaitReason | undefined): string {
+  if (!reason) return "It starts soon.";
+  return WAITS[reason] ?? `It waits: ${cleanLine(reason, 60)}.`;
+}
+
+export function fixerRunView(run: PlaybookFixerRunDto): FixerRunView {
+  const outcome = OUTCOMES[run.outcome] ?? { label: cleanLine(run.outcome, 40), tone: "notRecorded" as const };
+  return {
+    key: run.id,
+    agentName: cleanLine(run.teamAgentName, 80) || "Unnamed agent",
+    attempt: run.attempt,
+    label: outcome.label,
+    tone: outcome.tone,
+    detail: cleanLine((run.outcome === "pushed" ? run.summary : run.reason) ?? "", 1_000),
+    headCommit: shortCommit(run.headCommit),
+    pushedCommit: shortCommit(run.pushedCommit),
+    atEpochMs: run.finishedAtEpochMs ?? run.startedAtEpochMs,
+  };
+}
+
+/** Null for a step without a fixer that never had one either. */
+export function stepFixer(milestone: PlaybookMilestoneDto, taskId: string, snapshot: TeamsProjectSnapshot, agents: readonly TeamAgentDto[]): StepFixerView | null {
+  const here = (value: Readonly<{ taskId: string; milestoneId: string }>) => value.taskId === taskId && value.milestoneId === milestone.id;
+  const runs = (snapshot.runtime?.fixerRuns ?? []).filter(here).map(fixerRunView);
+  if (!milestone.fixerTeamAgentId && !runs.length) return null;
+  const wait = snapshot.runtime?.fixerWaits?.find(here);
+  const named = agents.find((agent) => agent.id === milestone.fixerTeamAgentId);
+  return {
+    agentName: named ? cleanLine(named.name, 80) : null,
+    runs,
+    waiting: wait ? fixerWaitLabel(wait.reason) : null,
+  };
+}

@@ -29,6 +29,8 @@ export type MilestoneSpec = Readonly<{
   completeWhen?: string;
   /** The Team agent that decides it. */
   teamAgentId?: string;
+  /** The Team agent that fixes what it blocked. */
+  fixerTeamAgentId?: string;
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -125,6 +127,7 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     deterministicCheck: spec.check ?? null,
     agentReport: "off",
     ...(spec.teamAgentId ? { teamAgentId: spec.teamAgentId } : {}),
+    ...(spec.fixerTeamAgentId ? { fixerTeamAgentId: spec.fixerTeamAgentId } : {}),
   };
 }
 

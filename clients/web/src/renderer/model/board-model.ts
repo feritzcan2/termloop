@@ -140,5 +140,5 @@ export function findChange(snapshot: TeamsSnapshot, projectId: string, taskId: s
   const project = snapshot.projects.find((value) => value.project.id === projectId);
   const task = project?.tasks.find((value) => value.id === taskId);
   if (!project || !task) return null;
-  return changeView(task, project, candidatesByTask(project.pullRequestCandidates).get(taskId));
+  return changeView(task, project, candidatesByTask(project.pullRequestCandidates).get(taskId), snapshot.teamAgents?.agents);
 }
