@@ -53,6 +53,9 @@ pub use error::{display_name, require_display_text};
 pub(crate) use error::{json_error, required_string, store_error, terminal_error};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
 pub use runtime::AgentAccountSwitchPlan;
+pub use runtime::agent_work::{
+    AgentWorkPreparation, PreparedAgentWork, WorkOutcome, WorkRefusal, WorkSubmission,
+};
 pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryCancelCause, GeneratedInputDeliveryDiagnostics,
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
@@ -228,6 +231,7 @@ pub struct CoreRuntime {
     pub(crate) observation_transport: Option<AgentObservationTransport>,
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
+    pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
@@ -750,6 +754,9 @@ impl CoreRuntime {
                 termloop_platform::current_epoch_ms(),
             )
             .map_err(store_error)?;
+        store
+            .settle_agent_work_on_restart(&write_authority, termloop_platform::current_epoch_ms())
+            .map_err(store_error)?;
         let provider_cache = store.open_provider_cache().map_err(store_error)?;
         let (agent_runtime_sender, agent_runtime_signals) = std::sync::mpsc::channel();
         let (ask_to_requests, ask_to_by_source, ask_to_conversations) =
@@ -762,6 +769,7 @@ impl CoreRuntime {
             observation_transport: None,
             playbook_evaluation: Default::default(),
             playbook_fixer: Default::default(),
+            agent_work: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:

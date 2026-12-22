@@ -35,6 +35,7 @@
       "playbook.get",
       "playbook.runtime",
       "teamAgent.list",
+      "agentWork.list",
       "githubApp.status"
     ],
     "control.hook": [
@@ -1701,6 +1702,18 @@
       "params": { "$ref": "#/$defs/teamAgentDeleteParams" },
       "result": { "$ref": "#/$defs/teamAgentDeleteResult" }
     },
+    "agentWork.start": {
+      "params": { "$ref": "#/$defs/agentWorkStartParams" },
+      "result": { "$ref": "#/$defs/agentWorkStartResult" }
+    },
+    "agentWork.list": {
+      "params": { "$ref": "#/$defs/agentWorkListParams" },
+      "result": { "$ref": "#/$defs/agentWorkListResult" }
+    },
+    "agentWork.cancel": {
+      "params": { "$ref": "#/$defs/agentWorkCancelParams" },
+      "result": { "$ref": "#/$defs/agentWorkCancelResult" }
+    },
     "workflow.creatorPreview": {
       "params": { "$ref": "#/$defs/workflowCreatorParams" },
       "result": { "$ref": "#/$defs/quickActionPreviewResult" }
@@ -2725,6 +2738,9 @@
         "teamAgent.create",
         "teamAgent.update",
         "teamAgent.delete",
+        "agentWork.start",
+        "agentWork.list",
+        "agentWork.cancel",
         "workflow.creatorPreview",
         "workflow.creatorLaunch",
         "workflow.creatorDraftGet",
@@ -3931,6 +3947,182 @@
         "evaluationCapacity",
         "containerRuntimeUnavailable"
       ]
+    },
+    "agentWorkStartParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkStartParams",
+      "description": "Asks a Team agent for one piece of work: a change on a new branch, and its pull request.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "requestId", "source", "baseBranch", "title", "instructions", "teamAgentId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "requestId": { "description": "The caller's own key for this request. Asking again with it and the same values answers the request already made; with other values it is a revision conflict.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": { "$ref": "#/$defs/agentWorkSource" },
+        "baseBranch": { "description": "One of the branches the Project's pull request sources track.", "type": "string", "minLength": 1, "maxLength": 255 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "teamAgentId": { "description": "A Team agent whose permission is write.", "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "agentWorkSource": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkSource",
+      "description": "Where a request came from. More values may follow.",
+      "type": "string",
+      "enum": ["dashboard", "cli"]
+    },
+    "agentWorkStartResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkStartResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/agentWorkStartRefusal" },
+        "work": { "$ref": "#/$defs/agentWorkDto" }
+      }
+    },
+    "agentWorkStartRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkStartRefusal",
+      "type": "string",
+      "enum": ["baseBranchNotTracked", "teamAgentMissing", "teamAgentCannotWrite", "tooManyOpen"]
+    },
+    "agentWorkListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": { "projectId": { "type": "string", "minLength": 1, "maxLength": 256 } }
+    },
+    "agentWorkListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkListResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["work"],
+      "properties": {
+        "work": { "description": "The Project's requests, the newest first.", "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/agentWorkDto" } }
+      }
+    },
+    "agentWorkCancelParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkCancelParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "id"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "expectedState": { "description": "Cancels only a request still in this state; another one is a revision conflict.", "$ref": "#/$defs/agentWorkState" }
+      }
+    },
+    "agentWorkCancelResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkCancelResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cancelled", "work"],
+      "properties": {
+        "cancelled": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/agentWorkCancelRefusal" },
+        "work": { "$ref": "#/$defs/agentWorkDto" }
+      }
+    },
+    "agentWorkCancelRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkCancelRefusal",
+      "description": "alreadySubmitting: its change is being pushed right now, which nothing takes back.",
+      "type": "string",
+      "enum": ["alreadyOver", "alreadySubmitting"]
+    },
+    "agentWorkState": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkState",
+      "type": "string",
+      "enum": ["queued", "preparing", "working", "pushedAndOpened", "nothingToSubmit", "failed", "cancelled"]
+    },
+    "agentWorkWaitReason": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkWaitReason",
+      "type": "string",
+      "enum": [
+        "projectLimit",
+        "evaluationCapacity",
+        "baseBranchNotTracked",
+        "teamAgentMissing",
+        "teamAgentUnavailable",
+        "teamAgentCannotWrite",
+        "githubAppMissing",
+        "githubAppNotInstalled",
+        "githubAppSuspended",
+        "githubAppContentsRead",
+        "githubAppPullRequestsRead",
+        "githubUnavailable",
+        "repositoryUnavailable",
+        "workspaceFailed",
+        "runEnvironmentMissing",
+        "containerRuntimeUnavailable",
+        "runImageMissing",
+        "runContainerFailed",
+        "runDiskLimit",
+        "runCacheMissing",
+        "runNetworkUnavailable",
+        "runProxyImageMissing",
+        "runProxyFailed"
+      ]
+    },
+    "agentWorkFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkFailure",
+      "type": "string",
+      "enum": [
+        "agentCouldNotStart",
+        "timedOut",
+        "runDiskLimit",
+        "settingsChanged",
+        "submissionRefused",
+        "branchRefused",
+        "pushRefused",
+        "pushUnknown",
+        "pullRequestNotOpened",
+        "githubUnavailable",
+        "serverRestarted"
+      ]
+    },
+    "agentWorkDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "source", "requestedBy", "baseBranch", "title", "instructions", "teamAgentId", "teamAgentName", "createdAtEpochMs", "state"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "source": { "$ref": "#/$defs/agentWorkSource" },
+        "requestedBy": { "$ref": "#/$defs/playbookDecisionActorDto" },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "title": { "description": "Untrusted display text, like the instructions.", "type": "string", "minLength": 1, "maxLength": 120 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "state": { "$ref": "#/$defs/agentWorkState" },
+        "waitReason": { "description": "Why a queued request waits. Omitted until it was tried once.", "$ref": "#/$defs/agentWorkWaitReason" },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "branch": { "description": "The new branch the server named. It exists on GitHub once pushedCommit is set.", "type": "string", "minLength": 1, "maxLength": 255 },
+        "pushedCommit": { "type": "string", "minLength": 40, "maxLength": 64, "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+        "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "taskId": { "description": "The Task the pull request was imported as, once it was.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "summary": { "description": "The agent's own words about its change. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "failure": { "$ref": "#/$defs/agentWorkFailure" },
+        "detail": { "description": "More about the end, for a person. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
+      }
     },
     "projectRunEnvironmentGetResult": {
       "x-codegen": true,

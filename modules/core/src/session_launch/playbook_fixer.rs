@@ -89,7 +89,9 @@ impl CoreRuntime {
 impl AgentLaunchPlan {
     /// Whether it runs once and non-interactively.
     pub(super) fn runs_headless(&self) -> bool {
-        self.playbook_fixer_context.is_some() || self.runs_headless_playbook_evaluator()
+        self.playbook_fixer_context.is_some()
+            || self.agent_work_context.is_some()
+            || self.runs_headless_playbook_evaluator()
     }
 
     pub(crate) fn session_identity(&self) -> (String, u64) {

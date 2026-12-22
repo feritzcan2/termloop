@@ -86,6 +86,15 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
         )
         .unwrap();
     }
+    if plan.agent_work_context.is_some() {
+        return super::agent_work::agent_work_launch(
+            plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+        )
+        .unwrap();
+    }
     super::playbook_evaluation::playbook_evaluator_launch(
         plan,
         termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },

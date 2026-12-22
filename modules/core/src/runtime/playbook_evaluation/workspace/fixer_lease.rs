@@ -19,6 +19,14 @@ use crate::runtime::playbook_evaluation::run_container::{
 /// The wait reason when the checkout itself cannot be prepared.
 pub(crate) const FIXER_WORKSPACE_FAILED: &str = "workspaceFailed";
 
+impl EvaluationWorkspacePlan {
+    /// Names the repository a run without a pull request works in.
+    pub(crate) fn with_repository(mut self, repository: String) -> Self {
+        self.request.repository = Some(repository);
+        self
+    }
+}
+
 impl CoreRuntime {
     /// Leases a workspace at `head`, or names why there is none now.
     pub(crate) fn lease_fixer_workspace(
@@ -29,13 +37,53 @@ impl CoreRuntime {
         head: &str,
         environment: ProjectRunEnvironment,
     ) -> Result<EvaluationWorkspacePlan, &'static str> {
+        self.lease_change_workspace(
+            run_id,
+            project_id,
+            Some(task_id),
+            EvaluationCommit::PullRequestHead {
+                head: Some(head.to_owned()),
+            },
+            environment,
+        )
+    }
+
+    /// The same at the newest commit of `branch`, for work no Task exists for.
+    pub(crate) fn lease_work_workspace(
+        &mut self,
+        run_id: &str,
+        project_id: &str,
+        branch: &str,
+        environment: ProjectRunEnvironment,
+    ) -> Result<EvaluationWorkspacePlan, &'static str> {
+        self.lease_change_workspace(
+            run_id,
+            project_id,
+            None,
+            EvaluationCommit::Landed {
+                branch: branch.to_owned(),
+                commit: None,
+            },
+            environment,
+        )
+    }
+
+    fn lease_change_workspace(
+        &mut self,
+        run_id: &str,
+        project_id: &str,
+        task_id: Option<&str>,
+        commit: EvaluationCommit,
+        environment: ProjectRunEnvironment,
+    ) -> Result<EvaluationWorkspacePlan, &'static str> {
         let pool = &self.playbook_evaluation.workspaces;
         let containers = pool
             .containers
             .clone()
             .ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let provider = pool.provider.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
-        let ci_source = pool.ci_source.clone();
+        // CI says nothing about work that does not exist yet.
+        let ci_source = pool.ci_source.clone().filter(|_| task_id.is_some());
         let slot = pool
             .free_slot(project_id)
             .filter(|_| !pool.containers_are_full())
@@ -45,11 +93,9 @@ impl CoreRuntime {
             .evaluation_workspace_request(
                 run_id,
                 project_id,
-                task_id,
+                task_id.unwrap_or_default(),
                 slot,
-                EvaluationCommit::PullRequestHead {
-                    head: Some(head.to_owned()),
-                },
+                commit,
             )
             .map_err(|_| FIXER_WORKSPACE_FAILED)?;
         self.playbook_evaluation.workspaces.leases.insert(

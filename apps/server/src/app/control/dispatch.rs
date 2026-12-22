@@ -805,7 +805,17 @@ fn playbook_hand_decision(
     remote_device_id: Option<&str>,
     reason: Option<String>,
 ) -> termloop_core::PlaybookHandDecision {
-    let actor = match remote_device_id {
+    termloop_core::PlaybookHandDecision {
+        actor: connection_actor(state, remote_device_id),
+        reason,
+    }
+}
+
+fn connection_actor(
+    state: &AppState,
+    remote_device_id: Option<&str>,
+) -> termloop_core::PlaybookDecisionActor {
+    match remote_device_id {
         None => termloop_core::PlaybookDecisionActor::Local,
         Some(device_id) => termloop_core::PlaybookDecisionActor::Device {
             device_id: device_id.to_owned(),
@@ -814,8 +824,7 @@ fn playbook_hand_decision(
                 .device_name(device_id)
                 .unwrap_or_else(|| device_id.to_owned()),
         },
-    };
-    termloop_core::PlaybookHandDecision { actor, reason }
+    }
 }
 
 fn scope_name(scope: Option<ClientScope>) -> &'static str {
@@ -1922,6 +1931,13 @@ async fn dispatch_inner(
             }
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
+            }
+            "agentWork.start" => {
+                let requested_by = connection_actor(state, remote_device_id);
+                super::super::agent_work::start(request.params, requested_by, state).await
+            }
+            "agentWork.cancel" => {
+                super::super::agent_work::cancel(request.params, state).await
             }
             "project.worktreeSummary" => project_worktree_summary(request.params, state).await,
             "project.worktreeChangeList" => {

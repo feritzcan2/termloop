@@ -38,7 +38,7 @@ use crate::{CoreError, CoreRuntime, store_error};
 
 mod collection;
 mod pushed_head;
-mod submission;
+pub(crate) mod submission;
 #[cfg(test)]
 mod tests;
 
@@ -55,11 +55,11 @@ const PROJECTED_RUNS_MAX: usize = 200;
 
 // Why a request waits, beside the reasons the workspace and Team agents have.
 const FIXER_CANNOT_WRITE: &str = "fixerCannotWrite";
-const GITHUB_APP_MISSING: &str = "githubAppMissing";
-const GITHUB_APP_NOT_INSTALLED: &str = "githubAppNotInstalled";
-const GITHUB_APP_SUSPENDED: &str = "githubAppSuspended";
-const GITHUB_APP_CONTENTS_READ: &str = "githubAppContentsRead";
-const GITHUB_UNAVAILABLE: &str = "githubUnavailable";
+pub(crate) const GITHUB_APP_MISSING: &str = "githubAppMissing";
+pub(crate) const GITHUB_APP_NOT_INSTALLED: &str = "githubAppNotInstalled";
+pub(crate) const GITHUB_APP_SUSPENDED: &str = "githubAppSuspended";
+pub(crate) const GITHUB_APP_CONTENTS_READ: &str = "githubAppContentsRead";
+pub(crate) const GITHUB_UNAVAILABLE: &str = "githubUnavailable";
 const PULL_REQUEST_REFUSED: &str = "pullRequestRefused";
 
 /// A Task and the step it is blocked at.
@@ -123,6 +123,22 @@ pub enum ChangeSubmissionRefusal {
     Summary,
 }
 
+/// Whether the App may push to `repository`, or the typed reason to wait.
+/// Blocking: asks GitHub.
+pub(crate) fn may_push_to(
+    host: &(impl ChangeHost + ?Sized),
+    repository: &GitHubRepository,
+) -> Result<(), &'static str> {
+    match host.contents_access(repository) {
+        Ok(GitHubAppContentsAccess::Write) => Ok(()),
+        Ok(GitHubAppContentsAccess::NoApp) => Err(GITHUB_APP_MISSING),
+        Ok(GitHubAppContentsAccess::NotInstalled) => Err(GITHUB_APP_NOT_INSTALLED),
+        Ok(GitHubAppContentsAccess::Suspended) => Err(GITHUB_APP_SUSPENDED),
+        Ok(GitHubAppContentsAccess::ReadOnly) => Err(GITHUB_APP_CONTENTS_READ),
+        Err(_) => Err(GITHUB_UNAVAILABLE),
+    }
+}
+
 /// What a run needs from outside the core lock before it starts.
 pub struct FixerPreparation {
     run_id: String,
@@ -158,8 +174,8 @@ impl FixerPreparation {
             destination,
             workspace,
         } = self;
-        let outcome = match destination.host.contents_access(&destination.repository) {
-            Ok(GitHubAppContentsAccess::Write) => destination
+        let outcome = match may_push_to(&*destination.host, &destination.repository) {
+            Ok(()) => destination
                 .branch()
                 .map_err(|failure| {
                     if failure.last {
@@ -174,11 +190,7 @@ impl FixerPreparation {
                         _ => FIXER_WORKSPACE_FAILED,
                     })
                 }),
-            Ok(GitHubAppContentsAccess::NoApp) => Err(GITHUB_APP_MISSING),
-            Ok(GitHubAppContentsAccess::NotInstalled) => Err(GITHUB_APP_NOT_INSTALLED),
-            Ok(GitHubAppContentsAccess::Suspended) => Err(GITHUB_APP_SUSPENDED),
-            Ok(GitHubAppContentsAccess::ReadOnly) => Err(GITHUB_APP_CONTENTS_READ),
-            Err(_) => Err(GITHUB_UNAVAILABLE),
+            Err(reason) => Err(reason),
         };
         PreparedFixer {
             run_id,
@@ -283,7 +295,7 @@ impl CoreRuntime {
             })
     }
 
-    fn effective_run_environment(&self, project_id: &str) -> ProjectRunEnvironment {
+    pub(crate) fn effective_run_environment(&self, project_id: &str) -> ProjectRunEnvironment {
         self.store
             .project_run_environments()
             .iter()
@@ -324,7 +336,7 @@ impl CoreRuntime {
 
     /// Every branch this Project tracks or names in its configuration, as
     /// plain branch names.
-    fn kept_branches(&self, project_id: &str) -> Vec<String> {
+    pub(crate) fn kept_branches(&self, project_id: &str) -> Vec<String> {
         let plain = |branch: &str| {
             branch
                 .strip_prefix("refs/remotes/")
@@ -685,20 +697,29 @@ impl CoreRuntime {
             .runs
             .get(run_id)
             .filter(|run| {
-                run.session_id == principal.session_id()
-                    && run.runtime_epoch == principal.runtime_epoch()
-                    && self
-                        .leased_fixer_container(run_id, &run.session_id)
-                        .is_some()
-                    && self.store.sessions().iter().any(|session| {
-                        session.id == run.session_id
-                            && session.runtime_epoch == run.runtime_epoch
-                            && session.lifecycle_state == "running"
-                            && session.process.template_ref.as_deref() == Some(EVALUATOR_TEMPLATE)
-                    })
+                self.change_run_is_live(&principal, run_id, &run.session_id, run.runtime_epoch)
                     && self.fixer_run_is_current(run)
             })
             .ok_or(CoreError::CapabilityDenied)
+    }
+
+    /// Whether the caller is the running Session of `run_id`, in its lease.
+    pub(crate) fn change_run_is_live(
+        &self,
+        principal: &crate::McpPrincipal,
+        run_id: &str,
+        session_id: &str,
+        runtime_epoch: u64,
+    ) -> bool {
+        session_id == principal.session_id()
+            && runtime_epoch == principal.runtime_epoch()
+            && self.leased_fixer_container(run_id, session_id).is_some()
+            && self.store.sessions().iter().any(|session| {
+                session.id == session_id
+                    && session.runtime_epoch == runtime_epoch
+                    && session.lifecycle_state == "running"
+                    && session.process.template_ref.as_deref() == Some(EVALUATOR_TEMPLATE)
+            })
     }
 
     /// Plans the submission of what the caller's own run changed.

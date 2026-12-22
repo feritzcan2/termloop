@@ -916,6 +916,7 @@ impl CoreRuntime {
                 .values()
                 .any(|e| e.session_id == session_id)
             || self.playbook_fixer.has_session(session_id)
+            || self.agent_work.has_session(session_id)
             || self
                 .terminal
                 .contains_session(session_id)
@@ -1053,6 +1054,7 @@ impl CoreRuntime {
                         .values()
                         .any(|e| e.session_id == s.id)
                     && !self.playbook_fixer.has_session(&s.id)
+                    && !self.agent_work.has_session(&s.id)
             })
             .map(|s| s.id.clone())
             .collect())

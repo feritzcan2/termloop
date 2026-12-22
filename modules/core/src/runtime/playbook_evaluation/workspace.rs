@@ -588,6 +588,7 @@ impl CoreRuntime {
                         .evaluations
                         .contains_key(run_id.as_str())
                     && !self.playbook_fixer.runs.contains_key(run_id.as_str())
+                    && !self.agent_work.runs.contains_key(run_id.as_str())
                     && !lease
                         .session_id
                         .as_deref()

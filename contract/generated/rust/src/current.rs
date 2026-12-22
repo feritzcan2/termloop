@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:42521d07d53c93388a6d18000146f10f994681eba41cd7f7b9a55d1c4cdb72be";
+    "sha256:ec139c003d1edc40417e333bee43c304fbe87e7327d363ecc9742ef97a3007da";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -483,6 +483,9 @@ pub const METHODS: &[&str] = &[
     "teamAgent.create",
     "teamAgent.update",
     "teamAgent.delete",
+    "agentWork.start",
+    "agentWork.list",
+    "agentWork.cancel",
     "workflow.creatorPreview",
     "workflow.creatorLaunch",
     "workflow.creatorDraftGet",
@@ -544,6 +547,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "playbook.get",
     "playbook.runtime",
     "teamAgent.list",
+    "agentWork.list",
     "githubApp.status",
 ];
 pub const COMPANION_METHODS: &[&str] = &[
@@ -1682,6 +1686,230 @@ pub enum ProjectRunCacheWarmRefusal {
     EvaluationCapacity,
     #[serde(rename = "containerRuntimeUnavailable")]
     ContainerRuntimeUnavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkStartParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    pub source: AgentWorkSource,
+    #[serde(rename = "baseBranch")]
+    pub base_branch: String,
+    pub title: String,
+    pub instructions: String,
+    #[serde(rename = "teamAgentId")]
+    pub team_agent_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkSource {
+    #[serde(rename = "dashboard")]
+    Dashboard,
+    #[serde(rename = "cli")]
+    Cli,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkStartResult {
+    pub accepted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<AgentWorkStartRefusal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub work: Option<AgentWorkDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkStartRefusal {
+    #[serde(rename = "baseBranchNotTracked")]
+    BaseBranchNotTracked,
+    #[serde(rename = "teamAgentMissing")]
+    TeamAgentMissing,
+    #[serde(rename = "teamAgentCannotWrite")]
+    TeamAgentCannotWrite,
+    #[serde(rename = "tooManyOpen")]
+    TooManyOpen,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkListParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkListResult {
+    pub work: Vec<AgentWorkDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkCancelParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub id: String,
+    #[serde(rename = "expectedState", skip_serializing_if = "Option::is_none")]
+    pub expected_state: Option<AgentWorkState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkCancelResult {
+    pub cancelled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<AgentWorkCancelRefusal>,
+    pub work: AgentWorkDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkCancelRefusal {
+    #[serde(rename = "alreadyOver")]
+    AlreadyOver,
+    #[serde(rename = "alreadySubmitting")]
+    AlreadySubmitting,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "preparing")]
+    Preparing,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "pushedAndOpened")]
+    PushedAndOpened,
+    #[serde(rename = "nothingToSubmit")]
+    NothingToSubmit,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkWaitReason {
+    #[serde(rename = "projectLimit")]
+    ProjectLimit,
+    #[serde(rename = "evaluationCapacity")]
+    EvaluationCapacity,
+    #[serde(rename = "baseBranchNotTracked")]
+    BaseBranchNotTracked,
+    #[serde(rename = "teamAgentMissing")]
+    TeamAgentMissing,
+    #[serde(rename = "teamAgentUnavailable")]
+    TeamAgentUnavailable,
+    #[serde(rename = "teamAgentCannotWrite")]
+    TeamAgentCannotWrite,
+    #[serde(rename = "githubAppMissing")]
+    GithubAppMissing,
+    #[serde(rename = "githubAppNotInstalled")]
+    GithubAppNotInstalled,
+    #[serde(rename = "githubAppSuspended")]
+    GithubAppSuspended,
+    #[serde(rename = "githubAppContentsRead")]
+    GithubAppContentsRead,
+    #[serde(rename = "githubAppPullRequestsRead")]
+    GithubAppPullRequestsRead,
+    #[serde(rename = "githubUnavailable")]
+    GithubUnavailable,
+    #[serde(rename = "repositoryUnavailable")]
+    RepositoryUnavailable,
+    #[serde(rename = "workspaceFailed")]
+    WorkspaceFailed,
+    #[serde(rename = "runEnvironmentMissing")]
+    RunEnvironmentMissing,
+    #[serde(rename = "containerRuntimeUnavailable")]
+    ContainerRuntimeUnavailable,
+    #[serde(rename = "runImageMissing")]
+    RunImageMissing,
+    #[serde(rename = "runContainerFailed")]
+    RunContainerFailed,
+    #[serde(rename = "runDiskLimit")]
+    RunDiskLimit,
+    #[serde(rename = "runCacheMissing")]
+    RunCacheMissing,
+    #[serde(rename = "runNetworkUnavailable")]
+    RunNetworkUnavailable,
+    #[serde(rename = "runProxyImageMissing")]
+    RunProxyImageMissing,
+    #[serde(rename = "runProxyFailed")]
+    RunProxyFailed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentWorkFailure {
+    #[serde(rename = "agentCouldNotStart")]
+    AgentCouldNotStart,
+    #[serde(rename = "timedOut")]
+    TimedOut,
+    #[serde(rename = "runDiskLimit")]
+    RunDiskLimit,
+    #[serde(rename = "settingsChanged")]
+    SettingsChanged,
+    #[serde(rename = "submissionRefused")]
+    SubmissionRefused,
+    #[serde(rename = "branchRefused")]
+    BranchRefused,
+    #[serde(rename = "pushRefused")]
+    PushRefused,
+    #[serde(rename = "pushUnknown")]
+    PushUnknown,
+    #[serde(rename = "pullRequestNotOpened")]
+    PullRequestNotOpened,
+    #[serde(rename = "githubUnavailable")]
+    GithubUnavailable,
+    #[serde(rename = "serverRestarted")]
+    ServerRestarted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentWorkDto {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub source: AgentWorkSource,
+    #[serde(rename = "requestedBy")]
+    pub requested_by: PlaybookDecisionActorDto,
+    #[serde(rename = "baseBranch")]
+    pub base_branch: String,
+    pub title: String,
+    pub instructions: String,
+    #[serde(rename = "teamAgentId")]
+    pub team_agent_id: String,
+    #[serde(rename = "teamAgentName")]
+    pub team_agent_name: String,
+    #[serde(rename = "createdAtEpochMs")]
+    pub created_at_epoch_ms: u64,
+    pub state: AgentWorkState,
+    #[serde(rename = "waitReason", skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<AgentWorkWaitReason>,
+    #[serde(rename = "startedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub started_at_epoch_ms: Option<u64>,
+    #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub finished_at_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(rename = "pushedCommit", skip_serializing_if = "Option::is_none")]
+    pub pushed_commit: Option<String>,
+    #[serde(rename = "pullRequestNumber", skip_serializing_if = "Option::is_none")]
+    pub pull_request_number: Option<u64>,
+    #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<AgentWorkFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PlaybookRunCommandsDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12068,6 +12296,9 @@ fn validate_method(value: &Value) -> bool {
             "teamAgent.create",
             "teamAgent.update",
             "teamAgent.delete",
+            "agentWork.start",
+            "agentWork.list",
+            "agentWork.cancel",
             "workflow.creatorPreview",
             "workflow.creatorLaunch",
             "workflow.creatorDraftGet",
@@ -14196,6 +14427,469 @@ fn validate_project_run_cache_warm_refusal(value: &Value) -> bool {
             "containerRuntimeUnavailable",
         ]
         .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_start_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("requestId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object
+            .get("source")
+            .is_some_and(|field| validate_agent_work_source(field))
+            && object.get("baseBranch").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("title").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+            })
+            && object.get("instructions").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+                })
+            })
+            && object.get("teamAgentId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "requestId",
+                    "source",
+                    "baseBranch",
+                    "title",
+                    "instructions",
+                    "teamAgentId",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_source(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["dashboard", "cli"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_start_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("accepted")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("refusal")
+                .is_none_or(|field| validate_agent_work_start_refusal(field))
+            && object
+                .get("work")
+                .is_none_or(|field| validate_agent_work_dto(field))
+            && object
+                .keys()
+                .all(|key| ["accepted", "refusal", "work"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_start_refusal(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "baseBranchNotTracked",
+            "teamAgentMissing",
+            "teamAgentCannotWrite",
+            "tooManyOpen",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_list_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("work").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 50 && items.iter().all(|item| validate_agent_work_dto(item))
+            })
+        }) && object.keys().all(|key| ["work"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_cancel_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("expectedState")
+            .is_none_or(|field| validate_agent_work_state(field))
+            && object
+                .keys()
+                .all(|key| ["projectId", "id", "expectedState"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_cancel_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("cancelled")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("refusal")
+                .is_none_or(|field| validate_agent_work_cancel_refusal(field))
+            && object
+                .get("work")
+                .is_some_and(|field| validate_agent_work_dto(field))
+            && object
+                .keys()
+                .all(|key| ["cancelled", "refusal", "work"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_cancel_refusal(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["alreadyOver", "alreadySubmitting"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "queued",
+            "preparing",
+            "working",
+            "pushedAndOpened",
+            "nothingToSubmit",
+            "failed",
+            "cancelled",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_wait_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "projectLimit",
+            "evaluationCapacity",
+            "baseBranchNotTracked",
+            "teamAgentMissing",
+            "teamAgentUnavailable",
+            "teamAgentCannotWrite",
+            "githubAppMissing",
+            "githubAppNotInstalled",
+            "githubAppSuspended",
+            "githubAppContentsRead",
+            "githubAppPullRequestsRead",
+            "githubUnavailable",
+            "repositoryUnavailable",
+            "workspaceFailed",
+            "runEnvironmentMissing",
+            "containerRuntimeUnavailable",
+            "runImageMissing",
+            "runContainerFailed",
+            "runDiskLimit",
+            "runCacheMissing",
+            "runNetworkUnavailable",
+            "runProxyImageMissing",
+            "runProxyFailed",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_failure(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "agentCouldNotStart",
+            "timedOut",
+            "runDiskLimit",
+            "settingsChanged",
+            "submissionRefused",
+            "branchRefused",
+            "pushRefused",
+            "pushUnknown",
+            "pullRequestNotOpened",
+            "githubUnavailable",
+            "serverRestarted",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_work_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("source")
+            .is_some_and(|field| validate_agent_work_source(field))
+            && object
+                .get("requestedBy")
+                .is_some_and(|field| validate_playbook_decision_actor_dto(field))
+            && object.get("baseBranch").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("title").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+            })
+            && object.get("instructions").is_some_and(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+                })
+            })
+            && object.get("teamAgentId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("teamAgentName").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object.get("createdAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("state")
+                .is_some_and(|field| validate_agent_work_state(field))
+            && object
+                .get("waitReason")
+                .is_none_or(|field| validate_agent_work_wait_reason(field))
+            && object.get("startedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("finishedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("branch").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("pushedCommit").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 40
+                        && text.chars().count() <= 64
+                        && contract_pattern_matches("^[0-9a-f]{40}([0-9a-f]{24})?$", text)
+                })
+            })
+            && object.get("pullRequestNumber").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("taskId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("summary").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+            })
+            && object
+                .get("failure")
+                .is_none_or(|field| validate_agent_work_failure(field))
+            && object.get("detail").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+            })
+            && object
+                .get("commands")
+                .is_none_or(|field| validate_playbook_run_commands_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "projectId",
+                    "source",
+                    "requestedBy",
+                    "baseBranch",
+                    "title",
+                    "instructions",
+                    "teamAgentId",
+                    "teamAgentName",
+                    "createdAtEpochMs",
+                    "state",
+                    "waitReason",
+                    "startedAtEpochMs",
+                    "finishedAtEpochMs",
+                    "branch",
+                    "pushedCommit",
+                    "pullRequestNumber",
+                    "taskId",
+                    "summary",
+                    "failure",
+                    "detail",
+                    "commands",
+                ]
+                .contains(&key.as_str())
+            })
     })
 }
 
@@ -41075,6 +41769,18 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<TeamAgentDeleteParams>(params.clone()).is_ok()
                 && validate_team_agent_delete_params(params)
         }
+        "agentWork.start" => {
+            serde_json::from_value::<AgentWorkStartParams>(params.clone()).is_ok()
+                && validate_agent_work_start_params(params)
+        }
+        "agentWork.list" => {
+            serde_json::from_value::<AgentWorkListParams>(params.clone()).is_ok()
+                && validate_agent_work_list_params(params)
+        }
+        "agentWork.cancel" => {
+            serde_json::from_value::<AgentWorkCancelParams>(params.clone()).is_ok()
+                && validate_agent_work_cancel_params(params)
+        }
         "workflow.creatorPreview" => {
             serde_json::from_value::<WorkflowCreatorPreviewParams>(params.clone()).is_ok()
                 && validate_workflow_creator_params(params)
@@ -42100,6 +42806,18 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "teamAgent.delete" => {
             serde_json::from_value::<TeamAgentDeleteResult>(result.clone()).is_ok()
                 && validate_team_agent_delete_result(result)
+        }
+        "agentWork.start" => {
+            serde_json::from_value::<AgentWorkStartResult>(result.clone()).is_ok()
+                && validate_agent_work_start_result(result)
+        }
+        "agentWork.list" => {
+            serde_json::from_value::<AgentWorkListResult>(result.clone()).is_ok()
+                && validate_agent_work_list_result(result)
+        }
+        "agentWork.cancel" => {
+            serde_json::from_value::<AgentWorkCancelResult>(result.clone()).is_ok()
+                && validate_agent_work_cancel_result(result)
         }
         "workflow.creatorPreview" => {
             serde_json::from_value::<WorkflowCreatorPreviewResult>(result.clone()).is_ok()

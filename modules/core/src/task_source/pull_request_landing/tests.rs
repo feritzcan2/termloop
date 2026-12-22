@@ -509,6 +509,7 @@ fn a_carrier_pull_request_is_never_a_candidate() {
         &repository(),
         ROOT,
         &branches(&["main", "develop"]),
+        &[],
         TrackedBranchPullRequestList {
             pull_requests: vec![tracked(1, A::Member, "acme", false), carrier],
             truncated: false,
@@ -532,6 +533,7 @@ fn import_pull_request(fixture: &mut Fixture, number: u64, task_id: &str) {
         &repository(),
         ROOT,
         &branches(&["main", "develop"]),
+        &[],
         TrackedBranchPullRequestList {
             pull_requests: vec![pull_request],
             truncated: false,
@@ -573,6 +575,7 @@ fn refresh_with(fixture: &mut Fixture, host: &FakeHost, open: Vec<u64>, now: u64
         &repository(),
         ROOT,
         &source.tracked_branches,
+        &[],
         TrackedBranchPullRequestList {
             pull_requests,
             truncated: false,

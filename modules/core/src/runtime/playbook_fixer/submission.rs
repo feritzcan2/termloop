@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case};
-use termloop_gitio::{CommitIdentity, GitError, GitRunner, ObjectId, PushOutcome, PushTarget};
+use termloop_gitio::{
+    CommitIdentity, GitError, GitRunner, ObjectId, PreparedRepository, PushOutcome, PushTarget,
+};
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
     LivePullRequest,
@@ -20,7 +22,7 @@ use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
 
 /// Each question to GitHub; one may take a token request before its own.
-const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
 /// Private folders of commits being made, below the state directory.
 const CHECKOUTS_FOLDER: &str = "teams-fixer-commits";
 /// The commit's subject after `fix: `.
@@ -159,14 +161,14 @@ impl SubmissionFailure {
         Self::last("The submission stopped unexpectedly, so it is not known whether it was pushed")
     }
 
-    fn last(reason: &str) -> Self {
+    pub(crate) fn last(reason: &str) -> Self {
         Self {
             reason: reason.into(),
             last: true,
         }
     }
 
-    fn again(reason: &str) -> Self {
+    pub(crate) fn again(reason: &str) -> Self {
         Self {
             reason: reason.into(),
             last: false,
@@ -183,7 +185,7 @@ impl From<ChangeRefusal> for SubmissionFailure {
     }
 }
 
-fn github_failure(failure: GitHubAppFailure) -> SubmissionFailure {
+pub(crate) fn github_failure(failure: GitHubAppFailure) -> SubmissionFailure {
     match failure {
         GitHubAppFailure::Refused => {
             SubmissionFailure::last("GitHub refused the server's App access to this repository")
@@ -191,9 +193,7 @@ fn github_failure(failure: GitHubAppFailure) -> SubmissionFailure {
         GitHubAppFailure::Unauthorized => {
             SubmissionFailure::last("GitHub does not accept the server's App")
         }
-        _ => SubmissionFailure::again(
-            "GitHub could not be asked about the pull request; submit again in a moment",
-        ),
+        _ => SubmissionFailure::again("GitHub could not be asked; submit again in a moment"),
     }
 }
 
@@ -237,47 +237,27 @@ impl ChangeSubmission {
             .host
             .author(&self.destination.repository)
             .map_err(github_failure)?;
-        let head =
-            ObjectId::from_hex(self.destination.head.clone().into_bytes()).map_err(git_failure)?;
-        let runner = GitRunner::discover().map_err(git_failure)?;
-        let facts = runner
-            .inspect_repository(&self.checkout)
-            .map_err(git_failure)?;
-        let folder = facts
-            .worktree_root
-            .as_deref()
-            .and_then(|root| facts.resolved_path.strip_prefix(root).ok())
-            .and_then(slash_path)
-            .ok_or_else(|| {
-                SubmissionFailure::last("The server could not find the Project in its checkout")
-            })?;
-        let private = PrivateFolder::create(&self.state_directory).ok_or_else(|| {
-            SubmissionFailure::last("The server could not make a private folder for the commit")
-        })?;
-        let repository = runner
-            .prepare_repository(&private.0, &facts.common_dir, &head)
-            .map_err(git_failure)?;
-        let collected = {
-            let files = self.container.changed_files().map_err(|refusal| {
-                SubmissionFailure {
-                    reason: refusal.to_string(),
-                    last: refusal
-                        != crate::runtime::playbook_evaluation::run_container::RunCommandRefusal::Busy,
-                }
-            })?;
-            collect_changes(
-                &files,
-                &repository,
-                &ChangeLimits {
-                    folder: &folder,
-                    protected_paths: &self.protected_paths,
-                },
-            )?
-        };
-        let message = commit_message(&self.summary, &self.team_agent_name, &self.milestone_title);
-        let commit = repository
-            .make_commit(&collected.changes, &author, &message)
-            .map_err(git_failure)?;
+        ChangeCommit {
+            container: &self.container,
+            checkout: &self.checkout,
+            state_directory: &self.state_directory,
+            protected_paths: &self.protected_paths,
+            base: &self.destination.head,
+        }
+        .make(
+            &author,
+            &commit_message(&self.summary, &self.team_agent_name, &self.milestone_title),
+            |repository, commit, pushed| self.push(repository, commit, pushed, may_push),
+        )
+    }
+
+    fn push(
+        &self,
+        repository: &PreparedRepository<'_>,
+        commit: &ObjectId,
+        pushed: PushedChange,
+        may_push: impl FnOnce(&str) -> bool,
+    ) -> Result<PushedChange, SubmissionFailure> {
         // Everything above took a while: only what GitHub says now counts.
         let branch = self.destination.branch()?;
         let target = self
@@ -290,12 +270,7 @@ impl ChangeSubmission {
                 "This run ended, or an admin changed its agent or Project, before the push",
             ));
         }
-        let pushed = PushedChange {
-            commit: commit.as_hex().to_owned(),
-            files: collected.changes.len(),
-            ignored: collected.ignored,
-        };
-        match repository.push(&commit, &target) {
+        match repository.push(commit, &target) {
             Ok(PushOutcome::Pushed) => Ok(pushed),
             Ok(PushOutcome::Unauthorized) => Err(SubmissionFailure::last(
                 "GitHub refused the push: the server's App may not write to this repository",
@@ -318,6 +293,79 @@ impl ChangeSubmission {
                 )),
             },
         }
+    }
+}
+
+/// What a run changed, on its way into one commit.
+pub(crate) struct ChangeCommit<'a> {
+    pub(crate) container: &'a RunContainer,
+    /// Only its repository is read, never its files.
+    pub(crate) checkout: &'a Path,
+    pub(crate) state_directory: &'a Path,
+    pub(crate) protected_paths: &'a [String],
+    /// The commit the run started from: the only parent.
+    pub(crate) base: &'a str,
+}
+
+impl ChangeCommit<'_> {
+    /// Blocking. Reads the checked change out of the container, commits it in
+    /// a private repository, and hands both to `push`, after which the
+    /// repository is gone.
+    pub(crate) fn make<T, E: From<SubmissionFailure>>(
+        &self,
+        author: &CommitIdentity,
+        message: &str,
+        push: impl FnOnce(&PreparedRepository<'_>, &ObjectId, PushedChange) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let base = ObjectId::from_hex(self.base.as_bytes().to_vec()).map_err(git_failure)?;
+        let runner = GitRunner::discover().map_err(git_failure)?;
+        let facts = runner
+            .inspect_repository(self.checkout)
+            .map_err(git_failure)?;
+        let folder = facts
+            .worktree_root
+            .as_deref()
+            .and_then(|root| facts.resolved_path.strip_prefix(root).ok())
+            .and_then(slash_path)
+            .ok_or_else(|| {
+                SubmissionFailure::last("The server could not find the Project in its checkout")
+            })?;
+        let private = PrivateFolder::create(self.state_directory).ok_or_else(|| {
+            SubmissionFailure::last("The server could not make a private folder for the commit")
+        })?;
+        let repository = runner
+            .prepare_repository(&private.0, &facts.common_dir, &base)
+            .map_err(git_failure)?;
+        let collected = {
+            let files = self.container.changed_files().map_err(|refusal| {
+                SubmissionFailure {
+                    reason: refusal.to_string(),
+                    last: refusal
+                        != crate::runtime::playbook_evaluation::run_container::RunCommandRefusal::Busy,
+                }
+            })?;
+            collect_changes(
+                &files,
+                &repository,
+                &ChangeLimits {
+                    folder: &folder,
+                    protected_paths: self.protected_paths,
+                },
+            )
+            .map_err(SubmissionFailure::from)?
+        };
+        let commit = repository
+            .make_commit(&collected.changes, author, message)
+            .map_err(git_failure)?;
+        push(
+            &repository,
+            &commit,
+            PushedChange {
+                commit: commit.as_hex().to_owned(),
+                files: collected.changes.len(),
+                ignored: collected.ignored,
+            },
+        )
     }
 }
 
@@ -410,7 +458,7 @@ pub(crate) fn one_line(text: &str, max_bytes: usize) -> String {
 
 /// Text that means nothing to Git, GitHub, or CI: no trailer, mention, issue
 /// reference, or instruction to skip CI can come out of it.
-fn inert(text: &str, max_chars: usize) -> String {
+pub(crate) fn inert(text: &str, max_chars: usize) -> String {
     one_line(text, FIXER_SUMMARY_MAX_BYTES)
         .chars()
         .filter(|character| !matches!(character, '#' | '@' | '*' | '`' | '<' | '>'))
@@ -425,17 +473,33 @@ fn inert(text: &str, max_chars: usize) -> String {
         .to_owned()
 }
 
-fn commit_message(summary: &str, team_agent: &str, step: &str) -> String {
+/// `prefix` and the agent's own words, or `fallback` when nothing is left of
+/// them, above the daemon's trailers.
+pub(crate) fn message_with_trailers(
+    prefix: &str,
+    summary: &str,
+    fallback: &str,
+    trailers: &[(&str, &str)],
+) -> String {
     let subject = inert(summary, SUBJECT_MAX_CHARS);
     let subject = if subject.is_empty() {
-        "address the review".to_owned()
+        fallback
     } else {
-        subject
+        &subject
     };
-    format!(
-        "fix: {subject}\n\nTermLoop-Team-Agent: {}\nTermLoop-Step: {}\n",
-        inert(team_agent, TRAILER_MAX_CHARS),
-        inert(step, TRAILER_MAX_CHARS),
+    let trailers = trailers
+        .iter()
+        .map(|(name, value)| format!("{name}: {}\n", inert(value, TRAILER_MAX_CHARS)))
+        .collect::<String>();
+    format!("{prefix}{subject}\n\n{trailers}")
+}
+
+fn commit_message(summary: &str, team_agent: &str, step: &str) -> String {
+    message_with_trailers(
+        "fix: ",
+        summary,
+        "address the review",
+        &[("TermLoop-Team-Agent", team_agent), ("TermLoop-Step", step)],
     )
 }
 

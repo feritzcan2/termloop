@@ -112,6 +112,11 @@ impl CoreRuntime {
         let (agent_id, selection, team_agent) =
             match self.assigned_team_agent(project_id, assignment) {
                 Some(Err(reason)) => return Ok(Err(reason)),
+                // Whoever wrote a change never judges it, whatever an admin
+                // lets that agent do since.
+                Some(Ok((agent, _))) if self.wrote_pull_request_of(&agent.id, task_id) => {
+                    return Ok(Err(crate::team_agents::TEAM_AGENT_UNAVAILABLE));
+                }
                 Some(Ok((agent, selection))) => (agent.provider.clone(), selection, Some(agent)),
                 None => match self.unattended_evaluator_agent(project_id) {
                     Some((agent_id, selection)) => (agent_id, selection, None),

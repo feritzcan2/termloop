@@ -75,11 +75,11 @@ impl ChangeHost for FakeHost {
     }
 }
 
-struct Fixture {
-    root: PathBuf,
-    runner: GitRunner,
-    head: String,
-    host: Arc<FakeHost>,
+pub(crate) struct Fixture {
+    pub(crate) root: PathBuf,
+    pub(crate) runner: GitRunner,
+    pub(crate) head: String,
+    pub(crate) host: Arc<FakeHost>,
 }
 
 impl Drop for Fixture {
@@ -105,7 +105,7 @@ fn copy(from: &Path, to: &Path) {
 
 impl Fixture {
     /// `None` where this machine lacks the tools every run image needs.
-    fn new() -> Option<Self> {
+    pub(crate) fn new() -> Option<Self> {
         if !Path::new("/bin/sh").is_file()
             || termloop_platform::resolve_executable("sha256sum").is_err()
         {
@@ -161,14 +161,14 @@ impl Fixture {
         })
     }
 
-    fn write(&self, path: &str, content: &str) {
+    pub(crate) fn write(&self, path: &str, content: &str) {
         let path = self.root.join("workspace").join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, content).unwrap();
     }
 
     /// Runs `exec` calls in a shell, on the test's own folders.
-    fn container(&self) -> Arc<RunContainer> {
+    pub(crate) fn container(&self) -> Arc<RunContainer> {
         let root = self.root.clone();
         let cli = FakeCli::new(move |call| {
             let Some(script) = call
@@ -245,7 +245,7 @@ impl Fixture {
         }
     }
 
-    fn remote_branch(&self, branch: &str) -> String {
+    pub(crate) fn remote_branch(&self, branch: &str) -> String {
         std::fs::read_to_string(self.root.join("remote.git/refs/heads").join(branch))
             .unwrap()
             .trim()

@@ -24,6 +24,7 @@ use tokio::time::Instant;
 
 use super::AppState;
 use super::agent_launch::execute_ask_to_launch;
+use super::agent_work;
 use super::core_lock::{in_operation, record_operation_duration};
 use super::invalidation::{CommitImpact, InvalidationRequest, queue_durable_commit_invalidation};
 use super::playbook_fixer;
@@ -206,7 +207,8 @@ fn mcp_role_name(role: &termloop_core::session_launch::AgentMcpRole) -> &'static
         termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. } => {
             "playbookEvaluator"
         }
-        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => "playbookFixer",
+        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. }
+        | termloop_core::session_launch::AgentMcpRole::AgentWork { .. } => "playbookFixer",
         termloop_core::session_launch::AgentMcpRole::Improver { .. } => "improver",
         termloop_core::session_launch::AgentMcpRole::Helper { .. } => "helper",
         termloop_core::session_launch::AgentMcpRole::Steward { .. } => "steward",
@@ -267,9 +269,15 @@ async fn tool_call_inner(
                 .expect("generated submission validation precedes decoding");
             playbook_fixer::submit(token, params, state).await
         }
+        (termloop_core::session_launch::AgentMcpRole::AgentWork { .. }, playbook_fixer::TOOL) => {
+            let params = serde_json::from_value(arguments)
+                .expect("generated submission validation precedes decoding");
+            agent_work::submit(token, params, state).await
+        }
         (
             termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. }
-            | termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. },
+            | termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. }
+            | termloop_core::session_launch::AgentMcpRole::AgentWork { .. },
             playbook_run_command::TOOL,
         ) => {
             let params = serde_json::from_value(arguments)
@@ -933,6 +941,9 @@ fn role_instructions(role: &termloop_core::session_launch::AgentMcpRole) -> &'st
         }
         termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => {
             "Temporary Task Playbook fix. Change the files in /workspace of this run's container through playbook_run_command, test them there, and submit the change once with playbook_change_submit; TermLoop commits and pushes it. Never use Git to do so yourself. Ending without a submission is a valid outcome."
+        }
+        termloop_core::session_launch::AgentMcpRole::AgentWork { .. } => {
+            "Temporary work run. Do the requested work in /workspace of this run's container through playbook_run_command, build and test it there, and submit it once with playbook_change_submit; TermLoop commits it, pushes it to a new branch, and opens the pull request. Never use Git to do so yourself. Ending without a submission is a valid outcome."
         }
         termloop_core::session_launch::AgentMcpRole::Helper { request_id: None } => {
             "Reusable helper profile. Keep this conversation available until the user closes it. No reply_to_request is currently authorized; you may use the interactive Session tools: send_to_agent for an exact existing Session ID and one-way delivery, or ask_to for a new helper or tracked answer."
@@ -2109,7 +2120,8 @@ fn tools_for_role_with(
         termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. } => {
             protocol::MCP_PLAYBOOK_EVALUATOR_TOOLS
         }
-        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => {
+        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. }
+        | termloop_core::session_launch::AgentMcpRole::AgentWork { .. } => {
             protocol::MCP_PLAYBOOK_FIXER_TOOLS
         }
         termloop_core::session_launch::AgentMcpRole::Steward { .. } => protocol::MCP_STEWARD_TOOLS,
@@ -2507,6 +2519,13 @@ mod tests {
             tool_names(&tools),
             vec!["playbook_run_command", "playbook_change_submit"]
         );
+        let work = tools_for_role(
+            &termloop_core::session_launch::AgentMcpRole::AgentWork {
+                run_id: "run".into(),
+            },
+            &descriptions,
+        );
+        assert_eq!(tool_names(&work), tool_names(&tools));
         for others in [
             protocol::MCP_INTERACTIVE_TOOLS,
             protocol::MCP_STEWARD_TOOLS,

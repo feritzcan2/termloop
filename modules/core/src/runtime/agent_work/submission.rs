@@ -1,0 +1,385 @@
+//! Turning what an agent built into one commit on a new branch and a pull
+//! request for it.
+//!
+//! The daemon does all of it, as the server's GitHub App and nobody else. It
+//! names the branch itself, makes sure that nothing has that name, reads the
+//! checked change out of the container, and only ever creates the branch:
+//! GitHub itself refuses the push when it exists. A pull request that cannot
+//! be opened leaves the branch for a person.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use termloop_domain::{AgentWorkFailure, fold_case};
+use termloop_gitio::{ObjectId, PreparedRepository, PushOutcome};
+use termloop_providers::{
+    GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
+    NewPullRequest, OpenedPullRequest,
+};
+
+use crate::runtime::playbook_evaluation::run_container::RunContainer;
+use crate::runtime::playbook_fixer::submission::{
+    ChangeCommit, ChangeHost, GITHUB_TIMEOUT, PushedChange, SubmissionFailure, github_failure,
+    inert, message_with_trailers,
+};
+
+const NAME_MAX_CHARS: usize = 100;
+
+/// GitHub, as new work needs it beside a push. All of it acts as the App.
+pub(crate) trait WorkHost: ChangeHost {
+    fn may_open_pull_requests(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<bool, GitHubAppFailure>;
+    fn default_branch(&self, repository: &GitHubRepository) -> Result<String, GitHubAppFailure>;
+    fn branch_commit(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+    ) -> Result<Option<String>, GitHubAppFailure>;
+    fn open_pull_request(
+        &self,
+        repository: &GitHubRepository,
+        pull_request: &NewPullRequest,
+    ) -> Result<OpenedPullRequest, GitHubAppFailure>;
+    fn find_pull_request(
+        &self,
+        repository: &GitHubRepository,
+        pull_request: &NewPullRequest,
+    ) -> Result<Option<OpenedPullRequest>, GitHubAppFailure>;
+}
+
+impl WorkHost for GitHubAppConnection {
+    fn may_open_pull_requests(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<bool, GitHubAppFailure> {
+        GitHubAppConnection::may_open_pull_requests(self, repository, GITHUB_TIMEOUT)
+    }
+
+    fn default_branch(&self, repository: &GitHubRepository) -> Result<String, GitHubAppFailure> {
+        GitHubAppConnection::default_branch(self, repository, GITHUB_TIMEOUT)
+    }
+
+    fn branch_commit(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+    ) -> Result<Option<String>, GitHubAppFailure> {
+        GitHubAppConnection::branch_commit(self, repository, branch, GITHUB_TIMEOUT)
+    }
+
+    fn open_pull_request(
+        &self,
+        repository: &GitHubRepository,
+        pull_request: &NewPullRequest,
+    ) -> Result<OpenedPullRequest, GitHubAppFailure> {
+        GitHubAppConnection::open_pull_request(self, repository, pull_request, GITHUB_TIMEOUT)
+    }
+
+    fn find_pull_request(
+        &self,
+        repository: &GitHubRepository,
+        pull_request: &NewPullRequest,
+    ) -> Result<Option<OpenedPullRequest>, GitHubAppFailure> {
+        GitHubAppConnection::find_pull_request(self, repository, pull_request, GITHUB_TIMEOUT)
+    }
+}
+
+/// The new branch, and what it must never be.
+#[derive(Clone)]
+pub(crate) struct WorkDestination {
+    pub(crate) host: Arc<dyn WorkHost>,
+    pub(crate) repository: GitHubRepository,
+    pub(crate) branch: String,
+    pub(crate) base_branch: String,
+    /// Every branch the Project tracks or names in its configuration.
+    pub(crate) kept_branches: Vec<String>,
+}
+
+impl WorkDestination {
+    /// Whether the branch can still be created, as GitHub stands right now.
+    /// Blocking: asks GitHub.
+    pub(crate) fn branch_is_free(&self) -> Result<(), WorkRefusal> {
+        let unavailable = |failure| {
+            WorkRefusal::new(AgentWorkFailure::GithubUnavailable, github_failure(failure))
+        };
+        let default = self
+            .host
+            .default_branch(&self.repository)
+            .map_err(unavailable)?;
+        let branch = fold_case(&self.branch);
+        if [&self.base_branch, &default]
+            .into_iter()
+            .chain(&self.kept_branches)
+            .any(|kept| fold_case(kept) == branch)
+        {
+            return Err(WorkRefusal::branch(
+                "The branch for this work is one the Project tracks, and nothing is ever pushed to those",
+            ));
+        }
+        match self
+            .host
+            .branch_commit(&self.repository, &self.branch)
+            .map_err(unavailable)?
+        {
+            None => Ok(()),
+            Some(_) => Err(WorkRefusal::branch(BRANCH_EXISTS)),
+        }
+    }
+}
+
+const BRANCH_EXISTS: &str =
+    "The branch for this work already exists on GitHub, so nothing was pushed to it";
+
+/// Why nothing was pushed: for the record, and for the agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkRefusal {
+    pub(crate) kind: AgentWorkFailure,
+    pub(crate) failure: SubmissionFailure,
+}
+
+impl WorkRefusal {
+    fn new(kind: AgentWorkFailure, failure: SubmissionFailure) -> Self {
+        Self { kind, failure }
+    }
+
+    fn branch(reason: &str) -> Self {
+        Self::new(
+            AgentWorkFailure::BranchRefused,
+            SubmissionFailure::last(reason),
+        )
+    }
+
+    fn push(reason: &str) -> Self {
+        Self::new(
+            AgentWorkFailure::PushRefused,
+            SubmissionFailure::last(reason),
+        )
+    }
+
+    /// The work stopped where nobody can say how far it got.
+    pub fn unknown() -> Self {
+        Self::new(AgentWorkFailure::PushUnknown, SubmissionFailure::unknown())
+    }
+}
+
+impl From<SubmissionFailure> for WorkRefusal {
+    fn from(failure: SubmissionFailure) -> Self {
+        Self::new(AgentWorkFailure::SubmissionRefused, failure)
+    }
+}
+
+/// The change is on its branch, whatever became of the pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkOutcome {
+    pub pushed: PushedChange,
+    /// Its number, or why there is none.
+    pub(crate) pull_request: Result<u64, &'static str>,
+}
+
+/// What a pull request says about where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WorkOrigin {
+    pub(crate) work_id: String,
+    pub(crate) requested_by: String,
+    pub(crate) source: &'static str,
+    pub(crate) team_agent: String,
+    pub(crate) title: String,
+    pub(crate) instructions: String,
+}
+
+/// One submission, ready to run outside the core lock.
+pub struct WorkSubmission {
+    pub(crate) run_id: String,
+    pub(crate) container: Arc<RunContainer>,
+    /// The pooled checkout. Only its repository is read, never its files.
+    pub(crate) checkout: PathBuf,
+    pub(crate) state_directory: PathBuf,
+    pub(crate) destination: WorkDestination,
+    pub(crate) base_commit: String,
+    pub(crate) protected_paths: Vec<String>,
+    pub(crate) summary: String,
+    pub(crate) origin: WorkOrigin,
+}
+
+impl WorkSubmission {
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
+    /// Blocking: the container, Git, and GitHub. Never call it under the core
+    /// lock. `may_push` is asked last, right before the push.
+    pub fn execute(&self, may_push: impl FnOnce() -> bool) -> Result<WorkOutcome, WorkRefusal> {
+        let destination = &self.destination;
+        match destination.host.contents_access(&destination.repository) {
+            Ok(GitHubAppContentsAccess::Write) => {}
+            Ok(_) => {
+                return Err(WorkRefusal::push(
+                    "The server's GitHub App may not write to this repository any more",
+                ));
+            }
+            Err(failure) => return Err(github_failure(failure).into()),
+        }
+        destination.branch_is_free()?;
+        let author = destination
+            .host
+            .author(&destination.repository)
+            .map_err(github_failure)?;
+        let pushed = ChangeCommit {
+            container: &self.container,
+            checkout: &self.checkout,
+            state_directory: &self.state_directory,
+            protected_paths: &self.protected_paths,
+            base: &self.base_commit,
+        }
+        .make(
+            &author,
+            &message_with_trailers(
+                "",
+                &self.summary,
+                "Do the requested work",
+                &[
+                    ("TermLoop-Team-Agent", &self.origin.team_agent),
+                    ("TermLoop-Work", &self.origin.work_id),
+                ],
+            ),
+            |repository, commit, pushed| self.push(repository, commit, pushed, may_push),
+        )?;
+        Ok(WorkOutcome {
+            pull_request: self.open_pull_request(&pushed.commit),
+            pushed,
+        })
+    }
+
+    fn push(
+        &self,
+        repository: &PreparedRepository<'_>,
+        commit: &ObjectId,
+        pushed: PushedChange,
+        may_push: impl FnOnce() -> bool,
+    ) -> Result<PushedChange, WorkRefusal> {
+        let destination = &self.destination;
+        // Everything before took a while: only what GitHub says now counts.
+        destination.branch_is_free()?;
+        let target = destination
+            .host
+            .push_target(&destination.repository, &destination.branch)
+            .map_err(github_failure)?;
+        if !may_push() {
+            return Err(WorkRefusal::push(
+                "This run ended, or an admin changed its agent or Project, before the push",
+            ));
+        }
+        match repository.push_new_branch(commit, &target) {
+            Ok(PushOutcome::Pushed) => Ok(pushed),
+            Ok(PushOutcome::Unauthorized) => Err(WorkRefusal::push(
+                "GitHub refused the push: the server's App may not write to this repository",
+            )),
+            Ok(PushOutcome::Rejected) => Err(WorkRefusal::push(
+                "GitHub refused the push, for example because of a branch or push rule",
+            )),
+            // Whether an unanswered push arrived is only known by looking.
+            Ok(PushOutcome::Moved) | Err(_) => match destination
+                .host
+                .branch_commit(&destination.repository, &destination.branch)
+            {
+                Ok(Some(found)) if found == pushed.commit => Ok(pushed),
+                Ok(Some(_)) => Err(WorkRefusal::branch(BRANCH_EXISTS)),
+                Ok(None) => Err(WorkRefusal::new(
+                    AgentWorkFailure::PushRefused,
+                    SubmissionFailure::again(
+                        "The push did not reach GitHub; submit again in a moment",
+                    ),
+                )),
+                Err(_) => Err(WorkRefusal::new(
+                    AgentWorkFailure::PushUnknown,
+                    SubmissionFailure::last(
+                        "The push got no answer, so it is not known whether the commit arrived",
+                    ),
+                )),
+            },
+        }
+    }
+
+    fn open_pull_request(&self, commit: &str) -> Result<u64, &'static str> {
+        let destination = &self.destination;
+        let wanted = NewPullRequest {
+            title: pull_request_title(&self.origin),
+            body: pull_request_body(&self.origin, &self.summary, &self.base_commit),
+            head_branch: destination.branch.clone(),
+            base_branch: destination.base_branch.clone(),
+        };
+        let mut refusal = "GitHub did not answer whether it opened the pull request";
+        // One whose answer got lost is found, never opened twice.
+        for _ in 0..2 {
+            let opened = match destination
+                .host
+                .open_pull_request(&destination.repository, &wanted)
+            {
+                Ok(opened) => Some(opened),
+                Err(failure) => {
+                    if failure == GitHubAppFailure::Refused {
+                        refusal = "GitHub refused to open the pull request";
+                    }
+                    destination
+                        .host
+                        .find_pull_request(&destination.repository, &wanted)
+                        .ok()
+                        .flatten()
+                }
+            };
+            match opened {
+                Some(opened) if opened.head_commit == commit => return Ok(opened.number),
+                Some(_) => {
+                    return Err("Somebody pushed to the branch before its pull request was opened");
+                }
+                None => {}
+            }
+        }
+        Err(refusal)
+    }
+}
+
+/// The request's own title, as plain text.
+fn pull_request_title(origin: &WorkOrigin) -> String {
+    let title = inert(&origin.title, termloop_domain::AGENT_WORK_TITLE_MAX_CHARS);
+    if title.is_empty() {
+        "Requested work".into()
+    } else {
+        title
+    }
+}
+
+/// Who asked, through what, and which agent wrote it. What a person or the
+/// agent wrote is quoted as text: nobody is mentioned, no issue closed, and
+/// no link or image made by it.
+fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> String {
+    let request = format!("{}\n\n{}", origin.title, origin.instructions);
+    format!(
+        "TermLoop opened this pull request for a request a person made. An agent wrote the change.\n\n\
+         - Asked by: {}\n- Asked through: {}\n- Written by the Team agent: {}\n- Started from: {base_commit}\n- Request: {}\n\n\
+         What the agent says it changed:\n\n{}\n\nThe request:\n\n{}\n",
+        inert(&origin.requested_by, NAME_MAX_CHARS),
+        origin.source,
+        inert(&origin.team_agent, NAME_MAX_CHARS),
+        origin.work_id,
+        quoted(summary),
+        quoted(&request),
+    )
+}
+
+/// `text` in a code block that nothing in it can end.
+fn quoted(text: &str) -> String {
+    let mut longest = 0;
+    let mut run = 0;
+    for character in text.chars() {
+        run = if character == '`' { run + 1 } else { 0 };
+        longest = longest.max(run);
+    }
+    let fence = "`".repeat(longest.max(2) + 1);
+    format!("{fence}text\n{}\n{fence}", text.trim())
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -3,6 +3,7 @@
 mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
+pub(crate) mod agent_work;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 mod unattended_playbook_evaluator;
@@ -163,6 +164,7 @@ pub struct AgentLaunchPlan {
     /// that Agent would have known, delivered after the evaluator prompt.
     playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
+    agent_work_context: Option<termloop_invocation::AgentWorkContext>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -256,6 +258,11 @@ pub enum AgentMcpRole {
     PlaybookFixer {
         run_id: String,
     },
+    /// Does work a person asked for. It has a fixer's two tools, bound to
+    /// its own run.
+    AgentWork {
+        run_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -287,7 +294,9 @@ impl AgentMcpRole {
             Self::PlaybookEvaluator { .. } => {
                 termloop_invocation::AgentMcpProfile::PlaybookEvaluator
             }
-            Self::PlaybookFixer { .. } => termloop_invocation::AgentMcpProfile::PlaybookFixer,
+            Self::PlaybookFixer { .. } | Self::AgentWork { .. } => {
+                termloop_invocation::AgentMcpProfile::PlaybookFixer
+            }
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -301,7 +310,8 @@ impl AgentMcpRole {
             | Self::Improver { .. }
             | Self::Helper { .. }
             | Self::PlaybookEvaluator { .. }
-            | Self::PlaybookFixer { .. } => AgentResumeLane::Ordinary,
+            | Self::PlaybookFixer { .. }
+            | Self::AgentWork { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -722,6 +732,7 @@ impl CoreRuntime {
             workflow_launch: None,
             playbook_evaluator_context: None,
             playbook_fixer_context: None,
+            agent_work_context: None,
         })
     }
 
@@ -1860,6 +1871,7 @@ impl CoreRuntime {
         }
         self.revalidate_playbook_evaluator_launch(plan)?;
         self.revalidate_playbook_fixer_launch(plan)?;
+        self.revalidate_agent_work_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2002,6 +2014,13 @@ impl CoreRuntime {
             )
         } else if matches!(&plan.mcp_role, AgentMcpRole::PlaybookFixer { .. }) {
             playbook_fixer::playbook_fixer_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::AgentWork { .. }) {
+            agent_work::agent_work_launch(
                 plan,
                 conversation,
                 observation,

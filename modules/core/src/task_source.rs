@@ -30,6 +30,7 @@ pub use projection::{
 };
 pub(crate) use proposal::JiraTaskProposal;
 pub use proposal::JiraTaskProposalCreatePlan;
+pub(crate) use pull_request::OwnPullRequest;
 pub use pull_request::{
     TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
     TaskSourceRefreshRequest,

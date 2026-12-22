@@ -4,8 +4,9 @@
 //! requests of the Project's GitHub repository (resolved from its remotes,
 //! `origin` first) whose base is one of them. Only a pull request whose head
 //! branch lives in that same repository and whose author is an owner, member,
-//! or collaborator becomes a candidate; the import policy then turns
-//! candidates into Open Tasks bound to the head branch, with no worktree.
+//! or collaborator, or that this server opened itself, becomes a candidate;
+//! the import policy then turns candidates into Open Tasks bound to the head
+//! branch, with no worktree.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -51,6 +52,38 @@ pub struct TaskSourcePullRequestRefresh {
     github: Option<GitHubClient>,
     /// The Tasks this source imported, followed across tracked branches.
     followed: Vec<FollowedTaskChange>,
+    /// The pull requests this server itself opened.
+    own: Vec<OwnPullRequest>,
+}
+
+/// A pull request the server's App opened for a recorded request, and every
+/// commit the server itself pushed to its branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct OwnPullRequest {
+    pub(crate) repository: String,
+    pub(crate) number: u64,
+    pub(crate) branch: String,
+    pub(crate) commits: Vec<String>,
+}
+
+impl OwnPullRequest {
+    /// Its number, its branch, and a head commit of the server's own. The
+    /// number alone would trust a later push of somebody else, and branch
+    /// and commit alone a second pull request a stranger opened from them.
+    fn is(
+        &self,
+        repository: &GitHubRepository,
+        pull_request: &termloop_providers::TrackedBranchPullRequest,
+    ) -> bool {
+        self.repository
+            .eq_ignore_ascii_case(&format!("{}/{}", repository.owner, repository.name))
+            && self.number == pull_request.summary.number
+            && self.branch == pull_request.summary.head_branch
+            && pull_request
+                .head_oid
+                .as_ref()
+                .is_some_and(|head| self.commits.contains(head))
+    }
 }
 
 impl std::fmt::Debug for TaskSourcePullRequestRefresh {
@@ -163,8 +196,13 @@ impl TaskSourcePullRequestRefresh {
             .iter()
             .map(|pull_request| pull_request.summary.number)
             .collect::<HashSet<_>>();
-        let mut observation =
-            pull_request_candidates(&repository, &repository_root, &self.tracked_branches, list);
+        let mut observation = pull_request_candidates(
+            &repository,
+            &repository_root,
+            &self.tracked_branches,
+            &self.own,
+            list,
+        );
         if !self.followed.is_empty() {
             observation.landings = Some(observe_landings(
                 github,
@@ -198,9 +236,11 @@ fn retry_after(failure: ProviderFailure) -> Option<u64> {
 
 /// Whether a listed pull request may start work: its head branch is in the
 /// source's own repository (no fork, no deleted head repository) and its
-/// author is trusted by that repository.
+/// author is trusted by that repository, or it is this server's own. GitHub
+/// never calls an App's bot a member, so its author says nothing here.
 pub(super) fn trusted_pull_request(
     repository: &GitHubRepository,
+    own: &[OwnPullRequest],
     pull_request: &termloop_providers::TrackedBranchPullRequest,
 ) -> bool {
     let summary = &pull_request.summary;
@@ -212,12 +252,12 @@ pub(super) fn trusted_pull_request(
             .eq_ignore_ascii_case(&repository.name);
     !pull_request.cross_repository
         && same_repository
-        && matches!(
+        && (matches!(
             pull_request.author_association,
             PullRequestAuthorAssociation::Owner
                 | PullRequestAuthorAssociation::Member
                 | PullRequestAuthorAssociation::Collaborator
-        )
+        ) || own.iter().any(|own| own.is(repository, pull_request)))
         && matches!(
             summary.state,
             PullRequestState::Open | PullRequestState::Draft
@@ -228,12 +268,13 @@ pub(super) fn pull_request_candidates(
     repository: &GitHubRepository,
     repository_root: &str,
     tracked_branches: &[String],
+    own: &[OwnPullRequest],
     list: TrackedBranchPullRequestList,
 ) -> TaskSourceObservation {
     let candidates = list
         .pull_requests
         .into_iter()
-        .filter(|pull_request| trusted_pull_request(repository, pull_request))
+        .filter(|pull_request| trusted_pull_request(repository, own, pull_request))
         // A promotion between tracked branches carries changes; it is never
         // a change of its own.
         .filter(|pull_request| {
@@ -505,6 +546,7 @@ impl CoreRuntime {
                     tracked_branches: source.tracked_branches.clone(),
                     github: self.github_client.clone(),
                     followed: self.followed_task_changes(source),
+                    own: self.own_pull_requests(&source.project_id),
                 })
             }
         })
@@ -682,11 +724,72 @@ pub(super) mod tests {
             &repository(),
             root,
             &["main".to_string(), "develop".to_string()],
+            &[],
             TrackedBranchPullRequestList {
                 pull_requests,
                 truncated: false,
             },
         )
+    }
+
+    #[test]
+    fn a_pull_request_of_the_servers_own_bot_is_accepted_only_exactly_as_pushed() {
+        use PullRequestAuthorAssociation as A;
+        let pushed = "a".repeat(40);
+        let fixed = "b".repeat(40);
+        let own = [OwnPullRequest {
+            repository: "Acme/widgets".into(),
+            number: 3,
+            branch: "termloop/1-page".into(),
+            commits: vec![pushed.clone(), fixed.clone()],
+        }];
+        let bot = |change: &dyn Fn(&mut TrackedBranchPullRequest)| {
+            let mut pull_request = tracked(3, A::None, "acme", false);
+            pull_request.summary.head_branch = "termloop/1-page".into();
+            pull_request.head_oid = Some(pushed.clone());
+            change(&mut pull_request);
+            pull_request
+        };
+        let accepted = |own: &[OwnPullRequest], pull_request| {
+            let list = TrackedBranchPullRequestList {
+                pull_requests: vec![pull_request],
+                truncated: false,
+            };
+            !pull_request_candidates(&repository(), ROOT, &["main".into()], own, list)
+                .candidates
+                .is_empty()
+        };
+        // GitHub calls the App's bot no member: without a record it is a
+        // stranger like any other.
+        assert!(!accepted(&[], bot(&|_| {})));
+        assert!(accepted(&own, bot(&|_| {})));
+        assert!(accepted(
+            &own,
+            bot(&|found| found.head_oid = Some(fixed.clone()))
+        ));
+        // A stranger's pull request from the same branch, one from a fork,
+        // another branch, and a commit the server did not push.
+        assert!(!accepted(&own, bot(&|found| found.summary.number = 4)));
+        assert!(!accepted(&own, bot(&|found| found.cross_repository = true)));
+        assert!(!accepted(
+            &own,
+            bot(&|found| found.summary.head_repository_owner = "stranger".into())
+        ));
+        assert!(!accepted(
+            &own,
+            bot(&|found| found.summary.head_branch = "termloop/2-other".into())
+        ));
+        for head in [Some("c".repeat(40)), None] {
+            assert!(!accepted(&own, bot(&|found| found.head_oid = head.clone())));
+        }
+        assert!(!accepted(
+            &own,
+            bot(&|found| found.summary.state = PullRequestState::Merged)
+        ));
+        let mut elsewhere = own.clone();
+        elsewhere[0].repository = "acme/other".into();
+        assert!(!accepted(&elsewhere, bot(&|_| {})));
+        assert!(!accepted(&own, tracked(5, A::None, "acme", false)));
     }
 
     #[test]

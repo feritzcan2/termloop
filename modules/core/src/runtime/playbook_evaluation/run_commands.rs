@@ -123,6 +123,9 @@ impl CoreRuntime {
         if let Ok(run) = self.authenticated_fixer_run(token) {
             return Ok(run.container.clone());
         }
+        if let Ok(run) = self.authenticated_work_run(token) {
+            return Ok(run.container.clone());
+        }
         let evaluation = self
             .authenticated_playbook_evaluation(token)
             .map_err(|_| refused())?;
@@ -156,6 +159,9 @@ impl CoreRuntime {
             if ended {
                 self.end_fixer_over_disk_limit(token);
             }
+            return;
+        }
+        if self.end_work_over_disk_limit(token) {
             return;
         }
         let Ok(evaluation) = self.authenticated_playbook_evaluation(token) else {

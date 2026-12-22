@@ -1119,6 +1119,20 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Everyone paired sees the work people asked agents for; only an
+        // admin device asks for any or cancels it.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "agentWork.list"));
+        for method in ["agentWork.start", "agentWork.cancel"] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         // Everyone paired reads a Project's run environment; only an admin
         // device decides what runs on the server and how.
         assert!(scope_allows_method(
