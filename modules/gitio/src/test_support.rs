@@ -171,6 +171,20 @@ pub fn commit_all(runner: &GitRunner, repository: &Path, message: &str) -> Resul
     Ok(())
 }
 
+/// One commit object as Git shows it, headers included.
+pub fn read_commit(
+    runner: &GitRunner,
+    repository: &Path,
+    commit: &str,
+) -> Result<String, GitError> {
+    let outcome = runner.checked(
+        GitOperation::CreateRef,
+        repository,
+        ["cat-file", "commit", commit],
+    )?;
+    Ok(String::from_utf8_lossy(&outcome.stdout).into_owned())
+}
+
 pub fn merge_fast_forward(
     runner: &GitRunner,
     repository: &Path,

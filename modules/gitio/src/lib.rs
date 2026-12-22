@@ -11,6 +11,7 @@ mod health;
 mod mutation;
 mod path_history;
 mod pre_image;
+mod prepared_commit;
 mod remote;
 mod repair;
 mod repository;
@@ -50,6 +51,10 @@ pub use path_history::{HistoryCommit, HistoryObservation, PATH_HISTORY_MAX_ENTRI
 pub use pre_image::{
     CommitPreImageObservation, PRE_IMAGE_MAX_BYTES, PRE_IMAGE_MAX_LINES, PreImageContent,
     PreImageObservation, PreImageRevision,
+};
+pub use prepared_commit::{
+    CommitIdentity, PREPARED_PUSH_DEADLINE, PreparedChange, PreparedFileMode, PreparedRepository,
+    PushOutcome, PushTarget, TrackedEntry,
 };
 pub use remote::{BranchRemoteFacts, RemoteBranchFact, RemoteFact};
 pub use repair::WorktreeRepairFacts;

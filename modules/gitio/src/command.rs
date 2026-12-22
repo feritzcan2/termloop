@@ -306,6 +306,37 @@ impl GitRunner {
         self.run_request(operation, request)
     }
 
+    /// Runs one command with exactly `environment` added and `removed` taken
+    /// away on top of the common request. The values may be secrets: they
+    /// reach Git through its environment only, and neither a request nor an
+    /// outcome ever prints one.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn execute_prepared(
+        &self,
+        operation: GitOperation,
+        cwd: &Path,
+        args: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+        removed: &[&str],
+        stdin: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<CommandOutcome, GitError> {
+        let timeout = self.remaining_timeout(operation, timeout)?;
+        let mut request = base_request(&self.program, Some(cwd), args)
+            .timeout(timeout)
+            .output_limit(self.output_limit);
+        for key in removed {
+            request = request.remove_environment(*key);
+        }
+        for (key, value) in environment {
+            request = request.environment(key, value);
+        }
+        if let Some(stdin) = stdin {
+            request = request.stdin(stdin);
+        }
+        self.run_request(operation, request)
+    }
+
     fn remaining_timeout(
         &self,
         operation: GitOperation,
