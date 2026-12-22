@@ -442,7 +442,7 @@ impl CoreRuntime {
         session_id: String,
         runtime_epoch: u64,
     ) -> Result<(), CoreError> {
-        let capability = claim
+        let mut capability = claim
             .capability
             .clone()
             .ok_or(CoreError::TrackerReportStale)?;
@@ -459,7 +459,15 @@ impl CoreRuntime {
             .iter()
             .find(|t| t.id == task_id)
             .ok_or(CoreError::NotFound)?;
-        let assignment = claim.result.clone();
+        let mut assignment = claim.result.clone();
+        // A run that executes commands got its own deadline after the claim.
+        if let Some(deadline) = self
+            .check_deadline_epoch_ms(&capability)
+            .filter(|deadline| *deadline != capability.deadline_epoch_ms)
+        {
+            capability.deadline_epoch_ms = deadline;
+            assignment["leaseExpiresAtEpochMs"] = deadline.into();
+        }
         self.playbook_evaluation.evaluations.insert(
             capability.check_id.clone(),
             PlaybookEvaluation {
@@ -1037,6 +1045,9 @@ impl CoreRuntime {
 }
 
 pub(crate) mod commit_ci;
+pub(crate) mod run_commands;
+pub mod run_container;
+mod run_output;
 pub(crate) mod unattended;
 pub mod workspace;
 pub mod workspace_worktree;

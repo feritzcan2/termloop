@@ -18,6 +18,7 @@ import type { PendingGitHubReturn } from "../state/github-app.js";
 import { GitHubAppView, type GitHubAppAccess } from "./GitHubApp.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js";
+import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { TeamView } from "./Team.js";
 import type { TeamAccess } from "./TeamAgent.js";
 
@@ -64,7 +65,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...teamAccessFor(props.source, state), port: props.source.runEnvironment ?? null }} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -111,7 +112,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -133,10 +134,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} now={now} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} canAdd={props.setup !== null} terminals={props.terminals} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} runEnvironment={props.runEnvironment} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -148,7 +149,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
-  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });

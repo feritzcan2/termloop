@@ -2,6 +2,7 @@ import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 
@@ -40,12 +41,14 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       only for a full-scope connection, and the daemon refuses it for any
       other. `team` reads for the Team pages; its three agent writes, and
       `settings`, send on the same terms. So do the three writes of
-      `github`, whose status anyone reads. */
+      `github`, whose status anyone reads, and the save of
+      `runEnvironment`, which anyone reads. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
   setup?: ProjectSetupPort;
   settings?: ProjectSettingsPort;
+  runEnvironment?: RunEnvironmentPort;
   team?: TeamPort;
   github?: GitHubAppPort;
 }

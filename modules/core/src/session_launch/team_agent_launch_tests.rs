@@ -87,6 +87,28 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
     .unwrap()
 }
 
+/// What tests outside this module read of a planned evaluator.
+pub(crate) struct PlannedEvaluator {
+    pub(crate) session_id: String,
+    pub(crate) permission: String,
+    pub(crate) headless: bool,
+    pub(crate) launch: LaunchPayload,
+}
+
+pub(crate) fn planned_evaluator(plan: &super::AgentLaunchPlan) -> PlannedEvaluator {
+    PlannedEvaluator {
+        session_id: plan.session_id.clone(),
+        permission: plan
+            .interactive_options
+            .as_ref()
+            .unwrap()
+            .permission
+            .clone(),
+        headless: plan.runs_headless_playbook_evaluator(),
+        launch: delivered(plan),
+    }
+}
+
 fn wait_reason(runtime: &mut CoreRuntime, project: &str) -> Value {
     let claim = claim(runtime, project);
     // A step whose agent cannot run takes no workspace from the pool.

@@ -1917,6 +1917,9 @@ async fn dispatch_inner(
                     .await
             }
             "project.listLocalBranches" => project_list_local_branches(request.params, state).await,
+            "project.runEnvironmentGet" => {
+                super::super::playbook_run_command::get_environment(request.params, state).await
+            }
             "project.worktreeSummary" => project_worktree_summary(request.params, state).await,
             "project.worktreeChangeList" => {
                 project_worktree_change_list(request.params, state).await

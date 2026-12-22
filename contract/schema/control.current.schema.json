@@ -17,6 +17,7 @@
       "skill.catalogGet",
       "project.list",
       "project.taskAutomationGet",
+      "project.runEnvironmentGet",
       "task.list",
       "gitHost.pullRequestList",
       "session.list",
@@ -342,6 +343,22 @@
       },
       "result": {
         "$ref": "#/$defs/projectTaskAutomationResult"
+      }
+    },
+    "project.runEnvironmentGet": {
+      "params": {
+        "$ref": "#/$defs/projectIdParams"
+      },
+      "result": {
+        "$ref": "#/$defs/projectRunEnvironmentGetResult"
+      }
+    },
+    "project.runEnvironmentSet": {
+      "params": {
+        "$ref": "#/$defs/projectRunEnvironmentSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/projectRunEnvironmentSetResult"
       }
     },
     "project.worktreeSummary": {
@@ -2522,6 +2539,8 @@
         "project.list",
         "project.taskAutomationGet",
         "project.taskAutomationSet",
+        "project.runEnvironmentGet",
+        "project.runEnvironmentSet",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -3090,6 +3109,7 @@
         "agent_profile_create",
         "playbook_evaluation_read",
         "playbook_evaluation_complete",
+        "playbook_run_command",
         "playbook_step_read",
         "playbook_step_report",
         "propose_jira_task"
@@ -3175,7 +3195,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 43,
+          "maxItems": 44,
           "uniqueItems": true
         }
       }
@@ -3555,6 +3575,88 @@
           }
         }
       ]
+    },
+    "projectRunNetwork": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunNetwork",
+      "description": "none: commands reach no network. open: commands reach the internet and this server's network; there is no allow-list.",
+      "type": "string",
+      "enum": ["none", "open"]
+    },
+    "projectRunEnvironmentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentDto",
+      "description": "How the commands of a Team agent with the run permission are executed for this Project: in a container of its own for each run. image is empty while none was chosen, which only a disabled environment may be.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "enabled", "image", "network", "memoryMb", "cpus", "commandTimeoutSeconds", "totalSeconds", "setupCommands"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "enabled": { "type": "boolean" },
+        "image": { "type": "string", "maxLength": 255 },
+        "network": { "$ref": "#/$defs/projectRunNetwork" },
+        "memoryMb": { "type": "integer", "minimum": 256, "maximum": 65536, "x-rust-type": "u32" },
+        "cpus": { "type": "integer", "minimum": 1, "maximum": 32, "x-rust-type": "u32" },
+        "commandTimeoutSeconds": { "type": "integer", "minimum": 10, "maximum": 3600, "x-rust-type": "u32" },
+        "totalSeconds": { "type": "integer", "minimum": 300, "maximum": 7200, "x-rust-type": "u32" },
+        "setupCommands": {
+          "type": "array",
+          "maxItems": 10,
+          "items": { "type": "string", "minLength": 1, "maxLength": 1000 }
+        }
+      }
+    },
+    "containerRuntimeState": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerRuntimeState",
+      "description": "available: commands can run. programMissing: the server has no such program. engineNotAnswering: the program is there, its engine did not answer in time or refused.",
+      "type": "string",
+      "enum": ["available", "programMissing", "engineNotAnswering"]
+    },
+    "containerRuntimeDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerRuntimeDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["program", "state"],
+      "properties": {
+        "program": { "description": "The container program this server is set to use, such as docker or podman.", "type": "string", "minLength": 1, "maxLength": 64 },
+        "state": { "$ref": "#/$defs/containerRuntimeState" }
+      }
+    },
+    "projectRunEnvironmentGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentGetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configuration", "stateRevision", "runtime"],
+      "properties": {
+        "configuration": { "$ref": "#/$defs/projectRunEnvironmentDto" },
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "runtime": { "$ref": "#/$defs/containerRuntimeDto" }
+      }
+    },
+    "projectRunEnvironmentSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expectedRevision", "configuration"],
+      "properties": {
+        "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "configuration": { "$ref": "#/$defs/projectRunEnvironmentDto" }
+      }
+    },
+    "projectRunEnvironmentSetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["configuration", "stateRevision"],
+      "properties": {
+        "configuration": { "$ref": "#/$defs/projectRunEnvironmentDto" },
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
     },
     "projectTaskAutomationResult": {
       "x-codegen": true,
@@ -18463,7 +18565,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed"]
             },
             { "type": "null" }
           ]
@@ -19118,9 +19220,9 @@
     "teamAgentPermission": {
       "x-codegen": true,
       "x-codegen-name": "TeamAgentPermission",
-      "description": "What a Team agent may do while it decides a step. read: read the checkout and the pull request, change nothing. More levels may be added.",
+      "description": "What a Team agent may do while it decides a step. read: read the checkout and the pull request, change nothing. run: also run commands, only inside the run's own container, which needs an enabled run environment in the Project. More levels may be added.",
       "type": "string",
-      "enum": ["read"]
+      "enum": ["read", "run"]
     },
     "teamAgentAttachmentDto": {
       "x-codegen": true,

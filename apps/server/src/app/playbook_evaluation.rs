@@ -58,7 +58,9 @@ pub(super) async fn route_assignment(
     state: &AppState,
     claim: &mut StewardRoutineClaim,
 ) -> Result<bool, CoreError> {
-    let outcome = plan_in_workspace(state, claim).await?;
+    let outcome = plan_in_workspace(state, claim).await;
+    super::playbook_run_command::remove_ended_containers(state).await;
+    let outcome = outcome?;
     let delegated = match outcome {
         PlaybookEvaluationLaunch::Steward(result) => {
             claim.result = result;
@@ -407,6 +409,7 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
     {
         state.tracker_runtime_wake.notify_one();
     }
+    super::playbook_run_command::remove_ended_containers(state).await;
 }
 
 #[cfg(test)]

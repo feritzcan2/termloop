@@ -14,6 +14,7 @@ import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./da
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
 import { daemonGitHubApp } from "./github-app.js";
 import { daemonProjectSettings } from "./project-settings.js";
+import { daemonRunEnvironment } from "./run-environment.js";
 import { daemonProjectSetup } from "./project-setup.js";
 import { daemonTeam } from "./team.js";
 
@@ -334,6 +335,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
   return {
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    runEnvironment: daemonRunEnvironment(() => newest()?.live() ?? null),
     team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     github: daemonGitHubApp(() => newest()?.live() ?? null),
     subscribe(listener) {

@@ -194,6 +194,14 @@ const NO_EVALUATOR_REASONS: ReadonlySet<NonNullable<PlaybookEvaluationDto["reaso
   "evaluatorUnavailable",
 ]);
 
+/** Waits of a step whose agent runs commands. */
+const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto["reason"]>, string>> = {
+  runEnvironmentMissing: "its agent runs commands, and this Project has no run environment turned on",
+  containerRuntimeUnavailable: "the server cannot run containers now",
+  runImageMissing: "the run environment's image is not on the server",
+  runContainerFailed: "the container for its commands could not be started",
+};
+
 export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
   if (milestone.deterministicCheck) return "deterministic";
   return milestone.gate === "human" ? "human" : "automatic";
@@ -284,6 +292,8 @@ function attentionFor(
   if (progress?.verdict === "blocked") return { kind: "blocked", label: `Blocked at ${title}` };
   if (evaluation?.reason === "teamAgentMissing") return { kind: "noEvaluator", label: `The agent ${title} names is not on this server` };
   if (evaluation?.reason === "teamAgentUnavailable") return { kind: "noEvaluator", label: `The agent ${title} names cannot run on this server` };
+  const cannotRun = evaluation?.reason ? RUN_ENVIRONMENT_REASONS[evaluation.reason] : undefined;
+  if (cannotRun) return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${cannotRun}` };
   if (evaluation?.reason && NO_EVALUATOR_REASONS.has(evaluation.reason)) {
     return { kind: "noEvaluator", label: `No evaluator agent can check ${title}` };
   }

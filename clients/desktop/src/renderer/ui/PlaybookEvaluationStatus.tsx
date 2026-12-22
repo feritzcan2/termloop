@@ -11,6 +11,10 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   noEvaluatorAgent: "No agent configured for this Project can run the evaluator.",
   teamAgentMissing: "The Team agent this step names does not exist on this server.",
   teamAgentUnavailable: "The Team agent this step names cannot run on this server.",
+  runEnvironmentMissing: "This step's agent runs commands, but the Project has no run environment turned on.",
+  containerRuntimeUnavailable: "The server cannot run containers now.",
+  runImageMissing: "The run environment's image is not on the server.",
+  runContainerFailed: "The container for this step's commands could not be started.",
 };
 
 export function PlaybookEvaluationStatus(props: {

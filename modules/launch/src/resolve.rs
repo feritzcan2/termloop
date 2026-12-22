@@ -21,6 +21,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         workspace_network,
         approved_tools,
         approved_external_tools,
+        mcp_tool_timeout_seconds,
         read_only_workspace,
         auto_compaction,
         claude_print,
@@ -323,6 +324,22 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         return Err(InvocationError::InvalidMcpEndpoint);
     }
 
+    if let Some(seconds) = mcp_tool_timeout_seconds {
+        let server = mcp
+            .as_ref()
+            .ok_or(InvocationError::InvalidMcpEndpoint)?
+            .server_name;
+        if agent_id == "codex" {
+            arguments.extend([
+                ResolvedArgument::exact("-c", "wait for long TermLoop tool calls"),
+                ResolvedArgument::exact(
+                    format!("mcp_servers.{server}.tool_timeout_sec={seconds}"),
+                    "wait for long TermLoop tool calls",
+                ),
+            ]);
+        }
+    }
+
     let cargo_shard_key = observation
         .as_ref()
         .map(|observation| observation.session_id);
@@ -363,6 +380,12 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         environment = environment.with_explicit(
             CLAUDE_AUTO_COMPACT_WINDOW_VARIABLE,
             settings.claude_window_tokens.to_string(),
+        );
+    }
+    if let Some(seconds) = mcp_tool_timeout_seconds.filter(|_| agent_id == "claude") {
+        environment = environment.with_explicit(
+            CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE,
+            (u64::from(seconds) * 1_000).to_string(),
         );
     }
     if let Some(context) = session_start_context {

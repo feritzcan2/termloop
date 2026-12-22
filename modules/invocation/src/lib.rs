@@ -17,12 +17,13 @@ pub use ci_results::{
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
-    PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES, PlaybookEvaluatorCheckout,
-    PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorTaskContext,
+    PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS, PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES,
+    PlaybookEvaluatorCheckout, PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorTaskContext,
     playbook_evaluator_for_conversation, playbook_evaluator_headless,
     playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
 };
 mod project_workflow;
+mod run_environment;
 mod team_agent;
 pub use agent_fork::{
     agent_fork_active_source_template, agent_fork_notice_template,
@@ -36,6 +37,9 @@ pub use jira_task::{
 pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
+};
+pub use run_environment::{
+    PlaybookEvaluatorRunEnvironment, PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome,
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
@@ -309,6 +313,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
+        run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,

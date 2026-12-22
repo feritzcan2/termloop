@@ -4,6 +4,7 @@ import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
 import { parseRoute, type Route } from "../state/route.js";
 
@@ -18,6 +19,8 @@ export type ProjectionSource = Readonly<{
   setup?: ProjectSetupPort | undefined;
   /** Changes Project settings; absent when the source cannot. */
   settings?: ProjectSettingsPort | undefined;
+  /** Reads and changes run environments; absent when the source cannot. */
+  runEnvironment?: RunEnvironmentPort | undefined;
   /** Reads and edits for the Team pages; absent when the source cannot. */
   team?: TeamPort | undefined;
   /** Reads and changes the server's GitHub App; absent when the source cannot. */

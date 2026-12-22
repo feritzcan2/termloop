@@ -1,0 +1,141 @@
+//! What a command printed, as bounded text an agent may read. The output is
+//! written by the pull request's own code, so terminal sequences, control
+//! characters, and invisible characters never pass through.
+
+use termloop_platform::CommandOutputTail;
+
+/// The start and the end of `head` + `tail` as text of at most `max_bytes`,
+/// and how many bytes of the original between them were left out. A quarter
+/// is kept from the start, the rest from the end, where a build says why it
+/// failed.
+pub(super) fn bounded_output(
+    head: &[u8],
+    tail: &CommandOutputTail,
+    max_bytes: usize,
+) -> (String, u64) {
+    let (head_max, tail_max) = split(max_bytes);
+    if tail.dropped == 0 && head.len() + tail.bytes.len() <= max_bytes {
+        let mut whole = head.to_vec();
+        whole.extend_from_slice(&tail.bytes);
+        return (clean(&whole), 0);
+    }
+    let mut end = Vec::new();
+    let mut dropped = tail.dropped;
+    if tail.dropped == 0 {
+        end.extend_from_slice(head.get(head_max..).unwrap_or_default());
+    } else {
+        dropped += head.len().saturating_sub(head_max) as u64;
+    }
+    end.extend_from_slice(&tail.bytes);
+    let excess = end.len().saturating_sub(tail_max);
+    dropped += excess as u64;
+    (
+        format!(
+            "{}\n[... {dropped} bytes left out ...]\n{}",
+            clean(&head[..head.len().min(head_max)]),
+            clean(&end[excess..])
+        ),
+        dropped,
+    )
+}
+
+/// How much of `max_bytes` is for the start and for the end of the output.
+pub(super) fn split(max_bytes: usize) -> (usize, usize) {
+    (max_bytes / 4, max_bytes - max_bytes / 4)
+}
+
+/// `bytes` as text without terminal sequences; every other control, bidi, or
+/// invisible character, and every byte that is no UTF-8, becomes `?`. The
+/// text is never longer than `bytes`.
+fn clean(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let mut cleaned = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        match character {
+            '\n' | '\t' => cleaned.push(character),
+            '\r' => {
+                if characters.peek() != Some(&'\n') {
+                    cleaned.push('\n');
+                }
+            }
+            '\u{1b}' => match characters.next_if(|next| matches!(next, '[' | ']')) {
+                Some('[') => {
+                    while characters
+                        .next_if(|next| matches!(next, ' '..='?'))
+                        .is_some()
+                    {}
+                    characters.next_if(|next| matches!(next, '@'..='~'));
+                }
+                Some(_) => {
+                    while characters
+                        .next_if(|next| !matches!(next, '\u{7}' | '\u{1b}' | '\n'))
+                        .is_some()
+                    {}
+                    characters.next_if_eq(&'\u{7}');
+                }
+                None => cleaned.push('?'),
+            },
+            '\u{fffd}' => cleaned.push('?'),
+            character if termloop_domain::is_unsafe_display_character(character) => {
+                cleaned.push('?');
+            }
+            character => cleaned.push(character),
+        }
+    }
+    cleaned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_that_fits_is_whole() {
+        assert_eq!(
+            bounded_output(b"one\ntwo\n", &CommandOutputTail::default(), 64),
+            ("one\ntwo\n".into(), 0)
+        );
+        let tail = CommandOutputTail {
+            bytes: b" and more".to_vec(),
+            dropped: 0,
+        };
+        assert_eq!(
+            bounded_output(b"start", &tail, 64),
+            ("start and more".into(), 0)
+        );
+    }
+
+    #[test]
+    fn long_output_keeps_both_ends_and_says_how_much_is_missing() {
+        let tail = CommandOutputTail {
+            bytes: b"ERROR: it failed".to_vec(),
+            dropped: 1_000,
+        };
+        let (text, dropped) = bounded_output(b"0123456789", &tail, 16);
+        assert_eq!(dropped, 1_000 + 6 + 4);
+        assert_eq!(text, "0123\n[... 1010 bytes left out ...]\nR: it failed");
+        // Nothing dropped while reading, but more than the cap.
+        let (text, dropped) =
+            bounded_output(b"abcdefghijklmnopqrst", &CommandOutputTail::default(), 8);
+        assert_eq!(dropped, 12);
+        assert_eq!(text, "ab\n[... 12 bytes left out ...]\nopqrst");
+    }
+
+    #[test]
+    fn control_characters_and_terminal_sequences_never_pass() {
+        for (raw, expected) in [
+            (&b"\x1b[31mred\x1b[0m\r\nnext"[..], "red\nnext"),
+            (b"50%\r100%", "50%\n100%"),
+            (b"\x1b]0;title\x07text", "text"),
+            (b"\x1b]52;c;AAAA\x1b\\text", "?\\text"),
+            (b"\x00\x07\x08tab\tkept", "???tab\tkept"),
+            (b"\xff\xfebytes", "??bytes"),
+            ("a\u{202e}b\u{200b}c".as_bytes(), "a?b?c"),
+        ] {
+            let (text, _) = bounded_output(raw, &CommandOutputTail::default(), 1_024);
+            assert_eq!(text, expected);
+            assert!(text.len() <= raw.len());
+        }
+    }
+}

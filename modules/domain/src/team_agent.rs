@@ -15,14 +15,17 @@ pub const TEAM_AGENT_DESCRIPTION_MAX_CHARS: usize = 240;
 pub const TEAM_AGENT_INSTRUCTIONS_MAX_BYTES: usize = 8 * 1024;
 const TEAM_AGENT_ID_MAX_BYTES: usize = 64;
 
-/// What a Team agent may do while it decides a step. Only reading exists; a
-/// wider level is a new variant here and in the contract, and must never be
-/// accepted before the launch enforces it.
+/// What a Team agent may do while it decides a step. A wider level is a new
+/// variant here and in the contract, and must never be accepted before the
+/// launch enforces it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TeamAgentPermission {
     #[default]
     Read,
+    /// Also runs commands, only inside its run's own container. The agent
+    /// itself reads exactly what `Read` does.
+    Run,
 }
 
 /// A named agent of this server that decides the Playbook steps naming it.

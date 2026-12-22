@@ -93,8 +93,8 @@ export function daemonTeam(current: () => Live | null, onChanged: () => void): T
       return entries.sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
     }),
     save: (id, draft, expectedRevision) => write("Saving the agent", (live) => id === null
-      ? send(live, "teamAgent.create", { ...draft, permission: "read", expectedRevision })
-      : send(live, "teamAgent.update", { id, ...draft, permission: "read", expectedRevision })),
+      ? send(live, "teamAgent.create", { ...draft, expectedRevision })
+      : send(live, "teamAgent.update", { id, ...draft, expectedRevision })),
     remove: (id, expectedRevision) => write("Deleting the agent", async (live) => {
       await send(live, "teamAgent.delete", { id, expectedRevision });
       return null;

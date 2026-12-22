@@ -622,6 +622,38 @@ impl CoreRuntime {
             .min()
     }
 
+    /// Moves when this claimed check is due, for work whose own time limit is
+    /// not the ordinary one. A claim that is gone stays gone.
+    pub(crate) fn set_check_deadline(
+        &mut self,
+        capability: &TrackerCheckCapability,
+        deadline_epoch_ms: u64,
+    ) {
+        if let Some(active) = self
+            .tracker_runtime
+            .health
+            .get_mut(&capability.tracker_id)
+            .and_then(|health| {
+                health
+                    .checks
+                    .iter_mut()
+                    .find(|active| active.check_id == capability.check_id)
+            })
+        {
+            active.deadline_epoch_ms = deadline_epoch_ms;
+            active.ping_sent = false;
+        }
+    }
+
+    /// When this claimed check is due now.
+    pub(crate) fn check_deadline_epoch_ms(
+        &self,
+        capability: &TrackerCheckCapability,
+    ) -> Option<u64> {
+        self.claimed_check(capability)
+            .map(|active| active.deadline_epoch_ms)
+    }
+
     pub fn tracker_check_is_current(&self, capability: &TrackerCheckCapability) -> bool {
         self.validate_current_check(capability, capability.claimed_at_epoch_ms)
             .is_ok()
@@ -642,7 +674,6 @@ impl CoreRuntime {
         let Some(active) = self.claimed_check(capability).cloned().filter(|active| {
             active.generation == capability.generation
                 && active.claimed_at_epoch_ms == capability.claimed_at_epoch_ms
-                && active.deadline_epoch_ms == capability.deadline_epoch_ms
                 && active.project_id == capability.project_id
                 && active.steward_generation == capability.steward_generation
                 && active.steward_session_id == capability.steward_session_id

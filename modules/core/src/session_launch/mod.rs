@@ -2983,4 +2983,6 @@ fn launch_directory(params: &Value) -> Result<String, CoreError> {
 #[cfg(test)]
 mod team_agent_launch_tests;
 #[cfg(test)]
+pub(crate) use team_agent_launch_tests::{PlannedEvaluator, planned_evaluator};
+#[cfg(test)]
 mod tests;

@@ -210,7 +210,7 @@ fn plain_web_url(url: &str) -> bool {
 
 /// The end of `text` without control and invisible characters other than
 /// line breaks, at most `max_bytes` long once written as a JSON string.
-fn clean_tail(text: &str, max_bytes: usize) -> String {
+pub(super) fn clean_tail(text: &str, max_bytes: usize) -> String {
     let mut used = 0;
     let mut kept = text
         .chars()

@@ -13,6 +13,7 @@ pub(crate) mod playbook;
 pub(crate) mod playbook_evaluation;
 pub(crate) mod playbook_manual_move;
 mod project;
+pub(crate) mod project_run_environment;
 mod project_task_automation;
 mod run_configuration;
 mod session;

@@ -27,6 +27,9 @@ pub struct LaunchRequest<'a> {
     /// Tools of the agent's own MCP servers that run without asking, as
     /// `mcp__<server>__<tool>`; never the launch's own MCP server.
     pub approved_external_tools: &'a [&'a str],
+    /// How long the agent waits for one answer of the launch's own MCP
+    /// server, when its tools take longer than the provider's default.
+    pub mcp_tool_timeout_seconds: Option<u32>,
     /// The working directory is someone's code the agent may read but never
     /// change: Claude loses its file-editing tools and Codex runs in the
     /// read-only sandbox, whatever the permission selection.
@@ -79,6 +82,7 @@ impl<'a> LaunchRequest<'a> {
             workspace_network: None,
             approved_tools: &[],
             approved_external_tools: &[],
+            mcp_tool_timeout_seconds: None,
             read_only_workspace: false,
             auto_compaction: None,
             claude_print: None,

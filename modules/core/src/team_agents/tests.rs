@@ -150,7 +150,6 @@ fn saving_an_agent_checks_its_content_name_and_revision() {
         ("provider", json!("gemini")),
         ("model", json!("opus")),
         ("reasoning", json!("thinking")),
-        ("permission", json!("run")),
         ("permission", json!("write")),
         ("extra", json!(true)),
     ] {
@@ -166,8 +165,14 @@ fn saving_an_agent_checks_its_content_name_and_revision() {
     }
     assert_eq!(runtime.store.team_agents().revision, 1);
 
+    // Running commands is a permission an agent can be given.
+    let mut running = draft("Test Runner", 1);
+    running["permission"] = json!("run");
+    let created = runtime.create_team_agent(running).unwrap();
+    assert_eq!(created["agent"]["permission"], "run");
+
     // The provider's defaults are stored as no choice.
-    let mut defaults = update(&id, "Release Checker", 1);
+    let mut defaults = update(&id, "Release Checker", 2);
     defaults["model"] = json!("default");
     defaults["reasoning"] = json!("default");
     let saved = runtime.update_team_agent(defaults).unwrap();

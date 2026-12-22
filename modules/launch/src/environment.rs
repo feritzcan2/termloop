@@ -151,6 +151,14 @@ fn inspect_environment(
                     source: "invocation",
                     purpose: "launch-scoped Claude auto-compaction window",
                 },
+                CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE => InspectableEnvironmentEntry {
+                    key,
+                    display_value: "<MCP answer timeout in milliseconds>".into(),
+                    visibility: "redacted",
+                    classification: "public",
+                    source: "invocation",
+                    purpose: "launch-scoped wait for long TermLoop tool calls",
+                },
                 "TERMLOOP_MCP_TOKEN" => InspectableEnvironmentEntry {
                     key,
                     display_value: "<redacted secret>".into(),

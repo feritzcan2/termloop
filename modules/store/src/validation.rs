@@ -80,6 +80,10 @@ const STATE_RULES: &[StateRule] = &[
         "playbook evaluations",
         super::records::playbook_evaluation::records_are_invalid,
     ),
+    (
+        "project run environments",
+        super::records::project_run_environment::environments_are_invalid,
+    ),
     ("sessions", sessions_are_invalid),
     ("deleted sessions", deleted_sessions_are_invalid),
     (

@@ -35,6 +35,17 @@ pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTe
 pub const PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS: [&str; 2] =
     ["playbook_evaluation_read", "playbook_evaluation_complete"];
 
+/// The same tools, and the one that runs a command in the run's container.
+/// Only a run that has such a container gets it.
+pub const PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS: [&str; 3] = [
+    PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS[0],
+    PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS[1],
+    "playbook_run_command",
+];
+
+/// How much longer than a command itself the agent waits for its answer.
+const RUN_COMMAND_ANSWER_GRACE_SECONDS: u32 = 120;
+
 /// The built-in Claude tools an unattended evaluator has at all. Editing,
 /// web, notebook, and agent tools are not among them.
 pub const PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS: [&str; 4] = ["Read", "Grep", "Glob", "Bash"];
@@ -123,6 +134,9 @@ pub struct PlaybookEvaluatorTaskContext {
     pub ci_results: PlaybookEvaluatorCiResults,
     /// The Team agent the step names, when it names one.
     pub team_agent: Option<PlaybookEvaluatorTeamAgent>,
+    /// The container this run may run commands in, when it has one. Only the
+    /// headless launch carries it.
+    pub run_environment: Option<PlaybookEvaluatorRunEnvironment>,
 }
 
 /// The checkout prepared for one unattended evaluation. The commits are
@@ -214,6 +228,9 @@ pub fn playbook_evaluator_with_task_context(
     managed_worktree: bool,
     context: &PlaybookEvaluatorTaskContext,
 ) -> Result<LaunchPayload, InvocationError> {
+    if context.run_environment.is_some() {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
     let (bindings, rendered) = bind_task_context(context)?;
     let template = &PLAYBOOK_EVALUATOR_TEMPLATE;
     let delivered = format!("{}\n\n{rendered}", template.body().trim_end());
@@ -251,7 +268,8 @@ pub fn playbook_evaluator_with_task_context(
 /// [`playbook_evaluator_with_task_context`], plus how such a run works. Only
 /// the read-only `plan` selection runs this way; Claude may read the checkout,
 /// run the read-only commands above, and call its two TermLoop tools, and
-/// Codex runs in its read-only sandbox with those two tools approved.
+/// Codex runs in its read-only sandbox with those two tools approved. A run
+/// with a container of its own also gets the tool that runs commands there.
 /// Neither run asks anyone anything: whatever is not allowed is refused.
 #[allow(clippy::too_many_arguments)]
 pub fn playbook_evaluator_headless(
@@ -274,11 +292,20 @@ pub fn playbook_evaluator_headless(
     let template = &PLAYBOOK_EVALUATOR_TEMPLATE;
     let headless_template = &PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE;
     assistant::validate_template_asset(headless_template)?;
-    let delivered = format!(
+    let mut delivered = format!(
         "{}\n\n{rendered}\n\n{}",
         template.body().trim_end(),
         headless_template.body().trim()
     );
+    let run_environment = context
+        .run_environment
+        .as_ref()
+        .map(run_environment::bind_run_environment)
+        .transpose()?;
+    if let Some((_, section)) = &run_environment {
+        delivered.push_str("\n\n");
+        delivered.push_str(section.trim_start());
+    }
     let codex_project_trust = if managed_worktree {
         CodexProjectTrust::ManagedWorkspace
     } else {
@@ -292,7 +319,16 @@ pub fn playbook_evaluator_headless(
         task_worktree_instructions: (codex_project_trust == CodexProjectTrust::ManagedWorkspace)
             .then_some(&TASK_WORKTREE_AGENT_TEMPLATE),
         codex_project_trust,
-        approved_tools: &PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
+        approved_tools: if run_environment.is_some() {
+            &PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS
+        } else {
+            &PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS
+        },
+        mcp_tool_timeout_seconds: context.run_environment.as_ref().map(|environment| {
+            environment
+                .command_timeout_seconds
+                .saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
+        }),
         ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)
     };
     let mut resolved = match agent_id {
@@ -321,14 +357,15 @@ pub fn playbook_evaluator_headless(
         _ => return Err(InvocationError::UnsupportedAgent(agent_id.to_owned())),
     };
     let context_template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
-    resolved.positional_message(
-        &delivered,
-        format!(
-            "resources/prompts/{}.md + resources/prompts/{}.md + resources/prompts/{}.md",
-            template.id, context_template.id, headless_template.id
-        ),
-        "Task Playbook evaluation",
-    )?;
+    let run_template = &run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE;
+    let mut source = format!(
+        "resources/prompts/{}.md + resources/prompts/{}.md + resources/prompts/{}.md",
+        template.id, context_template.id, headless_template.id
+    );
+    if run_environment.is_some() {
+        source.push_str(&format!(" + resources/prompts/{}.md", run_template.id));
+    }
+    resolved.positional_message(&delivered, source, "Task Playbook evaluation")?;
     resolved.set_bindings(bindings);
     resolved.add_binding("contextTemplateRef", context_template.id);
     resolved.add_binding(
@@ -337,6 +374,16 @@ pub fn playbook_evaluator_headless(
     );
     resolved.add_binding("runTemplateRef", headless_template.id);
     resolved.add_binding("runTemplateVersion", headless_template.version.to_string());
+    if let Some((bindings, _)) = run_environment {
+        for (name, value) in bindings {
+            resolved.add_binding(name, value);
+        }
+        resolved.add_binding("runEnvironmentTemplateRef", run_template.id);
+        resolved.add_binding(
+            "runEnvironmentTemplateVersion",
+            run_template.version.to_string(),
+        );
+    }
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())
 }

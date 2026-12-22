@@ -1,0 +1,205 @@
+//! Commands of an unattended evaluator, run in its own container. Every call
+//! of the container program blocks, so all of them run on blocking workers
+//! and never under the core lock.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+use termloop_contract::current::PlaybookRunCommandParams;
+use termloop_core::{
+    ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES,
+};
+
+use super::AppState;
+
+pub(super) const TOOL: &str = "playbook_run_command";
+/// Names the container program this server uses: `docker` or `podman`.
+const PROGRAM_SETTING: &str = "TERMLOOP_CONTAINER_RUNTIME";
+/// How often a waiting agent hears that its command still runs.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// The pause before a container that could not be removed is tried again.
+const REMOVAL_RETRY: Duration = Duration::from_secs(30);
+
+/// This server's container engine, as its environment sets it.
+pub(super) fn container_runtime(state_directory: &std::path::Path) -> Arc<ContainerRuntime> {
+    let program = match std::env::var(PROGRAM_SETTING) {
+        Err(std::env::VarError::NotPresent) => ContainerProgram::default(),
+        value => value
+            .ok()
+            .and_then(|value| ContainerProgram::parse(&value))
+            .unwrap_or_else(|| {
+                tracing::warn!("{PROGRAM_SETTING} must be docker or podman; using docker");
+                ContainerProgram::default()
+            }),
+    };
+    Arc::new(ContainerRuntime::new(program, state_directory))
+}
+
+/// Removes, once and in the background, what an earlier daemon left behind.
+/// A run needs that first, so a failure here is made up for before one starts.
+pub(super) fn sweep_orphans(runtime: Arc<ContainerRuntime>) {
+    tokio::task::spawn_blocking(move || {
+        if !runtime.sweep_orphans() {
+            tracing::warn!("run containers of an earlier daemon could not be removed yet");
+        }
+    });
+}
+
+pub(super) async fn run(
+    token: &str,
+    params: PlaybookRunCommandParams,
+    state: &AppState,
+) -> Result<Value, CoreError> {
+    let command = params.command;
+    if command.trim().is_empty() || command.len() > RUN_COMMAND_MAX_BYTES || command.contains('\0')
+    {
+        return Err(CoreError::InvalidParams("command".into()));
+    }
+    let container = state.core.lock().await.run_container_of(token)?;
+    let timeout_seconds = params.timeout_seconds;
+    let output =
+        tokio::task::spawn_blocking(move || container.run_command(&command, timeout_seconds))
+            .await
+            .map_err(|_| {
+                CoreError::RunCommandRefused(termloop_core::RunCommandRefusal::ContainerGone)
+            })?
+            .map_err(CoreError::RunCommandRefused)?;
+    Ok(json!({
+        "exitCode": output.exit_code,
+        "timedOut": output.timed_out,
+        "output": output.output,
+        "outputBytesLeftOut": output.output_bytes_left_out,
+        "commandsLeft": output.commands_left,
+        "secondsLeft": output.seconds_left,
+    }))
+}
+
+/// Answers as an event stream that starts at once. An agent's HTTP client
+/// gives up on an answer without headers long before a build ends. The work
+/// goes on when the client leaves, so its container is never left busy with
+/// a command nobody accounts for.
+pub(super) fn streamed(work: impl Future<Output = Response> + Send + 'static) -> Response {
+    let work = tokio::spawn(async move {
+        axum::body::to_bytes(work.await.into_body(), usize::MAX)
+            .await
+            .ok()
+            .and_then(|body| String::from_utf8(body.to_vec()).ok())
+    });
+    let events = futures_util::stream::once(async move {
+        let message = work.await.ok().flatten().unwrap_or_default();
+        Ok::<_, std::convert::Infallible>(Event::default().event("message").data(message))
+    });
+    Sse::new(events)
+        .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+        .into_response()
+}
+
+/// Removes the containers of runs that ended, then frees their workspaces.
+pub(super) async fn remove_ended_containers(state: &AppState) {
+    let ended = state.core.lock().await.take_ended_run_containers();
+    for ended in ended {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let Ok((ended, removed)) = tokio::task::spawn_blocking(move || {
+                let removed = ended.remove();
+                (ended, removed)
+            })
+            .await
+            else {
+                return;
+            };
+            state
+                .core
+                .lock()
+                .await
+                .settle_ended_run_container(ended, removed);
+            if !removed {
+                tracing::warn!("a run container could not be removed; trying again");
+                tokio::time::sleep(REMOVAL_RETRY).await;
+            }
+            state.tracker_runtime_wake.notify_one();
+        });
+    }
+}
+
+/// `project.runEnvironmentGet`: the saved configuration, and whether this
+/// server could run commands now.
+pub(super) async fn get_environment(params: Value, state: &AppState) -> Result<Value, CoreError> {
+    let (mut result, runtime) = {
+        let mut core = state.core.lock().await;
+        let result = core.handle("project.runEnvironmentGet", params)?;
+        (result, core.run_containers())
+    };
+    let (program, availability) = match runtime {
+        None => (
+            ContainerProgram::default(),
+            ContainerRuntimeState::ProgramMissing,
+        ),
+        Some(runtime) => {
+            let program = runtime.program();
+            let availability = tokio::task::spawn_blocking(move || runtime.availability())
+                .await
+                .unwrap_or(ContainerRuntimeState::EngineNotAnswering);
+            (program, availability)
+        }
+    };
+    result["runtime"] = json!({
+        "program": program.name(),
+        "state": match availability {
+            ContainerRuntimeState::Available => "available",
+            ContainerRuntimeState::ProgramMissing => "programMissing",
+            ContainerRuntimeState::EngineNotAnswering => "engineNotAnswering",
+        },
+    });
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_streamed_answer_starts_at_once_and_carries_the_whole_response() {
+        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
+        let response = streamed(async move {
+            finished.await.unwrap();
+            axum::Json(json!({ "id": 1, "result": { "text": "a\nb" } })).into_response()
+        });
+        assert_eq!(
+            response.headers()[axum::http::header::CONTENT_TYPE],
+            "text/event-stream"
+        );
+        finish.send(()).unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 4_096)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let data = body
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(data).unwrap()["result"]["text"],
+            "a\nb"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_command_goes_on_when_its_client_leaves() {
+        let (started, starting) = tokio::sync::oneshot::channel::<()>();
+        let (done, finished) = tokio::sync::oneshot::channel::<()>();
+        drop(streamed(async move {
+            starting.await.unwrap();
+            done.send(()).unwrap();
+            "".into_response()
+        }));
+        started.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), finished)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+}

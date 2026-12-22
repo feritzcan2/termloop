@@ -8,6 +8,7 @@ use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
 
 use super::AgentLaunchPlan;
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
+use crate::runtime::playbook_evaluation::run_commands::RUN_CONTAINER_FAILED;
 use crate::{CoreError, CoreRuntime};
 
 /// The typed wait reason when no configured agent can run the evaluator.
@@ -120,6 +121,15 @@ impl CoreRuntime {
         let Some((prepared, reason)) = self.evaluation_workspace(&capability.check_id) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
+        // An agent that runs commands never starts without its container, and
+        // no other agent starts with one.
+        let required = match self.run_requirement(project_id, assignment).transpose() {
+            Ok(required) => required,
+            Err(reason) => return Ok(Err(reason)),
+        };
+        if required.as_ref() != prepared.run.as_ref().map(|run| run.container.environment()) {
+            return Ok(Err(RUN_CONTAINER_FAILED));
+        }
         let workspace = &prepared.workspace;
         let checkout = termloop_invocation::PlaybookEvaluatorCheckout {
             commit: workspace.commit.clone(),
@@ -151,6 +161,10 @@ impl CoreRuntime {
                 name: agent.name,
                 instructions: agent.instructions,
             });
+        context.run_environment = prepared
+            .run
+            .as_ref()
+            .map(|run| run.container.evaluator_context(&run.setup));
         plan.playbook_evaluator_context = Some(context);
         Ok(Ok(plan))
     }
@@ -183,6 +197,7 @@ impl CoreRuntime {
             checkout,
             ci_results,
             team_agent: None,
+            run_environment: None,
         })
     }
 }

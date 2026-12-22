@@ -53,7 +53,7 @@ struct Attachment<'a> {
 
 impl CoreRuntime {
     /// Every Team agent as it stands: built-ins first, then added ones.
-    fn effective_team_agents(&self) -> Vec<TeamAgent> {
+    pub(crate) fn effective_team_agents(&self) -> Vec<TeamAgent> {
         let saved = &self.store.team_agents().agents;
         let mut agents = termloop_invocation::built_in_team_agents();
         for agent in &mut agents {
@@ -288,8 +288,10 @@ impl CoreRuntime {
         if !self.can_run_playbook_evaluator(&agent.provider) {
             return Some(Err(TEAM_AGENT_UNAVAILABLE));
         }
+        // The agent's own process reads only, whatever else it may do:
+        // commands run in the run's container and not through the agent.
         let permission = match agent.permission {
-            TeamAgentPermission::Read => READ_PERMISSION,
+            TeamAgentPermission::Read | TeamAgentPermission::Run => READ_PERMISSION,
         };
         let selection = AgentLaunchSelection::new(
             agent.model.as_deref().unwrap_or("default"),

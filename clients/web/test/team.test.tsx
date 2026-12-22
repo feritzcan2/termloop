@@ -34,7 +34,7 @@ const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { d
 const VIEWER: ConnectionIdentity = { origin: "device", scope: "readOnly", device: { deviceId: "b".repeat(32), deviceName: "Laptop" } };
 const SNAPSHOT = demoSnapshot(NOW);
 const PORT = createFixtureTransport({ scenario: "admin" }).team!;
-const DRAFT: TeamAgentDraft = { name: "Checker", description: "Checks", instructions: "Check it.", provider: "claude", model: null, reasoning: null };
+const DRAFT: TeamAgentDraft = { name: "Checker", description: "Checks", instructions: "Check it.", provider: "claude", model: null, reasoning: null, permission: "run" };
 
 function agent(id: string, snapshot: TeamsSnapshot = SNAPSHOT): TeamAgentDto {
   return snapshot.teamAgents!.agents.find((value) => value.id === id)!;
@@ -110,7 +110,7 @@ describe("what the Team pages send", () => {
   it("saves an admin's agent and says why the server refused one", async () => {
     const { team, sent, unsubscribe } = await signedIn(ADMIN);
     expect((await team.save(null, DRAFT, 1)).ok).toBe(true);
-    expect(sent).toEqual([{ ...DRAFT, permission: "read", expectedRevision: 1 }]);
+    expect(sent).toEqual([{ ...DRAFT, expectedRevision: 1 }]);
     expect(await team.save("pr-reviewer", DRAFT, 1)).toMatchObject({ ok: false, conflict: true });
     expect(await team.remove("agent-1", 1)).toMatchObject({ ok: false, message: expect.stringContaining("\"PR review\" in Payments API") });
     unsubscribe();
@@ -137,12 +137,14 @@ describe("the agents", () => {
     expect(page({ view: "teamAgents" }, false)).not.toContain(routeHref({ view: "newTeamAgent" }));
   });
 
-  it("lets an admin edit, with the wider permissions shown but closed", () => {
+  it("lets an admin choose to run commands, with writing code shown but closed", () => {
     const html = page({ view: "teamAgent", agentId: "pr-reviewer" }, true);
     expect(html).toContain("Save changes");
     expect(html).toContain("Run commands");
-    expect(html.match(/Not available yet/g)).toHaveLength(2);
-    expect(html.match(/type="radio"[^>]*disabled/g)).toHaveLength(2);
+    expect(html).toContain("The Project needs a run environment in its settings");
+    expect(html.match(/Not available yet/g)).toHaveLength(1);
+    expect(html.match(/type="radio"[^>]*disabled/g)).toHaveLength(1);
+    expect(html.match(/type="radio"[^>]*checked/g)).toHaveLength(1);
     // A built-in cannot be deleted.
     expect(html).not.toContain("Delete agent");
     expect(page({ view: "teamAgent", agentId: "agent-release-notes" }, true)).toContain("Delete agent");

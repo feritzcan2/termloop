@@ -152,7 +152,7 @@ function AgentEditor(props: { agent: TeamAgentDto; revision: number; port: TeamP
   </>;
 }
 
-const EMPTY_DRAFT: TeamAgentDraft = { name: "", description: "", instructions: "", provider: "claude", model: null, reasoning: null };
+const EMPTY_DRAFT: TeamAgentDraft = { name: "", description: "", instructions: "", provider: "claude", model: null, reasoning: null, permission: "read" };
 
 export function NewTeamAgentView(props: { agents: readonly TeamAgentDto[]; revision: number; access: TeamAccess }) {
   const { access } = props;
@@ -261,7 +261,7 @@ function AgentForm(props: {
       <ul className="setup-options">
         {TEAM_AGENT_PERMISSIONS.map((level) => <li key={level.id}>
           <label className="setup-option setup-template">
-            <input type="radio" name={`${id}-permission`} checked={level.available} disabled={!level.available} readOnly />
+            <input type="radio" name={`${id}-permission`} checked={draft.permission === level.id} disabled={busy || !level.available} onChange={() => { if (level.id === "read" || level.id === "run") edit({ permission: level.id }); }} />
             <span><strong>{level.label}</strong><span className="field-hint">{level.available ? level.description : `${level.description} Not available yet.`}</span></span>
           </label>
         </li>)}

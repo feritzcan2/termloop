@@ -10,7 +10,7 @@ export type TeamAgentPermission = TeamAgentDto["permission"];
 
 /** An agent as the form holds it. Null model or reasoning is the
     provider's default. */
-export type TeamAgentDraft = Pick<TeamAgentDto, "name" | "description" | "instructions" | "provider" | "model" | "reasoning">;
+export type TeamAgentDraft = Pick<TeamAgentDto, "name" | "description" | "instructions" | "provider" | "model" | "reasoning" | "permission">;
 
 export type TeamResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string; conflict?: boolean }>;
 
@@ -29,11 +29,11 @@ export interface TeamPort {
   remove(id: string, expectedRevision: number): Promise<TeamResult<null>>;
 }
 
-/** The levels an agent may have. Only reading exists; the others say what
-    is planned and cannot be chosen. */
+/** The levels an agent may have. One that is not available says what is
+    planned and cannot be chosen. */
 export const TEAM_AGENT_PERMISSIONS: readonly Readonly<{ id: string; label: string; description: string; available: boolean }>[] = [
   { id: "read", label: "Read only", description: "Reads the checkout and the pull request. Changes nothing.", available: true },
-  { id: "run", label: "Run commands", description: "Builds and tests the change.", available: false },
+  { id: "run", label: "Run commands", description: "Also builds and tests the change, in a container of its own for each run and never on the server itself. The Project needs a run environment in its settings; without one its steps wait.", available: true },
   { id: "write", label: "Write code", description: "Commits changes of its own.", available: false },
 ];
 
@@ -51,11 +51,12 @@ export function draftProblem(draft: TeamAgentDraft): string | null {
 }
 
 export function draftOf(agent: TeamAgentDto): TeamAgentDraft {
-  const { name, description, instructions, provider, model, reasoning } = agent;
-  return { name, description, instructions, provider, model, reasoning };
+  const { name, description, instructions, provider, model, reasoning, permission } = agent;
+  return { name, description, instructions, provider, model, reasoning, permission };
 }
 
 export function sameDraft(left: TeamAgentDraft, right: TeamAgentDraft): boolean {
   return left.name === right.name && left.description === right.description && left.instructions === right.instructions
-    && left.provider === right.provider && left.model === right.model && left.reasoning === right.reasoning;
+    && left.provider === right.provider && left.model === right.model && left.reasoning === right.reasoning
+    && left.permission === right.permission;
 }

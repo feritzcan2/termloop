@@ -316,6 +316,10 @@ pub enum CoreError {
     /// fixed admin-facing copy.
     #[error("{0}")]
     GitHubAppRefused(crate::github_app::GitHubAppRefusal),
+    /// A command did not run in the caller's container; the refusal is fixed
+    /// copy the agent reads.
+    #[error("{0}")]
+    RunCommandRefused(crate::RunCommandRefusal),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {

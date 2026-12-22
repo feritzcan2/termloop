@@ -1,0 +1,137 @@
+import { useEffect, useId, useState } from "react";
+import type { ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import { cleanLine } from "../model/untrusted.js";
+import {
+  OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
+  type RunEnvironmentDraft, type RunEnvironmentPort, type RunEnvironmentStatus,
+} from "../state/run-environment.js";
+import { loadedFrom, type Loaded } from "./parts.js";
+
+/** What this connection may do with run environments. */
+export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; admin: boolean; connected: boolean }>;
+
+/** A Project's run environment, read when the page opens. */
+export function RunEnvironmentSection(props: { projectId: string; access: RunEnvironmentAccess }) {
+  const { projectId } = props;
+  const { port, connected } = props.access;
+  const [status, setStatus] = useState<Loaded<RunEnvironmentStatus>>({ kind: "loading" });
+  useEffect(() => {
+    if (!port || !connected) return;
+    let current = true;
+    void port.read(projectId).then((result) => { if (current) setStatus(loadedFrom(result)); });
+    return () => { current = false; };
+  }, [port, connected, projectId]);
+  if (!port) return null;
+  return <section className="detail-section">
+    <h3 className="section-title">Run environment</h3>
+    <p className="field-hint">Where agents with the "Run commands" permission build and test a change: a container of its own for each run, without any credential, removed afterwards.</p>
+    {status.kind === "loading" ? <p className="quiet" aria-busy="true">Reading the run environment…</p>
+      : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
+        : <RunEnvironmentSettings key={projectId} status={status.value} access={props.access} />}
+  </section>;
+}
+
+export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess }) {
+  const { status, access } = props;
+  return <>
+    <p className={status.runtime.state === "available" ? "field-hint" : "access-notice"} role="status">{runtimeSentence(status.runtime)}</p>
+    {access.admin && access.port
+      ? <RunEnvironmentForm saved={status.configuration} port={access.port} connected={access.connected} />
+      : <RunEnvironmentFacts value={status.configuration} />}
+  </>;
+}
+
+function runtimeSentence(runtime: ContainerRuntimeDto): string {
+  const program = cleanLine(runtime.program, 64);
+  switch (runtime.state) {
+    case "available": return `This server can run containers (${program}).`;
+    case "programMissing": return `This server cannot run commands: ${program} is not installed where the TermLoop server can find it. Steps that need it wait.`;
+    case "engineNotAnswering": return `This server cannot run commands now: ${program} is installed, but its engine does not answer. It may be stopped, or the server's account may not use it. Steps that need it wait.`;
+    default: return "This server did not say whether it can run containers.";
+  }
+}
+
+/** The settings for a device that cannot change them. */
+function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
+  const { value } = props;
+  if (!value.enabled) return <p className="quiet">Off. Steps whose agent runs commands wait until an admin sets it up.</p>;
+  return <>
+    <ul className="team-list">
+      <li><span>Image</span><code className="setup-command">{cleanLine(value.image, 255)}</code></li>
+      <li><span>Network</span><span>{value.network === "open" ? OPEN_NETWORK_NOTE : "None"}</span></li>
+      <li><span>Memory and CPUs</span><span>{value.memoryMb} MB, {value.cpus}</span></li>
+      <li><span>Time</span><span>{value.commandTimeoutSeconds} seconds per command, {value.totalSeconds} per run</span></li>
+    </ul>
+    {value.setupCommands.length ? <>
+      <p className="field-hint">Setup commands</p>
+      <pre className="team-instructions">{value.setupCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
+    </> : null}
+  </>;
+}
+
+function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunEnvironmentPort; connected: boolean }) {
+  const [base, setBase] = useState(props.saved);
+  const [draft, setDraft] = useState(() => runEnvironmentDraft(props.saved));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const id = useId();
+  const edit = (change: Partial<RunEnvironmentDraft>) => {
+    setDraft((value) => ({ ...value, ...change }));
+    setError(null);
+    setDone(false);
+  };
+  const next = runEnvironmentOf(base.projectId, draft);
+  const unchanged = next.ok && sameRunEnvironment(next.value, base);
+  const submit = () => {
+    if (busy) return;
+    if (!next.ok) { setError(next.message); return; }
+    setBusy(true);
+    void props.port.save(base, next.value).then((result) => {
+      setBusy(false);
+      if (!result.ok) { setError(result.message); return; }
+      setBase(result.value);
+      setDraft(runEnvironmentDraft(result.value));
+      setDone(true);
+    });
+  };
+  const number = (key: "memoryMb" | "cpus" | "commandTimeoutSeconds" | "totalSeconds", label: string) => <>
+    <label htmlFor={`${id}-${key}`}>{label}</label>
+    <input id={`${id}-${key}`} inputMode="numeric" autoComplete="off" value={draft[key]} disabled={busy} onChange={(event) => edit({ [key]: event.target.value })} />
+  </>;
+  return <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+    <label className="setup-option setup-template">
+      <input type="checkbox" checked={draft.enabled} disabled={busy} onChange={(event) => edit({ enabled: event.target.checked })} />
+      <span><strong>Let agents run commands for this Project</strong><span className="field-hint">While this is off, steps whose agent runs commands wait.</span></span>
+    </label>
+    <label htmlFor={`${id}-image`}>Container image</label>
+    <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />
+    <p id={`${id}-image-hint`} className="field-hint">With the tools the Project's build and tests need, and a shell. TermLoop never downloads it: pull it on the server first, and again to update it.</p>
+    <fieldset className="setup-fieldset team-permissions">
+      <legend>Network</legend>
+      <ul className="setup-options">
+        {([["none", "None", "Commands reach no network. The image or the setup must hold what they need."], ["open", "Open", OPEN_NETWORK_NOTE]] as const).map(([value, label, hint]) => <li key={value}>
+          <label className="setup-option setup-template">
+            <input type="radio" name={`${id}-network`} checked={draft.network === value} disabled={busy} onChange={() => edit({ network: value })} />
+            <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
+          </label>
+        </li>)}
+      </ul>
+    </fieldset>
+    <div className="setup-selects team-selects">
+      {number("memoryMb", "Memory (MB)")}
+      {number("cpus", "CPUs")}
+      {number("commandTimeoutSeconds", "Seconds per command")}
+      {number("totalSeconds", "Seconds per run")}
+    </div>
+    <p className="field-hint">The copy of the code and everything commands write is kept in this memory. The time per run includes the setup commands, which may use half of it.</p>
+    <label htmlFor={`${id}-setup`}>Setup commands</label>
+    <textarea id={`${id}-setup`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={draft.setupCommands} disabled={busy} aria-describedby={`${id}-setup-hint`} onChange={(event) => edit({ setupCommands: event.target.value })} />
+    <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run in the container before the agent starts. The agent sees how they went; a failed one does not stop the run.</p>
+    {error ? <p className="access-error" role="alert">{error}</p> : null}
+    <div className="access-actions">
+      <button type="submit" className="button primary" disabled={busy || !props.connected || unchanged} aria-busy={busy || undefined}>{busy ? "Saving…" : "Save run environment"}</button>
+    </div>
+    {done ? <p className="decide-done" role="status">Saved. The next run uses it.</p> : null}
+  </form>;
+}

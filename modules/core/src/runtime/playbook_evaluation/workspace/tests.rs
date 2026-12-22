@@ -10,7 +10,7 @@ use crate::session_launch::PlaybookEvaluationLaunch;
 use termloop_domain::{PlaybookEvaluationOutcome, PlaybookStepProgress};
 
 /// Hands out the Project folder's sibling directory instead of running Git.
-struct FakeWorkspaces {
+pub(crate) struct FakeWorkspaces {
     directory: PathBuf,
     failure: Mutex<Option<EvaluationWorkspaceFailure>>,
     released: Mutex<Vec<String>>,
@@ -42,7 +42,10 @@ impl EvaluationWorkspaceProvider for FakeWorkspaces {
     }
 }
 
-fn install_fake(runtime: &mut CoreRuntime, claim: &StewardRoutineClaim) -> Arc<FakeWorkspaces> {
+pub(crate) fn install_fake(
+    runtime: &mut CoreRuntime,
+    claim: &StewardRoutineClaim,
+) -> Arc<FakeWorkspaces> {
     let project_id = &claim.capability.as_ref().unwrap().project_id;
     let folder = runtime
         .store
@@ -89,7 +92,7 @@ pub(crate) fn lease_for_test(runtime: &mut CoreRuntime, claim: &StewardRoutineCl
     directory
 }
 
-fn prepare(
+pub(crate) fn prepare(
     runtime: &mut CoreRuntime,
     claim: &StewardRoutineClaim,
 ) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
@@ -133,7 +136,11 @@ pub(crate) fn name_evaluator_agent(runtime: &mut CoreRuntime, project: &str, age
         .unwrap();
 }
 
-fn claim(runtime: &mut CoreRuntime, project: &str, check_id: &str) -> StewardRoutineClaim {
+pub(crate) fn claim(
+    runtime: &mut CoreRuntime,
+    project: &str,
+    check_id: &str,
+) -> StewardRoutineClaim {
     runtime
         .claim_next_playbook_step_or_idle(
             project,
@@ -170,6 +177,32 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 // Still being prepared: only its own preparer ends it.
                 prepared: None,
                 session_id: None,
+                run: None,
+                container: None,
+                ending: false,
+            },
+        );
+    }
+}
+
+/// Runs of other Projects holding `count` containers.
+pub(crate) fn occupy_with_containers(
+    runtime: &mut CoreRuntime,
+    count: usize,
+    environment: &ProjectRunEnvironment,
+) {
+    for index in 0..count {
+        runtime.playbook_evaluation.workspaces.leases.insert(
+            format!("run-{index}"),
+            Lease {
+                project_id: format!("project-{index}"),
+                slot: 0,
+                commit: EvaluationCommit::PullRequestHead { head: None },
+                prepared: None,
+                session_id: None,
+                run: Some(environment.clone()),
+                container: None,
+                ending: false,
             },
         );
     }

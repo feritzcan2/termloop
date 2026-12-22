@@ -50,6 +50,8 @@ impl CoreRuntime {
             "project.list" => self.list_projects(),
             "project.taskAutomationGet" => self.get_project_task_automation(params),
             "project.taskAutomationSet" => self.set_project_task_automation(params),
+            "project.runEnvironmentGet" => self.get_project_run_environment(params),
+            "project.runEnvironmentSet" => self.set_project_run_environment(params),
             "project.updateDetails" => self.update_project_details(params),
             "project.delete" => {
                 let result = self.delete_project(params);

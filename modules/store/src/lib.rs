@@ -128,6 +128,10 @@ struct CurrentState {
     pull_request_verdict_publications: Vec<termloop_domain::PullRequestVerdictPublication>,
     #[serde(default)]
     project_task_automation_configurations: Vec<ProjectTaskAutomationConfiguration>,
+    /// How each Project's agents run commands. Omitted when no Project set
+    /// one up, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_run_environments: Vec<termloop_domain::ProjectRunEnvironment>,
     #[serde(default)]
     provisioning_operations: Vec<WorktreeProvisioningOperation>,
     #[serde(default)]
@@ -225,6 +229,7 @@ impl Default for CurrentState {
             pull_request_carrier_decisions: vec![],
             pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
+            project_run_environments: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
             cleanup_operations: vec![],

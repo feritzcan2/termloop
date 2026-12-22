@@ -164,6 +164,7 @@ mod playbook;
 mod playbook_evaluation;
 mod project;
 mod project_branch_cleanup;
+mod project_run_environment;
 mod provisioning;
 mod recovery;
 mod relocation;

@@ -58,6 +58,14 @@ pub use workflow::{
     WorkflowStepResultOutcome,
 };
 
+mod run_environment;
+pub use run_environment::{
+    ProjectRunEnvironment, RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
+    RUN_COMMAND_TIMEOUT_MIN_SECONDS, RUN_CPUS_DEFAULT, RUN_CPUS_MAX, RUN_CPUS_MIN,
+    RUN_IMAGE_MAX_BYTES, RUN_MEMORY_DEFAULT_MB, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB,
+    RUN_SETUP_COMMAND_MAX_BYTES, RUN_SETUP_COMMANDS_MAX, RUN_TOTAL_DEFAULT_SECONDS,
+    RUN_TOTAL_MAX_SECONDS, RUN_TOTAL_MIN_SECONDS, RunNetwork, valid_image_reference,
+};
 mod team_agent;
 pub use team_agent::{
     BUILT_IN_TEAM_AGENT_IDS, TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES,
@@ -171,6 +179,8 @@ pub enum McpToolName {
     PlaybookEvaluationRead,
     #[serde(rename = "playbook_evaluation_complete")]
     PlaybookEvaluationComplete,
+    #[serde(rename = "playbook_run_command")]
+    PlaybookRunCommand,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -250,12 +260,13 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
         Self::PlaybookEvaluationRead,
         Self::PlaybookEvaluationComplete,
+        Self::PlaybookRunCommand,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -303,6 +314,7 @@ impl McpToolName {
             Self::ReplyToRequest => "reply_to_request",
             Self::PlaybookEvaluationRead => "playbook_evaluation_read",
             Self::PlaybookEvaluationComplete => "playbook_evaluation_complete",
+            Self::PlaybookRunCommand => "playbook_run_command",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -355,6 +367,7 @@ impl std::str::FromStr for McpToolName {
             "reply_to_request" => Ok(Self::ReplyToRequest),
             "playbook_evaluation_read" => Ok(Self::PlaybookEvaluationRead),
             "playbook_evaluation_complete" => Ok(Self::PlaybookEvaluationComplete),
+            "playbook_run_command" => Ok(Self::PlaybookRunCommand),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1637,6 +1650,7 @@ mod tests {
                 "reply_to_request",
                 "playbook_evaluation_read",
                 "playbook_evaluation_complete",
+                "playbook_run_command",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

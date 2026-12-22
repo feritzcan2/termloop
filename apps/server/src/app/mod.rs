@@ -38,6 +38,7 @@ mod mcp;
 mod playbook_agent_report;
 mod playbook_deterministic;
 mod playbook_evaluation;
+mod playbook_run_command;
 mod playbook_watch;
 mod runtime_health;
 mod shell_history;
@@ -475,6 +476,9 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &state_directory,
     )));
     core.configure_evaluation_ci_results();
+    let run_containers = playbook_run_command::container_runtime(&state_directory);
+    core.configure_run_containers(run_containers.clone());
+    playbook_run_command::sweep_orphans(run_containers);
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()

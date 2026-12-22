@@ -1,0 +1,293 @@
+//! A Project's run environment: how the commands of an agent with the `run`
+//! permission are executed. Everything here is admin configuration; nothing
+//! in it comes from a repository or a pull request.
+
+use serde::{Deserialize, Serialize};
+
+pub const RUN_IMAGE_MAX_BYTES: usize = 255;
+pub const RUN_MEMORY_MIN_MB: u32 = 256;
+pub const RUN_MEMORY_MAX_MB: u32 = 65_536;
+pub const RUN_MEMORY_DEFAULT_MB: u32 = 4_096;
+pub const RUN_CPUS_MIN: u32 = 1;
+pub const RUN_CPUS_MAX: u32 = 32;
+pub const RUN_CPUS_DEFAULT: u32 = 2;
+pub const RUN_COMMAND_TIMEOUT_MIN_SECONDS: u32 = 10;
+pub const RUN_COMMAND_TIMEOUT_MAX_SECONDS: u32 = 3_600;
+pub const RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS: u32 = 600;
+pub const RUN_TOTAL_MIN_SECONDS: u32 = 300;
+pub const RUN_TOTAL_MAX_SECONDS: u32 = 7_200;
+pub const RUN_TOTAL_DEFAULT_SECONDS: u32 = 1_800;
+pub const RUN_SETUP_COMMANDS_MAX: usize = 10;
+pub const RUN_SETUP_COMMAND_MAX_BYTES: usize = 1_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunNetwork {
+    /// No network at all.
+    #[default]
+    None,
+    /// Everything the container engine's plain bridge reaches, which includes
+    /// the server's own network. There is no allow-list.
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRunEnvironment {
+    pub project_id: String,
+    pub enabled: bool,
+    /// The container image commands run in. Empty while none was chosen,
+    /// which only a disabled environment may be.
+    pub image: String,
+    pub network: RunNetwork,
+    pub memory_mb: u32,
+    pub cpus: u32,
+    pub command_timeout_seconds: u32,
+    pub total_seconds: u32,
+    pub setup_commands: Vec<String>,
+}
+
+impl ProjectRunEnvironment {
+    /// What a Project has before an admin sets it up.
+    pub fn unconfigured(project_id: &str) -> Self {
+        Self {
+            project_id: project_id.to_owned(),
+            enabled: false,
+            image: String::new(),
+            network: RunNetwork::None,
+            memory_mb: RUN_MEMORY_DEFAULT_MB,
+            cpus: RUN_CPUS_DEFAULT,
+            command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
+            total_seconds: RUN_TOTAL_DEFAULT_SECONDS,
+            setup_commands: vec![],
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.problem().is_none()
+    }
+
+    /// What is wrong with it, as text for the admin who set it.
+    pub fn problem(&self) -> Option<String> {
+        if self.project_id.trim().is_empty() {
+            return Some("projectId: missing".into());
+        }
+        if self.image.is_empty() {
+            if self.enabled {
+                return Some("image: name the container image commands run in".into());
+            }
+        } else if !valid_image_reference(&self.image) {
+            return Some(
+                "image: write an image reference such as node:22-bookworm or ghcr.io/acme/ci@sha256:…"
+                    .into(),
+            );
+        }
+        for (name, value, min, max) in [
+            (
+                "memoryMb",
+                self.memory_mb,
+                RUN_MEMORY_MIN_MB,
+                RUN_MEMORY_MAX_MB,
+            ),
+            ("cpus", self.cpus, RUN_CPUS_MIN, RUN_CPUS_MAX),
+            (
+                "commandTimeoutSeconds",
+                self.command_timeout_seconds,
+                RUN_COMMAND_TIMEOUT_MIN_SECONDS,
+                RUN_COMMAND_TIMEOUT_MAX_SECONDS,
+            ),
+            (
+                "totalSeconds",
+                self.total_seconds,
+                RUN_TOTAL_MIN_SECONDS,
+                RUN_TOTAL_MAX_SECONDS,
+            ),
+        ] {
+            if !(min..=max).contains(&value) {
+                return Some(format!("{name}: must be between {min} and {max}"));
+            }
+        }
+        if self.command_timeout_seconds > self.total_seconds {
+            return Some(
+                "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
+            );
+        }
+        if self.setup_commands.len() > RUN_SETUP_COMMANDS_MAX {
+            return Some(format!(
+                "setupCommands: at most {RUN_SETUP_COMMANDS_MAX} commands"
+            ));
+        }
+        self.setup_commands
+            .iter()
+            .any(|command| {
+                command.trim().is_empty()
+                    || command.len() > RUN_SETUP_COMMAND_MAX_BYTES
+                    || command.chars().any(char::is_control)
+            })
+            .then(|| {
+                format!(
+                    "setupCommands: each command is one line of 1 to {RUN_SETUP_COMMAND_MAX_BYTES} bytes"
+                )
+            })
+    }
+}
+
+/// `[host[:port]/]path[:tag][@sha256:digest]`, strictly: it becomes one
+/// argument of the container program, so it can never start like an option.
+pub fn valid_image_reference(value: &str) -> bool {
+    if value.is_empty() || value.len() > RUN_IMAGE_MAX_BYTES {
+        return false;
+    }
+    let (name, digest) = match value.split_once('@') {
+        Some((name, digest)) => (name, Some(digest)),
+        None => (value, None),
+    };
+    if digest.is_some_and(|digest| {
+        digest.strip_prefix("sha256:").is_none_or(|hex| {
+            hex.len() != 64
+                || !hex
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    }) {
+        return false;
+    }
+    let last_component = name.rfind('/').map_or(0, |index| index + 1);
+    let (path, tag) = match name[last_component..].find(':') {
+        Some(colon) => (
+            &name[..last_component + colon],
+            Some(&name[last_component + colon + 1..]),
+        ),
+        None => (name, None),
+    };
+    if tag.is_some_and(|tag| !valid_tag(tag)) {
+        return false;
+    }
+    match path.split_once('/') {
+        Some((host, rest)) if host.contains(['.', ':']) || host == "localhost" => {
+            valid_registry(host) && valid_path(rest)
+        }
+        _ => valid_path(path),
+    }
+}
+
+fn valid_tag(tag: &str) -> bool {
+    tag.len() <= 128
+        && tag
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        && tag
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'-'))
+}
+
+fn valid_registry(host: &str) -> bool {
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    port.is_none_or(|port| port.parse::<u16>().is_ok_and(|port| port > 0))
+        && name.split('.').all(|label| {
+            label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                && !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+        })
+}
+
+fn valid_path(path: &str) -> bool {
+    let alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
+    path.split('/').all(|component| {
+        let bytes = component.as_bytes();
+        bytes.first().copied().is_some_and(alphanumeric)
+            && bytes.last().copied().is_some_and(alphanumeric)
+            && bytes
+                .iter()
+                .all(|byte| alphanumeric(*byte) || matches!(byte, b'.' | b'_' | b'-'))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn environment() -> ProjectRunEnvironment {
+        ProjectRunEnvironment {
+            enabled: true,
+            image: "node:22".into(),
+            setup_commands: vec!["npm ci".into()],
+            ..ProjectRunEnvironment::unconfigured("project")
+        }
+    }
+
+    #[test]
+    fn image_references_are_strict() {
+        let digest = "a".repeat(64);
+        for valid in [
+            "alpine".to_owned(),
+            "node:22-bookworm".into(),
+            "library/node".into(),
+            "ghcr.io/acme/ci-image:v1.2_3".into(),
+            "localhost:5000/ci".into(),
+            "registry.example.com:443/a/b/c".into(),
+            format!("alpine@sha256:{digest}"),
+            format!("ghcr.io/acme/ci:1@sha256:{digest}"),
+        ] {
+            assert!(valid_image_reference(&valid), "{valid}");
+        }
+        for invalid in [
+            String::new(),
+            "--privileged".into(),
+            "-v".into(),
+            "Alpine".into(),
+            "alpine latest".into(),
+            "alpine:".into(),
+            "alpine:-x".into(),
+            "alpine@sha256:abc".into(),
+            format!("alpine@md5:{digest}"),
+            "a//b".into(),
+            "/a".into(),
+            "a/".into(),
+            "https://ghcr.io/a".into(),
+            "host.io:99999/a".into(),
+            "-host.io/a".into(),
+            "alpine;id".into(),
+            "alpine\n".into(),
+            "$(id)".into(),
+            "a".repeat(256),
+        ] {
+            assert!(!valid_image_reference(&invalid), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn limits_and_setup_commands_are_bounded() {
+        assert!(environment().is_valid());
+        assert!(ProjectRunEnvironment::unconfigured("project").is_valid());
+        type Change = fn(&mut ProjectRunEnvironment);
+        let changes: [Change; 14] = [
+            |value| value.project_id.clear(),
+            |value| value.image.clear(),
+            |value| value.memory_mb = RUN_MEMORY_MIN_MB - 1,
+            |value| value.memory_mb = RUN_MEMORY_MAX_MB + 1,
+            |value| value.cpus = 0,
+            |value| value.cpus = RUN_CPUS_MAX + 1,
+            |value| value.command_timeout_seconds = RUN_COMMAND_TIMEOUT_MIN_SECONDS - 1,
+            |value| value.command_timeout_seconds = RUN_COMMAND_TIMEOUT_MAX_SECONDS + 1,
+            |value| value.command_timeout_seconds = value.total_seconds + 1,
+            |value| value.total_seconds = RUN_TOTAL_MAX_SECONDS + 1,
+            |value| value.setup_commands = vec!["true".into(); RUN_SETUP_COMMANDS_MAX + 1],
+            |value| value.setup_commands = vec!["x".repeat(RUN_SETUP_COMMAND_MAX_BYTES + 1)],
+            |value| value.setup_commands = vec![" ".into()],
+            |value| value.setup_commands = vec!["a\nb".into()],
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut value = environment();
+            change(&mut value);
+            assert!(!value.is_valid(), "change {index}");
+        }
+    }
+}

@@ -21,17 +21,24 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use termloop_domain::{
     IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookStepVerdict,
-    PlaybookWaitingOn, PlaybookWaitingOnKind, github_pull_request_repository,
+    PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
+    github_pull_request_repository,
 };
 
 use super::commit_ci::{CommitCiSource, read_commit_ci};
+use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
+use super::run_container::{
+    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
+    RunContainerFailure, RunContainerRequest,
+};
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
 use crate::{CoreError, CoreRuntime};
 
 /// Workspaces per Project, and so its concurrent unattended evaluators.
 pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 2;
-/// The wait reason of a step whose Project has no free workspace.
+/// The wait reason of a step whose Project has no free workspace, or whose
+/// server has no free run container.
 const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
 
 /// Which commit one run judges.
@@ -82,6 +89,8 @@ pub struct EvaluationWorkspace {
 pub struct PreparedEvaluation {
     pub workspace: EvaluationWorkspace,
     pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
+    /// The container for the run's commands, when its agent runs any.
+    pub run: Option<PreparedRun>,
 }
 
 impl PreparedEvaluation {
@@ -102,6 +111,9 @@ pub enum EvaluationWorkspaceFailure {
     TimedOut,
     GitUnavailable,
     Failed,
+    /// The checkout stands, but the run got no container. The step waits with
+    /// the failure's typed reason instead of recording this as evidence.
+    Run(RunContainerFailure),
 }
 
 impl EvaluationWorkspaceFailure {
@@ -135,6 +147,10 @@ impl EvaluationWorkspaceFailure {
                 "Git could not prepare the evaluation checkout",
                 "An admin should look at the server log",
             ),
+            Self::Run(_) => (
+                "the container for the run's commands could not be prepared",
+                "An admin should check the Project's run environment",
+            ),
         };
         format!(
             "Nobody checked this step yet: {problem}. {action}. TermLoop tries again by itself."
@@ -159,13 +175,19 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
     fn release(&self, _run_id: &str) {}
 }
 
-struct Lease {
+pub(super) struct Lease {
     project_id: String,
     slot: usize,
     commit: EvaluationCommit,
     prepared: Option<(PreparedEvaluation, u64)>,
     /// The evaluator Session started in this workspace.
-    session_id: Option<String>,
+    pub(super) session_id: Option<String>,
+    /// The run environment the step's agent needed when it was leased.
+    run: Option<ProjectRunEnvironment>,
+    /// Taken when the run ends; the lease then lasts until it is removed.
+    pub(super) container: Option<Arc<RunContainer>>,
+    /// Its container is being removed.
+    ending: bool,
 }
 
 #[derive(Default)]
@@ -174,7 +196,11 @@ pub(crate) struct EvaluationWorkspacePool {
     /// Where CI results are read. Without it they are given as not read.
     pub(super) ci_source: Option<Arc<dyn CommitCiSource>>,
     /// By run: the step check an evaluator answers.
-    leases: HashMap<String, Lease>,
+    pub(super) leases: HashMap<String, Lease>,
+    /// The engine that runs commands. Without it a step needing them waits.
+    pub(super) containers: Option<Arc<ContainerRuntime>>,
+    /// Containers of ended runs, until the server takes them to remove them.
+    pub(super) ended_containers: Vec<EndedRunContainer>,
 }
 
 impl EvaluationWorkspacePool {
@@ -202,12 +228,14 @@ pub struct EvaluationWorkspacePlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
     ci_source: Option<Arc<dyn CommitCiSource>>,
     request: EvaluationWorkspaceRequest,
+    run: Option<(Arc<ContainerRuntime>, ProjectRunEnvironment)>,
 }
 
 impl EvaluationWorkspacePlan {
     /// Blocking: runs Git and the network. Never call under the core lock.
-    /// CI is read last, for the commit the workspace turned out to stand at;
-    /// it takes a short, bounded time and cannot fail the preparation.
+    /// CI is read next, for the commit the workspace turned out to stand at;
+    /// it takes a short, bounded time and cannot fail the preparation. The
+    /// container comes after it, since the run's time starts with it.
     pub fn prepare(self) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
         let workspace = self.provider.prepare(&self.request)?;
         let ci_results = read_commit_ci(
@@ -215,9 +243,21 @@ impl EvaluationWorkspacePlan {
             self.request.repository.as_deref(),
             &workspace.commit,
         );
+        let run = self
+            .run
+            .map(|(containers, environment)| {
+                containers.start(&RunContainerRequest {
+                    run_id: self.request.run_id.clone(),
+                    environment,
+                    source: PathBuf::from(&workspace.directory),
+                })
+            })
+            .transpose()
+            .map_err(EvaluationWorkspaceFailure::Run)?;
         Ok(PreparedEvaluation {
             workspace,
             ci_results,
+            run,
         })
     }
 
@@ -276,7 +316,36 @@ impl CoreRuntime {
             // This very claim is already being prepared.
             return Ok(EvaluationWorkspaceStep::Answered(json!({"status": "idle"})));
         }
-        let Some(slot) = pool.free_slot(&capability.project_id) else {
+        let run = match self.run_requirement(&capability.project_id, &claim.result) {
+            None => None,
+            Some(environment) => {
+                let containers = pool.containers.clone();
+                match environment.and_then(|environment| {
+                    Ok((
+                        containers.ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?,
+                        environment,
+                    ))
+                }) {
+                    Ok(run) => Some(run),
+                    Err(reason) => {
+                        return self
+                            .defer_playbook_evaluation(claim, reason)
+                            .map(EvaluationWorkspaceStep::Answered);
+                    }
+                }
+            }
+        };
+        let containers_full = run.is_some()
+            && pool
+                .leases
+                .values()
+                .filter(|lease| lease.run.is_some())
+                .count()
+                >= RUN_CONTAINERS_MAX;
+        let Some(slot) = pool
+            .free_slot(&capability.project_id)
+            .filter(|_| !containers_full)
+        else {
             return self
                 .defer_playbook_evaluation(claim, NO_FREE_WORKSPACE)
                 .map(EvaluationWorkspaceStep::Answered);
@@ -302,13 +371,24 @@ impl CoreRuntime {
                 commit: request.commit.clone(),
                 prepared: None,
                 session_id: None,
+                run: run.as_ref().map(|(_, environment)| environment.clone()),
+                container: None,
+                ending: false,
             },
         );
+        if let Some((_, environment)) = &run {
+            self.set_check_deadline(
+                capability,
+                now.saturating_add(RUN_PREPARATION_ALLOWANCE_MS)
+                    .saturating_add(u64::from(environment.total_seconds) * 1_000),
+            );
+        }
         Ok(EvaluationWorkspaceStep::Prepare(Box::new(
             EvaluationWorkspacePlan {
                 provider,
                 ci_source: self.playbook_evaluation.workspaces.ci_source.clone(),
                 request,
+                run,
             },
         )))
     }
@@ -329,6 +409,19 @@ impl CoreRuntime {
             .ok_or(CoreError::TrackerReportStale)?;
         let run_id = &capability.check_id;
         let now = termloop_platform::current_epoch_ms();
+        // From here on the lease answers for the container, whatever happens
+        // to the claim.
+        if let Ok(PreparedEvaluation { run: Some(run), .. }) = &prepared {
+            let container = run.container.clone();
+            match self.playbook_evaluation.workspaces.leases.get_mut(run_id) {
+                Some(lease) => lease.container = Some(container),
+                None => self
+                    .playbook_evaluation
+                    .workspaces
+                    .ended_containers
+                    .push(EndedRunContainer::new(run_id, container)),
+            }
+        }
         let task_id = self
             .validate_current_check(capability, now)
             .and_then(|_| self.tracker_check_task_id(capability))
@@ -345,14 +438,26 @@ impl CoreRuntime {
                     .get(run_id)
                     .is_some_and(|lease| {
                         lease.commit == self.evaluation_commit(capability, task_id)
+                            && lease.run
+                                == self
+                                    .run_requirement(&capability.project_id, &claim.result)
+                                    .and_then(Result::ok)
                     })
         });
         match (prepared, task_id) {
             (Ok(prepared), Some(_)) if current => {
+                if let Some(run) = &prepared.run {
+                    self.set_check_deadline(capability, run.container.ends_at_epoch_ms());
+                }
                 if let Some(lease) = self.playbook_evaluation.workspaces.leases.get_mut(run_id) {
                     lease.prepared = Some((prepared, now));
                 }
                 Ok(None)
+            }
+            (Err(EvaluationWorkspaceFailure::Run(failure)), Some(_)) if current => {
+                self.end_evaluation_workspace_lease(run_id);
+                self.defer_playbook_evaluation(claim, failure.reason())
+                    .map(Some)
             }
             (Err(failure), Some(task_id)) if current => {
                 let answered =
@@ -419,8 +524,10 @@ impl CoreRuntime {
             .leases
             .iter()
             .filter(|(run_id, lease)| {
-                // One still being prepared is settled by whoever prepares it.
+                // One still being prepared is settled by whoever prepares it,
+                // and one that is ending by whoever removes its container.
                 lease.prepared.is_some()
+                    && !lease.ending
                     && !self
                         .playbook_evaluation
                         .evaluations
@@ -446,27 +553,43 @@ impl CoreRuntime {
         }) || self.terminal.contains_session(session_id).unwrap_or(true)
     }
 
-    fn end_evaluation_workspace_lease(&mut self, run_id: &str) {
+    /// Ends the lease. One with a container lasts until that is removed:
+    /// until then the checkout stays mounted and the container counts.
+    pub(super) fn end_evaluation_workspace_lease(&mut self, run_id: &str) {
         let pool = &mut self.playbook_evaluation.workspaces;
+        if let Some(lease) = pool.leases.get_mut(run_id)
+            && let Some(container) = lease.container.take()
+        {
+            lease.ending = true;
+            pool.ended_containers
+                .push(EndedRunContainer::new(run_id, container));
+            return;
+        }
         let Some(lease) = pool.leases.remove(run_id) else {
             return;
         };
         if let Some(provider) = &pool.provider {
             provider.release(run_id);
         }
-        // Whoever waits for a workspace of this Project is asked again now;
-        // those that find none free simply wait for the next release.
+        // Whoever waits for a workspace of this Project is asked again now, and
+        // after a run with a container so is every Project's; those that find
+        // none free simply wait for the next release.
+        self.retry_waiting_evaluations(|reason, project_id| {
+            reason == NO_FREE_WORKSPACE && (project_id == lease.project_id || lease.run.is_some())
+        });
+    }
+
+    /// Asks every waiting step whose reason and Project match again now.
+    pub(super) fn retry_waiting_evaluations(&mut self, matches: impl Fn(&str, &str) -> bool) {
         let waiting = self
             .playbook_evaluation
             .waiting
             .iter()
             .filter(|((_, task_id), wait)| {
-                wait.reason == NO_FREE_WORKSPACE
-                    && self
-                        .store
-                        .tasks()
-                        .iter()
-                        .any(|task| task.id == *task_id && task.project_id == lease.project_id)
+                self.store
+                    .tasks()
+                    .iter()
+                    .any(|task| task.id == *task_id && matches(&wait.reason, &task.project_id))
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();

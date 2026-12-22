@@ -78,7 +78,7 @@ export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => 
         return settle({ ok: false, message: `Saving the agent failed: name: another agent is already named "${draft.name.trim()}"` });
       }
       const existing = agents.find((agent) => agent.id === id);
-      const saved: StoredAgent = { ...draft, id: existing?.id ?? `agent-added-${next++}`, builtIn: existing?.builtIn ?? false, permission: "read" };
+      const saved: StoredAgent = { ...draft, id: existing?.id ?? `agent-added-${next++}`, builtIn: existing?.builtIn ?? false };
       agents = existing ? agents.map((agent) => agent === existing ? saved : agent) : [...agents, saved];
       revision += 1;
       const current = list();

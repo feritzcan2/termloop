@@ -9,6 +9,7 @@ pub mod github_app;
 mod keep_awake;
 pub mod mcp_settings;
 pub mod project;
+mod project_run_environment;
 mod run_configuration;
 mod settings_improvement;
 mod skills;
@@ -57,6 +58,11 @@ pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
+pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
+pub use runtime::playbook_evaluation::run_container::{
+    ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
+    RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
+};
 pub use runtime::playbook_evaluation::workspace::{
     EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspace,
     EvaluationWorkspaceFailure, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,

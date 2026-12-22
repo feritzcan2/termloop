@@ -1,0 +1,127 @@
+//! The section that tells an unattended evaluator that it can run commands in
+//! a container of its own, and how the Project's setup commands went there.
+
+use super::*;
+use serde::Serialize;
+
+pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-evaluator-run-environment",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
+    ),
+};
+
+/// All setup outputs together, as JSON text. The prompt is one command-line
+/// argument, whose length the operating system bounds.
+const SETUP_OUTPUT_TOTAL_MAX_BYTES: usize = 8 * 1024;
+const SETUP_COMMAND_SHOWN_MAX_BYTES: usize = 300;
+
+/// The container an unattended evaluator may run commands in. The limits are
+/// Project configuration and TermLoop's own numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybookEvaluatorRunEnvironment {
+    pub network: termloop_domain::RunNetwork,
+    pub memory_mb: u32,
+    pub command_timeout_seconds: u32,
+    pub commands_max: u32,
+    pub setup: Vec<PlaybookEvaluatorSetupCommand>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybookEvaluatorSetupCommand {
+    pub command: String,
+    pub outcome: PlaybookEvaluatorSetupOutcome,
+    /// Written by the repository's code: untrusted.
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybookEvaluatorSetupOutcome {
+    Exited(i32),
+    TimedOut,
+    /// The time for setup was used up, or the container was gone.
+    NotRun,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupLine {
+    command: String,
+    outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_code: Option<i32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    output_end: String,
+}
+
+type Bindings = Vec<(&'static str, String)>;
+
+/// The section's bindings and its text.
+pub(super) fn bind_run_environment(
+    environment: &PlaybookEvaluatorRunEnvironment,
+) -> Result<(Bindings, String), InvocationError> {
+    let template = &PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE;
+    assistant::validate_template_asset(template)?;
+    let setup = &environment.setup;
+    let failed = setup
+        .iter()
+        .filter(|command| command.outcome != PlaybookEvaluatorSetupOutcome::Exited(0))
+        .count();
+    let output_max_bytes = SETUP_OUTPUT_TOTAL_MAX_BYTES / setup.len().max(1);
+    let lines = setup
+        .iter()
+        .map(|command| {
+            let (outcome, exit_code) = match command.outcome {
+                PlaybookEvaluatorSetupOutcome::Exited(0) => ("succeeded", Some(0)),
+                PlaybookEvaluatorSetupOutcome::Exited(code) => ("failed", Some(code)),
+                PlaybookEvaluatorSetupOutcome::TimedOut => ("timedOut", None),
+                PlaybookEvaluatorSetupOutcome::NotRun => ("notRun", None),
+            };
+            serde_json::to_string(&SetupLine {
+                command: playbook_evaluation::bounded(
+                    &command.command,
+                    SETUP_COMMAND_SHOWN_MAX_BYTES,
+                )
+                .to_owned(),
+                outcome,
+                exit_code,
+                output_end: ci_results::clean_tail(&command.output, output_max_bytes),
+            })
+            .expect("strings serialize")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let bindings = vec![
+        ("memory_mb", environment.memory_mb.to_string()),
+        ("folder_mb", (environment.memory_mb / 2).to_string()),
+        (
+            "network",
+            match environment.network {
+                termloop_domain::RunNetwork::None => "`none`",
+                termloop_domain::RunNetwork::Open => "`open`",
+            }
+            .to_owned(),
+        ),
+        (
+            "command_seconds",
+            environment.command_timeout_seconds.to_string(),
+        ),
+        ("commands_max", environment.commands_max.to_string()),
+        (
+            "setup_status",
+            match (setup.len(), failed) {
+                (0, _) => "there are none".to_owned(),
+                (all, 0) => format!("all {all} succeeded"),
+                (all, failed) => format!("{failed} of {all} did not succeed"),
+            },
+        ),
+        ("setup_results", lines),
+    ];
+    let ordered = bindings
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect::<Vec<_>>();
+    let rendered = bind_ordered(template.body(), &ordered)?;
+    Ok((bindings, rendered.trim_end().to_owned()))
+}

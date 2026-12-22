@@ -26,6 +26,7 @@ use super::AppState;
 use super::agent_launch::execute_ask_to_launch;
 use super::core_lock::{in_operation, record_operation_duration};
 use super::invalidation::{CommitImpact, InvalidationRequest, queue_durable_commit_invalidation};
+use super::playbook_run_command;
 
 // 32,768 Unicode scalar bindings can expand to six-byte JSON escapes plus
 // framing. Keep the HTTP cap explicit without silently narrowing the schema.
@@ -111,12 +112,18 @@ pub(super) async fn mcp_post(
             json_rpc_error(id, -32600, "missing or unsupported MCP protocol version")
         }
         "ping" => json_rpc_result(id, json!({})),
-        "tools/list" => json_rpc_result(
-            id,
-            json!({
-                "tools": tools_for_role(principal.role(), &state.mcp_tool_descriptions)
-            }),
-        ),
+        "tools/list" => {
+            let mut tools = tools_for_role(principal.role(), &state.mcp_tool_descriptions);
+            // Only a run with a container of its own can run commands; the
+            // call itself is refused to every other one as well.
+            if let termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { check_id } =
+                principal.role()
+                && !state.core.lock().await.run_has_container(check_id)
+            {
+                tools.retain(|tool| tool["name"] != playbook_run_command::TOOL);
+            }
+            json_rpc_result(id, json!({ "tools": tools }))
+        }
         "tools/call" => {
             let Ok(command_principal) = state.mcp_authorizer.authenticate(token) else {
                 return core_tool_error(id, &termloop_core::CoreError::CapabilityDenied);
@@ -128,6 +135,20 @@ pub(super) async fn mcp_post(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if name == playbook_run_command::TOOL && accepts_event_stream(&headers) {
+                let token = token.to_owned();
+                return playbook_run_command::streamed(async move {
+                    tool_call(
+                        id,
+                        playbook_run_command::TOOL,
+                        arguments,
+                        &token,
+                        &command_principal,
+                        &state,
+                    )
+                    .await
+                });
+            }
             tool_call(id, name, arguments, token, &command_principal, &state).await
         }
         _ => json_rpc_error(id, -32601, "method not found"),
@@ -239,6 +260,14 @@ async fn tool_call_inner(
             let params = serde_json::from_value(arguments)
                 .expect("generated evaluation validation precedes decoding");
             super::playbook_evaluation::complete(token, params, state).await
+        }
+        (
+            termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. },
+            playbook_run_command::TOOL,
+        ) => {
+            let params = serde_json::from_value(arguments)
+                .expect("generated command validation precedes decoding");
+            playbook_run_command::run(token, params, state).await
         }
         (role, "agent_library_read") if role.is_agent_creator() => text_result(
             state
@@ -2089,6 +2118,14 @@ fn tools_for_role_with(
         .collect()
 }
 
+fn accepts_event_stream(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.contains("text/event-stream"))
+}
+
 fn supported_protocol_header(headers: &HeaderMap) -> bool {
     headers.get(MCP_PROTOCOL_HEADER).is_none_or(|value| {
         value
@@ -2134,6 +2171,9 @@ fn core_tool_error(id: Value, error: &termloop_core::CoreError) -> Response {
     match error {
         termloop_core::CoreError::CapabilityDenied => {
             tool_error(id, "capabilityDenied", "capability denied", None)
+        }
+        termloop_core::CoreError::RunCommandRefused(refusal) => {
+            tool_error(id, "runCommandRefused", &refusal.to_string(), None)
         }
         termloop_core::CoreError::AskToInProgress { request_id, status } => tool_error(
             id,
@@ -2430,7 +2470,11 @@ mod tests {
         );
         assert_eq!(
             tool_names(&tools),
-            vec!["playbook_evaluation_read", "playbook_evaluation_complete"]
+            vec![
+                "playbook_evaluation_read",
+                "playbook_evaluation_complete",
+                "playbook_run_command"
+            ]
         );
     }
 
