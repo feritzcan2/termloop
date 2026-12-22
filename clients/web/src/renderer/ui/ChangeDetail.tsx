@@ -1,5 +1,5 @@
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
-import type { StepFixerView } from "../model/fixer-model.js";
+import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
@@ -46,6 +46,10 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook milestones.</p>
             : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} now={now} />)}</ol>}
+          {change.removedStepFixes.length ? <div className="removed-step-fixes">
+            <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
+            {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
+          </div> : null}
         </section>
 
         {props.decide ? <DecisionPanel key={change.taskId} change={change} controls={props.decide} /> : null}
@@ -165,6 +169,7 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
       {step.decidedBy && step.state !== "notReached"
         ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
         : null}
+      {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
       {step.evidence
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
         : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
@@ -173,15 +178,37 @@ function StepItem(props: { step: StepView; index: number; now: number }) {
   </li>;
 }
 
+/** A commit an agent pushed to fix the pull request. Its name and summary are
+    untrusted and render as text; the link is built from the pull request's
+    own repository. */
+function PushedFix(props: { run: FixerRunView; now: number; showStep?: boolean }) {
+  const { run, now } = props;
+  return <div className="step-fix" role="note" aria-label={`Fixed by ${run.agentName}`}>
+    <p className="step-fix-title"><StatusIcon tone={run.tone} /><strong>Fixed by {run.agentName}</strong></p>
+    {run.detail ? <p>{run.detail}</p> : null}
+    <dl className="path-facts">
+      {props.showStep ? <div><dt>Step</dt><dd>{run.stepTitle}</dd></div> : null}
+      {run.pushedCommit ? <div><dt>Commit</dt><dd className="mono">{run.pushedCommitUrl
+        ? <a href={run.pushedCommitUrl} target="_blank" rel="noopener noreferrer nofollow">{run.pushedCommit}</a>
+        : run.pushedCommit}</dd></div> : null}
+      {run.commands ? <div><dt>Commands</dt><dd>{run.commands}</dd></div> : null}
+      <div><dt>When</dt><dd><time dateTime={new Date(run.atEpochMs).toISOString()}>{formatTimestamp(run.atEpochMs)}</time> ({formatAgo(run.atEpochMs, now)})</dd></div>
+    </dl>
+  </div>;
+}
+
 /** The step's fixer and what each of its runs did. Agent text and paths are
     untrusted and render as text. */
 function StepFixer(props: { fixer: StepFixerView; now: number }) {
   const { fixer, now } = props;
+  // A single pushed run is already told in full by `PushedFix`.
+  const listed = fixer.fix && fixer.runs.length === 1 ? [] : fixer.runs;
+  if (fixer.fix && !listed.length && !fixer.waiting) return null;
   return <div className="step-fixer">
-    <p className="field-hint">{fixer.agentName ? <><strong>{fixer.agentName}</strong> may change the pull request when this step is blocked.</> : fixer.runs.length ? "Fixes tried at this step" : "An agent may change the pull request when this step is blocked."}</p>
+    <p className="field-hint">{fixer.agentName ? <><strong>{fixer.agentName}</strong> may change the pull request when this step is blocked.</> : listed.length ? "Fixes tried at this step" : "An agent may change the pull request when this step is blocked."}</p>
     {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}</p> : null}
-    {fixer.runs.length ? <ul className="team-runs" aria-label="Fixer runs">
-      {fixer.runs.map((run) => <li key={run.key}>
+    {listed.length ? <ul className="team-runs" aria-label="Fixer runs">
+      {listed.map((run) => <li key={run.key}>
         <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
         <div className="team-run-main">
           <p>{run.agentName} <span className="quiet">attempt {run.attempt}{run.headCommit ? <> on <span className="mono">{run.headCommit}</span></> : null}</span>{run.pushedCommit ? <>: <span className="mono">{run.pushedCommit}</span></> : null}</p>

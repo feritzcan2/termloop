@@ -341,6 +341,9 @@ a.pr-ref:hover { color: var(--link); }
 .card .attention { font-size: var(--text-caption); }
 .card-chips { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; }
 .card-chips .chip { max-width: 100%; }
+.fix-chip { color: var(--foreground); font-weight: 500; }
+.fix-chip svg { flex: none; }
+.row > .fix-chip { flex: 0 1 auto; max-width: 14rem; }
 .card-foot {
   display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0;
   font-size: var(--text-caption); color: var(--muted-foreground);
@@ -396,6 +399,15 @@ a.pr-ref:hover { color: var(--link); }
   border-radius: var(--radius-lg); box-shadow: var(--surface-shadow);
 }
 .path-step.current .evidence { border-color: color-mix(in srgb, var(--brand) 40%, var(--surface-border)); }
+.step-fix {
+  display: grid; gap: .4rem; padding: .65rem .8rem; font-size: var(--text-label); overflow-wrap: anywhere;
+  background: var(--surface); border: 1px solid var(--surface-border); border-left: 3px solid var(--status-passed);
+  border-radius: var(--radius-lg); box-shadow: var(--surface-shadow);
+}
+.step-fix-title { display: flex; align-items: center; gap: .4rem; font-size: var(--text-body); }
+.step-fix-title svg { flex: none; }
+.step-fix-title strong { min-width: 0; font-weight: 600; }
+.removed-step-fixes { display: grid; gap: .5rem; }
 .path-body > .quiet { font-size: var(--text-label); }
 /* "Where this change is": the path's markers and rail, one stop per branch. */
 .trail .path-step { padding-bottom: .9rem; }

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Attention, CurrentVerdict, GateKind, PullRequestView, StepState } from "../model/change-model.js";
+import type { ChangeFixView } from "../model/fixer-model.js";
 import { formatElapsed, formatTimestamp, isAging } from "../model/duration.js";
 import { GateIcon, Glyph, StatusIcon } from "./icons.js";
 
@@ -77,6 +78,11 @@ export function AttentionNote(props: { attention: Attention }) {
     <span className="attention-mark" aria-hidden="true"><Glyph name="attention" /></span>
     <span><span className="visually-hidden">Needs a person: </span>{props.attention.label}</span>
   </p>;
+}
+
+/** Says in a list that an agent fixed, or is fixing, the pull request. */
+export function FixChip(props: { fix: ChangeFixView }) {
+  return <span className="chip fix-chip" title={props.fix.label}><StatusIcon tone={props.fix.tone} /><span className="chip-text">{props.fix.label}</span></span>;
 }
 
 export function StatePanel(props: { tone?: "neutral" | "error"; title: string; children?: ReactNode; busy?: boolean }) {

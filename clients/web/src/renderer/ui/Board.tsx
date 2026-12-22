@@ -4,7 +4,7 @@ import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
-import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
+import { AttentionNote, Elapsed, FixChip, GateBadge, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
 export type BoardLayout = "board" | "list";
 
@@ -95,6 +95,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     {change.attention ? <AttentionNote attention={change.attention} /> : null}
     <div className="card-chips">
       <VerdictBadge verdict={change.verdict} />
+      {change.fix ? <FixChip fix={change.fix} /> : null}
       {pr ? <span className="chip mono" title={pr.headBranch}><Glyph name="branch" /><span className="chip-text"><span className="visually-hidden">Head branch </span>{pr.headBranch}</span></span> : null}
     </div>
     <div className="card-foot">
@@ -132,6 +133,7 @@ export function ChangeRow(props: { change: ChangeView; now: number; showProject?
     <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} /> : "—"}</span>
     <a className="row-title stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>
     {change.attention ? <span className={`attention-chip attention-${change.attention.kind}`}><Glyph name="attention" /><span className="visually-hidden">Needs a person: </span>{change.attention.label}</span> : null}
+    {change.fix ? <FixChip fix={change.fix} /> : null}
     <span className="row-meta">
       {props.showProject ? <span className="chip"><Glyph name="project" />{change.projectName}</span> : null}
       {pr && !props.showProject ? <span className="chip mono row-branch" title={pr.headBranch}><Glyph name="branch" /><span className="chip-text">{pr.headBranch}</span></span> : null}

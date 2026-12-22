@@ -2,6 +2,7 @@ import type {
   PlaybookDeterministicCheckDto,
   PlaybookDto,
   PlaybookEvaluationDto,
+  PlaybookFixerRunDto,
   PlaybookGateKind,
   PlaybookManualMoveDto,
   PlaybookMilestoneDto,
@@ -72,6 +73,8 @@ export type ChangeSpec = Readonly<{
   agentAt?: string;
   /** The last hand-given move the server keeps for this Task. */
   manualMove?: Readonly<Omit<PlaybookManualMoveDto, "taskId" | "playbookRevision">>;
+  /** The runs of its steps' fixers, the newest first. */
+  fixerRuns?: readonly Readonly<Omit<PlaybookFixerRunDto, "id" | "taskId">>[];
 }>;
 
 export type ProjectSpec = Readonly<{
@@ -280,6 +283,9 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       lastManualMoves: project.changes.flatMap((change) => change.manualMove
         ? [{ taskId: change.taskId, playbookRevision: FIXTURE_PLAYBOOK_REVISION, ...change.manualMove }]
         : []),
+    } : {}),
+    ...(project.changes.some((change) => change.fixerRuns) ? {
+      fixerRuns: project.changes.flatMap((change) => (change.fixerRuns ?? []).map((run) => ({ ...run, id: `fix-${change.taskId}-${run.milestoneId}-${run.attempt}`, taskId: change.taskId }))),
     } : {}),
     stateRevision: 1,
   } : null;

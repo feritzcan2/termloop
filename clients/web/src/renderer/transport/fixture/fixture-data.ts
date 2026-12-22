@@ -12,6 +12,7 @@ const OID = {
   webhookHead: "9a0b1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3",
   ledgerHead: "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6",
   payoutHead: "b7c6d5e4f3a2918071625344a3b2c1d0e9f8a7b6",
+  payoutBlocked: "95ae202c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f12",
   feesHead: "e4d909c290d0fb1ca068ffaddf22cbd0a1b2c3d4",
   currencyOld: "3f9c2a1e5b7d40c8a1f2e3d4c5b6a7980112233a",
   currencyNew: "8b41d07c2e9f4a1b3c5d7e9f0a2b4c6d8e0f1a2b",
@@ -130,6 +131,12 @@ function payments(now: number): ProjectSpec {
         at: "merged-dev",
         headOid: OID.payoutHead,
         pullRequest: { ...repo, number: 412, headBranch: "feat/payout-schedule", baseBranch: "development", author: "mira-k" },
+        fixerRuns: [{
+          milestoneId: "pr-review", milestoneTitle: "PR review", teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer",
+          headCommit: OID.payoutBlocked, attempt: 1, startedAtEpochMs: now - 20 * H - 14 * M, finishedAtEpochMs: now - 20 * H - 9 * M,
+          outcome: "pushed", pushedCommit: OID.payoutHead, commands: { ran: 2, failed: 0, lastExitCode: 0 },
+          summary: "Return an empty schedule instead of an error for a merchant without payouts, and test it.",
+        }],
         answers: {
           "pr-review": {
             verdict: "passed",

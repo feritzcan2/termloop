@@ -14,7 +14,7 @@ import type {
   TeamAgentDto,
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
-import { stepFixer, type StepFixerView } from "./fixer-model.js";
+import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
@@ -128,6 +128,10 @@ export type ChangeView = Readonly<{
   /** The current step's answer was given for an older commit. */
   verdictOnOlderCommit: boolean;
   steps: readonly StepView[];
+  /** The agent that fixes, or fixed, the pull request at any step. */
+  fix: ChangeFixView | null;
+  /** Fixes pushed at steps that have since left the Playbook. */
+  removedStepFixes: readonly FixerRunView[];
   /** Where the change has landed, in order of arrival. Empty when the server
       reports no landing (an older server never reports one). */
   landings: readonly LandingView[];
@@ -356,6 +360,7 @@ export function changeView(
   const watches = snapshot.playbook?.watches ?? [];
   const facts = snapshot.changeFacts?.[task.id];
   const headOid = facts?.headOid ?? null;
+  const repository = candidate ? { owner: candidate.repositoryOwner, name: candidate.repositoryName } : null;
   const position = positionOf(task.id, snapshot);
   const currentIndex = position.kind === "step" ? position.index : position.kind === "done" ? milestones.length : -1;
 
@@ -384,7 +389,7 @@ export function changeView(
       rewindCount: progress?.rewindCount ?? 0,
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),
-      fixer: stepFixer(milestone, task.id, snapshot, agents),
+      fixer: stepFixer(milestone, task.id, snapshot, agents, repository),
     };
   });
 
@@ -427,6 +432,8 @@ export function changeView(
       : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
     verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
     steps,
+    fix: changeFix(task.id, snapshot),
+    removedStepFixes: removedStepFixes(milestones, task.id, snapshot, repository),
     landings,
     furthestBranch: landings.at(-1)?.branch ?? null,
     closedUnmerged,

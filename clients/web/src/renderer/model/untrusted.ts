@@ -47,6 +47,16 @@ export function shortCommit(oid: string | null | undefined): string | null {
   return oid.slice(0, 7).toLowerCase();
 }
 
+/** A commit's page on GitHub, or null unless the repository and the full
+    commit id are plain GitHub names. The repository must be the one the
+    server's pull-request source reported, never one an agent wrote. */
+export function githubCommitUrl(repository: Readonly<{ owner: string; name: string }> | null, oid: string | null | undefined): string | null {
+  if (!repository || !oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(oid)) return null;
+  const { owner, name } = repository;
+  if (!/^[A-Za-z0-9_-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(name) || /^\.{1,2}$/.test(name)) return null;
+  return `https://github.com/${owner}/${name}/commit/${oid.toLowerCase()}`;
+}
+
 /** `owner/repo#N` for a pull request. */
 export function pullRequestRef(owner: string, repository: string, number: number): string {
   return `${cleanLine(owner, 100)}/${cleanLine(repository, 100)}#${Number.isSafeInteger(number) ? number : "?"}`;

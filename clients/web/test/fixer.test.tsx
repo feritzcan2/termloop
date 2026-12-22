@@ -2,10 +2,11 @@ import type { PlaybookFixerRunDto, TeamAgentDto } from "@termloop/contract/curre
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { findChange } from "../src/renderer/model/board-model.js";
+import { findChange, projectBoard } from "../src/renderer/model/board-model.js";
 import { fixerRuns } from "../src/renderer/model/team-model.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { ChangeCard, ChangeRow } from "../src/renderer/ui/Board.js";
 import { ChangeDetailView } from "../src/renderer/ui/ChangeDetail.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -72,5 +73,91 @@ describe("a step's fixer on the change page", () => {
     const [shown, ...rest] = fixerRuns(snapshot([run({ outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" })]), FIXER.id);
     expect(rest).toEqual([]);
     expect(shown).toMatchObject({ taskId: TASK, label: "Pushed a commit", evidence: "bbbbbbb: Check the bound" });
+  });
+});
+
+describe("a pushed fix where the change is read", () => {
+  const PUSHED = "b".repeat(40);
+  const COMMIT_URL = `https://github.com/acme/payments-api/commit/${PUSHED}`;
+  const pushed = (change: Partial<PlaybookFixerRunDto> = {}) => run({
+    outcome: "pushed", finishedAtEpochMs: NOW - 5 * 60_000, pushedCommit: PUSHED, summary: "Check the bound", commands: { ran: 2, failed: 0, lastExitCode: 0 }, ...change,
+  });
+
+  it("is told above the evidence of a step the change has passed, whether or not the step still names the fixer", () => {
+    for (const named of [true, false]) {
+      const value = snapshot([pushed({ taskId: "task-payout" })], undefined, named);
+      const change = findChange(value, "proj-payments", "task-payout")!;
+      expect(change.steps[0]).toMatchObject({ milestoneId: "pr-review", state: "passed", isCurrent: false });
+      const html = renderToStaticMarkup(createElement(ChangeDetailView, { change, now: NOW }));
+      expect(html.indexOf("<strong>Fixed by Mender</strong>")).toBeGreaterThan(-1);
+      expect(html.indexOf("Fixed by Mender")).toBeLessThan(html.indexOf("Endpoint, schema and tests reviewed"));
+      for (const text of ["Check the bound", `href="${COMMIT_URL}"`, ">bbbbbbb</a>", "Ran 2 commands, last exit 0", "5m ago"]) expect(html).toContain(text);
+      // Told once: no list repeats a single run.
+      expect(html).not.toContain("Fixer runs");
+    }
+  });
+
+  it("stays visible when a later attempt pushed nothing", () => {
+    const html = page(snapshot([run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed", reason: "No change was made" }), pushed()]));
+    for (const text of ["Fixed by Mender", "Fixer runs", "Pushed nothing", "No change was made"]) expect(html).toContain(text);
+  });
+
+  it("is not lost when its step has left the Playbook", () => {
+    const html = page(snapshot([pushed({ milestoneId: "old-review", milestoneTitle: "Old review" })]));
+    for (const text of ["no longer in this Playbook", "Old review", "Fixed by Mender", COMMIT_URL]) expect(html).toContain(text);
+  });
+
+  it("links only to the pull request's own repository", () => {
+    const value = snapshot([pushed({ summary: "See https://evil.example/x" })]);
+    const withRepository = (change: (candidate: TeamsSnapshot["projects"][number]["pullRequestCandidates"][number]) => object | null): TeamsSnapshot => ({
+      ...value,
+      projects: value.projects.map((project) => ({ ...project, pullRequestCandidates: project.pullRequestCandidates.flatMap((candidate) => {
+        const changed = change(candidate);
+        return changed ? [{ ...candidate, ...changed }] : [];
+      }) })),
+    });
+    expect(page(value)).not.toContain('href="https://evil');
+    for (const other of [withRepository(() => null), withRepository(() => ({ repositoryName: "../x" }))]) {
+      const html = page(other);
+      expect(html).not.toContain("/commit/");
+      expect(html).toContain("bbbbbbb");
+    }
+  });
+});
+
+describe("a fix in the list of changes", () => {
+  const shown = (runs: PlaybookFixerRunDto[]) => {
+    const change = projectBoard(snapshot(runs).projects.find((value) => value.project.id === "proj-payments")!).columns.flatMap((column) => column.changes).find((value) => value.taskId === TASK)!;
+    return [ChangeRow, ChangeCard].map((view) => renderToStaticMarkup(createElement(view, { change, now: NOW })));
+  };
+  const pushed = run({ outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40) });
+
+  it("is one chip, and a fixer at work now comes first", () => {
+    const failed = run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed" });
+    const working = run({ id: "run-3", attempt: 3, startedAtEpochMs: NOW + 1 });
+    for (const [runs, label] of [
+      [[pushed], "Fixed by Mender"],
+      [[failed, pushed], "Fixed by Mender"],
+      [[working, failed, pushed], "Mender working"],
+      [[pushed, working], "Mender working"],
+    ] as const) {
+      for (const html of shown([...runs])) {
+        expect(html).toContain(`>${label}</span>`);
+        expect(html.match(/fix-chip/g)).toHaveLength(1);
+      }
+    }
+  });
+
+  it("is absent without a fix, and shows the agent's name as text", () => {
+    for (const runs of [[], [run({ outcome: "nothingPushed" })]]) for (const html of shown(runs)) expect(html).not.toContain("fix-chip");
+    for (const html of shown([{ ...pushed, teamAgentName: "<b>x</b>\u202e" }])) {
+      expect(html).toContain("Fixed by &lt;b&gt;x&lt;/b&gt;");
+      expect(html).not.toMatch(/<b>|\u202e/);
+    }
+  });
+
+  it("is in the fixture dashboard", () => {
+    const board = projectBoard(demoSnapshot(NOW).projects.find((value) => value.project.id === "proj-payments")!);
+    expect(board.columns.flatMap((column) => column.changes).filter((change) => change.fix).map((change) => [change.taskId, change.fix!.label])).toEqual([["task-payout", "Fixed by Code Fixer"]]);
   });
 });
