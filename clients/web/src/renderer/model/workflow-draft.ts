@@ -31,13 +31,14 @@ function withFields(step: PlaybookMilestoneDto, change: StepChange): PlaybookMil
   return Object.fromEntries(Object.entries({ ...step, ...change }).filter(([, value]) => value !== undefined)) as unknown as PlaybookMilestoneDto;
 }
 
-/** The server gives a new step its routine, so there is none to name yet. */
-export function addStep(draft: PlaybookDto, id: string): PlaybookDto {
+/** Puts a new step at place `at`, or last. The server gives it its routine,
+    so there is none to name yet. */
+export function addStep(draft: PlaybookDto, id: string, at = draft.milestones.length): PlaybookDto {
   const step: PlaybookMilestoneDto = {
     id, title: "New step", gate: "automatic", routineId: "", retryDelaySeconds: 600, completeWhen: "",
     whileWaiting: { mode: "off", instructions: "" }, approver: null, deterministicCheck: null, agentReport: "off",
   };
-  return { ...draft, milestones: [...draft.milestones, step] };
+  return { ...draft, milestones: [...draft.milestones.slice(0, at), step, ...draft.milestones.slice(at)] };
 }
 
 /** Exits that led to the step keep naming it, which `workflowProblems` then

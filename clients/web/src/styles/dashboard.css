@@ -64,7 +64,7 @@ svg { flex: none; }
   display: inline-grid; place-items: center; width: 1.45rem; height: 1.45rem; border-radius: var(--radius-md);
   background: var(--foreground); color: var(--app-shell); font-size: var(--text-caption); font-weight: 700;
 }
-.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding-top: .35rem; }
+.side-nav { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding-top: .35rem; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
 .nav-section {
   margin: 1.1rem .55rem .3rem; font-size: var(--text-caption); font-weight: 500; color: var(--faint-foreground);

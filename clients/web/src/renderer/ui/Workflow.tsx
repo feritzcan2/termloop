@@ -102,9 +102,9 @@ function Workflow(props: PageProps & Readonly<{ playbook: PlaybookDto }>) {
   const problems = useMemo(() => [...unsaved ? workflowProblems(draft, agents) : [], ...refusal ? [refusal] : []], [unsaved, draft, agents, refusal]);
   const blocked = problems.length > 0 && refusal === null;
   const counts = flowCounts(props.project.runtime);
-  const add = () => {
+  const add = (at?: number) => {
     const stepId = newStepId();
-    change(addStep(draft, stepId));
+    change(addStep(draft, stepId, at));
     setSelected(stepId);
   };
   const saving = useRef(false);
@@ -125,8 +125,10 @@ function Workflow(props: PageProps & Readonly<{ playbook: PlaybookDto }>) {
     });
   };
 
-  const index = draft.milestones.findIndex((step) => step.id === selected);
-  const step = draft.milestones[index];
+  const steps = draft.milestones;
+  const full = steps.length >= STEPS_MAX;
+  const index = steps.findIndex((step) => step.id === selected);
+  const step = steps[index];
   const panel = step ? { playbook: draft, step, index, agents, checks: checks.kind === "ready" ? checks.value.checks : null, onClose: () => setSelected(null) } : null;
   const entries = draft.maxStepEntries ?? STEP_ENTRIES_DEFAULT;
   return <>
@@ -148,21 +150,24 @@ function Workflow(props: PageProps & Readonly<{ playbook: PlaybookDto }>) {
     {blocked ? <p className="access-notice" role="status">{problems.length === 1 ? "One thing" : `${problems.length} things`} to fix before this can be saved: {problems.map((problem) => problemPlace(draft, problem)).join(", ")}.</p> : null}
     {saved && !unsaved ? <p className="decide-done" role="status">Saved.</p> : null}
     {edit ? null : <p className="field-hint">Only an admin can change the workflow.</p>}
-    <div className={`workflow-layout${panel ? " with-panel" : ""}`}>
-      <div className="workflow-main">
-        <WorkflowFlow playbook={draft} agents={agents} trackedBranches={trackedBranches(props.project)} counts={counts} problems={problems} selected={selected} onSelect={(value) => setSelected(value === selected ? null : value)} />
-        {edit ? <div className="access-actions workflow-tools">
-          <button type="button" className="button" disabled={busy || draft.milestones.length >= STEPS_MAX} onClick={add}>Add step</button>
+    <WorkflowFlow
+      playbook={draft} agents={agents} trackedBranches={trackedBranches(props.project)} counts={counts} problems={problems}
+      selected={selected} onSelect={(value) => setSelected(value === selected ? null : value)} onInsert={edit && !busy && !full ? add : undefined}
+    />
+    {!panel ? steps.length ? <p className="workflow-hint">Select a step to see {edit ? "and change " : ""}its question and where its answers lead.</p> : null : edit
+      ? <StepEditor key={panel.step.id} {...panel} problems={problems.filter((problem) => problem.stepId === panel.step.id)} waiting={counts?.steps.get(panel.step.id) ?? 0} disabled={busy} onChange={change} />
+      : <StepPanel key={panel.step.id} {...panel} />}
+    <div className="workflow-tools">
+      {edit ? <>
+        <button type="button" className="button" disabled={busy || full} onClick={() => add()}>Add step</button>
+        <span>
           <label htmlFor={`${id}-entries`}>A step is entered at most</label>
           <select id={`${id}-entries`} className="setup-select" value={entries} disabled={busy} onChange={(event) => change(chooseStepEntries(draft, base, Number(event.target.value)))}>
             {Array.from({ length: STEP_ENTRIES_MAX }, (_, at) => <option key={at} value={at + 1}>{at + 1}</option>)}
           </select>
-          <span>{entries === 1 ? "time" : "times"} by one change; after that it stops and needs a person.</span>
-        </div> : <p className="field-hint workflow-tools">A step is entered at most {entries} {entries === 1 ? "time" : "times"} by one change; after that it stops and needs a person.</p>}
-      </div>
-      {!panel ? null : edit
-        ? <StepEditor key={panel.step.id} {...panel} problems={problems.filter((problem) => problem.stepId === panel.step.id)} waiting={counts?.steps.get(panel.step.id) ?? 0} disabled={busy} onChange={change} />
-        : <StepPanel key={panel.step.id} {...panel} />}
+          {entries === 1 ? "time" : "times"} by one change; after that it stops and needs a person.
+        </span>
+      </> : <span>A step is entered at most {entries} {entries === 1 ? "time" : "times"} by one change; after that it stops and needs a person.</span>}
     </div>
     <CheckLibrary projectId={playbook.projectId} checks={checks} edit={edit} onListed={(value) => setChecks({ kind: "ready", value })} onReload={reload} />
   </>;

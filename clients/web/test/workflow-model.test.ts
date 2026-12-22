@@ -5,7 +5,7 @@ import { projectBoard, findChange } from "../src/renderer/model/board-model.js";
 import { decisionChoices } from "../src/renderer/model/decision-plan.js";
 import { addStep, applyCheck, askOwnQuestion, chooseExit, chooseStepEntries, exitChoice, moveStep, removeStep, stepCheck, workflowProblems, writeBaseBranch, writeQuestion } from "../src/renderer/model/workflow-draft.js";
 import { exitProblems, noTarget, yesTarget } from "../src/renderer/model/workflow-exits.js";
-import { workflowFlow } from "../src/renderer/model/workflow-flow.js";
+import { flowLayout, flowLinePaths, ownPoints, type FlowBox, type FlowLayout } from "../src/renderer/model/workflow-flow.js";
 import { passedMilestoneCount, type ConnectionIdentity } from "../src/renderer/state/decision.js";
 import { PLAYBOOK_CHANGED } from "../src/renderer/state/step-agents.js";
 import { daemonWorkflow } from "../src/renderer/transport/daemon/workflow.js";
@@ -51,28 +51,123 @@ describe("what keeps steps from being walked, by the server's rules", () => {
 });
 
 describe("the flow", () => {
-  it("draws the next step as an arrow, any other exit in a lane, and a wait as neither", () => {
-    const value = playbook({ id: "a", onYes: goTo("c") }, { id: "b", onNo: goTo("a") }, { id: "c", onYes: { kind: "done" }, onNo: goTo("b") }, { id: "d", onNo: { kind: "stop" } });
-    const flow = workflowFlow(value);
-    expect(flow.steps.map((step) => step.arrowDown)).toEqual([false, true, false, true]);
-    expect(flow.steps[0]!.no).toEqual({ kind: "stay" });
-    expect(flow.lanes.map(({ lane: _lane, ...edge }) => edge).sort((left, right) => left.from - right.from || left.answer.localeCompare(right.answer))).toEqual([
-      { from: 0, to: 2, answer: "yes" }, { from: 1, to: 0, answer: "no" }, { from: 2, to: 1, answer: "no" }, { from: 2, to: 4, answer: "yes" }, { from: 3, to: 5, answer: "no" },
-    ]);
-    // No two lines to different places share a lane where they would overlap.
-    for (const left of flow.lanes) for (const right of flow.lanes) {
-      if (left === right || left.lane !== right.lane || (left.to === right.to && left.answer === right.answer)) continue;
-      expect(Math.max(left.from, left.to) < Math.min(right.from, right.to) || Math.max(right.from, right.to) < Math.min(left.from, left.to)).toBe(true);
+  type Rect = Readonly<{ left: number; right: number; top: number; bottom: number }>;
+  const rect = (box: FlowBox): Rect => ({ left: box.x, right: box.x + box.width, top: box.y, bottom: box.y + box.height });
+  const apart = (a: Rect, b: Rect) => a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+  const labelRect = ({ x, y, width, height }: FlowBox) => rect({ x: x - width / 2, y: y - height / 2, width, height });
+  /** Each stretch of a line, a hair short of its ends, which touch boxes. */
+  const stretches = (points: readonly { x: number; y: number }[]) => points.slice(1).map((to, index): Rect => {
+    const from = points[index]!;
+    const [dx, dy] = [Math.sign(to.x - from.x) * .5, Math.sign(to.y - from.y) * .5];
+    return { left: Math.min(from.x + dx, to.x - dx), right: Math.max(from.x + dx, to.x - dx), top: Math.min(from.y + dy, to.y - dy), bottom: Math.max(from.y + dy, to.y - dy) };
+  });
+  const boxes = (flow: FlowLayout) => [flow.start, flow.done, ...flow.stopped ? [flow.stopped] : [], ...flow.steps, ...flow.steps.flatMap((step) => step.action ?? [])];
+
+  function expectClean(flow: FlowLayout) {
+    const solid = boxes(flow).map(rect);
+    solid.forEach((box, index) => {
+      expect(box.left >= 0 && box.top >= 0 && box.right <= flow.width && box.bottom <= flow.height).toBe(true);
+      for (const other of solid.slice(index + 1)) expect(apart(box, other)).toBe(true);
+    });
+    const labels = flow.lines.flatMap((line) => line.label ? [{ line, box: labelRect(line.label) }] : []);
+    labels.forEach(({ box }, index) => {
+      for (const other of [...solid, ...labels.slice(index + 1).map((label) => label.box)]) expect(apart(box, other)).toBe(true);
+    });
+    for (const line of flow.lines) {
+      for (const piece of stretches(line.points)) {
+        for (const box of solid) expect(apart(piece, box)).toBe(true);
+      }
+      for (const piece of stretches(ownPoints(line))) {
+        for (const label of labels) {
+          // Lines that merge share their lane, so the labels on it too.
+          if (label.line === line || (label.line.kind === line.kind && label.line.points.at(-1)!.x === line.points.at(-1)!.x)) continue;
+          expect(apart(piece, label.box)).toBe(true);
+        }
+      }
+    }
+  }
+
+  const WIDTHS = [null, 500, 1116, 1400, 2400];
+  const drawn = (flow: FlowLayout) => flow.lines.filter((line) => line.kind !== "next").map((line) => [line.step, line.kind, line.label?.text]);
+
+  it("puts Start, the steps and Done on one rail, joined by plain lines, and a wait by none", () => {
+    for (const count of [0, 1, 3, 5, 24]) for (const width of WIDTHS) {
+      const flow = flowLayout(steps(...Array.from({ length: count }, (_, index) => ({ id: `s${index}` }))), width);
+      expectClean(flow);
+      expect(drawn(flow)).toEqual([]);
+      expect(flow.lines).toHaveLength(count + 1);
+      expect(flow.gaps).toHaveLength(count + 1);
+      expect(flow.stopped).toBeNull();
+      const middles = [flow.start, ...flow.steps, flow.done].map((box) => box.y + box.height / 2);
+      expect(new Set(middles).size).toBe(1);
+      expect(new Set(flow.steps.map((step) => step.width)).size).toBeLessThanOrEqual(1);
     }
   });
 
-  it("joins the lines of steps that stop into one lane, and draws none to a missing step", () => {
-    const stopping = workflowFlow(playbook({ id: "a", onNo: { kind: "stop" } }, { id: "b", onNo: { kind: "stop" } }));
-    expect(stopping.lanes).toHaveLength(2);
-    expect(new Set(stopping.lanes.map((lane) => lane.lane)).size).toBe(1);
+  it("fits five steps into a laptop's page, and scrolls at a readable size when there is no room", () => {
+    const five = steps({ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }, { id: "e" });
+    expect(flowLayout(five, 1116).width).toBeLessThanOrEqual(1116.5);
+    expect(flowLayout(five, 1400).width).toBeLessThanOrEqual(1400.5);
+    expect(flowLayout(five, 5000).steps[0]!.width).toBe(208);
+    expect(flowLayout(five, 500).steps[0]!.width).toBeGreaterThan(170);
+  });
+
+  it("draws jumps ahead above the rail, jumps back below it, and a stop to its own end", () => {
+    const flow = flowLayout(steps({ id: "a", onYes: goTo("c") }, { id: "b", onNo: goTo("a") }, { id: "c", onYes: { kind: "done" }, onNo: goTo("b") }, { id: "d", onNo: { kind: "stop" } }), 1400);
+    expectClean(flow);
+    expect(drawn(flow).sort()).toEqual([[0, "yes", "yes"], [1, "no", "no"], [2, "no", "no"], [2, "yes", "yes"], [3, "no", "no"]]);
+    expect(flow.lines.filter((line) => line.kind === "next").map((line) => line.step)).toEqual([null, 1, 3]);
+    const { y, height } = flow.steps[0]!;
+    for (const line of flow.lines) {
+      const lane = line.points[1]!.y;
+      if (line.kind === "yes") expect(lane).toBeLessThan(y);
+      if (line.kind === "no") expect(lane).toBeGreaterThan(y + height);
+    }
+    expect(flow.lines.find((line) => line.step === 3 && line.kind === "no")!.points.at(-1)).toEqual({ x: flow.stopped!.x, y: flow.stopped!.y + flow.stopped!.height / 2 });
+  });
+
+  it("joins lines to the same end, and draws none to a missing step or to itself", () => {
+    const stopping = flowLayout(steps({ id: "a", onNo: { kind: "stop" } }, { id: "b", onNo: { kind: "stop" } }), null);
+    const lines = stopping.lines.filter((line) => line.kind === "no");
+    expect(lines.map((line) => line.joins)).toEqual([false, true]);
+    expect(new Set(lines.map((line) => line.points[1]!.y)).size).toBe(1);
     const missing = steps({ id: "a", onYes: goTo("gone"), onNo: goTo("gone") });
     expect([yesTarget(missing, 0), noTarget(missing, 0)]).toEqual([{ kind: "missing" }, { kind: "missing" }]);
-    expect(workflowFlow(playbook({ id: "a", onYes: goTo("gone"), onNo: goTo("a") })).lanes).toEqual([]);
+    expect(flowLayout(steps({ id: "a", onYes: goTo("gone"), onNo: goTo("a") }), null).lines.map((line) => line.kind)).toEqual(["next"]);
+    // A change stopped before the exit was taken away still stands there.
+    expect(flowLayout(steps({ id: "a" }), null, 1).stopped).not.toBeNull();
+  });
+
+  it("puts an Action below its step, joined both ways, and leaves from it when it could not fix", () => {
+    const flow = flowLayout(steps({ id: "a" }, { id: "b", fixerTeamAgentId: "fixer", onNo: goTo("a") }), 1000);
+    expectClean(flow);
+    const step = flow.steps[1]!;
+    expect(step.action!.x + step.action!.width / 2).toBe(step.x + step.width / 2);
+    expect(drawn(flow)).toEqual([[1, "no", "no"], [1, "again", "asks again"], [1, "no", "not fixed"]]);
+    expect(flow.lines.at(-1)!.points[0]!.y).toBe(step.action!.y + step.action!.height);
+  });
+
+  it("keeps lines off every box and label however the exits cross", () => {
+    // A fixed sequence, so a failure can be repeated.
+    let seed = 7;
+    const pick = (below: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor(seed / 65_536) % below; };
+    for (let round = 0; round < 120; round += 1) {
+      const count = round % 10 === 0 ? 24 : 2 + pick(6);
+      const exits = Array.from({ length: count }, (_, index) => {
+        const other = () => goTo(`s${pick(count)}`);
+        const [yes, no] = [pick(4), pick(4)];
+        return {
+          id: `s${index}`, ...(pick(3) === 0 ? { fixerTeamAgentId: "fixer" } : {}),
+          ...(yes === 0 ? { onYes: { kind: "done" as const } } : yes === 1 ? { onYes: other() } : {}),
+          ...(no === 0 ? { onNo: { kind: "stop" as const } } : no === 1 ? { onNo: other() } : {}),
+        };
+      });
+      expectClean(flowLayout(steps(...exits), WIDTHS[round % WIDTHS.length]!));
+    }
+  });
+
+  it("ends a line in an arrowhead whose tip is its last point", () => {
+    expect(flowLinePaths([{ x: 0, y: 0 }, { x: 0, y: 20 }, { x: 50, y: 20 }])).toEqual({ line: "M0 0L0 12Q0 20 8 20L43 20", arrow: "M50 20L43 24L43 16Z" });
   });
 });
 
@@ -99,6 +194,7 @@ describe("editing a draft", () => {
     expect(moveStep(base, "b", -1).milestones.map((step) => step.id)).toEqual(["b", "a", "c"]);
     expect(moveStep(base, "a", -1)).toBe(base);
     expect(workflowProblems(addStep(base, "new"), [])).toEqual([{ stepId: "new", text: "Write the question." }]);
+    expect(addStep(base, "new", 1).milestones.map((step) => step.id)).toEqual(["a", "new", "b", "c"]);
     const texts = workflowProblems(removeStep(FULL, "pr-review"), []).map((problem) => problem.text);
     expect(texts.some((text) => text.includes("send-back rule"))).toBe(true);
     const many = Array.from({ length: 25 }, (_, index) => ({ id: `s${index}` }));

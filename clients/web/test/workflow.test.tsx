@@ -42,7 +42,7 @@ async function show(options: Readonly<{ project?: typeof PAYMENTS; playbook?: Pl
   })));
 }
 
-const cards = () => [...host.querySelectorAll<HTMLElement>(".flow-card")];
+const cards = () => [...host.querySelectorAll<HTMLElement>(".flow-node")];
 const button = (text: string) => [...host.querySelectorAll("button")].find((value) => value.textContent === text)!;
 const press = (value: HTMLElement) => act(async () => value.click());
 const open = (step: number) => press(cards()[step]!.querySelector("button")!);
@@ -57,20 +57,31 @@ const write = (value: HTMLElement, text: string) => act(async () => {
 });
 
 describe("the flow", () => {
-  it("writes every exit on its step, labels every line, and shows live counts", async () => {
+  it("draws only the exits that are not the default, says every exit in words, and shows live counts", async () => {
     await show({ project: MOBILE, admin: false });
-    expect(host.querySelector(".flow-start")!.textContent).toBe("Starts when a PR opens against main");
-    expect(cards()[0]!.textContent).toContain("yes → 2 · Merged to main");
-    expect(cards()[0]!.textContent).toContain("no → Stopped, needs a person");
-    expect(cards()[1]!.textContent).toContain("no: wait, ask again");
-    expect(cards()[2]!.textContent).toContain("yes → Done");
-    expect(cards()[2]!.textContent).toContain("no → 1 · PR review");
-    expect(host.querySelector(".flow-action")!.textContent).toBe("no Action: Code Fixer pushes a fixfixed → ask againnot fixed → Stopped, needs a person");
-    expect([...host.querySelectorAll(".flow-lane")].map((lane) => [lane.className, lane.textContent])).toEqual([["flow-lane no up", "no"], ["flow-lane no down", "no"]]);
-    expect(host.querySelectorAll(".flow-next")).toHaveLength(3);
-    expect([...host.querySelectorAll(".flow-count")].map((count) => count.textContent)).toEqual(["0 waiting", "0 waiting", "1 waiting", "1 change", "1 change"]);
+    expect(host.querySelector(".flow-end.start")!.getAttribute("title")).toBe("Starts when a PR opens against main");
+    const said = cards().map((card) => document.getElementById(card.querySelector("button")!.getAttribute("aria-describedby")!)!.textContent!);
+    expect(said[0]).toContain("If yes: 2 · Merged to main. If no: Code Fixer pushes a fix and the question is asked again. If it is not fixed: Stopped, needs a person.");
+    expect(said[1]).toContain("If no: wait, ask again.");
+    expect(said[2]).toContain("If yes: Done. If no: 1 · PR review.");
+    expect(cards().map((card) => card.querySelector(".flow-again") !== null)).toEqual([false, true, false]);
+    expect(host.querySelector(".flow-action")!.textContent).toBe("Code Fixerpushes a fix");
+    expect([...host.querySelectorAll(".flow-label")].map((label) => label.textContent).sort()).toEqual(["asks again", "no", "no", "not fixed"]);
+    expect(host.querySelectorAll(".flow-canvas .flow-line.next")).toHaveLength(4);
+    // A zero is only read out.
+    expect([...host.querySelectorAll(".flow-count")].map((count) => count.textContent)).toEqual(["1 waiting", "1 change", "1 change"]);
+    expect(cards()[0]!.textContent).toContain("0 waiting");
     expect(host.querySelector(".flow-end.stopped a")!.getAttribute("href")).toBe("#/projects/proj-mobile?attention&list");
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
+  });
+
+  it("marks the selected step's own lines, and draws no end nothing leads to", async () => {
+    await show();
+    expect(host.querySelector(".flow-end.stopped")).toBeNull();
+    expect(host.querySelector(".flow-line.own")).toBeNull();
+    await open(1);
+    expect(cards()[1]!.querySelector("button")!.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelectorAll(".flow-line.own")).toHaveLength(1);
   });
 
   it("lets a viewer look at a step but change nothing", async () => {
@@ -79,6 +90,7 @@ describe("the flow", () => {
     const panel = host.querySelector(".step-panel")!;
     expect(panel.textContent).toContain("Action on noCode Fixer pushes a fix");
     expect(panel.querySelector("input, select, textarea")).toBeNull();
+    expect(host.querySelector(".flow-insert")).toBeNull();
     for (const text of ["Save workflow", "Add step", "New Check"]) expect(button(text)).toBeUndefined();
     expect(host.textContent).toContain("Only an admin can change the workflow.");
     expect(host.textContent).toContain("Release note written");
@@ -101,6 +113,14 @@ describe("editing", () => {
     expect(host.textContent).toContain("Saved.");
     expect(host.textContent).not.toContain("Unsaved changes");
     expect(cards()[0]!.textContent).toContain("Review");
+  });
+
+  it("puts a new step where the plus on the line is", async () => {
+    await show();
+    await press(host.querySelector<HTMLElement>('[aria-label="Insert a step before 2 · Merged to development"]')!);
+    expect(cards()).toHaveLength(6);
+    expect(cards()[1]!.textContent).toContain("New step");
+    expect(host.querySelector(".step-panel h3")!.textContent).toBe("2 · New step");
   });
 
   it("marks the steps that led to a removed one, and does not save until they are fixed", async () => {
