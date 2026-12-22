@@ -402,6 +402,89 @@ fn an_unattended_claude_evaluator_runs_once_in_print_mode_with_read_only_tools()
     assert!(manifest.contains("builtin.agent.playbook-evaluator-headless"));
 }
 
+/// Whether a Claude permission rule `Bash(<pattern>)` matches `command`,
+/// where `*` stands for any run of characters.
+fn bash_rule_matches(rule: &str, command: &str) -> bool {
+    fn glob(pattern: &[u8], text: &[u8]) -> bool {
+        match pattern.split_first() {
+            None => text.is_empty(),
+            Some((b'*', rest)) => (0..=text.len()).any(|skip| glob(rest, &text[skip..])),
+            Some((byte, rest)) => text.first() == Some(byte) && glob(rest, &text[1..]),
+        }
+    }
+    rule.strip_prefix("Bash(")
+        .and_then(|rule| rule.strip_suffix(')'))
+        .is_some_and(|pattern| glob(pattern.as_bytes(), command.as_bytes()))
+}
+
+#[test]
+fn an_unattended_evaluator_is_told_the_pull_request_form_its_rules_allow() {
+    let launch = headless_launch("claude", "plan").unwrap();
+    let prompt = launch.delivered_prompt().unwrap();
+    // The number is given on its own, and the prompt names the number form
+    // and never sends `gh` to the URL.
+    assert!(prompt.contains("- Pull request number: 7\n"));
+    assert!(prompt.contains("`gh pr diff <number>`"));
+    assert!(prompt.contains("refuses a pull request URL"));
+    assert!(!prompt.contains("with the pull request URL"));
+    let args = launch.args();
+    let allowed = value_after(args, "--allowedTools")[0]
+        .split(',')
+        .collect::<Vec<_>>();
+    let denied = value_after(args, "--disallowedTools")[0]
+        .split(',')
+        .collect::<Vec<_>>();
+    let permitted = |command: &str| {
+        allowed.iter().any(|rule| bash_rule_matches(rule, command))
+            && !denied.iter().any(|rule| bash_rule_matches(rule, command))
+    };
+    for command in [
+        "gh pr view 7 --json state,headRefOid,reviews",
+        "gh pr diff 7",
+        "gh pr checks 7",
+    ] {
+        assert!(permitted(command), "{command}");
+    }
+    for command in [
+        "gh pr view https://github.com/acme/widgets/pull/7 --json state",
+        "gh pr diff acme/widgets#7",
+        "gh pr checks 7 -R acme/widgets",
+        "gh pr view 7 --repo acme/widgets",
+        "GH_REPO=other/repo gh pr view 7",
+    ] {
+        assert!(!permitted(command), "{command}");
+    }
+}
+
+#[test]
+fn a_reference_without_a_number_renders_the_number_as_null() {
+    for reference in [None, Some("acme/widgets"), Some("acme/widgets#x7")] {
+        let mut context = task_context();
+        context.pull_request_reference = reference.map(str::to_owned);
+        let launch = termloop_invocation::playbook_evaluator_with_task_context(
+            "claude",
+            "/tmp/project",
+            &AgentLaunchSelection::default(),
+            AgentConversationLaunch::Fresh { resume_ref: None },
+            None,
+            AgentMcpLaunch {
+                endpoint: "http://127.0.0.1:4567/mcp",
+                token: "private-test-token",
+                claude_config_path: "/tmp/agent-mcp.json",
+                profile: AgentMcpProfile::PlaybookEvaluator,
+            },
+            false,
+            &context,
+        )
+        .unwrap();
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(
+            prompt.contains("- Pull request number: null\n"),
+            "{reference:?}"
+        );
+    }
+}
+
 #[test]
 fn an_unattended_codex_evaluator_runs_codex_exec_in_the_read_only_sandbox() {
     let launch = headless_launch("codex", "plan").unwrap();

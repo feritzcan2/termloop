@@ -140,6 +140,11 @@ pub enum CoreError {
     TrackerReportStale,
     #[error("Routine report is invalid")]
     TrackerReportInvalid,
+    /// A well-formed Playbook verdict whose write the store refused, named
+    /// by the records that refused it. The name is a fixed label, never
+    /// record contents.
+    #[error("Playbook verdict not recorded: refused by {refused_by}")]
+    PlaybookVerdictNotRecorded { refused_by: &'static str },
     #[error("no Task is waiting at this pipeline step right now")]
     PlaybookStepIdle,
     #[error("this Session is not the Agent of a Task on an active Playbook")]

@@ -943,8 +943,10 @@ impl CoreRuntime {
                         && (session.lifecycle_state != "running"
                             || session.runtime_epoch != evaluation.runtime_epoch)
                 });
-                let reason = if exited {
+                let reason = if exited && evaluation.source_session_id.is_some() {
                     "The fork agent exited before recording a result."
+                } else if exited {
+                    "The evaluator exited before recording a result."
                 } else if evaluation.report_rejected {
                     "The check changed before its result was recorded, so the step will be checked again."
                 } else if self.validate_playbook_evaluation(evaluation, now).is_err() {
@@ -952,10 +954,16 @@ impl CoreRuntime {
                 } else {
                     return None;
                 };
-                Some((id.clone(), reason))
+                // A fresh evaluator that read its step and then ended without
+                // a recorded verdict did start, so "could not start" would be
+                // the wrong reason and would hide the answer the step already
+                // has. Its claim is handed back to wait the step's retry delay.
+                let ended_after_reading =
+                    exited && evaluation.read && evaluation.source_session_id.is_none();
+                Some((id.clone(), reason, ended_after_reading))
             })
             .collect::<Vec<_>>();
-        for (id, reason) in stale {
+        for (id, reason, ended_after_reading) in stale {
             self.interrupt_evaluation_record(
                 &id,
                 termloop_domain::PlaybookEvaluationOutcome::Interrupted,
@@ -967,7 +975,26 @@ impl CoreRuntime {
                 .get(&id)
                 .filter(|evaluation| evaluation.report_rejected)
                 .cloned();
-            if let Some(evaluation) = rejected {
+            let ended = self
+                .playbook_evaluation
+                .evaluations
+                .get(&id)
+                .filter(|_| ended_after_reading)
+                .cloned();
+            if let Some(evaluation) = ended {
+                let retry_delay_ms = self
+                    .claimed_step_milestone(&evaluation.capability)
+                    .map_or(0, |milestone| {
+                        milestone.retry_delay_seconds.saturating_mul(1_000)
+                    });
+                self.postpone_playbook_step(
+                    &evaluation.capability,
+                    now.saturating_add(retry_delay_ms),
+                );
+                self.playbook_evaluation.evaluations.remove(&id);
+                self.mcp_authorizer.remove(&evaluation.session_id);
+                self.pending_agent_forks.remove(&evaluation.session_id);
+            } else if let Some(evaluation) = rejected {
                 // The fork worked and answered a question that no longer
                 // matched. Hand the claim back so the step is asked again on
                 // its own cadence instead of waiting for another fork.

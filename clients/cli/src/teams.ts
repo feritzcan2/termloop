@@ -478,10 +478,14 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
         lines.push(`  - ${task(taskId)}: being evaluated now (${plain(evaluation.mode)}${evaluation.sessionId ? `, session ${plain(evaluation.sessionId)}` : ""})`);
       } else if (!progress) {
         lines.push(`  - ${task(taskId)}: not checked yet`);
-      } else {
+      }
+      // A recorded answer stays visible until a newer one replaces it, also
+      // while a later attempt is running or could not run.
+      if (progress) {
         const on = progress.waitingOn ? `, waiting on ${plain(progress.waitingOn.kind)}${progress.waitingOn.reference ? ` ${plain(progress.waitingOn.reference)}` : ""}` : "";
         const fallback = progress.deterministicFallback ? `, check fell back: ${plain(progress.deterministicFallback)}` : "";
-        lines.push(`  - ${task(taskId)}: ${plain(progress.verdict)} by ${plain(progress.evaluator)}${on}${fallback}; next check ${when(progress.nextAttemptAtEpochMs)}`);
+        const answer = `${plain(progress.verdict)} by ${plain(progress.evaluator)}${on}${fallback}; next check ${when(progress.nextAttemptAtEpochMs)}`;
+        lines.push(evaluation ? `    Last result: ${answer}` : `  - ${task(taskId)}: ${answer}`);
         if (progress.evidence) lines.push(`    Evidence: ${plain(progress.evidence)}`);
       }
     }

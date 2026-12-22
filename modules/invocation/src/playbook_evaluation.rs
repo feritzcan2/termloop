@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 2,
+    version: 3,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -24,7 +24,7 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
 
 pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-headless",
-    version: 1,
+    version: 2,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
     ),
@@ -393,6 +393,11 @@ fn bind_task_context(
             ),
         ),
         (
+            "pull_request_number",
+            pull_request_number(context.pull_request_reference.as_deref())
+                .map_or_else(|| "null".to_owned(), |number| number.to_string()),
+        ),
+        (
             "pull_request_url",
             untrusted(
                 context.pull_request_url.as_deref(),
@@ -421,6 +426,17 @@ fn bind_task_context(
             .collect(),
         rendered.trim_end().to_owned(),
     ))
+}
+
+/// The number of an `OWNER/REPO#N` pull request reference: the one form of
+/// it a headless evaluator's `gh` accepts, since every other form names a
+/// repository and is refused.
+fn pull_request_number(reference: Option<&str>) -> Option<u64> {
+    let (_, number) = reference?.trim().rsplit_once('#')?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok().filter(|number| *number > 0)
 }
 
 /// `value` cut to at most `max_bytes` on a character boundary.

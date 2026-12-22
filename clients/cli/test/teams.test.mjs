@@ -355,6 +355,22 @@ test("playbook runtime says where each Task stands and why it waits", async () =
   assert.deepEqual(client.calls.map((call) => call.method).sort(), ["playbook.get", "playbook.runtime", "task.list"]);
 });
 
+test("a recorded result stays visible while a later attempt could not run", async () => {
+  const client = fakeClient({
+    "playbook.get": { playbook: { revision: 1, activePipelineName: "PR", milestones: [{ id: "a", title: "PR review" }], savedPipelines: [] }, stateRevision: 1 },
+    "playbook.runtime": {
+      processingTaskIds: [], activePipelineName: "PR", evaluation: null, processingTaskId: null, doneTaskIds: [], stateRevision: 1,
+      evaluations: [{ routineId: "r", taskId: "t1", mode: "waitingForTaskAgent", sessionId: null, sourceSessionId: null, reason: "evaluatorUnavailable" }],
+      steps: [{ milestoneId: "a", routineId: "r", waitingTaskIds: ["t1"], agentReports: [], nextAttemptAtEpochMs: null, progress: [{ taskId: "t1", verdict: "blocked", evaluator: "routine", deterministicFallback: null, evidence: "The pull request diff could not be read.", decidedAtEpochMs: 0, nextAttemptAtEpochMs: 0, waitingOn: { kind: "connector", reference: "github" } }] }],
+    },
+    "task.list": { items: [{ id: "t1", title: "Fix login" }] },
+  });
+  const output = await runTeams(client, parseTeamsArgs("playbook-runtime", ["--project", PROJECT]), noFile);
+  assert.match(output.human, /- Fix login \(t1\): cannot be evaluated: .*\(evaluatorUnavailable\)/);
+  assert.match(output.human, /Last result: blocked by routine, waiting on connector github; next check/);
+  assert.match(output.human, /Evidence: The pull request diff could not be read\./);
+});
+
 test("daemon text is printed without control, line-break, or bidi characters", async () => {
   const hostile = "Evil\u001b[2J\u001b]0;pwned\u0007\u009b31m name\u202egnp.exe\r\nsecond";
   assert.equal(plain(hostile), "Evil[2J]0;pwned31m namegnp.exe second");

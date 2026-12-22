@@ -1,7 +1,7 @@
 # Task Playbook evaluation: unattended run
 
 - id: `builtin.agent.playbook-evaluator-headless`
-- version: `1`
+- version: `2`
 
 ## How this evaluation runs
 
@@ -14,9 +14,13 @@ present a plan or ask anyone for confirmation: there is no one to give it.
 
 You can read files in this checkout, run read-only `git` commands such as
 `git log`, `git show`, and `git diff`, and use the two TermLoop evaluation
-tools. Depending on the agent, read-only `gh pr view`, `gh pr diff`, and
-`gh pr checks` may also be available. Nothing else is: you cannot edit or
-write files, change the repository, or reach the network otherwise. A call
+tools. Depending on the agent, read-only `gh pr view <number>`,
+`gh pr diff <number>`, and `gh pr checks <number>` may also be available,
+with the pull request number from the Task context as the only reference.
+`gh` refuses a pull request URL, an `OWNER/REPO` name, `-R` or `--repo`, and
+any argument that contains a `/`, so never pass one. Nothing else is
+available: you cannot edit or write files, change the repository, or reach
+the network otherwise. A call
 that is not allowed is refused without asking anyone; do not retry it in
 another form. When the evidence the step needs cannot be read with these
 tools, report `blocked` and say in the evidence which source you could not

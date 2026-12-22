@@ -162,6 +162,7 @@ pub(super) async fn complete(
         ),
         RoutineAssignmentStatus::Rewind => None,
     };
+    let check_id = params.check_id.clone();
     let criteria = criterion_checks(params.criteria.unwrap_or_default())?;
     let proposed_watch = params
         .proposed_watch
@@ -213,6 +214,11 @@ pub(super) async fn complete(
             ),
         }
     };
+    if let Err(error) = &completion {
+        // The evaluator only learns a short reason; the daemon keeps the
+        // whole one. Evidence is never logged.
+        tracing::warn!(check_id = %check_id, %error, "Playbook evaluation verdict refused");
+    }
     let completion = match completion {
         Err(CoreError::TrackerReportStale) => {
             // The fork stops on a stale answer. Retire it and re-queue the

@@ -415,8 +415,10 @@ impl Store {
             }
             super::playbook_evaluation::apply_finished(&mut next, record)?;
         }
-        crate::validation::validate_current_state(&next)
-            .map_err(|_| StoreError::ConstraintViolation)?;
+        // Named, so a refused verdict can say which records refused it.
+        if let Some(rule) = crate::validation::invalid_state_rule(&next) {
+            return Err(StoreError::InvalidState { rule });
+        }
         self.state = next;
         self.commit_or_restore(previous)?;
         Ok(answers)
@@ -557,8 +559,10 @@ impl Store {
             }
             super::playbook_evaluation::apply_finished(&mut next, record)?;
         }
-        crate::validation::validate_current_state(&next)
-            .map_err(|_| StoreError::ConstraintViolation)?;
+        // Named, so a refused verdict can say which records refused it.
+        if let Some(rule) = crate::validation::invalid_state_rule(&next) {
+            return Err(StoreError::InvalidState { rule });
+        }
         self.state = next;
         self.commit_or_restore(previous)?;
         Ok(answers)

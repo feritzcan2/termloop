@@ -994,4 +994,129 @@ mod tests {
             std::fs::remove_dir_all(root).unwrap();
         }
     }
+
+    /// One unattended run that reads its step and reports it blocked on
+    /// GitHub, as the pilot's evaluator did. Returns its Session and result.
+    fn blocked_run(
+        runtime: &mut CoreRuntime,
+        project: &str,
+        claimed_at: u64,
+        token: &str,
+        evidence: &str,
+    ) -> (String, Result<Value, crate::CoreError>) {
+        let claim = runtime
+            .claim_next_playbook_step_or_idle(project, format!("check-{token}"), claimed_at)
+            .unwrap();
+        let (plan, check_id, _) = fresh_plan(runtime, &claim);
+        insert_evaluator_session(runtime, &plan);
+        runtime.mcp_authorizer.register(
+            plan.session_id.clone(),
+            plan.runtime_epoch,
+            AgentMcpRole::PlaybookEvaluator {
+                check_id: check_id.clone(),
+            },
+            token.into(),
+        );
+        runtime.read_playbook_evaluation(token).unwrap();
+        let result = runtime.complete_playbook_evaluation(
+            token,
+            &check_id,
+            PlaybookStepVerdict::Blocked,
+            evidence.into(),
+            vec![],
+            None,
+            Some(json!({"kind": "connector", "reference": "github"})),
+            None,
+            None,
+        );
+        (plan.session_id.clone(), result)
+    }
+
+    /// Brings the Task's step forward, as a pull-request observation does.
+    fn nudge_now(runtime: &mut CoreRuntime) {
+        let now = termloop_platform::current_epoch_ms();
+        assert!(runtime.nudge_playbook_steps_after(&["pr-task".into()], now - 1_000, 0));
+    }
+
+    #[test]
+    fn a_second_run_records_evidence_with_tabs_and_carriage_returns() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let (_, first) = blocked_run(&mut runtime, &project, now, "first", "gh refused the URL.");
+        first.unwrap();
+        nudge_now(&mut runtime);
+        let (_, second) = blocked_run(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+            "second",
+            "Checks:\tfailing\r\nDiff:\tunreadable\r",
+        );
+        // The store refuses control characters other than a line break; the
+        // verdict is kept with them made plain instead of being refused.
+        second.unwrap();
+        let answer = step_answer(&runtime);
+        assert_eq!(answer.evidence, "Checks: failing\nDiff: unreadable");
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_refused_verdict_says_why_and_leaves_the_recorded_answer_standing() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let now = termloop_platform::current_epoch_ms();
+        let (_, first) = blocked_run(&mut runtime, &project, now, "first", "gh refused the URL.");
+        first.unwrap();
+        let recorded = step_answer(&runtime);
+        nudge_now(&mut runtime);
+        // Claimed a minute ahead of the clock, so the finished record would
+        // end before it started and the store refuses the write.
+        let (session, second) = blocked_run(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms() + 60_000,
+            "second",
+            "Still unreadable.",
+        );
+        let Err(crate::CoreError::PlaybookVerdictNotRecorded { refused_by }) = second else {
+            panic!("expected a named refusal, got {second:?}");
+        };
+        assert_eq!(refused_by, "the answer or its evaluation record");
+        assert_eq!(step_answer(&runtime), recorded);
+        // The evaluator ends; the sweep cannot block the step either.
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &session)
+            .unwrap();
+        runtime.obsolete_playbook_evaluator_sessions().unwrap();
+        // The first run's answer still stands, and nothing claims the
+        // evaluator could not start: it started and read its step.
+        assert_eq!(step_answer(&runtime), recorded);
+        assert!(runtime.playbook_evaluation.evaluations.is_empty());
+        assert!(runtime.playbook_evaluation.waiting.is_empty());
+        let record = runtime
+            .store
+            .playbook_evaluations()
+            .iter()
+            .find(|record| record.id == "check-second")
+            .unwrap();
+        assert_eq!(record.outcome, PlaybookEvaluationOutcome::Interrupted);
+        assert_eq!(
+            record.evidence,
+            "The evaluator exited before recording a result."
+        );
+        // It waits the step's retry delay rather than starting again now.
+        assert!(
+            runtime
+                .claim_next_playbook_step_or_idle(
+                    &project,
+                    "third".into(),
+                    termloop_platform::current_epoch_ms() + 60_000
+                )
+                .unwrap()
+                .capability
+                .is_none()
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -727,7 +727,8 @@ impl CoreRuntime {
             .map(|playbook| playbook.watches.clone())
             .unwrap_or_default();
         for verdict in &verdicts {
-            let evidence = verdict.evidence.trim();
+            let evidence = plain_evidence(&verdict.evidence);
+            let evidence = evidence.trim();
             if evidence.is_empty()
                 || evidence.len() > termloop_domain::PLAYBOOK_EVIDENCE_MAX_BYTES
                 || !assignment
@@ -1058,7 +1059,7 @@ impl CoreRuntime {
                     }),
                 self.store.revision(),
             )
-            .map_err(crate::store_error)?;
+            .map_err(verdict_not_recorded)?;
         self.finish_steward_step_check(capability, completed_at_epoch_ms, &configuration);
         for answer in &answers {
             self.pending_playbook_steward_requests
@@ -1445,6 +1446,35 @@ fn step_waiting_source_key(
     format!("step-waiting:{hex}")
 }
 
+/// Evidence as an agent wrote it, with the control characters a stored
+/// answer refuses made plain: a line break stays a line break, anything else
+/// (a tab, a carriage return) becomes a space. Refusing the whole verdict
+/// over a tab would leave the step unanswered for a formatting detail.
+fn plain_evidence(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .map(|character| {
+            if character.is_control() && character != '\n' {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect()
+}
+
+/// A verdict the store refused, named by what refused it so the evaluator and
+/// the daemon log can say why. A revision conflict stays what it is.
+fn verdict_not_recorded(error: termloop_store::StoreError) -> CoreError {
+    let refused_by = match error {
+        termloop_store::StoreError::InvalidState { rule } => rule,
+        termloop_store::StoreError::ConstraintViolation => "the answer or its evaluation record",
+        termloop_store::StoreError::NotFound => "a missing Routine or evaluation record",
+        termloop_store::StoreError::Io(_) => "the state file write",
+        other => return crate::store_error(other),
+    };
+    CoreError::PlaybookVerdictNotRecorded { refused_by }
+}
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -741,6 +741,11 @@ async fn tool_call_inner(
         {
             tool_error(id, "invalidArguments", &reason, None)
         }
+        Err(termloop_core::CoreError::PlaybookVerdictNotRecorded { .. })
+            if name == "playbook_evaluation_complete" =>
+        {
+            tool_error(id, "operationFailed", PLAYBOOK_VERDICT_NOT_RECORDED, None)
+        }
         Err(termloop_core::CoreError::InvalidParams(field))
             if name == "configuration_version_write" && is_content_field(&field) =>
         {
@@ -2119,6 +2124,11 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
         )
     })
 }
+
+/// What an evaluator is told when TermLoop could not store its well-formed
+/// verdict. The cause is TermLoop's, named in the daemon log, so the agent
+/// is told not to rework or resubmit its report.
+const PLAYBOOK_VERDICT_NOT_RECORDED: &str = "TermLoop could not store this verdict, so nothing was recorded. This is a TermLoop fault, not a problem with your report; resubmitting it fails the same way. End the run now; the daemon log names the cause and TermLoop checks this step again later.";
 
 fn core_tool_error(id: Value, error: &termloop_core::CoreError) -> Response {
     match error {
