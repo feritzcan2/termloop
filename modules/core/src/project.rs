@@ -1,10 +1,15 @@
 //! Project command/projection ownership boundary.
 
 mod changes;
+mod github_clone;
 pub(crate) use changes::ProjectChangeObservationCache;
 pub use changes::{
     ObservedProjectWorktreeChanges, ObservedProjectWorktreeDiff, ObservedProjectWorktreePreImage,
     ProjectWorktreeChangeListPlan, ProjectWorktreeDiffPlan, ProjectWorktreePreImagePlan,
+};
+pub use github_clone::{
+    ClonedGitHubProject, GitHubProjectClonePlan, GitHubRepositoryName,
+    MANAGED_REPOSITORIES_DIRECTORY, ProjectCloneRefusal,
 };
 
 use crate::{

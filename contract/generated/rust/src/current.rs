@@ -259,7 +259,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:77862bc928f8e7ac1854fe542b58b7979d0b5f2b20d1cf0abfd18014e6ed63ab";
+    "sha256:cfa7894eccdb42089313238fc7c385f44841186d06675f83e38577b1a15c4a50";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -297,6 +297,7 @@ pub const METHODS: &[&str] = &[
     "contextBank.fileSave",
     "contextBank.siblingConflictResolve",
     "project.create",
+    "project.cloneGitHubRepository",
     "project.list",
     "project.taskAutomationGet",
     "project.taskAutomationSet",
@@ -439,6 +440,7 @@ pub const METHODS: &[&str] = &[
     "taskSource.candidateUnignore",
     "playbook.get",
     "playbook.update",
+    "playbook.template",
     "playbook.taskPositionSet",
     "playbook.runtime",
     "playbook.evaluationHistory",
@@ -3358,6 +3360,12 @@ pub struct ProjectCreateParams {
     pub name: String,
     #[serde(rename = "folderPath")]
     pub folder_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectCloneGitHubRepositoryParams {
+    pub repository: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8614,6 +8622,32 @@ pub struct PlaybookUpdateParams {
     pub expected_revision: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookTemplateKind {
+    #[serde(rename = "reviewAndMerges")]
+    ReviewAndMerges,
+    #[serde(rename = "reviewMergesAndEnvironmentChecks")]
+    ReviewMergesAndEnvironmentChecks,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTemplateParams {
+    pub template: PlaybookTemplateKind,
+    #[serde(rename = "trackedBranches")]
+    pub tracked_branches: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTemplateResult {
+    #[serde(rename = "activePipelineName")]
+    pub active_pipeline_name: String,
+    pub milestones: Vec<PlaybookMilestoneDraftDto>,
+    #[serde(rename = "savedPipelines")]
+    pub saved_pipelines: Vec<PlaybookPipelineDraftDto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaybookUpdateResult {
@@ -10381,6 +10415,7 @@ pub type ContextBankFileGetResult = ContextBankFileDto;
 pub type ContextBankFileSaveResult = ContextBankFileDto;
 pub type ContextBankSiblingConflictResolveResult = ContextBankCatalogResult;
 pub type ProjectCreateResult = ProjectDto;
+pub type ProjectCloneGitHubRepositoryResult = ProjectDto;
 pub type ProjectListParams = EmptyParams;
 pub type ProjectListResult = Vec<ProjectDto>;
 pub type ProjectTaskAutomationGetParams = ProjectIdParams;
@@ -11167,6 +11202,7 @@ fn validate_method(value: &Value) -> bool {
             "contextBank.fileSave",
             "contextBank.siblingConflictResolve",
             "project.create",
+            "project.cloneGitHubRepository",
             "project.list",
             "project.taskAutomationGet",
             "project.taskAutomationSet",
@@ -11309,6 +11345,7 @@ fn validate_method(value: &Value) -> bool {
             "taskSource.candidateUnignore",
             "playbook.get",
             "playbook.update",
+            "playbook.template",
             "playbook.taskPositionSet",
             "playbook.runtime",
             "playbook.evaluationHistory",
@@ -17710,6 +17747,27 @@ fn validate_project_create_params(value: &Value) -> bool {
             && object
                 .keys()
                 .all(|key| ["name", "folderPath"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_clone_git_hub_repository_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("repository").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["repository"].contains(&key.as_str()))
     })
 }
 
@@ -32584,6 +32642,90 @@ fn validate_playbook_update_params(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_template_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["reviewAndMerges", "reviewMergesAndEnvironmentChecks"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_template_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("template")
+            .is_some_and(|field| validate_playbook_template_kind(field))
+            && object.get("trackedBranches").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() >= 1
+                        && items.len() <= 10
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1
+                                    && text.chars().count() <= 255
+                                    && text.len() <= 255
+                            })
+                        })
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["template", "trackedBranches"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_template_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("activePipelineName").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+        }) && object.get("milestones").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 24
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_milestone_draft_dto(item))
+            })
+        }) && object.get("savedPipelines").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 16
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_pipeline_draft_dto(item))
+            })
+        }) && object.keys().all(|key| {
+            ["activePipelineName", "milestones", "savedPipelines"].contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_update_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object
@@ -37792,6 +37934,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<ProjectCreateParams>(params.clone()).is_ok()
                 && validate_project_create_params(params)
         }
+        "project.cloneGitHubRepository" => {
+            serde_json::from_value::<ProjectCloneGitHubRepositoryParams>(params.clone()).is_ok()
+                && validate_project_clone_git_hub_repository_params(params)
+        }
         "project.list" => {
             serde_json::from_value::<ProjectListParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
@@ -38364,6 +38510,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<PlaybookUpdateParams>(params.clone()).is_ok()
                 && validate_playbook_update_params(params)
         }
+        "playbook.template" => {
+            serde_json::from_value::<PlaybookTemplateParams>(params.clone()).is_ok()
+                && validate_playbook_template_params(params)
+        }
         "playbook.taskPositionSet" => {
             serde_json::from_value::<PlaybookTaskPositionSetParams>(params.clone()).is_ok()
                 && validate_playbook_task_position_set_params(params)
@@ -38740,6 +38890,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         }
         "project.create" => {
             serde_json::from_value::<ProjectCreateResult>(result.clone()).is_ok()
+                && validate_project_dto(result)
+        }
+        "project.cloneGitHubRepository" => {
+            serde_json::from_value::<ProjectCloneGitHubRepositoryResult>(result.clone()).is_ok()
                 && validate_project_dto(result)
         }
         "project.list" => {
@@ -39332,6 +39486,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "playbook.update" => {
             serde_json::from_value::<PlaybookUpdateResult>(result.clone()).is_ok()
                 && validate_playbook_update_result(result)
+        }
+        "playbook.template" => {
+            serde_json::from_value::<PlaybookTemplateResult>(result.clone()).is_ok()
+                && validate_playbook_template_result(result)
         }
         "playbook.taskPositionSet" => {
             serde_json::from_value::<PlaybookTaskPositionSetResult>(result.clone()).is_ok()

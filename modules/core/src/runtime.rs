@@ -111,6 +111,9 @@ impl CoreRuntime {
             "run.runtimeList" => self.list_run_runtime(params),
             "routine.configurationList" => self.list_tracker_configurations(params),
             "playbook.get" => self.get_playbook(params),
+            "playbook.template" => {
+                crate::companion_integrations::playbook_templates::playbook_template(params)
+            }
             "playbook.runtime" => self.playbook_runtime(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),

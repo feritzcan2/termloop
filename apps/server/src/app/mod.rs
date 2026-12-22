@@ -120,6 +120,7 @@ struct AppState {
     /// serialized, logged, or returned.
     azure_devops_credential: termloop_core::AzureDevOpsCredential,
     integration_status: control::IntegrationStatusCache,
+    project_clones: control::ProjectCloneGate,
     terminal: TerminalService,
     terminal_grids: terminal_grids::TerminalGridStore,
     terminal_resizes: terminal_plane::TerminalResizeRegistry,
@@ -537,6 +538,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         task_source_refresh_observer,
         azure_devops_credential,
         integration_status: control::IntegrationStatusCache::default(),
+        project_clones: control::ProjectCloneGate::new(state_directory.clone()),
         terminal: terminal.clone(),
         terminal_grids: terminal_grids::TerminalGridStore::spawn(
             &state_directory,

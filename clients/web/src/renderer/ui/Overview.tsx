@@ -5,7 +5,7 @@ import { ChangeRow } from "./Board.js";
 import { Glyph } from "./icons.js";
 import { GateBadge, PageHead, StatePanel } from "./parts.js";
 
-export function OverviewView(props: { overview: Overview; now: number }) {
+export function OverviewView(props: { overview: Overview; now: number; canAdd?: boolean }) {
   const { overview, now } = props;
   const crumbs = [{ label: "Overview" }];
   if (overview.projects.length === 0) {
@@ -13,6 +13,7 @@ export function OverviewView(props: { overview: Overview; now: number }) {
       <PageHead crumbs={crumbs} />
       <div className="page-body"><StatePanel title="No Projects on this server yet">
         <p>When a Project is added with a pull-request Task Source and a Playbook, its changes appear here.</p>
+        {props.canAdd ? <p><a className="button primary" href={routeHref({ view: "addProject" })}>Add project</a></p> : null}
       </StatePanel></div>
     </>;
   }
@@ -23,6 +24,7 @@ export function OverviewView(props: { overview: Overview; now: number }) {
         <h2>Overview</h2>
         <p className="pipeline-name">{overview.projects.length} {overview.projects.length === 1 ? "Project" : "Projects"} · {overview.changeCount} open changes</p>
       </div>
+      {props.canAdd ? <a className="button" href={routeHref({ view: "addProject" })}>Add project</a> : null}
     </div>
     <div className="page-body overview-body">
       <section className="overview-attention" aria-labelledby="needs-person-heading">

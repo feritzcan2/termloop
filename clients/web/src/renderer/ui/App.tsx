@@ -11,8 +11,10 @@ import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
 import { AccountPanel, UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
 import { OverviewView } from "./Overview.js";
+import { AddProjectView } from "./AddProject.js";
 import { Glyph } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
+import type { ProjectSetupPort } from "../state/project-setup.js";
 
 /** The dashboard. `account` is present for a daemon-fed build (this
     browser's sign-in); the fixture build has none unless its scenario
@@ -38,7 +40,8 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (route.view === "change") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      if (route.view === "addProject") window.location.hash = routeHref({ view: "overview" });
+      else if (route.view === "change") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
@@ -47,14 +50,14 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
 
   return <div className="shell">
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Sidebar state={state} route={route} appearance={appearance} cycleAppearance={cycleAppearance} account={props.account} />
+    <Sidebar state={state} route={route} appearance={appearance} cycleAppearance={cycleAppearance} account={props.account} canAdd={setupFor(props.source, state) !== null} />
     <div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -78,8 +81,24 @@ export function decisionControlsFor(source: ProjectionSource, state: ProjectionS
   return { decide: source.decide, connected: state.phase === "live" };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; terminals: TerminalViewerPort | null }) {
+/** "Add project" is offered on the same terms as decisions: the source can
+    send it and the server reported this connection as full scope. */
+export function setupFor(source: ProjectionSource, state: ProjectionState): ProjectSetupPort | null {
+  if (!source.setup || state.identity.kind !== "reported" || state.identity.identity.scope !== "full") return null;
+  return source.setup;
+}
+
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
+  if (route.view === "addProject") {
+    if (!props.setup) {
+      return <PanelPage crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }]}><StatePanel title="Only an admin can add Projects">
+        <p>This device can view the dashboard but not change the server. Ask the server's owner for an admin pairing code.</p>
+        <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
+      </StatePanel></PanelPage>;
+    }
+    return <AddProjectView setup={props.setup} connected={state.phase === "live"} />;
+  }
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
       return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel tone="error" title="Can't reach the TermLoop server">
@@ -89,13 +108,13 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     }
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} terminals={props.terminals} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number; decide: DecisionControls | null; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" }>; now: number; decide: DecisionControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
-  if (route.view === "overview") return <OverviewView overview={model} now={now} />;
+  if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
   const project = snapshot.projects.find((value) => value.project.id === route.projectId);
   if (!project) {
     return <PanelPage crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Project not found" }]}><StatePanel title="Project not found">
@@ -118,11 +137,11 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Route; now: number;
 const APPEARANCE_LABELS: Record<AppearancePreference, string> = { system: "System", light: "Light", dark: "Dark" };
 const APPEARANCE_GLYPHS: Record<AppearancePreference, "auto" | "sun" | "moon"> = { system: "auto", light: "sun", dark: "moon" };
 
-function Sidebar(props: { state: ProjectionState; route: Route; appearance: AppearancePreference; cycleAppearance: () => void; account: AccountInfo | undefined }) {
+function Sidebar(props: { state: ProjectionState; route: Route; appearance: AppearancePreference; cycleAppearance: () => void; account: AccountInfo | undefined; canAdd: boolean }) {
   const { state, route } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const projects = model?.projects ?? [];
-  const currentProjectId = route.view === "overview" ? null : route.projectId;
+  const currentProjectId = route.view === "overview" || route.view === "addProject" ? null : route.projectId;
   return <aside className="sidebar">
     <a className="brand" href={routeHref({ view: "overview" })}>
       <span className="brand-mark" aria-hidden="true">T</span>
@@ -136,6 +155,11 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
         </a></li>
       </ul>
       <h2 className="nav-section">Projects</h2>
+      {props.canAdd ? <ul className="nav-list nav-add">
+        <li><a className="nav-item" href={routeHref({ view: "addProject" })} aria-current={route.view === "addProject" ? "page" : undefined}>
+          <Glyph name="add" /><span className="nav-label">Add project</span>
+        </a></li>
+      </ul> : null}
       {projects.length === 0
         ? <p className="nav-empty">{state.snapshot ? "No Projects yet" : "Loading…"}</p>
         : <ul className="nav-list">

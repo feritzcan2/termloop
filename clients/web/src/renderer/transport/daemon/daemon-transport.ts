@@ -12,6 +12,7 @@ import {
 import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from "../teams-transport.js";
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
+import { daemonProjectSetup } from "./project-setup.js";
 
 /** The topics whose `projection.invalidated` events can change what the
     dashboard shows. */
@@ -267,6 +268,16 @@ class DaemonSession {
     }
   }
 
+  /** The live connection and what the server said it is, for "Add project". */
+  live(): Readonly<{ connection: ControlConnection; identity: ConnectionIdentity | null }> | null {
+    return this.#connection ? { connection: this.#connection, identity: this.#identity } : null;
+  }
+
+  /** Reloads soon, after a write made elsewhere on this connection. */
+  refreshSoon(): void {
+    if (this.#connection) this.#scheduleRefresh(0);
+  }
+
   #describe(error: unknown): string {
     if (error instanceof TermLoopControlError && (error.code === "serviceBusy" || error.code === undefined)) {
       return "The TermLoop server stopped answering.";
@@ -296,8 +307,9 @@ class DaemonSession {
     slow safety reload; interval polling if the subscription is refused),
     and reconnects with jittered exponential backoff. The only command it
     can send that changes anything is a hand-given Playbook decision
-    (`decide`), on a connection the server reported as full scope. Each
-    subscriber gets its own connection; `decide` uses the newest one. */
+    (`decide`), on a connection the server reported as full scope, and
+    "Add project" (`setup`) on the same terms. Each subscriber gets its own
+    connection; `decide` and `setup` use the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
   const resolved: ResolvedOptions = {
     connect: options.connect,
@@ -314,7 +326,9 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     pollIntervalMs: options.pollIntervalMs ?? 15_000,
   };
   const sessions = new Set<DaemonSession>();
+  const newest = () => [...sessions].at(-1);
   return {
+    setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);
       sessions.add(session);

@@ -1740,6 +1740,9 @@ async fn dispatch_inner(
             "session.pasteImage" => paste_agent_image(request.params, state).await,
             "session.archive" => archive_session(request.params, state).await,
             "project.delete" => delete_project(request.params, state).await,
+            "project.cloneGitHubRepository" => {
+                super::handlers::clone_github_project(request.params, state).await
+            }
             "quickAction.preview" => preview_quick_action(request.params, state).await,
             "quickAction.launch" => launch_quick_action(request.params, state).await,
             "agent.creatorPreview" => {

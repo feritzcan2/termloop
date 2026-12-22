@@ -34,7 +34,9 @@ use dispatch::{DispatchOutcome, PostResponseAction, dispatch};
 use errors::error_response;
 pub(super) use handlers::git_host_pull_request_list_background;
 pub(super) use handlers::reconcile_agent_resumes_after_start;
-pub(in crate::app) use handlers::{IntegrationStatusCache, load_azure_devops_credential};
+pub(in crate::app) use handlers::{
+    IntegrationStatusCache, ProjectCloneGate, load_azure_devops_credential,
+};
 pub(in crate::app) use handlers::{
     close_task, launch_automated_task_workflow, launch_playbook_evaluation_fork,
     launch_task_session, preview_steward_task_agent_session, preview_task_agent_session,
@@ -1096,6 +1098,13 @@ mod tests {
         assert!(!companion_method("task.branchCommitPreImage"));
         assert!(!read_only_method("task.inspectWorktreeRepair"));
         assert!(!read_only_method("project.create"));
+        // Adding a Project from the Teams dashboard is admin-only: a viewer
+        // device is refused by the daemon, not just by the dashboard.
+        for method in ["project.cloneGitHubRepository", "playbook.template"] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            assert!(!scope_allows_method(ClientScope::ReadOnly, method));
+            assert!(!cancellation_safe_method(method));
+        }
         assert!(!read_only_method("task.create"));
         assert!(!read_only_method("task.bindBranch"));
         assert!(!read_only_method("task.provisionWorktree"));

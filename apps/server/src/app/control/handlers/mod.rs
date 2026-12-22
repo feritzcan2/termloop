@@ -2,6 +2,7 @@ mod context_bank;
 mod git_host;
 mod integration;
 mod project;
+mod project_clone;
 mod prompt_improvement;
 mod session;
 mod settings_improvement;
@@ -37,6 +38,8 @@ pub(in crate::app) use integration::{
     load_azure_devops_credential,
 };
 pub(super) use project::delete_project;
+pub(in crate::app) use project_clone::ProjectCloneGate;
+pub(super) use project_clone::clone_github_project;
 pub(super) use prompt_improvement::{
     launch_assistant_prompt_improver, preview_assistant_prompt_improver,
 };

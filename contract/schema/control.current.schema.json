@@ -307,6 +307,14 @@
         "$ref": "#/$defs/projectDto"
       }
     },
+    "project.cloneGitHubRepository": {
+      "params": {
+        "$ref": "#/$defs/projectCloneGitHubRepositoryParams"
+      },
+      "result": {
+        "$ref": "#/$defs/projectDto"
+      }
+    },
     "project.list": {
       "params": {
         "$ref": "#/$defs/emptyParams"
@@ -1398,6 +1406,14 @@
         "$ref": "#/$defs/playbookUpdateResult"
       }
     },
+    "playbook.template": {
+      "params": {
+        "$ref": "#/$defs/playbookTemplateParams"
+      },
+      "result": {
+        "$ref": "#/$defs/playbookTemplateResult"
+      }
+    },
     "playbook.taskPositionSet": {
       "params": {
         "$ref": "#/$defs/playbookTaskPositionSetParams"
@@ -2452,6 +2468,7 @@
         "contextBank.fileSave",
         "contextBank.siblingConflictResolve",
         "project.create",
+        "project.cloneGitHubRepository",
         "project.list",
         "project.taskAutomationGet",
         "project.taskAutomationSet",
@@ -2594,6 +2611,7 @@
         "taskSource.candidateUnignore",
         "playbook.get",
         "playbook.update",
+        "playbook.template",
         "playbook.taskPositionSet",
         "playbook.runtime",
         "playbook.evaluationHistory",
@@ -7261,6 +7279,24 @@
         "folderPath": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "projectCloneGitHubRepositoryParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectCloneGitHubRepositoryParams",
+      "description": "Clones a github.com repository into a directory the daemon manages under its own state directory and registers it as a Project named after the repository. The caller never names a filesystem path.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "description": "owner/name or https://github.com/owner/name[.git].",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
         }
       }
     },
@@ -18560,6 +18596,72 @@
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
+        }
+      }
+    },
+    "playbookTemplateKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTemplateKind",
+      "description": "reviewAndMerges: an evaluator reviews the pull request, then one deterministic step per tracked branch waits for the change to reach it. reviewMergesAndEnvironmentChecks: the same, plus an evaluator step after each merge that verifies the change in the environment that branch deploys to.",
+      "type": "string",
+      "enum": [
+        "reviewAndMerges",
+        "reviewMergesAndEnvironmentChecks"
+      ]
+    },
+    "playbookTemplateParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTemplateParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "template",
+        "trackedBranches"
+      ],
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/playbookTemplateKind"
+        },
+        "trackedBranches": {
+          "description": "The branches a change walks through, in order, as a pull-request source tracks them.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 255, "x-utf8-max-bytes": 255 }
+        }
+      }
+    },
+    "playbookTemplateResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTemplateResult",
+      "description": "A Playbook document to send with playbook.update; nothing is stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "activePipelineName",
+        "milestones",
+        "savedPipelines"
+      ],
+      "properties": {
+        "activePipelineName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/playbookMilestoneDraftDto"
+          },
+          "maxItems": 24
+        },
+        "savedPipelines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/playbookPipelineDraftDto"
+          },
+          "maxItems": 16
         }
       }
     },

@@ -220,3 +220,20 @@ pub fn initialize_bare_repository(runner: &GitRunner, path: &Path) -> Result<(),
     )?;
     Ok(())
 }
+
+/// Pushes local branches to a remote, for example a bare fixture upstream.
+pub fn push_branches(
+    runner: &GitRunner,
+    repository: &Path,
+    remote: &str,
+    branches: &[&str],
+) -> Result<(), GitError> {
+    let mut args = vec![
+        OsString::from("push"),
+        OsString::from("--quiet"),
+        OsString::from(remote),
+    ];
+    args.extend(branches.iter().map(OsString::from));
+    runner.checked(GitOperation::CreateRef, repository, args)?;
+    Ok(())
+}

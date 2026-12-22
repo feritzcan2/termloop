@@ -308,6 +308,10 @@ pub enum CoreError {
     Store(String),
     #[error("terminal failed: {0}")]
     Terminal(String),
+    /// A github.com repository could not be added as a Project; the refusal
+    /// is fixed admin-facing copy.
+    #[error("{0}")]
+    ProjectCloneRefused(crate::project::ProjectCloneRefusal),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {

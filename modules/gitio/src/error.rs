@@ -37,6 +37,7 @@ pub enum GitOperation {
     Fetch,
     CommitAncestry,
     History,
+    Clone,
 }
 
 impl std::fmt::Display for GitOperation {
@@ -77,6 +78,7 @@ impl std::fmt::Display for GitOperation {
             Self::Fetch => "fetch",
             Self::CommitAncestry => "commitAncestry",
             Self::History => "history",
+            Self::Clone => "clone",
         };
         formatter.write_str(value)
     }
@@ -133,6 +135,10 @@ pub enum GitError {
     RemoteRefMissing,
     /// The remote could not be reached, authenticated, or read.
     RemoteUnavailable,
+    /// The remote has no such repository, or refused this OS user's
+    /// credentials (hosts answer a private repository without access as if
+    /// it did not exist).
+    RemoteRepositoryNotFound,
     PermissionDenied {
         operation: GitOperation,
     },
@@ -179,6 +185,9 @@ impl std::fmt::Display for GitError {
                 formatter.write_str("the requested branch does not exist on the remote")
             }
             Self::RemoteUnavailable => formatter.write_str("the remote could not be fetched"),
+            Self::RemoteRepositoryNotFound => {
+                formatter.write_str("the remote repository does not exist or refused access")
+            }
             Self::PermissionDenied { operation } => {
                 write!(
                     formatter,

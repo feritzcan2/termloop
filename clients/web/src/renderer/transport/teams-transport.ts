@@ -1,4 +1,5 @@
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
+import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 
 /** What a transport tells the dashboard. A transport always starts with
@@ -32,8 +33,11 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
     - Reading never changes anything. The one exception is `decide`, which
       a transport offers only when it can send a hand-given Playbook
       decision, and which sends only for a connection the server reported
-      as full scope. */
+      as full scope. `setup` ("Add project") is the other: it too sends
+      only for a full-scope connection, and the daemon refuses it for any
+      other. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
+  setup?: ProjectSetupPort;
 }

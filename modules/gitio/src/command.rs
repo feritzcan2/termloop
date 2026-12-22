@@ -281,6 +281,31 @@ impl GitRunner {
         self.run_request(operation, request)
     }
 
+    /// Runs one network-bound command with extra environment entries (for
+    /// example a protocol allowlist). The values are fixed policy, never
+    /// secrets: credentials come only from the OS user's own Git helpers.
+    pub(crate) fn execute_with_environment<I, S>(
+        &self,
+        operation: GitOperation,
+        cwd: &Path,
+        args: I,
+        environment: &[(&str, &str)],
+        timeout: Duration,
+    ) -> Result<CommandOutcome, GitError>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        let timeout = self.remaining_timeout(operation, timeout)?;
+        let mut request = base_request(&self.program, Some(cwd), args)
+            .timeout(timeout)
+            .output_limit(self.output_limit);
+        for (key, value) in environment {
+            request = request.environment(*key, *value);
+        }
+        self.run_request(operation, request)
+    }
+
     fn remaining_timeout(
         &self,
         operation: GitOperation,

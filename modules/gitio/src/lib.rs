@@ -2,6 +2,7 @@
 
 mod branch_commits;
 mod changes;
+mod clone;
 mod command;
 mod commit_changes;
 mod error;
@@ -13,7 +14,7 @@ mod remote;
 mod repair;
 mod repository;
 mod source_control;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod worktree;
 mod worktree_branches;
@@ -27,6 +28,7 @@ pub use changes::{
     WorktreeChangeKind, WorktreeChangeSide, WorktreeChangesObservation, WorktreeDiffContent,
     WorktreeDiffObservation,
 };
+pub use clone::{CLONE_GIT_DEADLINE, CloneSource};
 pub use command::{
     CLEANUP_GIT_MUTATION_DEADLINE, CLEANUP_GIT_SUBPROCESS_DEADLINE,
     CLEANUP_GIT_WORKTREE_REMOVAL_DEADLINE, GitCapabilities, GitRunner, GitVersion,

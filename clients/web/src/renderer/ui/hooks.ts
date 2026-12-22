@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { ProjectionState } from "../state/projection-store.js";
+import type { ProjectSetupPort } from "../state/project-setup.js";
 import { parseRoute, type Route } from "../state/route.js";
 
 /** What the views need from the projection: the store shape, not the store
@@ -10,6 +11,8 @@ export type ProjectionSource = Readonly<{
   subscribe(listener: () => void): () => void;
   /** Sends a hand-given Playbook decision; absent when the source cannot. */
   decide?: ((decision: PositionDecision) => Promise<DecisionOutcome>) | undefined;
+  /** Adds Projects ("Add project"); absent when the source cannot. */
+  setup?: ProjectSetupPort | undefined;
 }>;
 
 export function useProjection(source: ProjectionSource): ProjectionState {

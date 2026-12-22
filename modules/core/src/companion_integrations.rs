@@ -6,6 +6,7 @@ pub(crate) mod finding_disposition;
 pub mod playbook;
 pub mod playbook_deterministic;
 pub mod playbook_runtime;
+pub mod playbook_templates;
 pub mod playbook_watch;
 pub mod playbook_watch_admission;
 pub mod prompt_improvement;
