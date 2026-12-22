@@ -347,6 +347,7 @@ kbd { padding: 2px 5px; border: 1px solid light-dark(rgba(15,23,42,.07), rgba(25
    it, so its name centres in the row the way the Task rail's does. */
 .session-state-line:empty { display: none; }
 .row-state { flex: none; font-style: normal; font-weight: 700; }
+.row-age { flex: none; color: var(--sidebar-dim); }
 .row-state.quiet { color: var(--sidebar-dim); }
 .row-state.working { color: var(--agent-status-working); }
 .row-state.interrupted { color: var(--agent-status-interrupted); }

@@ -91,7 +91,7 @@ import type { GhosttyShellShortcut } from "../../ghostty-shell-shortcut.js";
 import { persistActiveAgentFavoriteToggle, readActiveAgentFavorites } from "../active-agent-favorites.js";
 import { arrangeProjects, moveProject, moveProjectBy, readProjectOrder, writeProjectOrder, type ProjectOrder } from "../project-order-memory.js";
 import { ProjectMenuList } from "./ProjectMenuList.js";
-import { readActiveAgentActivityMemory, updateActiveAgentActivityMemory, writeActiveAgentActivityMemory } from "../active-agent-activity-memory.js";
+import { readActiveAgentActivityMemory, updateAllProjectsActivityMemory, writeActiveAgentActivityMemory } from "../active-agent-activity-memory.js";
 import { readWorkspaceViewMemory, rememberWorkspaceView, workspaceViewForProject } from "../workspace-view-memory.js";
 import {
   allProjectsViewAfterProjectChange,
@@ -847,15 +847,13 @@ export function Shell(props: ShellProps) {
   );
   const statusesById = useMemo(() => new Map(props.agentStatuses.map((status) => [status.sessionId, status])), [props.agentStatuses]);
   useEffect(() => {
-    const projectId = props.selectedProject?.id;
-    if (!projectId) return;
     setActiveAgentActivityMemory((current) => {
-      const next = updateActiveAgentActivityMemory(current, projectId, props.projectSessions, props.agentStatuses);
+      const next = updateAllProjectsActivityMemory(current, props.allSessions ?? props.projectSessions, props.agentStatuses);
       if (next === current) return current;
       writeActiveAgentActivityMemory(next);
       return next;
     });
-  }, [props.agentStatuses, props.projectSessions, props.selectedProject?.id]);
+  }, [props.agentStatuses, props.allSessions, props.projectSessions]);
   const rememberedAgentActivityBySessionId = useMemo(
     () => new Map(Object.entries(props.selectedProject ? activeAgentActivityMemory[props.selectedProject.id] ?? {} : {})),
     [activeAgentActivityMemory, props.selectedProject?.id],

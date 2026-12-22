@@ -16,8 +16,8 @@ export type AllProjectsGrouping = "project" | "state";
 
 /// The state headings of the grouping by state, in the Agents rail's order:
 /// who waits on the user, who was interrupted, who works, who rests, then the
-/// quiet tail.
-export const ALL_PROJECTS_STATE_IDS = ["actionNeeded", "interrupted", "inProgress", "resting", "older", "stopped"] as const;
+/// quiet tail, split here by when each Agent was last active.
+export const ALL_PROJECTS_STATE_IDS = ["actionNeeded", "interrupted", "inProgress", "resting", "earlierToday", "lastWeek", "older", "stopped"] as const;
 export type AllProjectsStateId = typeof ALL_PROJECTS_STATE_IDS[number];
 
 export type AllProjectsViewMemory = Readonly<{
@@ -32,12 +32,13 @@ export type AllProjectsViewMemory = Readonly<{
 
 /// Across every Project the quiet states are the long ones: Agents parked but
 /// not yet closed or archived pile up there. Grouped by state they start
-/// folded to a heading and a count.
+/// folded to a heading and a count, except the Agents last active today: those
+/// are the ones worth remembering.
 export const DEFAULT_ALL_PROJECTS_VIEW_MEMORY: AllProjectsViewMemory = {
   open: false,
   groupBy: "project",
   collapsedProjectIds: [],
-  collapsedSections: ["resting", "older", "stopped"],
+  collapsedSections: ["resting", "lastWeek", "older", "stopped"],
 };
 
 function isStateId(value: unknown): value is AllProjectsStateId {

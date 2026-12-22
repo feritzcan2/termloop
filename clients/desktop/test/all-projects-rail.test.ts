@@ -15,7 +15,8 @@ import {
 import { WorkspaceViewSwitch } from "../src/renderer/ui/WorkspaceViewSwitch.js";
 import { AllProjectsMenuItem, AllProjectsTriggerCopy, allProjectsScopeSummary } from "../src/renderer/ui/AllProjectsScope.js";
 
-const NOW = 10_000_000;
+/// Mid-afternoon local time, so "today" means the same in every time zone.
+const NOW = new Date(2026, 11, 22, 15).getTime();
 
 function project(id: string, name: string): Project {
   return { id, name, folder_path: `/repo/${id}` } as Project;
@@ -148,9 +149,51 @@ describe("agents across all Projects", () => {
       ["actionNeeded", ["waiting", "reviewing"]],
       ["inProgress", ["working"]],
       ["resting", ["resting"]],
-      ["older", ["old"]],
+      ["earlierToday", ["old"]],
       ["stopped", ["stopped"]],
     ]);
+  });
+
+  it("splits agents idle for over ten minutes by the day they were last active, newest first", () => {
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const ids = ["morning", "noon", "midnight", "yesterday", "weekStart", "beforeWeek", "unknown", "remembered"];
+    const view = allProjectsAgents({
+      projects: [alpha],
+      sessions: ids.map((id) => agent(id, "alpha")),
+      statusesById: new Map([
+        status("morning", "idle", at(22, 9)),
+        status("noon", "idle", at(22, 12)),
+        status("midnight", "idle", at(22, 0)),
+        status("yesterday", "idle", at(21, 23)),
+        status("weekStart", "idle", at(15, 0)),
+        status("beforeWeek", "idle", at(14, 23)),
+        status("unknown", "idle", 0),
+        status("remembered", "idle", 0),
+      ].map((value) => [value.sessionId, value])),
+      reviewReadySessionIds: new Set(),
+      favoriteSessionIds: new Set(["morning"]),
+      rememberedActivityBySessionId: new Map([["remembered", at(20, 12)]]),
+      nowEpochMs: NOW,
+    });
+    expect(view.sections.map((section) => [section.state, section.rows.map((row) => row.session.id)])).toEqual([
+      ["earlierToday", ["morning", "noon", "midnight"]],
+      ["lastWeek", ["yesterday", "remembered", "weekStart"]],
+      ["older", ["beforeWeek", "unknown"]],
+    ]);
+    expect(view.sections.map((section) => section.rows.every((row) => row.quiet))).toEqual([false, true, true]);
+    expect(view.groups[0]!.rows.every((row) => row.quiet)).toBe(true);
+  });
+
+  it("shows how long ago each agent was active, but not on one that is working", async () => {
+    const { container, root } = await renderRail(railProps({ groupBy: "state" }));
+    const age = (id: string) => container.querySelector(`[data-session-id="${id}"] .row-age`)?.textContent;
+    expect(age("old")).toBe("1h");
+    expect(age("resting")).toBe("now");
+    expect(age("working")).toBeUndefined();
+    expect(age("stopped")).toBeUndefined();
+    expect(container.querySelector('[data-session-id="old"]')?.getAttribute("aria-label")).toContain("last active 1h ago");
+    await act(async () => root.unmount());
+    container.remove();
   });
 
   it("lifts a pinned agent out of the state groups but keeps it in its Project group", () => {
@@ -162,8 +205,8 @@ describe("agents across all Projects", () => {
       pinnedSessionId: old.id,
       nowEpochMs: NOW,
     });
-    expect(view.pinned).toMatchObject({ session: { id: "old" }, state: "older" });
-    expect(view.sections.map((section) => section.state)).not.toContain("older");
+    expect(view.pinned).toMatchObject({ session: { id: "old" }, state: "earlierToday" });
+    expect(view.sections.map((section) => section.state)).not.toContain("earlierToday");
     expect(groupIds(view)).toContainEqual(["beta", ["waiting", "old"]]);
   });
 
@@ -316,7 +359,7 @@ describe("All Projects rail", () => {
     const toggleSection = vi.fn();
     const { container, root } = await renderRail(railProps({
       groupBy: "state",
-      collapsedSections: ["resting", "older", "stopped"],
+      collapsedSections: ["resting", "earlierToday", "stopped"],
       toggleSection,
     }));
     const heads = [...container.querySelectorAll<HTMLButtonElement>(".all-projects-group-head")];
@@ -325,7 +368,7 @@ describe("All Projects rail", () => {
       ["Action needed2", "true"],
       ["In progress1", "true"],
       ["Idle / paused1", "false"],
-      ["10m+ ago1", "false"],
+      ["Earlier today1", "false"],
       ["Stopped1", "false"],
     ]);
     expect(container.querySelector("[data-all-projects-group]")).toBeNull();
@@ -340,7 +383,7 @@ describe("All Projects rail", () => {
   });
 
   it("grouped by state, keeps the open agent on top after its review clears, until it starts working", async () => {
-    const props = railProps({ groupBy: "state", collapsedSections: ["resting", "older"] });
+    const props = railProps({ groupBy: "state", collapsedSections: ["resting", "earlierToday"] });
     const { container, root } = await renderRail(props);
     const currentIds = () => [...container.querySelectorAll('[data-all-projects-state="current"] [data-session-id]')]
       .map((row) => row.getAttribute("data-session-id"));
