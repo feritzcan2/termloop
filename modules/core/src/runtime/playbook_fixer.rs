@@ -7,7 +7,7 @@
 //! its attempt, and its agent starts in a container of its own. Only its own
 //! submission (`submission.rs`) can push, and only while the step is still
 //! blocked at that commit. A push is no verdict: the new head is judged again
-//! like any other.
+//! like any other, and at once, since the server made it (`pushed_head.rs`).
 //!
 //! Requests and running state live in memory, runs in the store. After a
 //! restart no run exists; a step still blocked at its commit is judged again
@@ -36,6 +36,7 @@ use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CoreError, CoreRuntime, store_error};
 
 mod collection;
+mod pushed_head;
 mod submission;
 #[cfg(test)]
 mod tests;
@@ -760,6 +761,11 @@ impl CoreRuntime {
         match outcome {
             Ok(pushed) => {
                 self.finish_fixer_run(run_id, Ok((pushed.commit.clone(), &submission.summary)));
+                self.follow_pushed_head(
+                    run_id,
+                    &pushed.commit,
+                    termloop_platform::current_epoch_ms(),
+                );
                 json!({
                     "status": "pushed",
                     "commit": pushed.commit,

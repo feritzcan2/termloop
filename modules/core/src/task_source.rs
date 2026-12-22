@@ -774,7 +774,11 @@ impl CoreRuntime {
             .filter_map(|observation| {
                 let candidate = &observation.candidate;
                 let (link, task) = self.find_linked_issue(source, &candidate.external_id)?;
-                let head_oid = pull_request::candidate_head_oid(candidate);
+                let head_oid = self.head_unless_just_replaced(
+                    &task.id,
+                    pull_request::candidate_head_oid(candidate),
+                    now_epoch_ms,
+                );
                 if link.source_id.is_none()
                     || (link.external_updated_at.as_deref() == Some(candidate.updated_at.as_str())
                         && link.head_oid == head_oid)

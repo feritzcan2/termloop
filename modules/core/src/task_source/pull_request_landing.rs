@@ -32,7 +32,7 @@ use termloop_providers::{
     CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
     MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, TrackedBranchMerges,
 };
-use termloop_store::{PullRequestLandingUpdate, TaskSourceRemoteUpdate};
+use termloop_store::PullRequestLandingUpdate;
 
 use super::TaskSourceFailure;
 use crate::{CoreError, CoreRuntime, store_error};
@@ -472,38 +472,17 @@ impl CoreRuntime {
         merged_heads: Vec<(String, String)>,
         now_epoch_ms: u64,
     ) -> Result<(), CoreError> {
-        let updates = merged_heads
+        let heads = merged_heads
             .into_iter()
-            .filter_map(|(task_id, head_oid)| {
-                let link = self.store.issue_links().iter().find(|link| {
-                    link.task_id == task_id
+            .filter(|(task_id, _)| {
+                self.store.issue_links().iter().any(|link| {
+                    link.task_id == *task_id
                         && link.provider == IssueLinkProvider::PullRequest
                         && link.source_id.as_deref() == Some(source.id.as_str())
-                })?;
-                if link.head_oid.as_deref() == Some(head_oid.as_str()) {
-                    return None;
-                }
-                let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-                Some(TaskSourceRemoteUpdate {
-                    task_id,
-                    title: task.title.clone(),
-                    brief: task.brief.clone(),
-                    external_updated_at: link.external_updated_at.clone()?,
-                    head_oid: Some(head_oid),
                 })
             })
-            .collect::<Vec<_>>();
-        if updates.is_empty() {
-            return Ok(());
-        }
-        let task_ids = updates
-            .iter()
-            .map(|update| update.task_id.clone())
-            .collect::<Vec<_>>();
-        self.store
-            .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
-            .map_err(store_error)?;
-        self.release_superseded_head_verdicts(&task_ids, now_epoch_ms)
+            .collect();
+        self.move_pull_request_task_heads(heads, now_epoch_ms)
     }
 
     /// The branches a Task's change has reached, oldest landing first.

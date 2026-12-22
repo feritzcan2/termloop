@@ -1,5 +1,5 @@
 //! A Task imported by a GitHub pull-request Task Source: its import link, the
-//! head commit that source last observed, and whether its Project runs
+//! head commit last known for it, and whether its Project runs
 //! Playbook automation for it without a Steward.
 //!
 //! A pull-request link exists only as the import record of a pull-request
@@ -8,8 +8,9 @@
 //! the link is the proof that a Task came through that filter.
 
 use termloop_domain::{IssueLink, IssueLinkProvider, TaskSourceProvider};
+use termloop_store::TaskSourceRemoteUpdate;
 
-use crate::CoreRuntime;
+use crate::{CoreError, CoreRuntime, store_error};
 
 impl CoreRuntime {
     /// Whether this Project has an enabled GitHub pull-request Task Source.
@@ -53,6 +54,47 @@ impl CoreRuntime {
             .iter()
             .find(|link| link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest)
             .and_then(|link| link.head_oid.as_deref())
+    }
+
+    /// Moves each named Task to the head commit its own pull request is now
+    /// known to have, and releases the verdicts given for another one, as a
+    /// refresh that observes a new commit does. Title and brief stay as they
+    /// are; a Task without a pull request, or already there, is left alone.
+    pub(crate) fn move_pull_request_task_heads(
+        &mut self,
+        heads: Vec<(String, String)>,
+        now_epoch_ms: u64,
+    ) -> Result<(), CoreError> {
+        let updates = heads
+            .into_iter()
+            .filter_map(|(task_id, head_oid)| {
+                let link = self.store.issue_links().iter().find(|link| {
+                    link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
+                })?;
+                if link.head_oid.as_deref() == Some(head_oid.as_str()) {
+                    return None;
+                }
+                let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
+                Some(TaskSourceRemoteUpdate {
+                    task_id,
+                    title: task.title.clone(),
+                    brief: task.brief.clone(),
+                    external_updated_at: link.external_updated_at.clone()?,
+                    head_oid: Some(head_oid),
+                })
+            })
+            .collect::<Vec<_>>();
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let task_ids = updates
+            .iter()
+            .map(|update| update.task_id.clone())
+            .collect::<Vec<_>>();
+        self.store
+            .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
+            .map_err(store_error)?;
+        self.release_superseded_head_verdicts(&task_ids, now_epoch_ms)
     }
 }
 

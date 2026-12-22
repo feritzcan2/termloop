@@ -291,6 +291,27 @@ impl CoreRuntime {
         true
     }
 
+    /// Gives up this Task's step checks that were claimed for `head_oid`.
+    /// Their evaluators are swept like those of any other lost claim.
+    pub(crate) fn cancel_step_checks_at_head(&mut self, task_id: &str, head_oid: &str) {
+        let routines = self
+            .tracker_runtime
+            .health
+            .iter()
+            .filter(|(_, health)| {
+                health.checks.iter().any(|check| {
+                    check.step_task_id.as_deref() == Some(task_id)
+                        && check.step_head_oid.as_deref() == Some(head_oid)
+                })
+            })
+            .map(|(routine_id, _)| routine_id.clone())
+            .collect::<Vec<_>>();
+        for routine_id in routines {
+            self.tracker_runtime
+                .cancel_step_task_check(&routine_id, task_id);
+        }
+    }
+
     /// Hands back a step claim whose evaluator could not be routed and holds
     /// that Task back until `retry_at_epoch_ms`, so a failing route cannot
     /// spin. Other Tasks at the step are unaffected.
