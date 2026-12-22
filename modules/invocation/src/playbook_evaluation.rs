@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 4,
+    version: 5,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -24,7 +24,7 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
 
 pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-headless",
-    version: 3,
+    version: 4,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
     ),
@@ -119,6 +119,8 @@ pub struct PlaybookEvaluatorTaskContext {
     pub pull_request_head_commit: Option<String>,
     /// The commit the evaluator's own checkout stands at.
     pub checkout: PlaybookEvaluatorCheckout,
+    /// What CI reported for that commit, the same for every provider.
+    pub ci_results: PlaybookEvaluatorCiResults,
     /// The Team agent the step names, when it names one.
     pub team_agent: Option<PlaybookEvaluatorTeamAgent>,
 }
@@ -482,7 +484,10 @@ fn bind_task_context(
                 PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
             ),
         ),
-    ];
+    ]
+    .into_iter()
+    .chain(ci_results::ci_bindings(&context.ci_results))
+    .collect::<Vec<_>>();
     let template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
     assistant::validate_template_asset(template)?;
     let ordered = bindings
@@ -511,7 +516,7 @@ fn pull_request_number(reference: Option<&str>) -> Option<u64> {
 }
 
 /// `value` cut to at most `max_bytes` on a character boundary.
-fn bounded(value: &str, max_bytes: usize) -> &str {
+pub(super) fn bounded(value: &str, max_bytes: usize) -> &str {
     if value.len() <= max_bytes {
         return value;
     }

@@ -116,14 +116,14 @@ pub fn plain_status_description(text: &str) -> String {
         .collect()
 }
 
-fn full_commit_oid(oid: &str) -> bool {
+pub(crate) fn full_commit_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64)
         && oid
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-fn valid_repository(repository: &GitHubRepository) -> bool {
+pub(crate) fn valid_repository(repository: &GitHubRepository) -> bool {
     valid_slug(&repository.owner) && valid_slug(&repository.name)
 }
 

@@ -1,7 +1,7 @@
 # Task Playbook evaluation: unattended run
 
 - id: `builtin.agent.playbook-evaluator-headless`
-- version: `3`
+- version: `4`
 
 ## How this evaluation runs
 
@@ -17,8 +17,10 @@ You can read files in this checkout, run read-only `git` commands such as
 tools. The checkout already stands at the commit to judge, so read the code and
 the change there. Depending on the agent, read-only `gh pr view <number>`,
 `gh pr diff <number>`, and `gh pr checks <number>` may also be available for
-what the checkout does not hold, such as CI checks and the description, with
-the pull request number from the Task context as the only reference.
+what the checkout does not hold, such as the description and reviews, with the
+pull request number from the Task context as the only reference. The Task
+context already holds the CI results; `gh pr checks` is only for when it says
+they were not read, and it shows the pull request's newest commit.
 `gh` refuses a pull request URL, an `OWNER/REPO` name, `-R` or `--repo`, and
 any argument that contains a `/`, so never pass one. Nothing else is
 available: you cannot edit or write files, change the repository, or reach

@@ -471,6 +471,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     core.configure_evaluation_workspaces(Arc::new(termloop_core::EvaluationWorktrees::new(
         &state_directory,
     )));
+    core.configure_evaluation_ci_results();
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()

@@ -59,7 +59,7 @@ pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::workspace::{
     EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspace,
     EvaluationWorkspaceFailure, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
-    EvaluationWorkspaceStep,
+    EvaluationWorkspaceStep, PreparedEvaluation,
 };
 pub use runtime::playbook_evaluation::workspace_worktree::EvaluationWorktrees;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};

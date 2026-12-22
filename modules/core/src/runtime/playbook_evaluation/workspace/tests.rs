@@ -68,7 +68,7 @@ pub(crate) fn lease_for_test(runtime: &mut CoreRuntime, claim: &StewardRoutineCl
         install_fake(runtime, claim);
     }
     let prepared = prepare(runtime, claim);
-    let directory = PathBuf::from(&prepared.as_ref().unwrap().directory);
+    let directory = PathBuf::from(&prepared.as_ref().unwrap().workspace.directory);
     assert!(
         runtime
             .settle_evaluation_workspace(claim, prepared)
@@ -92,7 +92,7 @@ pub(crate) fn lease_for_test(runtime: &mut CoreRuntime, claim: &StewardRoutineCl
 fn prepare(
     runtime: &mut CoreRuntime,
     claim: &StewardRoutineClaim,
-) -> Result<EvaluationWorkspace, EvaluationWorkspaceFailure> {
+) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
     match runtime.lease_evaluation_workspace(claim).unwrap() {
         EvaluationWorkspaceStep::Prepare(plan) => plan.prepare(),
         EvaluationWorkspaceStep::NotNeeded => panic!("an unattended evaluator needs a workspace"),

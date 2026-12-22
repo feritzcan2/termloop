@@ -117,18 +117,23 @@ impl CoreRuntime {
                     None => return Ok(Err(NO_EVALUATOR_AGENT)),
                 },
             };
-        let Some((workspace, reason)) = self.evaluation_workspace(&capability.check_id) else {
+        let Some((prepared, reason)) = self.evaluation_workspace(&capability.check_id) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
+        let workspace = &prepared.workspace;
         let checkout = termloop_invocation::PlaybookEvaluatorCheckout {
             commit: workspace.commit.clone(),
             base_commit: workspace.base_commit.clone(),
             reason,
         };
         let head_oid = self.claimed_step_head_oid(capability);
-        let Some(mut context) =
-            self.unattended_evaluator_context(task_id, assignment, head_oid, checkout)
-        else {
+        let Some(mut context) = self.unattended_evaluator_context(
+            task_id,
+            assignment,
+            head_oid,
+            checkout,
+            prepared.ci_results.clone(),
+        ) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
         let Some(mut plan) = self.plan_evaluator_launch_in(
@@ -159,6 +164,7 @@ impl CoreRuntime {
         assignment: &Value,
         head_oid: Option<String>,
         checkout: termloop_invocation::PlaybookEvaluatorCheckout,
+        ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
     ) -> Option<termloop_invocation::PlaybookEvaluatorTaskContext> {
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let step = &assignment["step"];
@@ -175,6 +181,7 @@ impl CoreRuntime {
             pull_request_url: link.and_then(|link| link.url.clone()),
             pull_request_head_commit: head_oid,
             checkout,
+            ci_results,
             team_agent: None,
         })
     }
@@ -312,8 +319,8 @@ mod tests {
         assert_eq!(plan.agent_id, "codex");
         assert!(plan.fork_source_ref.is_none());
         // It runs in the workspace leased for it, not in the Project's checkout.
-        let (workspace, _) = runtime.evaluation_workspace(&check_id).unwrap();
-        assert_eq!(plan.cwd, workspace.directory);
+        let (prepared, _) = runtime.evaluation_workspace(&check_id).unwrap();
+        assert_eq!(plan.cwd, prepared.workspace.directory);
         assert!(plan.task_guard.is_none());
         assert!(matches!(
             plan.mcp_role,
@@ -1195,6 +1202,58 @@ mod tests {
                 .is_none()
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn both_agents_are_given_the_same_ci_results_for_the_leased_commit() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            HEAD_A, import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
+        use crate::runtime::playbook_evaluation::workspace::tests::name_evaluator_agent;
+        let ci_section = |agent_id: &str| {
+            let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+            runtime.configure_agent_observations(crate::test_agent_observation_transport(
+                root.clone(),
+            ));
+            import_pull_request_task(&mut runtime, &root, &project, Some(HEAD_A));
+            name_evaluator_agent(&mut runtime, &project, agent_id);
+            let ci = install_ci(&mut runtime, FakeCi::failing_build());
+            let claim = claim_at(
+                &mut runtime,
+                &project,
+                termloop_platform::current_epoch_ms(),
+            );
+            let (mut plan, ..) = fresh_plan(&mut runtime, &claim);
+            plan.interactive_options.as_mut().unwrap().model = "default".into();
+            assert_eq!(plan.agent_id, agent_id);
+            assert!(plan.runs_headless_playbook_evaluator());
+            assert_eq!(
+                ci.asked.lock().unwrap()[0],
+                format!("checks acme/widgets {HEAD_A}")
+            );
+            let (observation, mcp) = super::super::preview_transport_bindings(&plan);
+            let launch = super::super::playbook_evaluation::playbook_evaluator_launch(
+                &plan,
+                termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+                observation,
+                mcp.unwrap(),
+                false,
+            )
+            .unwrap();
+            let prompt = launch.delivered_prompt().unwrap();
+            std::fs::remove_dir_all(root).unwrap();
+            let start = prompt.find("TermLoop read what CI reported").unwrap();
+            let end = prompt
+                .find("When the completion rule depends on CI")
+                .unwrap();
+            prompt[start..end].to_owned()
+        };
+        let claude = ci_section("claude");
+        assert!(claude.contains("- CI results: `reported`"));
+        assert!(claude.contains("- Checks by state: failed 1, passed 1"));
+        assert!(claude.contains(r#""logEnd":"3 tests failed""#));
+        assert_eq!(claude, ci_section("codex"));
     }
 
     #[test]

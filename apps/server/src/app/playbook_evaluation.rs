@@ -120,8 +120,14 @@ async fn plan_in_workspace(
     let prepared = tokio::task::spawn_blocking(move || preparation.prepare())
         .await
         .unwrap_or(Err(EvaluationWorkspaceFailure::Failed));
-    if let Err(failure) = &prepared {
-        tracing::warn!(?failure, "Playbook evaluation workspace not prepared");
+    match &prepared {
+        Err(failure) => {
+            tracing::warn!(?failure, "Playbook evaluation workspace not prepared");
+        }
+        Ok(prepared) if !prepared.ci_results_were_read() => {
+            tracing::warn!("Playbook evaluation starts without CI results: they were not read");
+        }
+        Ok(_) => {}
     }
     let mut core = state.core.lock().await;
     match core.settle_evaluation_workspace(claim, prepared)? {

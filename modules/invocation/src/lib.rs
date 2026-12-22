@@ -3,10 +3,17 @@
 mod agent_fork;
 mod agent_restart;
 mod assistant;
+mod ci_results;
 mod jira_task;
 mod personal_agent;
 mod playbook_evaluation;
 mod profiles;
+pub use ci_results::{
+    PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
+    PLAYBOOK_EVALUATOR_CI_LOG_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOGS_TOTAL_MAX_BYTES,
+    PlaybookEvaluatorCiCheck, PlaybookEvaluatorCiLog, PlaybookEvaluatorCiResults,
+    PlaybookEvaluatorCiState,
+};
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,

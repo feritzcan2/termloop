@@ -1036,6 +1036,7 @@ impl CoreRuntime {
     }
 }
 
+pub(crate) mod commit_ci;
 pub(crate) mod unattended;
 pub mod workspace;
 pub mod workspace_worktree;

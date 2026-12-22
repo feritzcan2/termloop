@@ -24,6 +24,7 @@ use termloop_domain::{
     PlaybookWaitingOn, PlaybookWaitingOnKind, github_pull_request_repository,
 };
 
+use super::commit_ci::{CommitCiSource, read_commit_ci};
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
 use crate::{CoreError, CoreRuntime};
@@ -74,6 +75,20 @@ pub struct EvaluationWorkspace {
     pub commit: String,
     /// The commit the change is compared with, when it could be determined.
     pub base_commit: Option<String>,
+}
+
+/// A workspace ready for its evaluator, with what CI reported for its commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedEvaluation {
+    pub workspace: EvaluationWorkspace,
+    pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
+}
+
+impl PreparedEvaluation {
+    /// False when the evaluator is told that CI could not be read.
+    pub fn ci_results_were_read(&self) -> bool {
+        self.ci_results != termloop_invocation::PlaybookEvaluatorCiResults::Unavailable
+    }
 }
 
 /// Why no workspace could be prepared. It becomes the step's evidence, which
@@ -148,7 +163,7 @@ struct Lease {
     project_id: String,
     slot: usize,
     commit: EvaluationCommit,
-    prepared: Option<(EvaluationWorkspace, u64)>,
+    prepared: Option<(PreparedEvaluation, u64)>,
     /// The evaluator Session started in this workspace.
     session_id: Option<String>,
 }
@@ -156,6 +171,8 @@ struct Lease {
 #[derive(Default)]
 pub(crate) struct EvaluationWorkspacePool {
     provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
+    /// Where CI results are read. Without it they are given as not read.
+    pub(super) ci_source: Option<Arc<dyn CommitCiSource>>,
     /// By run: the step check an evaluator answers.
     leases: HashMap<String, Lease>,
 }
@@ -176,20 +193,32 @@ pub enum EvaluationWorkspaceStep {
     /// Not an unattended evaluation: plan it as it is.
     NotNeeded,
     /// Prepare this outside the core lock, then settle it.
-    Prepare(EvaluationWorkspacePlan),
+    Prepare(Box<EvaluationWorkspacePlan>),
     /// The claim is answered; there is nothing to start.
     Answered(Value),
 }
 
 pub struct EvaluationWorkspacePlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
+    ci_source: Option<Arc<dyn CommitCiSource>>,
     request: EvaluationWorkspaceRequest,
 }
 
 impl EvaluationWorkspacePlan {
     /// Blocking: runs Git and the network. Never call under the core lock.
-    pub fn prepare(self) -> Result<EvaluationWorkspace, EvaluationWorkspaceFailure> {
-        self.provider.prepare(&self.request)
+    /// CI is read last, for the commit the workspace turned out to stand at;
+    /// it takes a short, bounded time and cannot fail the preparation.
+    pub fn prepare(self) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
+        let workspace = self.provider.prepare(&self.request)?;
+        let ci_results = read_commit_ci(
+            self.ci_source.as_deref(),
+            self.request.repository.as_deref(),
+            &workspace.commit,
+        );
+        Ok(PreparedEvaluation {
+            workspace,
+            ci_results,
+        })
     }
 
     pub fn request(&self) -> &EvaluationWorkspaceRequest {
@@ -204,6 +233,16 @@ impl CoreRuntime {
         provider: Arc<dyn EvaluationWorkspaceProvider>,
     ) {
         self.playbook_evaluation.workspaces.provider = Some(provider);
+    }
+
+    /// Lets unattended evaluators be given CI results, read with the same
+    /// GitHub client, accounts, and rate-limit pauses as every other GitHub
+    /// read. Call it once that client exists.
+    pub fn configure_evaluation_ci_results(&mut self) {
+        self.playbook_evaluation.workspaces.ci_source = self
+            .github_client
+            .clone()
+            .map(|client| Arc::new(client) as Arc<dyn CommitCiSource>);
     }
 
     /// Leases a workspace for a claimed step that an unattended evaluator is
@@ -265,10 +304,13 @@ impl CoreRuntime {
                 session_id: None,
             },
         );
-        Ok(EvaluationWorkspaceStep::Prepare(EvaluationWorkspacePlan {
-            provider,
-            request,
-        }))
+        Ok(EvaluationWorkspaceStep::Prepare(Box::new(
+            EvaluationWorkspacePlan {
+                provider,
+                ci_source: self.playbook_evaluation.workspaces.ci_source.clone(),
+                request,
+            },
+        )))
     }
 
     /// Takes the outcome of preparing a leased workspace. `None` when the
@@ -279,7 +321,7 @@ impl CoreRuntime {
     pub fn settle_evaluation_workspace(
         &mut self,
         claim: &StewardRoutineClaim,
-        prepared: Result<EvaluationWorkspace, EvaluationWorkspaceFailure>,
+        prepared: Result<PreparedEvaluation, EvaluationWorkspaceFailure>,
     ) -> Result<Option<Value>, CoreError> {
         let capability = claim
             .capability
@@ -306,9 +348,9 @@ impl CoreRuntime {
                     })
         });
         match (prepared, task_id) {
-            (Ok(workspace), Some(_)) if current => {
+            (Ok(prepared), Some(_)) if current => {
                 if let Some(lease) = self.playbook_evaluation.workspaces.leases.get_mut(run_id) {
-                    lease.prepared = Some((workspace, now));
+                    lease.prepared = Some((prepared, now));
                 }
                 Ok(None)
             }
@@ -331,12 +373,12 @@ impl CoreRuntime {
         &self,
         run_id: &str,
     ) -> Option<(
-        &EvaluationWorkspace,
+        &PreparedEvaluation,
         termloop_invocation::PlaybookEvaluatorCheckoutReason,
     )> {
         use termloop_invocation::PlaybookEvaluatorCheckoutReason as Reason;
         let lease = self.playbook_evaluation.workspaces.leases.get(run_id)?;
-        let (workspace, _) = lease.prepared.as_ref()?;
+        let (prepared, _) = lease.prepared.as_ref()?;
         let reason = match &lease.commit {
             EvaluationCommit::PullRequestHead { .. } => Reason::PullRequestHead,
             EvaluationCommit::Landed {
@@ -352,7 +394,7 @@ impl CoreRuntime {
                 branch: branch.clone(),
             },
         };
-        Some((workspace, reason))
+        Some((prepared, reason))
     }
 
     /// Binds the evaluator Session to the workspace it starts in, and returns

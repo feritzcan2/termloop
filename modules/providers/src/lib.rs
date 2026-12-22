@@ -2,6 +2,7 @@
 
 mod azure_pr_checks;
 mod claude_usage;
+mod commit_checks;
 mod github_accounts;
 mod integration_status;
 mod issue_key_pull_requests;
@@ -21,6 +22,7 @@ pub use claude_usage::{
     AgentUsageWindow, AgentUsageWindowKind, ClaudeUsageError, claude_keychain_service,
     claude_oauth_usage,
 };
+pub use commit_checks::{CommitCheck, CommitCheckState, CommitChecks};
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
 pub use integration_status::{
