@@ -1,4 +1,5 @@
-import type { ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import { cleanLine } from "../model/untrusted.js";
 
 /** How one Project's agents run commands, as the server has it, and whether
     the server could run any now. */
@@ -27,9 +28,23 @@ export const RUN_ENVIRONMENT_LIMITS = {
   fixerAttemptsMax: [0, 5],
   protectedPaths: 100,
   protectedPathBytes: 200,
+  allowedHosts: 50,
+  allowedHostBytes: 253,
 } as const;
 
-export const OPEN_NETWORK_NOTE = "Commands can reach the internet and this server's network. There is no list of allowed addresses yet.";
+export const OPEN_NETWORK_NOTE = "Commands can reach the internet and this server's network.";
+
+/** What an allow-list does and does not promise. */
+export const ALLOW_LIST_NOTE = "HTTP and HTTPS to the hosts you name, through a proxy of the run's own; nothing else has a route. The proxy checks host names only, so code in a run can still send data to any address on an allowed host.";
+
+/** What an admin must do before an allow-list works, or null when it does. */
+export function allowListProblem(state: ContainerAllowListDto | undefined): string | null {
+  switch (state?.state) {
+    case "available": case undefined: return null;
+    case "proxyImageMissing": return `The proxy image is not on the server, and TermLoop never downloads it. Runs with allowed hosts wait until an admin pulls ${cleanLine(state.proxyImage, 255)} there.`;
+    default: return "This server's container engine cannot limit a run to allowed hosts. It needs Docker 28 or newer. Runs with allowed hosts wait.";
+  }
+}
 
 /** Said wherever the disk budget is shown: it is watched, not enforced by the engine. */
 export const DISK_BUDGET_NOTE = "The server measures it every few seconds and after each command, and stops a run that is over. It is a watchdog, not a hard quota: a run can use more for a few seconds, so leave free space on the server.";
@@ -41,6 +56,14 @@ export const CACHE_EXAMPLES: readonly Readonly<{ tool: string; warmUp: string; r
   { tool: "NuGet", warmUp: "NUGET_PACKAGES=/cache/nuget dotnet restore", run: "NUGET_FALLBACK_PACKAGES=/cache/nuget dotnet restore" },
   { tool: "Maven", warmUp: "mvn -B -Dmaven.repo.local=/cache/maven package", run: "mvn -B -Dmaven.repo.local.tail=/cache/maven package", note: "3.9 or newer; older ones use the writable copy with -Dmaven.repo.local=$HOME/cache/maven" },
   { tool: "Gradle", warmUp: "GRADLE_USER_HOME=/cache/gradle ./gradlew build", run: "GRADLE_RO_DEP_CACHE=/cache/gradle/caches ./gradlew build" },
+];
+
+const JAVA_PROXY = "-Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128";
+/** Common tools that ignore the proxy variables. The daemon knows none of them. */
+export const PROXY_EXAMPLES: readonly Readonly<{ tool: string; setting: string }>[] = [
+  { tool: "Java and Gradle", setting: `export JAVA_TOOL_OPTIONS="${JAVA_PROXY}"` },
+  { tool: "Maven", setting: "echo '<settings><proxies><proxy><protocol>http</protocol><host>termloop-proxy</host><port>3128</port></proxy></proxies></settings>' > ~/maven.xml, then mvn -s ~/maven.xml" },
+  { tool: "Node.js fetch", setting: "export NODE_USE_ENV_PROXY=1" },
 ];
 
 const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
@@ -65,6 +88,9 @@ const WARM_UP_OUTCOMES: Readonly<Record<ProjectRunCacheWarmUpOutcome, string>> =
   runImageMissing: "failed: the container image is not on the server; an admin must pull it",
   runContainerFailed: "failed: its container could not be started",
   runDiskLimit: "was stopped: it used more disk than allowed",
+  runNetworkUnavailable: "failed: the server's container engine cannot limit it to its allowed hosts",
+  runProxyImageMissing: "failed: the proxy image is not on the server; an admin must pull it",
+  runProxyFailed: "failed: the proxy for its allowed hosts could not be started",
 };
 
 export function warmUpOutcome(outcome: ProjectRunCacheWarmUpOutcome): string {
@@ -94,6 +120,9 @@ export type RunEnvironmentDraft = Readonly<{
   /** Empty for the first tracked branch. */
   warmUpBranch: string | null;
   cacheCopy: boolean | null;
+  /** One host per line; null, as is the next, when the server sent none. */
+  allowedHosts: string | null;
+  warmUpAllowedHosts: string | null;
 }>;
 
 export function runEnvironmentDraft(value: ProjectRunEnvironmentDto): RunEnvironmentDraft {
@@ -114,6 +143,8 @@ export function runEnvironmentDraft(value: ProjectRunEnvironmentDto): RunEnviron
     warmUpNetwork: value.warmUpNetwork ?? null,
     warmUpBranch: value.warmUpBranch ?? null,
     cacheCopy: value.cacheCopy ?? null,
+    allowedHosts: value.allowedHosts?.join("\n") ?? null,
+    warmUpAllowedHosts: value.warmUpAllowedHosts?.join("\n") ?? null,
   };
 }
 
@@ -172,7 +203,21 @@ export function runEnvironmentOf(projectId: string, draft: RunEnvironmentDraft):
   if (draft.warmUpBranch !== null) cache.warmUpBranch = draft.warmUpBranch;
   // Only a run on disk has room for a copy.
   if (draft.cacheCopy !== null) cache.cacheCopy = draft.cacheCopy && draft.workspaceStorage === "disk";
-  return { ok: true, value: { projectId, enabled: draft.enabled, image, network: draft.network, ...numbers, setupCommands, ...fixing, ...storage, ...cache } };
+  const hosts: Pick<ProjectRunEnvironmentDto, "allowedHosts" | "warmUpAllowedHosts"> = {};
+  for (const [key, inUse, what] of [
+    ["allowedHosts", draft.network === "allowList", "Allowed hosts"],
+    ["warmUpAllowedHosts", draft.warmUpNetwork === "allowList" && Boolean(cache.warmUpCommands?.length), "Allowed hosts of the warm-up"],
+  ] as const) {
+    const typed = draft[key];
+    if (typed === null) continue;
+    const list = lines(typed).map((host) => host.toLowerCase());
+    if (inUse && !list.length) return { ok: false, message: `${what}: name at least one host, or choose no network.` };
+    if (list.length > RUN_ENVIRONMENT_LIMITS.allowedHosts) return { ok: false, message: `${what}: at most ${RUN_ENVIRONMENT_LIMITS.allowedHosts} fit.` };
+    const wrong = list.find((host) => host.length > RUN_ENVIRONMENT_LIMITS.allowedHostBytes || !/^(\*\.[a-z0-9-]+\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(host));
+    if (wrong !== undefined) return { ok: false, message: `${what}: write names such as registry.npmjs.org or *.example.com, without https://, a port or a path. "${cleanLine(wrong, 60)}" is none.` };
+    hosts[key] = list;
+  }
+  return { ok: true, value: { projectId, enabled: draft.enabled, image, network: draft.network, ...numbers, setupCommands, ...fixing, ...storage, ...cache, ...hosts } };
 }
 
 function lines(typed: string): string[] {
@@ -196,7 +241,8 @@ export function sameRunEnvironment(left: ProjectRunEnvironmentDto, right: Projec
     && left.fixerAttemptsMax === right.fixerAttemptsMax && sameLines(left.protectedPaths, right.protectedPaths)
     && left.workspaceStorage === right.workspaceStorage && left.diskMb === right.diskMb
     && sameLines(left.warmUpCommands, right.warmUpCommands) && left.warmUpNetwork === right.warmUpNetwork
-    && left.warmUpBranch === right.warmUpBranch && left.cacheCopy === right.cacheCopy;
+    && left.warmUpBranch === right.warmUpBranch && left.cacheCopy === right.cacheCopy
+    && sameLines(left.allowedHosts, right.allowedHosts) && sameLines(left.warmUpAllowedHosts, right.warmUpAllowedHosts);
 }
 
 function sameLines(left: readonly string[] | undefined, right: readonly string[] | undefined): boolean {

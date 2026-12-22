@@ -133,6 +133,9 @@ fn outcome_of(failure: RunContainerFailure) -> RunCacheWarmUpOutcome {
         }
         RunContainerFailure::ImageMissing => RunCacheWarmUpOutcome::RunImageMissing,
         RunContainerFailure::DiskLimit => RunCacheWarmUpOutcome::RunDiskLimit,
+        RunContainerFailure::NetworkUnavailable => RunCacheWarmUpOutcome::RunNetworkUnavailable,
+        RunContainerFailure::ProxyImageMissing => RunCacheWarmUpOutcome::RunProxyImageMissing,
+        RunContainerFailure::ProxyFailed => RunCacheWarmUpOutcome::RunProxyFailed,
         RunContainerFailure::CreateFailed
         | RunContainerFailure::CopyFailed
         | RunContainerFailure::CacheMissing => RunCacheWarmUpOutcome::RunContainerFailed,

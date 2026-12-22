@@ -28,6 +28,9 @@ pub const RUN_TOTAL_DEFAULT_SECONDS: u32 = 1_800;
 pub const RUN_DISK_MIN_MB: u32 = 1_024;
 pub const RUN_DISK_MAX_MB: u32 = 524_288;
 pub const RUN_DISK_DEFAULT_MB: u32 = 20_480;
+/// Hosts of one allow-list, and the length of one: a DNS name's own limit.
+pub const RUN_ALLOWED_HOSTS_MAX: usize = 50;
+pub const RUN_ALLOWED_HOST_MAX_BYTES: usize = 253;
 pub const RUN_SETUP_COMMANDS_MAX: usize = 10;
 pub const RUN_SETUP_COMMAND_MAX_BYTES: usize = 1_000;
 
@@ -38,8 +41,11 @@ pub enum RunNetwork {
     #[default]
     None,
     /// Everything the container engine's plain bridge reaches, which includes
-    /// the server's own network. There is no allow-list.
+    /// the server's own network.
     Open,
+    /// HTTP and HTTPS to the named hosts alone, through a proxy of the run's
+    /// own. Nothing else has a route.
+    AllowList,
 }
 
 /// Where a run's `/workspace` and home directory are kept.
@@ -97,6 +103,13 @@ pub struct ProjectRunEnvironment {
     /// which only a run on disk may.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_copy: Option<bool>,
+    /// The hosts a run reaches with [`RunNetwork::AllowList`]: exact names,
+    /// or `*.` and a name for everything below it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_hosts: Option<Vec<String>>,
+    /// The same for the warm-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warm_up_allowed_hosts: Option<Vec<String>>,
 }
 
 impl ProjectRunEnvironment {
@@ -120,6 +133,8 @@ impl ProjectRunEnvironment {
             warm_up_network: None,
             warm_up_branch: None,
             cache_copy: None,
+            allowed_hosts: None,
+            warm_up_allowed_hosts: None,
         }
     }
 
@@ -162,6 +177,10 @@ impl ProjectRunEnvironment {
         Self {
             setup_commands: self.warm_up_commands.clone().unwrap_or_default(),
             network: self.effective_warm_up_network(),
+            allowed_hosts: hosts_in_use(
+                self.effective_warm_up_network(),
+                self.warm_up_allowed_hosts.as_ref(),
+            ),
             warm_up_branch: self.warm_up_branch.clone(),
             cache_copy: Some(false),
             ..self.for_commands()
@@ -180,6 +199,8 @@ impl ProjectRunEnvironment {
             warm_up_network: None,
             warm_up_branch: None,
             cache_copy: Some(self.copies_cache()),
+            allowed_hosts: hosts_in_use(self.network, self.allowed_hosts.as_ref()),
+            warm_up_allowed_hosts: None,
             ..self.clone()
         }
     }
@@ -247,6 +268,32 @@ impl ProjectRunEnvironment {
                 return Some(problem);
             }
         }
+        for (name, hosts, in_use) in [
+            (
+                "allowedHosts",
+                &self.allowed_hosts,
+                self.network == RunNetwork::AllowList,
+            ),
+            (
+                "warmUpAllowedHosts",
+                &self.warm_up_allowed_hosts,
+                self.effective_warm_up_network() == RunNetwork::AllowList && self.has_cache(),
+            ),
+        ] {
+            let hosts = hosts.as_deref().unwrap_or_default();
+            if in_use && hosts.is_empty() {
+                return Some(format!(
+                    "{name}: name at least one host, or choose no network"
+                ));
+            }
+            if hosts.len() > RUN_ALLOWED_HOSTS_MAX
+                || !hosts.iter().all(|host| valid_allowed_host(host))
+            {
+                return Some(format!(
+                    "{name}: at most {RUN_ALLOWED_HOSTS_MAX} host names such as registry.npmjs.org or *.example.com, without a scheme, port, path, or address"
+                ));
+            }
+        }
         if self
             .warm_up_branch
             .as_ref()
@@ -279,6 +326,39 @@ impl ProjectRunEnvironment {
         }
         None
     }
+}
+
+/// The hosts that decide anything; those of another network do not.
+fn hosts_in_use(network: RunNetwork, hosts: Option<&Vec<String>>) -> Option<Vec<String>> {
+    Some(match network {
+        RunNetwork::AllowList => hosts.cloned().unwrap_or_default(),
+        RunNetwork::None | RunNetwork::Open => vec![],
+    })
+}
+
+/// A lowercase DNS name, or `*.` and one of at least two labels. Never an
+/// address: its last label has a letter. It becomes part of a pattern in a
+/// proxy's configuration, so nothing else may ever pass.
+pub fn valid_allowed_host(value: &str) -> bool {
+    let (name, labels_min) = match value.strip_prefix("*.") {
+        Some(name) => (name, 2),
+        None => (value, 1),
+    };
+    let labels = name.split('.').collect::<Vec<_>>();
+    value.len() <= RUN_ALLOWED_HOST_MAX_BYTES
+        && name != "localhost"
+        && labels.len() >= labels_min
+        && labels.iter().all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        })
+        && labels
+            .last()
+            .is_some_and(|last| last.bytes().any(|byte| byte.is_ascii_lowercase()))
 }
 
 fn commands_problem(name: &str, commands: &[String]) -> Option<String> {
@@ -433,7 +513,18 @@ mod tests {
         assert!(environment().is_valid());
         assert!(ProjectRunEnvironment::unconfigured("project").is_valid());
         type Change = fn(&mut ProjectRunEnvironment);
-        let changes: [Change; 24] = [
+        let changes: [Change; 29] = [
+            |value| value.network = RunNetwork::AllowList,
+            |value| {
+                value.network = RunNetwork::AllowList;
+                value.allowed_hosts = Some(vec![]);
+            },
+            |value| value.allowed_hosts = Some(vec!["a.example".into(); RUN_ALLOWED_HOSTS_MAX + 1]),
+            |value| value.warm_up_allowed_hosts = Some(vec!["https://a.example".into()]),
+            |value| {
+                value.warm_up_commands = Some(vec!["true".into()]);
+                value.warm_up_network = Some(RunNetwork::AllowList);
+            },
             |value| value.warm_up_commands = Some(vec!["true".into(); RUN_SETUP_COMMANDS_MAX + 1]),
             |value| value.warm_up_commands = Some(vec!["a\nb".into()]),
             |value| value.warm_up_branch = Some("--upload-pack=x".into()),
@@ -475,6 +566,71 @@ mod tests {
         assert_eq!(chosen.for_commands(), environment().for_commands());
         chosen.workspace_storage = Some(RunWorkspaceStorage::Disk);
         assert_ne!(chosen.for_commands(), environment().for_commands());
+    }
+
+    #[test]
+    fn allowed_hosts_are_plain_names() {
+        for valid in [
+            "registry.npmjs.org",
+            "*.nuget.org",
+            "nexus",
+            "a-1.example",
+            "xn--bcher-kva.example",
+        ] {
+            assert!(valid_allowed_host(valid), "{valid}");
+        }
+        let long = format!("{}.example", "a".repeat(64));
+        let longer = format!("{}com", "a.".repeat(126));
+        for invalid in [
+            "",
+            "*",
+            "*.",
+            "*.com",
+            "a.*.com",
+            "*a.example.com",
+            "**.example.com",
+            ".example.com",
+            "example.com.",
+            "a..b",
+            "-a.example",
+            "a-.example",
+            "Example.com",
+            "https://example.com",
+            "example.com:443",
+            "example.com/x",
+            "10.0.0.1",
+            "*.0.0.1",
+            "0x7f.1",
+            "[::1]",
+            "localhost",
+            "a b.example",
+            "a.example\nhttp_access allow all",
+            "a.example$",
+            "bücher.example",
+            &long,
+            &longer,
+        ] {
+            assert!(!valid_allowed_host(invalid), "{invalid:?}");
+        }
+        assert_eq!(longer.len(), RUN_ALLOWED_HOST_MAX_BYTES + 2);
+    }
+
+    #[test]
+    fn a_list_counts_only_for_the_network_that_uses_it() {
+        let mut value = environment();
+        value.allowed_hosts = Some(vec!["registry.npmjs.org".into()]);
+        value.warm_up_allowed_hosts = Some(vec!["*.nuget.org".into()]);
+        assert!(value.is_valid());
+        assert_eq!(value.for_commands(), environment().for_commands());
+        value.network = RunNetwork::AllowList;
+        value.warm_up_network = Some(RunNetwork::AllowList);
+        value.warm_up_commands = Some(vec!["npm ci".into()]);
+        assert!(value.is_valid());
+        assert_eq!(
+            value.for_commands().allowed_hosts.unwrap(),
+            ["registry.npmjs.org"]
+        );
+        assert_eq!(value.for_warm_up().allowed_hosts.unwrap(), ["*.nuget.org"]);
     }
 
     #[test]

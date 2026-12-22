@@ -1,9 +1,13 @@
 //! Removing what runs have on the container engine: when a run ends, and once
 //! per daemon start whatever an earlier daemon of this server left behind.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
+use termloop_domain::RunNetwork;
+
 use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
+use super::proxy::{network_name, proxy_name};
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -15,24 +19,31 @@ pub(super) const REMOVE_ATTEMPTS: usize = 3;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RunParts {
     containers: Vec<String>,
+    networks: Vec<String>,
     volumes: Vec<String>,
+    /// The proxy's configuration on the server.
+    configuration: Option<PathBuf>,
 }
 
-impl RunParts {
-    pub(super) fn of(name: &str, request: &RunContainerRequest) -> Self {
+impl ContainerRuntime {
+    pub(super) fn parts_of(&self, name: &str, request: &RunContainerRequest) -> RunParts {
         let volumes = run_volumes(name, request);
         let mut containers = vec![name.to_owned()];
         if !writable_volumes(name, request).is_empty() {
             containers.push(prepare_name(name));
         }
-        Self {
+        let proxied = request.environment.network == RunNetwork::AllowList;
+        if proxied {
+            containers.push(proxy_name(name));
+        }
+        RunParts {
             containers,
+            networks: proxied.then(|| network_name(name)).into_iter().collect(),
             volumes: volumes.into_iter().map(|(volume, _)| volume).collect(),
+            configuration: proxied.then(|| self.configuration_path(name)),
         }
     }
-}
 
-impl ContainerRuntime {
     /// Removes what an earlier daemon of this server left behind. A server
     /// that never started a container has no identity and asks nothing.
     pub fn sweep_orphans(&self) -> bool {
@@ -73,7 +84,7 @@ impl ContainerRuntime {
         Some(id)
     }
 
-    /// Containers first: a volume cannot go while one uses it.
+    /// Containers first: nothing else can go while one uses it.
     fn remove_labelled(&self, server_id: &str) -> Option<()> {
         let containers = self.listed(
             &["ps", "--all", "--quiet", "--no-trunc"],
@@ -85,11 +96,19 @@ impl ContainerRuntime {
                 return None;
             }
         }
+        let networks = ["network", "ls", "--format", "{{.Name}}"];
+        for network in self.listed(&networks, server_id, LABEL_RUN)? {
+            if !self.is_own_name(&network) || !self.remove_network(&network) {
+                return None;
+            }
+        }
         for volume in self.listed(&["volume", "ls", "--quiet"], server_id, LABEL_RUN)? {
             if !self.is_own_name(&volume) || !self.remove_volume(&volume) {
                 return None;
             }
         }
+        // A configuration nobody mounts any more is only litter.
+        let _ = termloop_platform::sweep_directory_files(&self.proxy_directory);
         Some(())
     }
 
@@ -134,10 +153,17 @@ impl ContainerRuntime {
             .containers
             .iter()
             .fold(true, |gone, name| self.remove(name) && gone);
+        let networks = parts
+            .networks
+            .iter()
+            .fold(containers, |gone, name| self.remove_network(name) && gone);
+        if let Some(configuration) = &parts.configuration {
+            let _ = termloop_platform::remove_file_if_present(configuration);
+        }
         parts
             .volumes
             .iter()
-            .fold(containers, |gone, name| self.remove_volume(name) && gone)
+            .fold(networks, |gone, name| self.remove_volume(name) && gone)
     }
 
     fn remove(&self, container: &str) -> bool {
@@ -145,6 +171,10 @@ impl ContainerRuntime {
             &["rm", "--force", "--volumes", "--", container],
             "no such container",
         )
+    }
+
+    fn remove_network(&self, network: &str) -> bool {
+        self.removed(&["network", "rm", "--", network], "not found")
     }
 
     pub(super) fn remove_volume(&self, volume: &str) -> bool {

@@ -78,12 +78,14 @@ pub use run_cache::{
 };
 mod run_environment;
 pub use run_environment::{
-    ProjectRunEnvironment, RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
+    ProjectRunEnvironment, RUN_ALLOWED_HOST_MAX_BYTES, RUN_ALLOWED_HOSTS_MAX,
+    RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
     RUN_COMMAND_TIMEOUT_MIN_SECONDS, RUN_CPUS_DEFAULT, RUN_CPUS_MAX, RUN_CPUS_MIN,
     RUN_DISK_DEFAULT_MB, RUN_DISK_MAX_MB, RUN_DISK_MIN_MB, RUN_IMAGE_MAX_BYTES,
     RUN_MEMORY_DEFAULT_MB, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB, RUN_SETUP_COMMAND_MAX_BYTES,
     RUN_SETUP_COMMANDS_MAX, RUN_TOTAL_DEFAULT_SECONDS, RUN_TOTAL_MAX_SECONDS,
-    RUN_TOTAL_MIN_SECONDS, RunNetwork, RunWorkspaceStorage, valid_image_reference,
+    RUN_TOTAL_MIN_SECONDS, RunNetwork, RunWorkspaceStorage, valid_allowed_host,
+    valid_image_reference,
 };
 mod team_agent;
 pub use team_agent::{

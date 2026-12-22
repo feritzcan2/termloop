@@ -184,6 +184,19 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformError
     Ok(())
 }
 
+/// Writes a file without secrets into a private directory, readable for
+/// whoever is given it there: a container it is mounted into may run as
+/// another user.
+pub fn write_mounted_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformError> {
+    write_private_file(path, bytes)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(())
+}
+
 /// Makes `source` also reachable at the new path `target`, preferring a hard
 /// link so both names share one file. Falls back to a private copy across
 /// devices. Never replaces an existing entry (reported as `false`), and never
@@ -939,6 +952,24 @@ pub fn backup_and_atomic_replace_private_file(
 mod tests {
     use super::selected_directory;
     use std::path::PathBuf;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_mounted_file_is_readable_for_others_in_a_private_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = std::env::temp_dir().join(format!(
+            "termloop-mounted-file-{}",
+            crate::generate_opaque_id()
+        ));
+        let path = directory.join("proxy.conf");
+        super::write_mounted_file(&path, b"first").unwrap();
+        super::write_mounted_file(&path, b"second").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"second");
+        let mode = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&path), 0o644);
+        assert_eq!(mode(&directory), 0o700);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn backup_and_replace_retains_exact_original_bytes() {

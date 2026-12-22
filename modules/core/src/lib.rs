@@ -60,6 +60,7 @@ pub use runtime::generated_input_delivery::{
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
 pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
+pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{
     ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
     RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
@@ -117,6 +118,7 @@ pub use termloop_domain::ProjectTaskAutomationConfiguration;
 pub use termloop_domain::RoutineActionHandling;
 pub use termloop_domain::RoutineTriggerMode;
 pub use termloop_domain::TaskBranchBinding;
+pub use termloop_domain::valid_image_reference;
 pub use termloop_domain::{AutoCompactionSettings, PlaybookEvaluatorSettings};
 pub use termloop_domain::{ImproverSessionTarget, ImproverSessionTargetKind};
 /// Re-exported so the daemon composition root can map the keep-awake

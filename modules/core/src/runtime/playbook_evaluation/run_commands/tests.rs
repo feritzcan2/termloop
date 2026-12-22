@@ -322,6 +322,15 @@ fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
         (RunContainerFailure::CopyFailed, RUN_CONTAINER_FAILED),
         (RunContainerFailure::DiskLimit, RUN_DISK_LIMIT),
         (RunContainerFailure::CacheMissing, RUN_CACHE_MISSING),
+        (
+            RunContainerFailure::NetworkUnavailable,
+            RUN_NETWORK_UNAVAILABLE,
+        ),
+        (
+            RunContainerFailure::ProxyImageMissing,
+            RUN_PROXY_IMAGE_MISSING,
+        ),
+        (RunContainerFailure::ProxyFailed, RUN_PROXY_FAILED),
     ] {
         let mut run = Run::new("run");
         run.enable();
@@ -614,6 +623,8 @@ fn the_configuration_is_validated_and_revision_checked() {
             warm_up_network: Some(RunNetwork::None),
             warm_up_branch: Some(String::new()),
             cache_copy: Some(false),
+            allowed_hosts: Some(vec![]),
+            warm_up_allowed_hosts: Some(vec![]),
             ..configuration(&project)
         })
         .unwrap()
@@ -634,6 +645,8 @@ fn the_configuration_is_validated_and_revision_checked() {
     fixing.warm_up_network = Some(RunNetwork::Open);
     fixing.warm_up_branch = Some("main".into());
     fixing.cache_copy = Some(true);
+    fixing.allowed_hosts = Some(vec![" Registry.NPMJS.org ".into()]);
+    fixing.warm_up_allowed_hosts = Some(vec!["*.nuget.org".into()]);
     let revision = run.runtime.state_revision();
     set(&mut run, revision, &fixing).unwrap();
     let revision = run.runtime.state_revision();
@@ -647,6 +660,8 @@ fn the_configuration_is_validated_and_revision_checked() {
     assert_eq!(kept["warmUpNetwork"], "open");
     assert_eq!(kept["warmUpBranch"], "main");
     assert_eq!(kept["cacheCopy"], true);
+    assert_eq!(kept["allowedHosts"], json!(["registry.npmjs.org"]));
+    assert_eq!(kept["warmUpAllowedHosts"], json!(["*.nuget.org"]));
     let revision = run.runtime.state_revision();
     for (paths, attempts, field) in [
         (vec!["/etc/**".to_owned()], 1, "protectedPaths: "),

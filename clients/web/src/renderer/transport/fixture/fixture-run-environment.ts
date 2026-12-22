@@ -1,4 +1,4 @@
-import type { ProjectRunCacheDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
 
 export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto {
@@ -8,9 +8,12 @@ export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto 
     commandTimeoutSeconds: 600, totalSeconds: 1_800, setupCommands: enabled ? ["npm ci --offline"] : [],
     protectedPaths: [".github/**", "**/CLAUDE.md"], fixerAttemptsMax: 2,
     workspaceStorage: enabled ? "disk" : "memory", diskMb: 20_480,
-    warmUpCommands: enabled ? ["npm ci --cache /cache/npm"] : [], warmUpNetwork: enabled ? "open" : "none", warmUpBranch: "", cacheCopy: enabled,
+    warmUpCommands: enabled ? ["npm ci --cache /cache/npm"] : [], warmUpNetwork: enabled ? "allowList" : "none", warmUpBranch: "", cacheCopy: enabled,
+    allowedHosts: [], warmUpAllowedHosts: enabled ? ["registry.npmjs.org"] : [],
   };
 }
+
+export const FIXTURE_RUNTIME: ContainerRuntimeDto = { program: "docker", state: "available", allowList: { proxyImage: "ubuntu/squid:7.2-26.04_stable", state: "available" } };
 
 export function fixtureCache(projectId: string, now: number): ProjectRunCacheDto {
   if (projectId !== "proj-payments") return { branches: ["main"] };
@@ -35,7 +38,7 @@ export function fixtureRunEnvironment(admin: boolean): RunEnvironmentPort {
       const since = warming.get(projectId);
       const still = since !== undefined && Date.now() - since < 4_000;
       const cache = { ...fixtureCache(projectId, Date.now()), ...(still ? { warmingSinceEpochMs: since } : {}) };
-      return settle({ ok: true, value: { configuration: saved.get(projectId) ?? fixtureEnvironment(projectId), runtime: { program: "docker", state: "available" }, cache } });
+      return settle({ ok: true, value: { configuration: saved.get(projectId) ?? fixtureEnvironment(projectId), runtime: FIXTURE_RUNTIME, cache } });
     },
     warmCache: (projectId) => {
       if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot warm the cache." });

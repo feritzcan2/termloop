@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
-    CacheWarmUpEnd, ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError,
-    RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
+    AllowListState, CacheWarmUpEnd, ContainerProgram, ContainerRuntime, ContainerRuntimeState,
+    CoreError, RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
 };
 
 use super::AppState;
@@ -20,6 +20,8 @@ use super::AppState;
 pub(super) const TOOL: &str = "playbook_run_command";
 /// Names the container program this server uses: `docker` or `podman`.
 const PROGRAM_SETTING: &str = "TERMLOOP_CONTAINER_RUNTIME";
+/// Names the image of the proxy that holds runs to an allow-list.
+const PROXY_IMAGE_SETTING: &str = "TERMLOOP_RUN_PROXY_IMAGE";
 /// How often a waiting agent hears that its command still runs.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 /// The pause before a container that could not be removed is tried again.
@@ -37,7 +39,17 @@ pub(super) fn container_runtime(state_directory: &std::path::Path) -> Arc<Contai
                 ContainerProgram::default()
             }),
     };
-    Arc::new(ContainerRuntime::new(program, state_directory))
+    let runtime = ContainerRuntime::new(program, state_directory);
+    Arc::new(match std::env::var(PROXY_IMAGE_SETTING) {
+        Err(std::env::VarError::NotPresent) => runtime,
+        Ok(image) if termloop_core::valid_image_reference(&image) => {
+            runtime.with_proxy_image(image)
+        }
+        _ => {
+            tracing::warn!("{PROXY_IMAGE_SETTING} must be an image reference; using the default");
+            runtime
+        }
+    })
 }
 
 /// Removes, once and in the background, what an earlier daemon left behind.
@@ -248,17 +260,31 @@ pub(super) async fn get_environment(params: Value, state: &AppState) -> Result<V
         let result = core.handle("project.runEnvironmentGet", params)?;
         (result, core.run_containers())
     };
-    let (program, availability) = match runtime {
+    let (program, availability, allow_list) = match runtime {
         None => (
             ContainerProgram::default(),
             ContainerRuntimeState::ProgramMissing,
+            None,
         ),
         Some(runtime) => {
             let program = runtime.program();
-            let availability = tokio::task::spawn_blocking(move || runtime.availability())
-                .await
-                .unwrap_or(ContainerRuntimeState::EngineNotAnswering);
-            (program, availability)
+            let (availability, allow_list) = tokio::task::spawn_blocking(move || {
+                let availability = runtime.availability();
+                let allow_list = (availability == ContainerRuntimeState::Available).then(|| {
+                    json!({
+                        "proxyImage": runtime.proxy_image(),
+                        "state": match runtime.allow_list_state() {
+                            AllowListState::Available => "available",
+                            AllowListState::ProxyImageMissing => "proxyImageMissing",
+                            AllowListState::Unsupported => "unsupported",
+                        },
+                    })
+                });
+                (availability, allow_list)
+            })
+            .await
+            .unwrap_or((ContainerRuntimeState::EngineNotAnswering, None));
+            (program, availability, allow_list)
         }
     };
     result["runtime"] = json!({
@@ -269,6 +295,9 @@ pub(super) async fn get_environment(params: Value, state: &AppState) -> Result<V
             ContainerRuntimeState::EngineNotAnswering => "engineNotAnswering",
         },
     });
+    if let Some(allow_list) = allow_list {
+        result["runtime"]["allowList"] = allow_list;
+    }
     Ok(result)
 }
 

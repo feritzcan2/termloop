@@ -11,17 +11,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use termloop_domain::ProjectRunEnvironment;
+use termloop_domain::{ProjectRunEnvironment, RunNetwork};
 use termloop_platform::{CommandOutputTail, CommandRequest, CommandTermination};
 
 mod arguments;
 pub mod cache;
 pub(crate) mod changed_files;
 mod disk;
+pub mod proxy;
 mod removal;
 
 use super::run_commands::{
     RUN_CACHE_MISSING, RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING,
+    RUN_NETWORK_UNAVAILABLE, RUN_PROXY_FAILED, RUN_PROXY_IMAGE_MISSING,
 };
 use super::run_output::{bounded_output, split};
 use arguments::{
@@ -115,6 +117,10 @@ pub enum RunContainerFailure {
     DiskLimit,
     /// The engine no longer has the Project's cache volume.
     CacheMissing,
+    /// The engine cannot isolate a run that has an allow-list.
+    NetworkUnavailable,
+    ProxyImageMissing,
+    ProxyFailed,
 }
 
 impl RunContainerFailure {
@@ -126,6 +132,9 @@ impl RunContainerFailure {
             Self::CreateFailed | Self::CopyFailed => RUN_CONTAINER_FAILED,
             Self::DiskLimit => RUN_DISK_LIMIT,
             Self::CacheMissing => RUN_CACHE_MISSING,
+            Self::NetworkUnavailable => RUN_NETWORK_UNAVAILABLE,
+            Self::ProxyImageMissing => RUN_PROXY_IMAGE_MISSING,
+            Self::ProxyFailed => RUN_PROXY_FAILED,
         }
     }
 }
@@ -215,6 +224,8 @@ pub struct ContainerRuntime {
     identity_path: PathBuf,
     /// How everything it creates on the engine is called.
     name_prefix: &'static str,
+    proxy_image: String,
+    proxy_directory: PathBuf,
     /// Set once the containers an earlier daemon left behind are gone. No
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
@@ -243,6 +254,8 @@ impl ContainerRuntime {
             cli,
             identity_path: state_directory.join(SERVER_IDENTITY_FILE),
             name_prefix: NAME_PREFIX,
+            proxy_image: proxy::RUN_PROXY_IMAGE_DEFAULT.to_owned(),
+            proxy_directory: state_directory.join(proxy::CONFIGURATION_DIRECTORY),
             swept: Mutex::default(),
             availability: Mutex::default(),
         }
@@ -311,6 +324,9 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
+        if request.environment.network == RunNetwork::AllowList {
+            self.check_allow_list()?;
+        }
         if let RunCacheMount::ReadOnly(volume) = &request.cache
             && !self.has_volume(volume)?
         {
@@ -321,7 +337,7 @@ impl ContainerRuntime {
             self.name_prefix,
             termloop_platform::generate_uuid_v4()
         );
-        let parts = RunParts::of(&name, request);
+        let parts = self.parts_of(&name, request);
         let created = self.create_parts(&server_id, &name, request);
         if let Err(failure) = created {
             // A failed or slow answer does not say that nothing was created.
@@ -368,6 +384,9 @@ impl ContainerRuntime {
     ) -> Result<(), RunContainerFailure> {
         let arguments = create_arguments(self.program, server_id, name, request)
             .ok_or(RunContainerFailure::CreateFailed)?;
+        if request.environment.network == RunNetwork::AllowList {
+            self.start_proxy(server_id, name, request)?;
+        }
         for (volume, _) in run_volumes(name, request) {
             self.created(&volume_arguments(server_id, &volume, request))?;
         }
@@ -396,11 +415,16 @@ impl ContainerRuntime {
     }
 
     fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
+        self.answered(arguments)
+            .ok_or(RunContainerFailure::CreateFailed)
+    }
+
+    /// Whether the engine did it.
+    fn answered(&self, arguments: &[String]) -> Option<()> {
         self.cli
             .call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
-            .is_some_and(|answer| answer.success())
-            .then_some(())
-            .ok_or(RunContainerFailure::CreateFailed)
+            .filter(ContainerAnswer::success)
+            .map(|_| ())
     }
 
     /// Whether the engine holds this image. None is ever pulled.
@@ -531,6 +555,7 @@ impl RunContainer {
         use termloop_invocation::PlaybookEvaluatorRunCache as Cache;
         termloop_invocation::PlaybookEvaluatorRunEnvironment {
             network: self.environment.network,
+            allowed_hosts: self.environment.allowed_hosts.clone().unwrap_or_default(),
             memory_mb: self.environment.memory_mb,
             storage: self.environment.effective_workspace_storage(),
             disk_mb: self.environment.effective_disk_mb(),

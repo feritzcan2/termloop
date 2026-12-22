@@ -6,6 +6,7 @@ use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
 mod cache;
 mod disk;
+mod proxy;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 
@@ -397,8 +398,9 @@ fn a_run_starts_with_its_copy_and_its_setup_results() {
             "label=dev.termloop.run"
         ]
     );
-    assert_eq!(calls[1][..3], ["volume", "ls", "--quiet"]);
-    let calls = &calls[1..];
+    assert_eq!(calls[1][..2], ["network", "ls"]);
+    assert_eq!(calls[2][..3], ["volume", "ls", "--quiet"]);
+    let calls = &calls[2..];
     assert_eq!(
         calls[1],
         ["image", "inspect", "--format", "{{.Id}}", "--", "node:22"]
@@ -480,7 +482,10 @@ fn every_failed_start_is_typed_and_leaves_no_container() {
             RunContainerFailure::CreateFailed,
             RunContainerFailure::CopyFailed,
             RunContainerFailure::DiskLimit,
-            RunContainerFailure::CacheMissing
+            RunContainerFailure::CacheMissing,
+            RunContainerFailure::NetworkUnavailable,
+            RunContainerFailure::ProxyImageMissing,
+            RunContainerFailure::ProxyFailed
         ]
         .map(RunContainerFailure::reason),
         [
@@ -489,7 +494,10 @@ fn every_failed_start_is_typed_and_leaves_no_container() {
             "runContainerFailed",
             "runContainerFailed",
             "runDiskLimit",
-            "runCacheMissing"
+            "runCacheMissing",
+            "runNetworkUnavailable",
+            "runProxyImageMissing",
+            "runProxyFailed"
         ]
     );
 }

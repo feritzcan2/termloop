@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from "react";
-import type { ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import {
-  CACHE_EXAMPLES, DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
+  ALLOW_LIST_NOTE, CACHE_EXAMPLES, DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, PROXY_EXAMPLES, RUN_ENVIRONMENT_LIMITS, allowListProblem, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
   type RunEnvironmentDraft, type RunEnvironmentPort, type RunEnvironmentStatus,
 } from "../state/run-environment.js";
 import { loadedFrom, type Loaded } from "./parts.js";
@@ -43,8 +43,8 @@ export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; ac
   return <>
     <p className={status.runtime.state === "available" ? "field-hint" : "access-notice"} role="status">{runtimeSentence(status.runtime)}</p>
     {access.admin && access.port
-      ? <RunEnvironmentForm saved={status.configuration} branches={status.cache?.branches ?? []} onSaved={(value) => { setSaved(value); props.onSaved?.(); }} port={access.port} connected={access.connected} />
-      : <RunEnvironmentFacts value={status.configuration} />}
+      ? <RunEnvironmentForm saved={status.configuration} allowList={status.runtime.allowList} branches={status.cache?.branches ?? []} onSaved={(value) => { setSaved(value); props.onSaved?.(); }} port={access.port} connected={access.connected} />
+      : <RunEnvironmentFacts value={status.configuration} allowList={status.runtime.allowList} />}
     {status.cache && saved.enabled && saved.warmUpCommands?.length
       ? <RunCachePanel projectId={saved.projectId} cache={status.cache} port={access.port} admin={access.admin} connected={access.connected} /> : null}
   </>;
@@ -60,14 +60,21 @@ function runtimeSentence(runtime: ContainerRuntimeDto): string {
   }
 }
 
+function networkSentence(network: Network, hosts: readonly string[] | undefined): string {
+  if (network === "open") return OPEN_NETWORK_NOTE;
+  return network === "allowList" ? `Only ${(hosts ?? []).map((host) => cleanLine(host, 253)).join(", ")}. ${ALLOW_LIST_NOTE}` : "None";
+}
+
 /** The settings for a device that cannot change them. */
-function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
+function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto; allowList: ContainerAllowListDto | undefined }) {
   const { value } = props;
   if (!value.enabled) return <p className="quiet">Off. Steps whose agent runs commands wait until an admin sets it up.</p>;
+  const problem = value.network === "allowList" || (value.warmUpNetwork === "allowList" && value.warmUpCommands?.length) ? allowListProblem(props.allowList) : null;
   return <>
+    {problem ? <p className="access-notice" role="status">{problem}</p> : null}
     <ul className="team-list">
       <li><span>Image</span><code className="setup-command">{cleanLine(value.image, 255)}</code></li>
-      <li><span>Network</span><span>{value.network === "open" ? OPEN_NETWORK_NOTE : "None"}</span></li>
+      <li><span>Network</span><span>{networkSentence(value.network, value.allowedHosts)}</span></li>
       <li><span>Memory and CPUs</span><span>{value.memoryMb} MB, {value.cpus}</span></li>
       {value.workspaceStorage ? <li><span>Files</span><span>{value.workspaceStorage === "disk" ? `On disk, up to ${value.diskMb} MB per run. ${DISK_BUDGET_NOTE}` : "In that memory"}</span></li> : null}
       <li><span>Time</span><span>{value.commandTimeoutSeconds} seconds per command, {value.totalSeconds} per run</span></li>
@@ -77,7 +84,7 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
       <pre className="team-instructions">{value.setupCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
     </> : null}
     {value.warmUpCommands?.length ? <>
-      <p className="field-hint">Warm-up commands, which fill the dependency cache at /cache (network: {value.warmUpNetwork === "open" ? OPEN_NETWORK_NOTE : "none"}){value.cacheCopy ? ". Each run gets its own writable copy at ~/cache." : ""}</p>
+      <p className="field-hint">Warm-up commands, which fill the dependency cache at /cache .{value.cacheCopy ? " Each run gets its own writable copy at ~/cache." : ""} Network of the warm-up: {networkSentence(value.warmUpNetwork ?? "none", value.warmUpAllowedHosts)}</p>
       <pre className="team-instructions">{value.warmUpCommands.map((command) => cleanLine(command, 1_000)).join("\n")}</pre>
     </> : null}
     {value.fixerAttemptsMax !== undefined ? <p className="field-hint">Fix attempts for each blocked step of a change: {value.fixerAttemptsMax}</p> : null}
@@ -88,21 +95,46 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
   </>;
 }
 
-function NetworkChoice(props: { legend: string; name: string; value: Network; disabled: boolean; onChange: (value: Network) => void }) {
-  return <fieldset className="setup-fieldset team-permissions">
-    <legend>{props.legend}</legend>
-    <ul className="setup-options">
-      {([["none", "None", "Commands reach no network. The image or the setup must hold what they need."], ["open", "Open", OPEN_NETWORK_NOTE]] as const).map(([value, label, hint]) => <li key={value}>
-        <label className="setup-option setup-template">
-          <input type="radio" name={props.name} checked={props.value === value} disabled={props.disabled} onChange={() => props.onChange(value)} />
-          <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
-        </label>
-      </li>)}
-    </ul>
-  </fieldset>;
+/** A network and, for an allow-list, its hosts. `hosts` is null on a server
+    that knows no allow-list. */
+function NetworkChoice(props: {
+  legend: string; id: string; value: Network; hosts: string | null; allowList: ContainerAllowListDto | undefined; disabled: boolean;
+  onChange: (value: Network) => void; onHosts: (value: string) => void;
+}) {
+  const { id, hosts } = props;
+  const problem = allowListProblem(props.allowList);
+  const choices: readonly (readonly [Network, string, string])[] = [
+    ["none", "None", "Commands reach no network. The image or the setup must hold what they need."],
+    ...(hosts === null ? [] : [["allowList", "Allowed hosts only", ALLOW_LIST_NOTE]] as const),
+    ["open", "Open", OPEN_NETWORK_NOTE],
+  ];
+  return <>
+    <fieldset className="setup-fieldset team-permissions">
+      <legend>{props.legend}</legend>
+      <ul className="setup-options">
+        {choices.map(([value, label, hint]) => <li key={value}>
+          <label className="setup-option setup-template">
+            <input type="radio" name={id} checked={props.value === value} disabled={props.disabled} onChange={() => props.onChange(value)} />
+            <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
+          </label>
+        </li>)}
+      </ul>
+    </fieldset>
+    {props.value === "allowList" && hosts !== null ? <>
+      {problem ? <p className="access-notice" role="status">{problem}</p> : null}
+      <label htmlFor={`${id}-hosts`}>{props.legend}: allowed hosts</label>
+      <textarea id={`${id}-hosts`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={hosts} placeholder="registry.npmjs.org" disabled={props.disabled} aria-describedby={`${id}-hosts-hint`} onChange={(event) => props.onHosts(event.target.value)} />
+      <p id={`${id}-hosts-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.allowedHosts}. *.example.com allows everything below example.com, but not example.com itself. Only ports 80 and 443.</p>
+      <details>
+        <summary>Tools that need the proxy in their own settings</summary>
+        <p className="field-hint">Most tools read HTTP_PROXY and HTTPS_PROXY, which every command gets; npm, pnpm, curl and .NET do. These do not:</p>
+        <ul className="team-list">{PROXY_EXAMPLES.map((example) => <li key={example.tool}><span>{example.tool}</span><code className="setup-command">{example.setting}</code></li>)}</ul>
+      </details>
+    </> : null}
+  </>;
 }
 
-function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; branches: readonly string[]; onSaved: (value: ProjectRunEnvironmentDto) => void; port: RunEnvironmentPort; connected: boolean }) {
+function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList: ContainerAllowListDto | undefined; branches: readonly string[]; onSaved: (value: ProjectRunEnvironmentDto) => void; port: RunEnvironmentPort; connected: boolean }) {
   const [base, setBase] = useState(props.saved);
   const [draft, setDraft] = useState(() => runEnvironmentDraft(props.saved));
   const [error, setError] = useState<string | null>(null);
@@ -142,7 +174,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; branches: 
     <label htmlFor={`${id}-image`}>Container image</label>
     <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />
     <p id={`${id}-image-hint`} className="field-hint">With the tools the Project's build and tests need, and a shell. TermLoop never downloads it: pull it on the server first, and again to update it.</p>
-    <NetworkChoice legend="Network" name={`${id}-network`} value={draft.network} disabled={busy} onChange={(network) => edit({ network })} />
+    <NetworkChoice legend="Network" id={`${id}-network`} value={draft.network} hosts={draft.allowedHosts} allowList={props.allowList} disabled={busy} onChange={(network) => edit({ network })} onHosts={(allowedHosts) => edit({ allowedHosts })} />
     <div className="setup-selects team-selects">
       {number("memoryMb", "Memory (MB)")}
       {number("cpus", "CPUs")}
@@ -186,7 +218,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; branches: 
       </details>
     </> : null}
     {warmsCache ? <>
-      {draft.warmUpNetwork !== null ? <NetworkChoice legend="Network of the warm-up" name={`${id}-warm-up-network`} value={draft.warmUpNetwork} disabled={busy} onChange={(warmUpNetwork) => edit({ warmUpNetwork })} /> : null}
+      {draft.warmUpNetwork !== null ? <NetworkChoice legend="Network of the warm-up" id={`${id}-warm-up-network`} value={draft.warmUpNetwork} hosts={draft.warmUpAllowedHosts} allowList={props.allowList} disabled={busy} onChange={(warmUpNetwork) => edit({ warmUpNetwork })} onHosts={(warmUpAllowedHosts) => edit({ warmUpAllowedHosts })} /> : null}
       {draft.warmUpBranch !== null ? <>
         <label htmlFor={`${id}-branch`}>Branch the warm-up runs at</label>
         <select id={`${id}-branch`} className="setup-select" value={draft.warmUpBranch} disabled={busy} onChange={(event) => edit({ warmUpBranch: event.target.value })}>

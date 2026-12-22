@@ -27,6 +27,12 @@ stays limited as described above; never try to build or test with it.
 - Network: {{network}}. With `none` nothing can be downloaded: a command that
   needs a dependency the image or the setup did not provide fails for that
   reason, not because of the change.
+  With `allowList` only these hosts can be reached: {{allowed_hosts}}. That goes
+  through a proxy which `HTTP_PROXY` and `HTTPS_PROXY` name, for HTTP and HTTPS
+  alone; another host is refused with status 403, and every direct connection
+  fails. Neither says anything about the change. A tool that ignores those
+  variables needs the proxy in its own settings: host `termloop-proxy`, port
+  3128.
 - Each command is a new shell: a `cd` or `export` does not last, files do.
 - One command runs at a time, for at most {{command_seconds}} seconds; ask for
   less with `timeoutSeconds`. A command that reaches its time limit is killed

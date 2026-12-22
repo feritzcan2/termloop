@@ -8,7 +8,7 @@ import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
 import { runEnvironmentDraft, runEnvironmentOf, type RunEnvironmentStatus } from "../src/renderer/state/run-environment.js";
 import { daemonRunEnvironment, runEnvironmentAllowed } from "../src/renderer/transport/daemon/run-environment.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { fixtureCache, fixtureEnvironment, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
+import { FIXTURE_RUNTIME, fixtureCache, fixtureEnvironment, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
 import { RunEnvironmentSettings } from "../src/renderer/ui/RunEnvironment.js";
 import { ControlFailure } from "./fake-access-server.js";
 
@@ -16,7 +16,7 @@ const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { d
 const VIEWER: ConnectionIdentity = { origin: "device", scope: "readOnly", device: { deviceId: "b".repeat(32), deviceName: "Laptop" } };
 const SAVED = fixtureEnvironment("proj-payments");
 const CACHE = fixtureCache("proj-payments", Date.UTC(2026, 11, 22));
-const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: { program: "docker", state: "available" }, cache: CACHE };
+const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, cache: CACHE };
 
 function render(status: RunEnvironmentStatus, admin: boolean): string {
   return renderToStaticMarkup(createElement(RunEnvironmentSettings, { status, access: { port: fixtureRunEnvironment(admin), admin, connected: true } }));
@@ -64,6 +64,20 @@ describe("the run environment section", () => {
     expect(render(READY, true)).toContain("Disk per run and for the cache (MB)");
   });
 
+  it("says what an allow-list promises and what the server lacks for one", () => {
+    const configuration = { ...SAVED, network: "allowList" as const, allowedHosts: ["registry.npmjs.org"], warmUpNetwork: "none" as const };
+    const lacking = (state: "proxyImageMissing" | "unsupported"): RunEnvironmentStatus => ({ ...READY, configuration, runtime: { ...FIXTURE_RUNTIME, allowList: { proxyImage: "acme/squid:1", state } } });
+    for (const admin of [true, false]) {
+      const html = render({ ...READY, configuration }, admin);
+      expect(html).toContain("registry.npmjs.org");
+      expect(html).toContain("can still send data to any address on an allowed host");
+      expect(html).not.toContain("Runs with allowed hosts wait");
+      expect(render(lacking("proxyImageMissing"), admin)).toContain("until an admin pulls acme/squid:1 there");
+      expect(render(lacking("unsupported"), admin)).toContain("Docker 28 or newer");
+    }
+    expect(render({ ...READY, configuration }, true)).toContain("-Dhttps.proxyHost=termloop-proxy");
+  });
+
   it("shows the cache to everyone and lets only an admin warm it", () => {
     const failed: RunEnvironmentStatus = { ...READY, cache: { ...CACHE, lastWarmUp: { ...CACHE.lastWarmUp!, outcome: "commandFailed", commands: [{ command: "npm ci", outcome: "exited", exitCode: 7, output: "<b>no\u202e network" }] } } };
     for (const admin of [true, false]) {
@@ -98,11 +112,16 @@ describe("a run environment draft", () => {
   it("carries what fixers may do only when the server knows it", () => {
     const draft = runEnvironmentDraft(SAVED);
     expect(runEnvironmentOf("p", { ...draft, protectedPaths: " deploy/** \n\n", fixerAttemptsMax: "0" })).toMatchObject({ value: { protectedPaths: ["deploy/**"], fixerAttemptsMax: 0 } });
-    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, workspaceStorage: _storage, diskMb: _disk, warmUpCommands: _commands, warmUpNetwork: _network, warmUpBranch: _branch, cacheCopy: _copy, ...older } = SAVED;
+    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, workspaceStorage: _storage, diskMb: _disk, warmUpCommands: _commands, warmUpNetwork: _network, warmUpBranch: _branch, cacheCopy: _copy, allowedHosts: _hosts, warmUpAllowedHosts: _warmUpHosts, ...older } = SAVED;
     const kept = runEnvironmentOf(SAVED.projectId, runEnvironmentDraft(older));
     expect(kept).toEqual({ ok: true, value: older });
-    expect(render({ ...READY, configuration: older }, true)).not.toMatch(/Fix attempts|Warm/);
+    expect(render({ ...READY, configuration: older }, true)).not.toMatch(/Fix attempts|Warm|Allowed hosts/);
     for (const admin of [true, false]) expect(render(READY, admin)).toContain("**/CLAUDE.md");
+  });
+
+  it("names allowed hosts in lower case", () => {
+    const draft = runEnvironmentDraft(SAVED);
+    expect(runEnvironmentOf("p", { ...draft, network: "allowList", allowedHosts: " Registry.NPMJS.org \n*.nuget.org\nnexus" })).toMatchObject({ value: { network: "allowList", allowedHosts: ["registry.npmjs.org", "*.nuget.org", "nexus"] } });
   });
 
   it("copies the cache only for a run on disk", () => {
@@ -115,9 +134,10 @@ describe("a run environment draft", () => {
     const draft = runEnvironmentDraft(SAVED);
     for (const broken of [
       { image: " " }, { memoryMb: "255" }, { memoryMb: "1e4" }, { cpus: "0" }, { cpus: "1.5" }, { commandTimeoutSeconds: "" }, { totalSeconds: "7201" },
-      { commandTimeoutSeconds: "900", totalSeconds: "600" }, { setupCommands: "true\n".repeat(11) }, { setupCommands: "ş".repeat(501) }, { warmUpCommands: "true\n".repeat(11) }, { warmUpCommands: "ş".repeat(501) },
+      { commandTimeoutSeconds: "900", totalSeconds: "600" }, { setupCommands: "true\n".repeat(11) }, { setupCommands: "ş".repeat(501) }, { network: "allowList" }, { warmUpAllowedHosts: "" }, { allowedHosts: "a.example\n".repeat(51) },
+      { allowedHosts: "https://a.example" }, { allowedHosts: "a.example:443" }, { allowedHosts: "*.com" }, { allowedHosts: "a.example/x" }, { allowedHosts: "*" }, { warmUpCommands: "true\n".repeat(11) }, { warmUpCommands: "ş".repeat(501) },
       { diskMb: "1023" }, { diskMb: "524289" }, { diskMb: "" }, { fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) },
-    ]) expect(runEnvironmentOf("p", { ...draft, ...broken }).ok, JSON.stringify(broken).slice(0, 80)).toBe(false);
+    ] as const) expect(runEnvironmentOf("p", { ...draft, ...broken }).ok, JSON.stringify(broken).slice(0, 80)).toBe(false);
   });
 });
 
@@ -171,7 +191,7 @@ describe("a step waiting for its run environment", () => {
     const project = demoSnapshot(Date.UTC(2026, 11, 22)).projects.find((value) => value.project.id === "proj-payments")!;
     const evaluations = project.runtime!.evaluations;
     const at = evaluations.findIndex((value) => value.taskId === "task-webhook");
-    const texts = (["runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing"] as const).map((reason) => {
+    const texts = (["runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"] as const).map((reason) => {
       const waiting = { ...(evaluations[at] ?? evaluations[0]!), reason } as PlaybookEvaluationDto;
       const board = projectBoard({ ...project, runtime: { ...project.runtime!, evaluations: [waiting] } });
       return JSON.stringify(board);
@@ -182,5 +202,8 @@ describe("a step waiting for its run environment", () => {
     expect(texts[3]).toContain("could not be started");
     expect(texts[4]).toContain("more disk than the run environment allows");
     expect(texts[5]).toContain("must warm it again");
+    expect(texts[6]).toContain("Docker 28 or newer");
+    expect(texts[7]).toContain("proxy image its allowed hosts need");
+    expect(texts[8]).toContain("proxy for its allowed hosts could not be started");
   });
 });

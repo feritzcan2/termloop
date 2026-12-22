@@ -206,6 +206,9 @@ const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto[
   runContainerFailed: "the container for its commands could not be started",
   runDiskLimit: "its run used more disk than the run environment allows and was stopped; an admin can raise the limit in the Project's settings",
   runCacheMissing: "the dependency cache is gone from the server's container engine; an admin must warm it again in the Project's settings",
+  runNetworkUnavailable: "the server's container engine cannot limit its run to the allowed hosts; it needs Docker 28 or newer",
+  runProxyImageMissing: "the proxy image its allowed hosts need is not on the server; an admin must pull it",
+  runProxyFailed: "the proxy for its allowed hosts could not be started",
 };
 
 export function gateKind(milestone: PlaybookMilestoneDto): GateKind {

@@ -80,6 +80,12 @@ they are missing, run `sleep 5` and look again, up to six times.
   be empty, or lack what this change adds. Use it only through the package
   manager's own settings.
 - Network: {{network}}. With `none` nothing can be downloaded.
+  With `allowList` only these hosts can be reached: {{allowed_hosts}}. That goes
+  through a proxy which `HTTP_PROXY` and `HTTPS_PROXY` name, for HTTP and HTTPS
+  alone; another host is refused with status 403, and every direct connection
+  fails. Neither says anything about the change. A tool that ignores those
+  variables needs the proxy in its own settings: host `termloop-proxy`, port
+  3128.
 - Each command is a new shell and may take at most {{command_seconds}} seconds;
   one runs at a time. You have at most {{commands_max}} commands. Each answer
   says how many commands and seconds are left.

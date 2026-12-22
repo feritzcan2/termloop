@@ -131,7 +131,7 @@ fn a_run_on_disk_is_built_in_order_and_removed_whole() {
         .lock()
         .unwrap()
         .iter()
-        .skip(3)
+        .skip(4)
         .map(|call| call[..2].join(" "))
         .collect::<Vec<_>>();
     assert_eq!(

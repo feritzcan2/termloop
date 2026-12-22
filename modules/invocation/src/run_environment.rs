@@ -22,6 +22,8 @@ const SETUP_COMMAND_SHOWN_MAX_BYTES: usize = 300;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaybookEvaluatorRunEnvironment {
     pub network: termloop_domain::RunNetwork,
+    /// Reached with an allow-list, and only with one.
+    pub allowed_hosts: Vec<String>,
     pub memory_mb: u32,
     pub storage: termloop_domain::RunWorkspaceStorage,
     pub disk_mb: u32,
@@ -132,8 +134,16 @@ pub(super) fn bind_run_environment(
             match environment.network {
                 termloop_domain::RunNetwork::None => "`none`",
                 termloop_domain::RunNetwork::Open => "`open`",
+                termloop_domain::RunNetwork::AllowList => "`allowList`",
             }
             .to_owned(),
+        ),
+        (
+            "allowed_hosts",
+            match environment.allowed_hosts.as_slice() {
+                [] => "none".to_owned(),
+                hosts => format!("`{}`", hosts.join("`, `")),
+            },
         ),
         (
             "command_seconds",

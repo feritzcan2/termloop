@@ -57,6 +57,9 @@ pub enum RunCacheWarmUpOutcome {
     RunImageMissing,
     RunContainerFailed,
     RunDiskLimit,
+    RunNetworkUnavailable,
+    RunProxyImageMissing,
+    RunProxyFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:c62f39441e1acfe0e0e3ba2659f1125b125b4d4bb66ae73188fb64f6ed311d80";
+    "sha256:42521d07d53c93388a6d18000146f10f994681eba41cd7f7b9a55d1c4cdb72be";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -1488,6 +1488,8 @@ pub enum ProjectRunNetwork {
     None,
     #[serde(rename = "open")]
     Open,
+    #[serde(rename = "allowList")]
+    AllowList,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1523,6 +1525,10 @@ pub struct ProjectRunEnvironmentDto {
     pub warm_up_branch: Option<String>,
     #[serde(rename = "cacheCopy", skip_serializing_if = "Option::is_none")]
     pub cache_copy: Option<bool>,
+    #[serde(rename = "allowedHosts", skip_serializing_if = "Option::is_none")]
+    pub allowed_hosts: Option<Vec<String>>,
+    #[serde(rename = "warmUpAllowedHosts", skip_serializing_if = "Option::is_none")]
+    pub warm_up_allowed_hosts: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1545,9 +1551,29 @@ pub enum ContainerRuntimeState {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct ContainerAllowListDto {
+    #[serde(rename = "proxyImage")]
+    pub proxy_image: String,
+    pub state: ContainerAllowListState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ContainerAllowListState {
+    #[serde(rename = "available")]
+    Available,
+    #[serde(rename = "proxyImageMissing")]
+    ProxyImageMissing,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ContainerRuntimeDto {
     pub program: String,
     pub state: ContainerRuntimeState,
+    #[serde(rename = "allowList", skip_serializing_if = "Option::is_none")]
+    pub allow_list: Option<ContainerAllowListDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1606,6 +1632,12 @@ pub enum ProjectRunCacheWarmUpOutcome {
     RunContainerFailed,
     #[serde(rename = "runDiskLimit")]
     RunDiskLimit,
+    #[serde(rename = "runNetworkUnavailable")]
+    RunNetworkUnavailable,
+    #[serde(rename = "runProxyImageMissing")]
+    RunProxyImageMissing,
+    #[serde(rename = "runProxyFailed")]
+    RunProxyFailed,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8855,6 +8887,12 @@ pub enum PlaybookFixerWaitReason {
     RunDiskLimit,
     #[serde(rename = "runCacheMissing")]
     RunCacheMissing,
+    #[serde(rename = "runNetworkUnavailable")]
+    RunNetworkUnavailable,
+    #[serde(rename = "runProxyImageMissing")]
+    RunProxyImageMissing,
+    #[serde(rename = "runProxyFailed")]
+    RunProxyFailed,
     #[serde(rename = "workspaceFailed")]
     WorkspaceFailed,
     #[serde(rename = "githubAppMissing")]
@@ -13663,7 +13701,7 @@ fn validate_project_task_automation_configuration_dto(value: &Value) -> bool {
 fn validate_project_run_network(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| ["none", "open"].contains(&text))
+        .is_some_and(|text| ["none", "open", "allowList"].contains(&text))
 }
 
 #[allow(
@@ -13777,6 +13815,26 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
             && object
                 .get("cacheCopy")
                 .is_none_or(|field| field.is_boolean())
+            && object.get("allowedHosts").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 50
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 253
+                            })
+                        })
+                })
+            })
+            && object.get("warmUpAllowedHosts").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 50
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 253
+                            })
+                        })
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -13796,6 +13854,8 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
                     "warmUpNetwork",
                     "warmUpBranch",
                     "cacheCopy",
+                    "allowedHosts",
+                    "warmUpAllowedHosts",
                 ]
                 .contains(&key.as_str())
             })
@@ -13841,6 +13901,45 @@ fn validate_container_runtime_state(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_container_allow_list_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("proxyImage").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object
+            .get("state")
+            .is_some_and(|field| validate_container_allow_list_state(field))
+            && object
+                .keys()
+                .all(|key| ["proxyImage", "state"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_container_allow_list_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["available", "proxyImageMissing", "unsupported"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_container_runtime_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("program").is_some_and(|field| {
@@ -13851,8 +13950,11 @@ fn validate_container_runtime_dto(value: &Value) -> bool {
             .get("state")
             .is_some_and(|field| validate_container_runtime_state(field))
             && object
+                .get("allowList")
+                .is_none_or(|field| validate_container_allow_list_dto(field))
+            && object
                 .keys()
-                .all(|key| ["program", "state"].contains(&key.as_str()))
+                .all(|key| ["program", "state", "allowList"].contains(&key.as_str()))
     })
 }
 
@@ -13996,6 +14098,9 @@ fn validate_project_run_cache_warm_up_outcome(value: &Value) -> bool {
             "runImageMissing",
             "runContainerFailed",
             "runDiskLimit",
+            "runNetworkUnavailable",
+            "runProxyImageMissing",
+            "runProxyFailed",
         ]
         .contains(&text)
     })
@@ -33581,6 +33686,9 @@ fn validate_playbook_evaluation_dto(value: &Value) -> bool {
                     "runContainerFailed",
                     "runDiskLimit",
                     "runCacheMissing",
+                    "runNetworkUnavailable",
+                    "runProxyImageMissing",
+                    "runProxyFailed",
                 ]
                 .contains(&text)
             }) || field.is_null())
@@ -33764,6 +33872,9 @@ fn validate_playbook_fixer_wait_reason(value: &Value) -> bool {
             "runContainerFailed",
             "runDiskLimit",
             "runCacheMissing",
+            "runNetworkUnavailable",
+            "runProxyImageMissing",
+            "runProxyFailed",
             "workspaceFailed",
             "githubAppMissing",
             "githubAppNotInstalled",

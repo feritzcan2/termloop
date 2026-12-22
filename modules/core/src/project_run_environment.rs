@@ -63,11 +63,25 @@ impl CoreRuntime {
                 configuration.warm_up_branch = saved.warm_up_branch.clone();
             }
             configuration.cache_copy = configuration.cache_copy.or(saved.cache_copy);
+            if configuration.allowed_hosts.is_none() {
+                configuration.allowed_hosts = saved.allowed_hosts.clone();
+            }
+            if configuration.warm_up_allowed_hosts.is_none() {
+                configuration.warm_up_allowed_hosts = saved.warm_up_allowed_hosts.clone();
+            }
         }
         for path in configuration.protected_paths.iter_mut().flatten() {
             *path = path.trim().to_owned();
         }
         configuration.image = configuration.image.trim().to_owned();
+        for host in configuration
+            .allowed_hosts
+            .iter_mut()
+            .chain(&mut configuration.warm_up_allowed_hosts)
+            .flatten()
+        {
+            *host = host.trim().to_ascii_lowercase();
+        }
         if let Some(branch) = &mut configuration.warm_up_branch {
             *branch = branch.trim().to_owned();
         }
@@ -110,5 +124,9 @@ fn with_effective_settings(mut configuration: ProjectRunEnvironment) -> ProjectR
     configuration.warm_up_network = Some(configuration.effective_warm_up_network());
     configuration.warm_up_branch.get_or_insert_with(String::new);
     configuration.cache_copy = Some(configuration.copies_cache());
+    configuration.allowed_hosts.get_or_insert_with(Vec::new);
+    configuration
+        .warm_up_allowed_hosts
+        .get_or_insert_with(Vec::new);
     configuration
 }

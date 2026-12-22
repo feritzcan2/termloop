@@ -872,6 +872,7 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
     termloop_invocation::PlaybookEvaluatorRunEnvironment {
         network: termloop_domain::RunNetwork::None,
         memory_mb: 2_048,
+        allowed_hosts: vec!["registry.npmjs.org".into(), "*.nuget.org".into()],
         storage: termloop_domain::RunWorkspaceStorage::Memory,
         disk_mb: 20_480,
         cache: termloop_invocation::PlaybookEvaluatorRunCache::Copied,
@@ -963,6 +964,7 @@ fn a_run_is_told_its_limits_and_its_setup_as_untrusted_lines() {
     for expected in [
         "`/workspace` in the container is a private copy",
         "Network: `none`.",
+        "reached: `registry.npmjs.org`, `*.nuget.org`.",
         "Storage: `memory`.",
         "2048 MB with everything it runs",
         "most 1024 MB each",

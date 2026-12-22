@@ -3590,9 +3590,9 @@
     "projectRunNetwork": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunNetwork",
-      "description": "none: commands reach no network. open: commands reach the internet and this server's network; there is no allow-list.",
+      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own.",
       "type": "string",
-      "enum": ["none", "open"]
+      "enum": ["none", "open", "allowList"]
     },
     "projectRunEnvironmentDto": {
       "x-codegen": true,
@@ -3657,6 +3657,26 @@
           "cacheCopy": {
             "description": "Whether each run starts with a writable copy of the cache of its own at $HOME/cache. Only with disk storage. Left out of a set request, the saved choice stays.",
             "type": "boolean"
+          },
+          "allowedHosts": {
+            "description": "The hosts runs reach with the allowList network: exact names, or *. and a name for everything below it. Left out of a set request, the saved ones stay.",
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            }
+          },
+          "warmUpAllowedHosts": {
+            "description": "The same for the cache warm-up.",
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            }
           }
       }
     },
@@ -3674,6 +3694,37 @@
       "type": "string",
       "enum": ["available", "programMissing", "engineNotAnswering"]
     },
+    "containerAllowListDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAllowListDto",
+      "description": "Whether this server can hold runs to an allow-list, and the image it uses as their proxy, which an admin must pull. There only while the engine answers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proxyImage",
+        "state"
+      ],
+      "properties": {
+        "proxyImage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "state": {
+          "$ref": "#/$defs/containerAllowListState"
+        }
+      }
+    },
+    "containerAllowListState": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAllowListState",
+      "type": "string",
+      "enum": [
+        "available",
+        "proxyImageMissing",
+        "unsupported"
+      ]
+    },
     "containerRuntimeDto": {
       "x-codegen": true,
       "x-codegen-name": "ContainerRuntimeDto",
@@ -3682,7 +3733,10 @@
       "required": ["program", "state"],
       "properties": {
         "program": { "description": "The container program this server is set to use, such as docker or podman.", "type": "string", "minLength": 1, "maxLength": 64 },
-        "state": { "$ref": "#/$defs/containerRuntimeState" }
+        "state": { "$ref": "#/$defs/containerRuntimeState" },
+        "allowList": {
+          "$ref": "#/$defs/containerAllowListDto"
+        }
       }
     },
     "projectRunCacheDto": {
@@ -3804,7 +3858,10 @@
         "containerRuntimeUnavailable",
         "runImageMissing",
         "runContainerFailed",
-        "runDiskLimit"
+        "runDiskLimit",
+        "runNetworkUnavailable",
+        "runProxyImageMissing",
+        "runProxyFailed"
       ]
     },
     "projectRunCacheCommandDto": {
@@ -18834,7 +18891,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
             },
             { "type": "null" }
           ]
@@ -18902,6 +18959,9 @@
         "runContainerFailed",
         "runDiskLimit",
         "runCacheMissing",
+        "runNetworkUnavailable",
+        "runProxyImageMissing",
+        "runProxyFailed",
         "workspaceFailed",
         "githubAppMissing",
         "githubAppNotInstalled",

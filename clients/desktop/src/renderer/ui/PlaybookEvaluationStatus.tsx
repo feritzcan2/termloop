@@ -17,6 +17,9 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   runContainerFailed: "The container for this step's commands could not be started.",
   runDiskLimit: "This step's run used more disk than the run environment allows and was stopped.",
   runCacheMissing: "The Project's dependency cache is gone from the container engine and must be warmed again.",
+  runNetworkUnavailable: "The server's container engine cannot limit this step's commands to the allowed hosts.",
+  runProxyImageMissing: "The proxy image this step's allowed hosts need is not on the server.",
+  runProxyFailed: "The proxy for this step's allowed hosts could not be started.",
 };
 
 export function PlaybookEvaluationStatus(props: {

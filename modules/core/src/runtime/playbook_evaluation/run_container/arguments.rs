@@ -1,11 +1,13 @@
 //! The argument vectors that create a run's containers and volumes. Every
 //! value is one argument; a new one must be decided here and in its test.
 
+use std::path::Path;
 use std::time::Duration;
 
 use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
 use super::cache::{CACHE_FOLDER, RunCacheMount};
+use super::proxy::{NO_PROXY, PROXY_URL, network_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
 
 pub(super) const LABEL_SERVER: &str = "dev.termloop.server";
@@ -76,7 +78,7 @@ pub(super) fn prepare_name(name: &str) -> String {
 
 /// What marks everything a run has on the engine as this server's, so it is
 /// found again after a restart.
-fn labels(server_id: &str, request: &RunContainerRequest) -> [String; 6] {
+pub(super) fn labels(server_id: &str, request: &RunContainerRequest) -> [String; 6] {
     [
         "--label".into(),
         format!("{LABEL_SERVER}={server_id}"),
@@ -159,13 +161,7 @@ pub(super) fn create_arguments(
     request: &RunContainerRequest,
 ) -> Option<Vec<String>> {
     let environment = &request.environment;
-    let source = request.source.to_str().filter(|path| {
-        // The mount is one comma-separated record.
-        request.source.is_absolute()
-            && !path
-                .chars()
-                .any(|character| matches!(character, ',' | '"') || character.is_control())
-    })?;
+    let source = mountable(&request.source)?;
     // Folders in memory count towards its limit, which bounds them together.
     // Each one's own bound keeps a full disk an error the command sees
     // instead of the end of its processes.
@@ -187,10 +183,10 @@ pub(super) fn create_arguments(
     arguments.extend([
         "--network".into(),
         match environment.network {
-            RunNetwork::None => "none",
-            RunNetwork::Open => "bridge",
-        }
-        .into(),
+            RunNetwork::None => "none".into(),
+            RunNetwork::Open => "bridge".into(),
+            RunNetwork::AllowList => network_name(name),
+        },
         "--user".into(),
         container_user(termloop_platform::path_owner(&request.source)),
     ]);
@@ -226,8 +222,19 @@ pub(super) fn create_arguments(
         "--env".into(),
         "CI=1".into(),
     ]);
+    let proxied = environment.network == RunNetwork::AllowList;
     for variable in PROXY_VARIABLES {
-        arguments.extend(["--env".into(), format!("{variable}=")]);
+        let value = match variable.to_ascii_uppercase().as_str() {
+            "HTTP_PROXY" | "HTTPS_PROXY" if proxied => PROXY_URL,
+            "NO_PROXY" if proxied => NO_PROXY,
+            _ => "",
+        };
+        arguments.extend(["--env".into(), format!("{variable}={value}")]);
+    }
+    if proxied {
+        // The engine still answers for names on the run's own network. Names
+        // outside are the proxy's to resolve, so no query leaves the run.
+        arguments.extend(["--dns".into(), "127.0.0.1".into()]);
     }
     if program == ContainerProgram::Podman {
         arguments.extend([
@@ -249,6 +256,17 @@ pub(super) fn create_arguments(
         lifetime.as_secs().to_string(),
     ]);
     Some(arguments)
+}
+
+/// `path` when it can be part of a mount, which is one comma-separated
+/// record.
+pub(super) fn mountable(path: &Path) -> Option<&str> {
+    path.to_str().filter(|text| {
+        path.is_absolute()
+            && !text
+                .chars()
+                .any(|character| matches!(character, ',' | '"') || character.is_control())
+    })
 }
 
 /// Commands run as the checkout's owner, who can read it, and never as root.
