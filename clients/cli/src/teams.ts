@@ -6,6 +6,7 @@ import type {
   IntegrationStatusDto,
   Method,
   PlaybookGetResult,
+  PlaybookMilestoneDto,
   PlaybookRunCommandsDto,
   PlaybookRuntimeResult,
   ProjectDto,
@@ -441,6 +442,15 @@ function sourceLines(source: TaskSourcePullRequestDto): string[] {
   return lines;
 }
 
+/// The exits of a step that differ from "yes: next, no: stay".
+function exitsText(milestone: PlaybookMilestoneDto): string {
+  const { onYes, onNo } = milestone;
+  const step = (id: string | undefined) => `go to ${plain(id ?? "")}`;
+  const yes = !onYes || onYes.kind === "next" ? "" : `, on yes: ${onYes.kind === "done" ? "done" : step(onYes.milestoneId)}`;
+  const no = !onNo || onNo.kind === "stay" ? "" : `, on no: ${onNo.kind === "stop" ? "stop, needs a person" : step(onNo.milestoneId)}`;
+  return `${yes}${no}`;
+}
+
 function playbookLines(result: PlaybookGetResult): string[] {
   const playbook = result.playbook;
   if (!playbook || playbook.milestones.length === 0) return ["No Playbook applied. Next: termloopctl playbook apply --project <id> --file <playbook.json> (start from: termloopctl playbook apply --print-example)"];
@@ -451,9 +461,10 @@ function playbookLines(result: PlaybookGetResult): string[] {
       const decidedBy = milestone.gate === "human"
         ? `person (${plain(milestone.approver)})`
         : check ? `check ${check.kind}${check.baseBranch ? ` ${plain(check.baseBranch)}` : ""}` : milestone.teamAgentId ? `Team agent ${plain(milestone.teamAgentId)}` : "evaluator agent";
-      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}${milestone.fixerTeamAgentId ? `, fixed by Team agent ${plain(milestone.fixerTeamAgentId)}` : ""}, rechecked every ${milestone.retryDelaySeconds}s`;
+      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}${milestone.fixerTeamAgentId ? `, fixed by Team agent ${plain(milestone.fixerTeamAgentId)}` : ""}, rechecked every ${milestone.retryDelaySeconds}s${exitsText(milestone)}`;
     }),
     "  Then: done.",
+    ...(playbook.maxStepEntries === undefined ? [] : [`  Exits bring a Task into the same step at most ${playbook.maxStepEntries} time${playbook.maxStepEntries === 1 ? "" : "s"}.`]),
     ...(playbook.savedPipelines.length > 0 ? [`Saved pipelines: ${playbook.savedPipelines.map((pipeline) => JSON.stringify(plain(pipeline.name))).join(", ")}`] : []),
   ];
 }
@@ -499,7 +510,7 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
   const milestones = playbook.playbook?.milestones ?? [];
   if (milestones.length === 0) return playbookLines(playbook);
   const walking = runtime.steps.reduce((count, step) => count + step.waitingTaskIds.length, 0);
-  const lines = [`Pipeline ${JSON.stringify(plain(runtime.activePipelineName))}: ${walking} Task${walking === 1 ? "" : "s"} walking, ${runtime.doneTaskIds.length} done.`];
+  const lines = [`Pipeline ${JSON.stringify(plain(runtime.activePipelineName))}: ${walking} Task${walking === 1 ? "" : "s"} walking, ${runtime.doneTaskIds.length} done${runtime.stoppedTasks?.length ? `, ${runtime.stoppedTasks.length} stopped` : ""}.`];
   milestones.forEach((milestone, index) => {
     const step = runtime.steps.find((entry) => entry.milestoneId === milestone.id);
     const waiting = step?.waitingTaskIds ?? [];
@@ -534,6 +545,13 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
       if (wait) lines.push(`    Fixer has not started: ${wait.reason ? `${FIXER_REASONS[wait.reason] ?? EVALUATION_REASONS[wait.reason] ?? "waiting"} (${plain(wait.reason)})` : "it starts soon"}`);
     }
   });
+  for (const stopped of runtime.stoppedTasks ?? []) {
+    const why = stopped.reason === "stepEntryLimitReached"
+      ? `exits led to ${plain(stopped.limitedMilestoneTitle ?? "a step")} too often`
+      : "the step was answered no";
+    lines.push(`Stopped, needs a person: ${task(stopped.taskId)} at ${plain(stopped.milestoneTitle)}: ${why} (${plain(stopped.reason)}), ${when(stopped.stoppedAtEpochMs)}`);
+    if (stopped.evidence) lines.push(`    Evidence: ${plain(stopped.evidence)}`);
+  }
   if (runtime.doneTaskIds.length > 0) lines.push(`Done: ${runtime.doneTaskIds.map(task).join(", ")}`);
   return lines;
 }

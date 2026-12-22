@@ -74,7 +74,7 @@ export const EXAMPLE_PLAYBOOK: PlaybookDocument = {
 
 const MILESTONE_KEYS = [
   "id", "title", "gate", "completeWhen", "whileWaiting", "retryDelaySeconds", "approver", "deterministicCheck",
-  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery",
+  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery", "onYes", "onNo",
 ] as const;
 
 /// Reads a Playbook file: either a document like `EXAMPLE_PLAYBOOK`, or the
@@ -102,6 +102,7 @@ export function playbookDocumentFrom(text: string): PlaybookDocument {
   };
   if ("activeHours" in root) document.activeHours = root.activeHours as NonNullable<PlaybookDocument["activeHours"]> | null;
   if ("watches" in root) document.watches = root.watches as NonNullable<PlaybookDocument["watches"]>;
+  if ("maxStepEntries" in root) document.maxStepEntries = root.maxStepEntries as number | null;
   return document;
 }
 
@@ -123,6 +124,8 @@ export function playbookProblems(document: PlaybookDocument): string[] {
   }
   if (new Set(pipelineNames).size !== pipelineNames.length) problems.push("pipeline names must be unique (the active one and every saved one)");
   if (document.savedPipelines.length > 16) problems.push("at most 16 saved pipelines");
+  const entries: unknown = document.maxStepEntries;
+  if (entries !== undefined && entries !== null && !(typeof entries === "number" && Number.isInteger(entries) && entries >= 1 && entries <= 10)) problems.push("maxStepEntries must be a whole number from 1 to 10");
   const pipelines = [
     { label: "", milestones: document.milestones },
     ...document.savedPipelines.map((pipeline) => ({ label: `saved pipeline ${JSON.stringify(pipeline.name)}: `, milestones: pipeline.milestones })),
@@ -132,6 +135,7 @@ export function playbookProblems(document: PlaybookDocument): string[] {
     const seen = new Set<string>();
     milestones.forEach((milestone, index) => {
       const step = `${label}step ${index + 1}${typeof milestone.id === "string" ? ` (${milestone.id})` : ""}`;
+      for (const problem of exitProblems(milestone, milestones)) problems.push(`${step}: ${problem}`);
       for (const problem of milestoneProblems(milestone, milestones.slice(0, index))) problems.push(`${step}: ${problem}`);
       if (typeof milestone.id === "string") {
         if (seen.has(milestone.id)) problems.push(`${step}: id is used by an earlier step`);
@@ -146,6 +150,26 @@ const GATES = ["automatic", "human"];
 const MODES = ["off", "ask", "auto"];
 const REPORTS = ["off", "signal", "trusted"];
 const CHECKS = ["pullRequestOpen", "pullRequestChecksPassing", "pullRequestMerged", "branchCommitted", "changeReachedBranch"];
+
+/// The shape and the target of a step's exits. Whether every step can be
+/// reached and leads to done is the daemon's own check, which names the step.
+function exitProblems(milestone: PlaybookMilestoneDraftDto, milestones: PlaybookMilestoneDraftDto[]): string[] {
+  const problems: string[] = [];
+  for (const [field, kinds] of [["onYes", ["next", "goTo", "done"]], ["onNo", ["stay", "goTo", "stop"]]] as const) {
+    const exit = (milestone as unknown as Record<string, unknown>)[field];
+    if (exit === undefined) continue;
+    if (!isRecord(exit) || !(kinds as readonly string[]).includes(exit.kind as string)) {
+      problems.push(`${field}.kind must be one of ${kinds.join(", ")}`);
+    } else if (exit.kind !== "goTo") {
+      if (exit.milestoneId !== undefined) problems.push(`${field}.milestoneId belongs to kind "goTo" only`);
+    } else if (exit.milestoneId === milestone.id) {
+      problems.push(`${field} leads to its own step`);
+    } else if (!milestones.some((step) => step.id === exit.milestoneId)) {
+      problems.push(`${field}.milestoneId must name a step of the same pipeline`);
+    }
+  }
+  return problems;
+}
 
 function milestoneProblems(milestone: PlaybookMilestoneDraftDto, earlier: PlaybookMilestoneDraftDto[]): string[] {
   const problems: string[] = [];

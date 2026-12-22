@@ -361,6 +361,53 @@ test("playbook runtime says where each Task stands and why it waits", async () =
   assert.deepEqual(client.calls.map((call) => call.method).sort(), ["playbook.get", "playbook.runtime", "task.list"]);
 });
 
+test("playbook show, apply and runtime know a step's exits", async () => {
+  const [review, merged, verified] = EXAMPLE_PLAYBOOK.milestones;
+  const branching = {
+    ...EXAMPLE_PLAYBOOK,
+    maxStepEntries: 2,
+    milestones: [
+      { ...review, onNo: { kind: "stop" } },
+      merged,
+      { ...verified, onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "pr-review" } },
+    ],
+  };
+  // The file keeps what the daemon reads back, and has no local problem.
+  const document = playbookDocumentFrom(JSON.stringify(branching));
+  assert.deepEqual(document.milestones[2].onNo, { kind: "goTo", milestoneId: "pr-review" });
+  assert.equal(document.maxStepEntries, 2);
+  assert.deepEqual(playbookProblems(document), []);
+
+  const problems = playbookProblems({ ...branching, maxStepEntries: 11, milestones: [
+    { ...review, onNo: { kind: "goTo", milestoneId: "gone" } },
+    { ...merged, onYes: { kind: "goTo", milestoneId: merged.id } },
+    { ...verified, onYes: { kind: "stop" } },
+  ] }).join("\n");
+  assert.match(problems, /maxStepEntries must be/);
+  assert.match(problems, /step 1 \(pr-review\): onNo\.milestoneId must name a step/);
+  assert.match(problems, /step 2 .*: onYes leads to its own step/);
+  assert.match(problems, /step 3 .*: onYes\.kind must be one of next, goTo, done/);
+
+  const playbook = { ...branching, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
+  const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
+  const [, first, second, third] = shown.human.split("\n");
+  assert.match(first, /, on no: stop, needs a person$/);
+  assert.doesNotMatch(second, /on yes|on no/);
+  assert.match(third, /, on yes: done, on no: go to pr-review$/);
+  assert.match(shown.human, /into the same step at most 2 times/);
+
+  const runtime = await runTeams(fakeClient({
+    "playbook.get": { playbook, stateRevision: 1 },
+    "playbook.runtime": {
+      processingTaskIds: [], activePipelineName: "PR", evaluation: null, processingTaskId: null, doneTaskIds: [], stateRevision: 1, evaluations: [], steps: [],
+      stoppedTasks: [{ taskId: "t1", milestoneId: "pr-review", milestoneTitle: "PR review", reason: "stepAnsweredNo", evidence: "Drops the login check.", stoppedAtEpochMs: 0 }],
+    },
+    "task.list": { items: [{ id: "t1", title: "Fix login" }] },
+  }), parseTeamsArgs("playbook-runtime", ["--project", PROJECT]), noFile);
+  assert.match(runtime.human, /0 Tasks walking, 0 done, 1 stopped\./);
+  assert.match(runtime.human, /Stopped, needs a person: Fix login \(t1\) at PR review: the step was answered no \(stepAnsweredNo\)/);
+});
+
 test("a recorded result stays visible while a later attempt could not run", async () => {
   const client = fakeClient({
     "playbook.get": { playbook: { revision: 1, activePipelineName: "PR", milestones: [{ id: "a", title: "PR review" }], savedPipelines: [] }, stateRevision: 1 },
