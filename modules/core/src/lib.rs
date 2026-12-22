@@ -5,6 +5,7 @@ pub mod companion_integrations;
 mod configuration_version;
 mod context_bank;
 mod error;
+pub mod github_app;
 mod keep_awake;
 pub mod mcp_settings;
 pub mod project;

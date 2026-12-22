@@ -468,6 +468,9 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_endpoint,
         claude_mcp_config_path: claude_mcp_config_path.display().to_string(),
     });
+    if let Err(error) = core.configure_github_app(&state_directory) {
+        tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
+    }
     core.configure_evaluation_workspaces(Arc::new(termloop_core::EvaluationWorktrees::new(
         &state_directory,
     )));

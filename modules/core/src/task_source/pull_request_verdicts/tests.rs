@@ -5,7 +5,7 @@ use termloop_domain::{
     PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict, PublishedVerdictState,
 };
 use termloop_providers::{
-    CommitStatusState, CommitStatusWrite, GitHubRepository, GitHubWriteFailure,
+    CommitStatusState, CommitStatusWrite, GitHubActor, GitHubRepository, GitHubWriteFailure,
 };
 
 use super::*;
@@ -45,6 +45,9 @@ struct FakeHost {
     calls: RefCell<Vec<Call>>,
     failures: RefCell<Vec<GitHubWriteFailure>>,
     next_comment_id: RefCell<u64>,
+    /// Who writes; the personal login unless set.
+    actor: RefCell<Option<Result<GitHubActor, GitHubWriteFailure>>>,
+    actors: RefCell<Vec<GitHubActor>>,
 }
 
 impl FakeHost {
@@ -89,13 +92,22 @@ fn slug(repository: &GitHubRepository) -> String {
 }
 
 impl PullRequestVerdictHost for FakeHost {
+    fn write_actor(
+        &self,
+        _repository: &GitHubRepository,
+    ) -> Result<GitHubActor, GitHubWriteFailure> {
+        self.actor.borrow().unwrap_or(Ok(GitHubActor::Personal))
+    }
+
     fn set_commit_status(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         commit_oid: &str,
         status: &CommitStatusWrite,
     ) -> Result<(), GitHubWriteFailure> {
         self.fail()?;
+        self.actors.borrow_mut().push(actor);
         self.calls.borrow_mut().push(Call::Status {
             repository: slug(repository),
             commit: commit_oid.into(),
@@ -108,11 +120,13 @@ impl PullRequestVerdictHost for FakeHost {
 
     fn create_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure> {
         self.fail()?;
+        self.actors.borrow_mut().push(actor);
         self.calls.borrow_mut().push(Call::Create {
             repository: slug(repository),
             number,
@@ -125,11 +139,13 @@ impl PullRequestVerdictHost for FakeHost {
 
     fn update_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         comment_id: u64,
         body: &str,
     ) -> Result<(), GitHubWriteFailure> {
         self.fail()?;
+        self.actors.borrow_mut().push(actor);
         self.calls.borrow_mut().push(Call::Update {
             repository: slug(repository),
             comment_id,
@@ -647,8 +663,15 @@ fn a_rate_limit_stops_the_rest_of_the_pass_and_a_partial_write_is_kept() {
     assert_eq!(pass.write_count(), 3, "two statuses and the comment");
     struct SecondFails<'a>(&'a FakeHost, RefCell<usize>);
     impl PullRequestVerdictHost for SecondFails<'_> {
+        fn write_actor(
+            &self,
+            repository: &GitHubRepository,
+        ) -> Result<GitHubActor, GitHubWriteFailure> {
+            self.0.write_actor(repository)
+        }
         fn set_commit_status(
             &self,
+            actor: GitHubActor,
             repository: &GitHubRepository,
             commit_oid: &str,
             status: &CommitStatusWrite,
@@ -657,24 +680,28 @@ fn a_rate_limit_stops_the_rest_of_the_pass_and_a_partial_write_is_kept() {
             if *self.1.borrow() == 2 {
                 return Err(GitHubWriteFailure::Provider(ProviderFailure::RateLimited));
             }
-            self.0.set_commit_status(repository, commit_oid, status)
+            self.0
+                .set_commit_status(actor, repository, commit_oid, status)
         }
         fn create_pull_request_comment(
             &self,
+            actor: GitHubActor,
             repository: &GitHubRepository,
             number: u64,
             body: &str,
         ) -> Result<u64, GitHubWriteFailure> {
-            self.0.create_pull_request_comment(repository, number, body)
+            self.0
+                .create_pull_request_comment(actor, repository, number, body)
         }
         fn update_pull_request_comment(
             &self,
+            actor: GitHubActor,
             repository: &GitHubRepository,
             comment_id: u64,
             body: &str,
         ) -> Result<(), GitHubWriteFailure> {
             self.0
-                .update_pull_request_comment(repository, comment_id, body)
+                .update_pull_request_comment(actor, repository, comment_id, body)
         }
     }
     let outcomes = pass.execute_with(&SecondFails(&host, RefCell::new(0)));
@@ -1099,4 +1126,92 @@ fn a_commit_merged_before_any_refresh_saw_it_is_checked_again() {
         Some(HEAD_B)
     );
     assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(1));
+}
+
+#[test]
+fn the_app_writes_its_own_comment_once_and_a_switch_back_edits_the_old_one() {
+    let mut fixture = Fixture::new(true);
+    let host = FakeHost::default();
+    fixture.pass(&host, NOW);
+    assert_eq!(fixture.record().unwrap().comment_of(None), Some(9_001));
+
+    // The App was installed: nothing is rewritten for that alone.
+    host.actor.replace(Some(Ok(GitHubActor::App(42))));
+    assert_eq!(fixture.pass(&host, NOW + 1), 0);
+
+    let mut due = NOW + 10;
+    let mut change = |fixture: &mut Fixture, evidence: &str| {
+        host.calls.borrow_mut().clear();
+        host.actors.borrow_mut().clear();
+        fixture.agent_verdict(PlaybookStepVerdict::Waiting, evidence, due);
+        fixture.pass(&host, due + 5);
+        due = fixture.first_step().next_attempt_at_epoch_ms.unwrap();
+        host.calls()
+            .into_iter()
+            .filter(|call| !matches!(call, Call::Status { .. }))
+            .collect::<Vec<_>>()
+    };
+    let calls = change(&mut fixture, "One.");
+    assert!(matches!(&calls[..], [Call::Create { .. }]), "{calls:?}");
+    let calls = change(&mut fixture, "Two.");
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::Update {
+                comment_id: 9_002,
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    assert!(
+        host.actors
+            .borrow()
+            .iter()
+            .all(|actor| *actor == GitHubActor::App(42))
+    );
+    // The App was removed: the personal comment is edited again.
+    host.actor.replace(None);
+    let calls = change(&mut fixture, "Three.");
+    assert!(
+        matches!(
+            &calls[..],
+            [Call::Update {
+                comment_id: 9_001,
+                ..
+            }]
+        ),
+        "{calls:?}"
+    );
+    let record = fixture.record().unwrap();
+    assert_eq!(record.comment_of(Some(42)), Some(9_002));
+}
+
+#[test]
+fn an_app_that_cannot_write_is_a_shown_failure_and_nobody_writes_instead() {
+    let mut fixture = Fixture::new(true);
+    fixture.agent_verdict(PlaybookStepVerdict::Passed, "Reviewed.", NOW);
+    // Who acts could not be established.
+    let host = FakeHost::default();
+    host.actor.replace(Some(Err(GitHubWriteFailure::Provider(
+        ProviderFailure::Unauthorized,
+    ))));
+    fixture.pass(&host, NOW + 10);
+    assert!(host.calls().is_empty());
+    assert_eq!(
+        fixture.source_json()["verdictPublication"]["failureReason"],
+        "credentialsInvalid"
+    );
+    let retry_at = fixture.source_json()["verdictPublication"]["retryAfterEpochMs"]
+        .as_u64()
+        .unwrap();
+    // The App's own write is refused.
+    let host = FakeHost::failing(vec![GitHubWriteFailure::PermissionDenied]);
+    host.actor.replace(Some(Ok(GitHubActor::App(42))));
+    fixture.pass(&host, retry_at);
+    assert!(host.calls().is_empty());
+    assert_eq!(
+        fixture.source_json()["verdictPublication"]["failureReason"],
+        "permissionDenied"
+    );
 }

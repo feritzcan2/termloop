@@ -4,6 +4,7 @@ mod azure_pr_checks;
 mod claude_usage;
 mod commit_checks;
 mod github_accounts;
+mod github_app;
 mod integration_status;
 mod issue_key_pull_requests;
 mod jira;
@@ -23,6 +24,13 @@ pub use claude_usage::{
     claude_oauth_usage,
 };
 pub use commit_checks::{CommitCheck, CommitCheckState, CommitChecks};
+#[cfg(feature = "test-support")]
+pub use github_app::test_support as github_app_test_support;
+pub use github_app::{
+    GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
+    GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure,
+    GitHubAppIdentity, GitHubAppInstallation, GitHubAppRegistration,
+};
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
 pub use integration_status::{
@@ -641,14 +649,22 @@ fn github_cli_request(
         .environment("NO_COLOR", "1"))
 }
 
+/// A typed pause of one identity's requests, and until when.
+pub(crate) type GitHubSuppression =
+    Arc<Mutex<Option<(ProviderFailure, termloop_platform::MonotonicDeadline)>>>;
+
 #[derive(Clone)]
 pub struct GitHubClient {
     registry_directory: PathBuf,
     discovery: Arc<OnceLock<()>>,
     discovery_gate: Arc<Mutex<()>>,
     sequence: Arc<AtomicU64>,
-    suppression: Arc<Mutex<Option<(ProviderFailure, termloop_platform::MonotonicDeadline)>>>,
+    suppression: GitHubSuppression,
     accounts: github_accounts::GitHubAccountRouter,
+    app: github_app::GitHubAppConnection,
+    /// Set only on a clone that acts as the App on one repository: its
+    /// requests carry this token and no other account is ever tried.
+    repository_token: Option<github_app::RepositoryToken>,
 }
 
 impl std::fmt::Debug for GitHubClient {
@@ -670,6 +686,8 @@ impl GitHubClient {
             sequence: Arc::new(AtomicU64::new(0)),
             suppression: Arc::new(Mutex::new(None)),
             accounts: github_accounts::GitHubAccountRouter::default(),
+            app: github_app::GitHubAppConnection::default(),
+            repository_token: None,
         }
     }
 

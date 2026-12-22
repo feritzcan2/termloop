@@ -13,6 +13,7 @@
 //! carries only a validated owner, repository, and two full commit ids.
 
 use super::*;
+use crate::github_app::AppAccess;
 
 /// Most merged pull requests one listing returns per tracked base branch.
 pub const MAX_MERGED_PULL_REQUESTS_PER_BRANCH: usize = 20;
@@ -85,13 +86,18 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<TrackedBranchMerges, ProviderFailure> {
         let body = merges_body(repository, base_branches, numbers)?;
-        self.check_suppression()?;
-        let timeout = timeout.min(Duration::from_secs(8));
-        let result = self
+        let (client, timeout) = self.acting_on(
+            repository,
+            AppAccess::PullRequestRead,
+            timeout.min(Duration::from_secs(8)),
+        )?;
+        client.check_suppression()?;
+        let result = client
             .ensure_discovered(timeout)
             .map_err(|failure| (failure, None))
             .and_then(|()| {
-                self.run_graphql_for_owner(&repository.owner, timeout, body)
+                client
+                    .run_graphql_for_owner(&repository.owner, timeout, body)
                     .map_err(|failure| (failure, None))
             })
             .and_then(|outcome| {
@@ -123,7 +129,7 @@ impl GitHubClient {
                 }
             });
         if let Err((failure, retry_after)) = &result {
-            self.record_suppression(*failure, *retry_after);
+            client.record_suppression(*failure, *retry_after);
         }
         result.map_err(|(failure, _)| failure)
     }
@@ -139,10 +145,14 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<CommitComparison, ProviderFailure> {
         let endpoint = compare_endpoint(repository, base, head)?;
-        self.check_suppression()?;
-        let timeout = timeout.min(Duration::from_secs(8));
-        self.ensure_discovered(timeout)?;
-        let outcome = self
+        let (client, timeout) = self.acting_on(
+            repository,
+            AppAccess::CommitCompare,
+            timeout.min(Duration::from_secs(8)),
+        )?;
+        client.check_suppression()?;
+        client.ensure_discovered(timeout)?;
+        let outcome = client
             .run_for_owner(&repository.owner, timeout, |request| {
                 request.args([
                     "api",
@@ -157,9 +167,9 @@ impl GitHubClient {
                     ".status",
                 ])
             })
-            .inspect_err(|&failure| self.record_suppression(failure, None))?;
+            .inspect_err(|&failure| client.record_suppression(failure, None))?;
         if let Err(failure) = classify_termination(&outcome.termination, &outcome.stderr) {
-            self.record_suppression(failure, None);
+            client.record_suppression(failure, None);
             return Err(failure);
         }
         if outcome.stdout_truncated || outcome.stderr_truncated {

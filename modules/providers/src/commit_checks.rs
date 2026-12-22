@@ -8,6 +8,7 @@
 //! them before showing them to anyone.
 
 use super::*;
+use crate::github_app::AppAccess;
 use crate::pull_request_verdicts::{full_commit_oid, valid_repository};
 use termloop_platform::MonotonicDeadline;
 
@@ -71,13 +72,14 @@ impl GitHubClient {
         commit_oid: &str,
         timeout: Duration,
     ) -> Result<CommitChecks, ProviderFailure> {
-        self.check_suppression()?;
+        let (client, timeout) = self.acting_on(repository, AppAccess::CommitChecksRead, timeout)?;
+        client.check_suppression()?;
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| ProviderFailure::Timeout)?;
-        self.ensure_discovered(timeout)?;
+        client.ensure_discovered(timeout)?;
         collect_pages(|cursor| {
             let body = checks_body(repository, commit_oid, cursor)?;
             let remaining = deadline.remaining().ok_or(ProviderFailure::Timeout)?;
-            let outcome = self.run_graphql_for_owner(&repository.owner, remaining, body)?;
+            let outcome = client.run_graphql_for_owner(&repository.owner, remaining, body)?;
             let page = classify_termination(&outcome.termination, &outcome.stderr).and_then(|()| {
                 if outcome.stdout_truncated || outcome.stderr_truncated {
                     return Err(ProviderFailure::OutputLimit);
@@ -85,7 +87,7 @@ impl GitHubClient {
                 parse_checks_page(&outcome.stdout)
             });
             if let Err(failure) = &page {
-                self.record_suppression(*failure, None);
+                client.record_suppression(*failure, None);
             }
             page
         })
@@ -105,8 +107,9 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<String, ProviderFailure> {
         let endpoint = job_log_endpoint(repository, job_id)?;
-        self.check_suppression()?;
-        let outcome = self.run_for_owner(&repository.owner, timeout, |request| {
+        let (client, timeout) = self.acting_on(repository, AppAccess::JobLogRead, timeout)?;
+        client.check_suppression()?;
+        let outcome = client.run_for_owner(&repository.owner, timeout, |request| {
             request.output_limit(JOB_LOG_MAX_BYTES).args([
                 "api",
                 "--hostname",

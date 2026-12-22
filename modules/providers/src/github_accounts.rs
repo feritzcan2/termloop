@@ -147,8 +147,9 @@ fn parse_token(bytes: &[u8]) -> Option<SecureSecret> {
     .flatten()
 }
 
-fn apply_account(request: CommandRequest, account: Option<&PinnedAccount>) -> CommandRequest {
-    match account.and_then(|account| std::str::from_utf8(account.token.expose()).ok()) {
+/// Every token reaches `gh` this way: its own environment, never argv.
+fn apply_token(request: CommandRequest, token: Option<&SecureSecret>) -> CommandRequest {
+    match token.and_then(|token| std::str::from_utf8(token.expose()).ok()) {
         Some(token) => request.environment("GH_TOKEN", token),
         None => request,
     }
@@ -165,6 +166,14 @@ impl GitHubClient {
         build: impl Fn(CommandRequest) -> CommandRequest,
     ) -> Result<CommandOutcome, ProviderFailure> {
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| ProviderFailure::Timeout)?;
+        if let Some(token) = &self.repository_token {
+            // Acting as the App: its answer stands, whatever it is.
+            let outcome = self.run_with(Some(token.secret()), deadline, &build)?;
+            if credentials_rejected(&outcome) {
+                token.forget();
+            }
+            return Ok(outcome);
+        }
         let pinned = self.accounts.pinned(owner);
         let outcome = self.run_as(pinned.as_ref(), deadline, &build)?;
         if pinned.is_some() && credentials_rejected(&outcome) {
@@ -214,8 +223,17 @@ impl GitHubClient {
         deadline: MonotonicDeadline,
         build: &impl Fn(CommandRequest) -> CommandRequest,
     ) -> Result<CommandOutcome, ProviderFailure> {
+        self.run_with(account.map(|account| &*account.token), deadline, build)
+    }
+
+    fn run_with(
+        &self,
+        token: Option<&SecureSecret>,
+        deadline: MonotonicDeadline,
+        build: &impl Fn(CommandRequest) -> CommandRequest,
+    ) -> Result<CommandOutcome, ProviderFailure> {
         let remaining = deadline.remaining().ok_or(ProviderFailure::Timeout)?;
-        let request = build(apply_account(self.base_request(remaining)?, account));
+        let request = build(apply_token(self.base_request(remaining)?, token));
         termloop_platform::run_command(request).map_err(|_| ProviderFailure::ProviderUnavailable)
     }
 

@@ -1,0 +1,671 @@
+//! The server's own GitHub App.
+//!
+//! A company that hosts TermLoop Teams owns one GitHub App whose private key
+//! exists only on its server. Where that App is installed, the daemon acts as
+//! the App: it signs a short-lived JWT, finds the repository's installation,
+//! and mints an installation access token restricted to that one repository
+//! and to the permissions one kind of call needs. The token then reaches `gh`
+//! like any other: through the child's `GH_TOKEN`, never argv.
+//!
+//! Which identity acts is decided per repository and never mixed:
+//!
+//! - no App, or GitHub says the App is not installed there: the personal
+//!   `gh` login, exactly as without this module;
+//! - the App is installed, or whether it is could not be established (GitHub
+//!   unreachable, the key refused, the stored App unreadable): the App or a
+//!   typed failure, never a person's login.
+//!
+//! Tokens, their expiry, and installation answers live in memory only and are
+//! dropped with the App. Durable storage of the App belongs to core.
+
+mod api;
+mod jwt;
+mod registration;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
+pub use api::{
+    GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
+    GitHubAppApiResponse,
+};
+pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use termloop_platform::{MonotonicDeadline, SecureSecret};
+
+use crate::pull_request_verdicts::valid_repository;
+use crate::{
+    GitHubClient, GitHubRepository, GitHubSuppression, GitHubWriteFailure, ProviderFailure,
+    parse_rfc3339_epoch_ms,
+};
+use api::HttpsGitHubAppApi;
+use jwt::AppSigner;
+
+/// One request to GitHub's App API; a call may need two before its own.
+pub const GITHUB_APP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// An installation token is not used in the last part of its (one hour) life.
+pub const INSTALLATION_TOKEN_EXPIRY_MARGIN_MS: u64 = 5 * 60_000;
+/// GitHub's own maximum; a server clock that runs behind never extends it.
+const INSTALLATION_TOKEN_LIFETIME_MAX_MS: u64 = 60 * 60_000;
+/// How long "installed" is believed before GitHub is asked again.
+pub const INSTALLATION_PRESENT_TTL_MS: u64 = 10 * 60_000;
+/// How long "not installed" is: short, so a new installation is used soon.
+pub const INSTALLATION_ABSENT_TTL_MS: u64 = 30_000;
+/// The pause after GitHub rate-limits the App API without saying how long.
+const RATE_LIMIT_PAUSE_MS: u64 = 5 * 60_000;
+const RATE_LIMIT_PAUSE_MAX_MS: u64 = 30 * 60_000;
+/// GitHub documents no length; its newer tokens are far longer than 40 bytes.
+const INSTALLATION_TOKEN_MAX_BYTES: usize = 4 * 1024;
+const CACHED_REPOSITORIES_MAX: usize = 256;
+
+/// Why the App could not act. Fixed words: nothing GitHub answered, and no
+/// credential, is ever carried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum GitHubAppFailure {
+    /// GitHub does not accept the App's key, or the stored App is unreadable.
+    #[error("GitHub does not accept this server's App credentials")]
+    Unauthorized,
+    /// The App is installed but suspended, or lacks a permission.
+    #[error("GitHub refused the App access to this repository")]
+    Refused,
+    #[error("GitHub rate-limited the App")]
+    RateLimited,
+    #[error("GitHub did not answer in time")]
+    Timeout,
+    #[error("GitHub could not be reached")]
+    Offline,
+    #[error("GitHub's answer could not be read")]
+    Malformed,
+    #[error("GitHub could not answer")]
+    Failed,
+}
+
+impl From<GitHubAppFailure> for ProviderFailure {
+    fn from(failure: GitHubAppFailure) -> Self {
+        match failure {
+            GitHubAppFailure::Unauthorized => Self::Unauthorized,
+            GitHubAppFailure::RateLimited => Self::RateLimited,
+            GitHubAppFailure::Timeout => Self::Timeout,
+            GitHubAppFailure::Offline => Self::Offline,
+            GitHubAppFailure::Malformed => Self::MalformedResponse,
+            GitHubAppFailure::Refused | GitHubAppFailure::Failed => Self::ProviderFailure,
+        }
+    }
+}
+
+impl From<GitHubAppFailure> for GitHubWriteFailure {
+    fn from(failure: GitHubAppFailure) -> Self {
+        match failure {
+            GitHubAppFailure::Refused => Self::PermissionDenied,
+            other => Self::Provider(other.into()),
+        }
+    }
+}
+
+/// Who a request to one repository is made as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GitHubActor {
+    /// The daemon OS user's own `gh` login.
+    Personal,
+    /// The server's GitHub App, by its App id.
+    App(u64),
+}
+
+/// Whether the App can act on one repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitHubAppInstallation {
+    Installed,
+    Suspended,
+    NotInstalled,
+}
+
+/// One kind of call, which is also the most its token may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum AppAccess {
+    CommitStatusWrite,
+    CommentWrite,
+    /// Open pull requests, each with its head commit's check rollup.
+    PullRequestList,
+    /// Merged or followed pull requests, without checks.
+    PullRequestRead,
+    CommitCompare,
+    CommitChecksRead,
+    JobLogRead,
+}
+
+impl AppAccess {
+    fn permissions(self) -> Value {
+        match self {
+            Self::CommitStatusWrite => json!({ "statuses": "write" }),
+            // A pull request's conversation comments fall under this
+            // permission as well as under Issues, which the App never has.
+            Self::CommentWrite => json!({ "pull_requests": "write" }),
+            // GitHub fails the whole answer when one field may not be read.
+            Self::PullRequestList => json!({
+                "pull_requests": "read",
+                "contents": "read",
+                "checks": "read",
+                "statuses": "read",
+                "metadata": "read",
+            }),
+            Self::PullRequestRead => json!({
+                "pull_requests": "read",
+                "contents": "read",
+                "metadata": "read",
+            }),
+            Self::CommitCompare => json!({ "contents": "read", "metadata": "read" }),
+            Self::CommitChecksRead => json!({
+                "checks": "read",
+                "statuses": "read",
+                "actions": "read",
+                "contents": "read",
+                "metadata": "read",
+            }),
+            Self::JobLogRead => json!({ "actions": "read", "metadata": "read" }),
+        }
+    }
+}
+
+/// The App behind one [`GitHubClient`] and all its clones. Without an App it
+/// is inert.
+#[derive(Clone)]
+pub struct GitHubAppConnection {
+    slot: Arc<Mutex<AppSlot>>,
+    api: Arc<dyn GitHubAppApi>,
+}
+
+#[derive(Clone)]
+enum AppSlot {
+    Absent,
+    /// An App is stored but cannot be used. Never treated as absent: that
+    /// would quietly put a person's name on the App's writes.
+    Unusable,
+    Ready(Arc<ReadyApp>),
+}
+
+pub(crate) struct ReadyApp {
+    identity: GitHubAppIdentity,
+    signer: AppSigner,
+    cache: Mutex<AppCache>,
+}
+
+#[derive(Default)]
+struct AppCache {
+    installations: HashMap<String, CachedInstallation>,
+    tokens: HashMap<(String, AppAccess), CachedToken>,
+    /// Rate-limit pauses of the installation of one owner, kept apart from
+    /// the personal login's.
+    suppressions: HashMap<String, GitHubSuppression>,
+    paused_until_epoch_ms: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+struct CachedInstallation {
+    /// `None`: not installed.
+    found: Option<Installation>,
+    until_epoch_ms: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Installation {
+    id: u64,
+    suspended: bool,
+}
+
+struct CachedToken {
+    token: Arc<SecureSecret>,
+    until_epoch_ms: u64,
+}
+
+/// A token for one repository, held by the client clone that acts as the App.
+#[derive(Clone)]
+pub(crate) struct RepositoryToken {
+    token: Arc<SecureSecret>,
+    app: Arc<ReadyApp>,
+    repository_key: String,
+}
+
+impl RepositoryToken {
+    pub(crate) fn secret(&self) -> &SecureSecret {
+        &self.token
+    }
+
+    /// GitHub no longer accepts it: the next call asks everything again.
+    pub(crate) fn forget(&self) {
+        self.app.forget(&self.repository_key);
+    }
+}
+
+fn repository_key(repository: &GitHubRepository) -> String {
+    format!("{}/{}", repository.owner, repository.name).to_ascii_lowercase()
+}
+
+impl ReadyApp {
+    fn cache(&self) -> MutexGuard<'_, AppCache> {
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn forget(&self, repository_key: &str) {
+        let mut cache = self.cache();
+        cache.installations.remove(repository_key);
+        cache.tokens.retain(|(known, _), _| known != repository_key);
+    }
+
+    fn suppression(&self, owner: &str) -> GitHubSuppression {
+        let mut cache = self.cache();
+        let key = owner.to_ascii_lowercase();
+        if cache.suppressions.len() >= CACHED_REPOSITORIES_MAX
+            && !cache.suppressions.contains_key(&key)
+        {
+            cache.suppressions.clear();
+        }
+        cache.suppressions.entry(key).or_default().clone()
+    }
+}
+
+impl std::fmt::Debug for GitHubAppConnection {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GitHubAppConnection")
+            .field("app", &self.identity())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for GitHubAppConnection {
+    fn default() -> Self {
+        Self::with_api(Arc::new(HttpsGitHubAppApi::default()))
+    }
+}
+
+impl GitHubAppConnection {
+    /// The same App logic over another transport; tests use a fake.
+    pub fn with_api(api: Arc<dyn GitHubAppApi>) -> Self {
+        Self {
+            slot: Arc::new(Mutex::new(AppSlot::Absent)),
+            api,
+        }
+    }
+
+    fn slot(&self) -> MutexGuard<'_, AppSlot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Acts as `registration` from the next call on.
+    pub fn connect(&self, registration: &GitHubAppRegistration) -> Result<(), GitHubAppFailure> {
+        let signer = AppSigner::from_pem(registration.private_key().expose())
+            .ok_or(GitHubAppFailure::Unauthorized)?;
+        *self.slot() = AppSlot::Ready(Arc::new(ReadyApp {
+            identity: registration.identity().clone(),
+            signer,
+            cache: Mutex::default(),
+        }));
+        Ok(())
+    }
+
+    /// An App is stored but cannot be used: calls that would go out as the
+    /// App fail instead of going out as a person.
+    pub fn mark_unusable(&self) {
+        *self.slot() = AppSlot::Unusable;
+    }
+
+    /// Back to the personal login; drops the key and every token.
+    pub fn disconnect(&self) {
+        *self.slot() = AppSlot::Absent;
+    }
+
+    pub fn identity(&self) -> Option<GitHubAppIdentity> {
+        match &*self.slot() {
+            AppSlot::Ready(app) => Some(app.identity.clone()),
+            AppSlot::Absent | AppSlot::Unusable => None,
+        }
+    }
+
+    pub fn is_unusable(&self) -> bool {
+        matches!(&*self.slot(), AppSlot::Unusable)
+    }
+
+    /// The App to act as, or `None` when there is none at all.
+    fn app(&self) -> Result<Option<Arc<ReadyApp>>, GitHubAppFailure> {
+        match &*self.slot() {
+            AppSlot::Absent => Ok(None),
+            AppSlot::Unusable => Err(GitHubAppFailure::Unauthorized),
+            AppSlot::Ready(app) => Ok(Some(app.clone())),
+        }
+    }
+
+    /// Whether the App is installed on `repository`. Without an App, it is
+    /// not. Blocking; never call under the core lock.
+    pub fn installation_state(
+        &self,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Result<GitHubAppInstallation, GitHubAppFailure> {
+        let Some(app) = self.app()? else {
+            return Ok(GitHubAppInstallation::NotInstalled);
+        };
+        Ok(match self.installation(&app, repository, timeout)? {
+            None => GitHubAppInstallation::NotInstalled,
+            Some(installation) if installation.suspended => GitHubAppInstallation::Suspended,
+            Some(_) => GitHubAppInstallation::Installed,
+        })
+    }
+
+    /// Who acts on `repository`. A suspended installation still belongs to
+    /// the App: its call fails, it does not become a person's.
+    fn actor(
+        &self,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Result<GitHubActor, GitHubAppFailure> {
+        let Some(app) = self.app()? else {
+            return Ok(GitHubActor::Personal);
+        };
+        Ok(match self.installation(&app, repository, timeout)? {
+            Some(_) => GitHubActor::App(app.identity.app_id),
+            None => GitHubActor::Personal,
+        })
+    }
+
+    fn installation(
+        &self,
+        app: &ReadyApp,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Result<Option<Installation>, GitHubAppFailure> {
+        if !valid_repository(repository) {
+            return Err(GitHubAppFailure::Failed);
+        }
+        let key = repository_key(repository);
+        let now = self.api.now_epoch_ms();
+        if let Some(known) = app
+            .cache()
+            .installations
+            .get(&key)
+            .filter(|known| known.until_epoch_ms > now)
+        {
+            return Ok(known.found);
+        }
+        let response = self.send(
+            app,
+            GitHubAppApiMethod::Get,
+            format!(
+                "/repos/{}/{}/installation",
+                repository.owner, repository.name
+            ),
+            None,
+            timeout,
+        )?;
+        let found = match response.status {
+            200 => {
+                let body: Value = serde_json::from_slice(&response.body)
+                    .map_err(|_| GitHubAppFailure::Malformed)?;
+                Some(Installation {
+                    id: body["id"]
+                        .as_u64()
+                        .filter(|id| *id > 0)
+                        .ok_or(GitHubAppFailure::Malformed)?,
+                    suspended: !body["suspended_at"].is_null(),
+                })
+            }
+            // Only GitHub's plain "Not Found" means not installed. An App
+            // GitHub no longer knows also answers 404, in other words.
+            404 if response.message().as_deref() == Some("Not Found") => None,
+            404 => return Err(GitHubAppFailure::Unauthorized),
+            status => return Err(status_failure(status)),
+        };
+        let lifetime = if found.is_some() {
+            INSTALLATION_PRESENT_TTL_MS
+        } else {
+            INSTALLATION_ABSENT_TTL_MS
+        };
+        let mut cache = app.cache();
+        if cache.installations.len() >= CACHED_REPOSITORIES_MAX {
+            cache.installations.clear();
+        }
+        cache.installations.insert(
+            key,
+            CachedInstallation {
+                found,
+                until_epoch_ms: now.saturating_add(lifetime),
+            },
+        );
+        Ok(found)
+    }
+
+    /// A token for `repository` and one kind of call; `None` when no App
+    /// acts there.
+    fn repository_token(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        timeout: Duration,
+    ) -> Result<Option<RepositoryToken>, GitHubAppFailure> {
+        let Some(app) = self.app()? else {
+            return Ok(None);
+        };
+        let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
+        let Some(installation) = self.installation(&app, repository, timeout)? else {
+            return Ok(None);
+        };
+        if installation.suspended {
+            return Err(GitHubAppFailure::Refused);
+        }
+        let repository_key = repository_key(repository);
+        let cache_key = (repository_key.clone(), access);
+        let now = self.api.now_epoch_ms();
+        let cached = app
+            .cache()
+            .tokens
+            .get(&cache_key)
+            .filter(|known| known.until_epoch_ms > now)
+            .map(|known| known.token.clone());
+        let token = match cached {
+            Some(token) => token,
+            None => {
+                let remaining = deadline.remaining().ok_or(GitHubAppFailure::Timeout)?;
+                let minted = self
+                    .mint(&app, installation.id, repository, access, remaining)
+                    .inspect_err(|failure| {
+                        // Suspended or uninstalled since it was looked up.
+                        if matches!(
+                            failure,
+                            GitHubAppFailure::Refused | GitHubAppFailure::Failed
+                        ) {
+                            app.forget(&repository_key);
+                        }
+                    })?;
+                let token = minted.token.clone();
+                let mut cache = app.cache();
+                cache.tokens.retain(|_, known| known.until_epoch_ms > now);
+                if cache.tokens.len() >= CACHED_REPOSITORIES_MAX {
+                    cache.tokens.clear();
+                }
+                cache.tokens.insert(cache_key, minted);
+                token
+            }
+        };
+        Ok(Some(RepositoryToken {
+            token,
+            app,
+            repository_key,
+        }))
+    }
+
+    fn mint(
+        &self,
+        app: &ReadyApp,
+        installation_id: u64,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        timeout: Duration,
+    ) -> Result<CachedToken, GitHubAppFailure> {
+        let body = serde_json::to_vec(&json!({
+            "repositories": [repository.name],
+            "permissions": access.permissions(),
+        }))
+        .map_err(|_| GitHubAppFailure::Failed)?;
+        let response = self.send(
+            app,
+            GitHubAppApiMethod::Post,
+            format!("/app/installations/{installation_id}/access_tokens"),
+            Some(body),
+            timeout,
+        )?;
+        if response.status != 201 {
+            return Err(status_failure(response.status));
+        }
+        #[derive(serde::Deserialize)]
+        struct Minted {
+            token: String,
+            expires_at: String,
+        }
+        let minted: Minted =
+            serde_json::from_slice(&response.body).map_err(|_| GitHubAppFailure::Malformed)?;
+        let token = zeroize::Zeroizing::new(minted.token.into_bytes());
+        if token.len() > INSTALLATION_TOKEN_MAX_BYTES || !token.iter().all(u8::is_ascii_graphic) {
+            return Err(GitHubAppFailure::Malformed);
+        }
+        let now = self.api.now_epoch_ms();
+        let expires = parse_rfc3339_epoch_ms(&minted.expires_at)
+            .ok_or(GitHubAppFailure::Malformed)?
+            .min(now.saturating_add(INSTALLATION_TOKEN_LIFETIME_MAX_MS));
+        Ok(CachedToken {
+            token: Arc::new(SecureSecret::new(token.to_vec()).ok_or(GitHubAppFailure::Malformed)?),
+            until_epoch_ms: expires.saturating_sub(INSTALLATION_TOKEN_EXPIRY_MARGIN_MS),
+        })
+    }
+
+    /// One request as the App itself, with a fresh JWT.
+    fn send(
+        &self,
+        app: &ReadyApp,
+        method: GitHubAppApiMethod,
+        path: String,
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<GitHubAppApiResponse, GitHubAppFailure> {
+        let now = self.api.now_epoch_ms();
+        if app
+            .cache()
+            .paused_until_epoch_ms
+            .is_some_and(|until| until > now)
+        {
+            return Err(GitHubAppFailure::RateLimited);
+        }
+        let jwt = app
+            .signer
+            .jwt(app.identity.app_id, now)
+            .ok_or(GitHubAppFailure::Unauthorized)?;
+        let response = self
+            .api
+            .send(
+                &GitHubAppApiRequest {
+                    method,
+                    path,
+                    bearer: Some(jwt),
+                    body,
+                },
+                timeout.min(GITHUB_APP_REQUEST_TIMEOUT),
+            )
+            .map_err(transport_failure)?;
+        if response.rate_limited {
+            let pause = response
+                .retry_after_seconds
+                .map_or(RATE_LIMIT_PAUSE_MS, |seconds| seconds.saturating_mul(1_000))
+                .clamp(1_000, RATE_LIMIT_PAUSE_MAX_MS);
+            app.cache().paused_until_epoch_ms = Some(now.saturating_add(pause));
+            return Err(GitHubAppFailure::RateLimited);
+        }
+        Ok(response)
+    }
+}
+
+fn transport_failure(failure: GitHubAppApiFailure) -> GitHubAppFailure {
+    match failure {
+        GitHubAppApiFailure::Timeout => GitHubAppFailure::Timeout,
+        GitHubAppApiFailure::Offline => GitHubAppFailure::Offline,
+        GitHubAppApiFailure::Unreadable => GitHubAppFailure::Malformed,
+    }
+}
+
+fn status_failure(status: u16) -> GitHubAppFailure {
+    match status {
+        401 => GitHubAppFailure::Unauthorized,
+        403 | 422 => GitHubAppFailure::Refused,
+        _ => GitHubAppFailure::Failed,
+    }
+}
+
+impl GitHubClient {
+    /// The App this client and every clone of it acts as.
+    pub fn app(&self) -> &GitHubAppConnection {
+        &self.app
+    }
+
+    /// The same client over another App connection.
+    pub fn with_app(mut self, app: GitHubAppConnection) -> Self {
+        self.app = app;
+        self
+    }
+
+    /// Who writes to `repository`. Every write that follows names the answer,
+    /// so one decided to be the App's can only succeed as the App.
+    pub fn write_actor(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<GitHubActor, GitHubWriteFailure> {
+        Ok(self.app.actor(repository, GITHUB_APP_REQUEST_TIMEOUT)?)
+    }
+
+    /// The client a read of `repository` goes through, and the time left for
+    /// it: this one, or a clone that acts as the App.
+    pub(crate) fn acting_on(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        timeout: Duration,
+    ) -> Result<(Self, Duration), ProviderFailure> {
+        let deadline = MonotonicDeadline::after(timeout).map_err(|_| ProviderFailure::Timeout)?;
+        let Some(token) = self.app.repository_token(repository, access, timeout)? else {
+            return Ok((self.clone(), timeout));
+        };
+        Ok((
+            self.with_repository_token(repository, token),
+            deadline.remaining().ok_or(ProviderFailure::Timeout)?,
+        ))
+    }
+
+    /// The client that writes as `actor`, or a failure; never another actor.
+    pub(crate) fn writing_as(
+        &self,
+        actor: GitHubActor,
+        repository: &GitHubRepository,
+        access: AppAccess,
+    ) -> Result<Self, GitHubWriteFailure> {
+        let GitHubActor::App(app_id) = actor else {
+            return Ok(self.clone());
+        };
+        self.app
+            .repository_token(repository, access, GITHUB_APP_REQUEST_TIMEOUT * 2)?
+            .filter(|token| token.app.identity.app_id == app_id)
+            .map(|token| self.with_repository_token(repository, token))
+            // Removed or uninstalled since the actor was decided.
+            .ok_or(GitHubWriteFailure::PermissionDenied)
+    }
+
+    fn with_repository_token(&self, repository: &GitHubRepository, token: RepositoryToken) -> Self {
+        Self {
+            suppression: token.app.suppression(&repository.owner),
+            repository_token: Some(token),
+            ..self.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

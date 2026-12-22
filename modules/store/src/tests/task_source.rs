@@ -935,6 +935,8 @@ fn publication(task_id: &str) -> termloop_domain::PullRequestVerdictPublication 
     termloop_domain::PullRequestVerdictPublication {
         task_id: task_id.into(),
         comment_id: Some(4242),
+        comment_app_id: None,
+        earlier_comment: None,
         comment_digest: Some("c".repeat(64)),
         statuses: vec![termloop_domain::PublishedVerdictStatus {
             milestone_id: "review".into(),
@@ -942,6 +944,16 @@ fn publication(task_id: &str) -> termloop_domain::PullRequestVerdictPublication 
             state: termloop_domain::PublishedVerdictState::Success,
         }],
     }
+}
+
+#[test]
+fn a_publication_from_before_the_github_app_is_the_personal_logins_and_unchanged() {
+    let stored = r#"{"taskId":"task-1","commentId":7}"#;
+    let publication: termloop_domain::PullRequestVerdictPublication =
+        serde_json::from_str(stored).unwrap();
+    assert_eq!(publication.comment_of(None), Some(7));
+    assert_eq!(publication.comment_of(Some(42)), None);
+    assert_eq!(serde_json::to_string(&publication).unwrap(), stored);
 }
 
 #[test]

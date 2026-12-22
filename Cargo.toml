@@ -29,6 +29,8 @@ rust-version = "1.90"
 
 [workspace.dependencies]
 async-trait = "0.1.89"
+# The TLS stack behind reqwest already builds it; also signs GitHub App JWTs.
+aws-lc-rs = { version = "1.18.0", default-features = false, features = ["alloc", "aws-lc-sys"] }
 axum = { version = "0.8.6", features = ["ws"] }
 base64 = "0.22.1"
 caseless = "0.2.2"

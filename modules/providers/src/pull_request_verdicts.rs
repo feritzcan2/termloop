@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::github_accounts::repository_not_visible;
+use crate::github_app::{AppAccess, GitHubActor};
 
 pub use crate::pull_request_verdict_comment::{
     PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VerdictCommentEvaluator, VerdictCommentStep,
@@ -235,29 +236,36 @@ fn parse_comment_id(stdout: &[u8]) -> Result<u64, GitHubWriteFailure> {
 use termloop_platform::CommandOutcome;
 
 impl GitHubClient {
-    /// Writes one commit status. Blocking; never call under the core lock.
+    /// Writes one commit status as `actor`, which
+    /// [`write_actor`](Self::write_actor) decided. Blocking; never call under
+    /// the core lock.
     pub fn set_commit_status(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         commit_oid: &str,
         status: &CommitStatusWrite,
     ) -> Result<(), GitHubWriteFailure> {
         let endpoint = status_endpoint(repository, commit_oid)?;
         let body = status_body(status)?;
-        self.run_write(repository, "POST", &endpoint, body)
+        self.writing_as(actor, repository, AppAccess::CommitStatusWrite)?
+            .run_write(repository, "POST", &endpoint, body)
             .map(|_| ())
     }
 
     /// Creates the pull request's verdict comment and returns its id.
     pub fn create_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure> {
         let endpoint = comment_create_endpoint(repository, number)?;
         let body = comment_body(body)?;
-        let outcome = self.run_write(repository, "POST", &endpoint, body)?;
+        let outcome = self
+            .writing_as(actor, repository, AppAccess::CommentWrite)?
+            .run_write(repository, "POST", &endpoint, body)?;
         parse_comment_id(&outcome.stdout)
     }
 
@@ -265,13 +273,16 @@ impl GitHubClient {
     /// `NotFound` when the comment no longer exists.
     pub fn update_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         comment_id: u64,
         body: &str,
     ) -> Result<(), GitHubWriteFailure> {
         let endpoint = comment_update_endpoint(repository, comment_id)?;
         let body = comment_body(body)?;
-        let outcome = self.run_write(repository, "PATCH", &endpoint, body)?;
+        let outcome = self
+            .writing_as(actor, repository, AppAccess::CommentWrite)?
+            .run_write(repository, "PATCH", &endpoint, body)?;
         parse_comment_id(&outcome.stdout).map(|_| ())
     }
 

@@ -115,8 +115,8 @@ pub use playbook::{
     PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
 };
 pub use pull_request_verdict_publication::{
-    PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState, PublishedVerdictStatus,
-    PullRequestVerdictPublication,
+    EarlierVerdictComment, PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState,
+    PublishedVerdictStatus, PullRequestVerdictPublication,
 };
 pub use task_landing::{
     PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,

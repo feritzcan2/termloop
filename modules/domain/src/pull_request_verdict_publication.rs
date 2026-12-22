@@ -32,6 +32,17 @@ pub struct PublishedVerdictStatus {
     pub state: PublishedVerdictState,
 }
 
+/// A comment TermLoop wrote earlier under another identity. Only its author
+/// can edit it, so it is kept apart and reused if that identity writes again.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EarlierVerdictComment {
+    pub comment_id: u64,
+    /// The GitHub App that wrote it; absent for the personal login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_id: Option<u64>,
+}
+
 /// Everything last published for one pull-request Task.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -40,6 +51,11 @@ pub struct PullRequestVerdictPublication {
     /// The host's id of the one comment TermLoop keeps on the pull request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment_id: Option<u64>,
+    /// The GitHub App that wrote that comment; absent for the personal login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_app_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier_comment: Option<EarlierVerdictComment>,
     /// SHA-256 (lowercase hex) of the comment body last written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment_digest: Option<String>,
@@ -52,6 +68,8 @@ impl PullRequestVerdictPublication {
         Self {
             task_id: task_id.into(),
             comment_id: None,
+            comment_app_id: None,
+            earlier_comment: None,
             comment_digest: None,
             statuses: Vec::new(),
         }
@@ -77,9 +95,61 @@ impl PullRequestVerdictPublication {
         }
     }
 
+    /// The comment `app_id` (absent: the personal login) wrote and can edit.
+    pub fn comment_of(&self, app_id: Option<u64>) -> Option<u64> {
+        if self.comment_app_id == app_id && self.comment_id.is_some() {
+            return self.comment_id;
+        }
+        self.earlier_comment
+            .as_ref()
+            .filter(|earlier| earlier.app_id == app_id)
+            .map(|earlier| earlier.comment_id)
+    }
+
+    /// Records the comment just written. One by another identity becomes the
+    /// earlier one: at most one is ever remembered besides the current.
+    pub fn record_comment(&mut self, app_id: Option<u64>, comment_id: u64, digest: String) {
+        if let Some(current) = self.comment_id
+            && self.comment_app_id != app_id
+        {
+            self.earlier_comment = Some(EarlierVerdictComment {
+                comment_id: current,
+                app_id: self.comment_app_id,
+            });
+        } else if self
+            .earlier_comment
+            .as_ref()
+            .is_some_and(|earlier| earlier.app_id == app_id)
+        {
+            self.earlier_comment = None;
+        }
+        self.comment_id = Some(comment_id);
+        self.comment_app_id = app_id;
+        self.comment_digest = Some(digest);
+    }
+
+    /// Forgets a comment that no longer exists on the host.
+    pub fn forget_comment(&mut self, comment_id: u64) {
+        if self.comment_id == Some(comment_id) {
+            self.comment_id = None;
+            self.comment_app_id = None;
+            self.comment_digest = None;
+        }
+        if self
+            .earlier_comment
+            .as_ref()
+            .is_some_and(|earlier| earlier.comment_id == comment_id)
+        {
+            self.earlier_comment = None;
+        }
+    }
+
     /// Whether nothing at all has been published.
     pub fn is_empty(&self) -> bool {
-        self.comment_id.is_none() && self.comment_digest.is_none() && self.statuses.is_empty()
+        self.comment_id.is_none()
+            && self.comment_digest.is_none()
+            && self.earlier_comment.is_none()
+            && self.statuses.is_empty()
     }
 
     pub fn is_valid(&self) -> bool {
@@ -89,6 +159,13 @@ impl PullRequestVerdictPublication {
             && self.comment_digest.as_deref().is_none_or(valid_digest)
             // A digest describes a comment that exists.
             && (self.comment_digest.is_none() || self.comment_id.is_some())
+            && (self.comment_app_id.is_none() || self.comment_id.is_some())
+            && self.comment_app_id.is_none_or(|id| id > 0)
+            && self.earlier_comment.as_ref().is_none_or(|earlier| {
+                earlier.comment_id > 0
+                    && earlier.app_id.is_none_or(|id| id > 0)
+                    && (self.comment_id.is_none() || earlier.app_id != self.comment_app_id)
+            })
             && self.statuses.len() <= PLAYBOOK_MILESTONES_MAX
             && self.statuses.iter().enumerate().all(|(index, status)| {
                 valid_milestone_key(&status.milestone_id)
@@ -128,6 +205,46 @@ mod tests {
             commit_oid: OID.into(),
             state: PublishedVerdictState::Success,
         }
+    }
+
+    #[test]
+    fn each_identity_edits_its_own_comment_and_one_earlier_is_remembered() {
+        let mut record = PullRequestVerdictPublication::new("task-1");
+        record.record_comment(None, 1, "a".repeat(64));
+        assert_eq!(
+            (record.comment_of(None), record.comment_of(Some(9))),
+            (Some(1), None)
+        );
+        // The App cannot edit the person's comment: it wrote its own.
+        record.record_comment(Some(9), 2, "b".repeat(64));
+        assert_eq!(
+            (record.comment_of(None), record.comment_of(Some(9))),
+            (Some(1), Some(2))
+        );
+        assert!(record.is_valid());
+        // Back to the person: the first comment is edited again.
+        record.record_comment(None, 1, "c".repeat(64));
+        assert_eq!(
+            (record.comment_id, record.comment_of(Some(9))),
+            (Some(1), Some(2))
+        );
+        assert!(record.is_valid());
+        record.forget_comment(1);
+        assert_eq!(
+            (record.comment_id, record.comment_of(Some(9))),
+            (None, Some(2))
+        );
+        assert!(record.is_valid());
+        record.record_comment(Some(9), 2, "d".repeat(64));
+        assert_eq!(record.earlier_comment, None);
+        assert!(record.is_valid());
+
+        let mut bad = record.clone();
+        bad.earlier_comment = Some(EarlierVerdictComment {
+            comment_id: 3,
+            app_id: Some(9),
+        });
+        assert!(!bad.is_valid(), "two comments of one identity");
     }
 
     #[test]

@@ -9,6 +9,7 @@
 
 use super::repository_pull_requests::author_label;
 use super::*;
+use crate::github_app::AppAccess;
 
 /// Most tracked base branches one request asks about.
 pub const MAX_TRACKED_BASE_BRANCHES: usize = 10;
@@ -78,13 +79,18 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<TrackedBranchPullRequestList, ProviderFailure> {
         let body = tracked_branch_body(repository, base_branches)?;
-        self.check_suppression()?;
-        let timeout = timeout.min(Duration::from_secs(8));
-        let result = self
+        let (client, timeout) = self.acting_on(
+            repository,
+            AppAccess::PullRequestList,
+            timeout.min(Duration::from_secs(8)),
+        )?;
+        client.check_suppression()?;
+        let result = client
             .ensure_discovered(timeout)
             .map_err(|failure| (failure, None))
             .and_then(|()| {
-                self.run_graphql_for_owner(&repository.owner, timeout, body)
+                client
+                    .run_graphql_for_owner(&repository.owner, timeout, body)
                     .map_err(|failure| (failure, None))
             })
             .and_then(|outcome| {
@@ -101,7 +107,7 @@ impl GitHubClient {
                 )
             });
         if let Err((failure, retry_after)) = &result {
-            self.record_suppression(*failure, *retry_after);
+            client.record_suppression(*failure, *retry_after);
         }
         result.map_err(|(failure, _)| failure)
     }

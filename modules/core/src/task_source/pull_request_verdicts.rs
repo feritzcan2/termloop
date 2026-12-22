@@ -24,6 +24,13 @@
 //!   verdict any more (the Task was sent back): `pending` on the head.
 //!
 //! No known full commit id means no status for that step.
+//!
+//! Who writes is decided once per Task and pass (`write_actor`): the server's
+//! GitHub App where it is installed, else the personal login. A comment can
+//! only be edited by its author, so an identity that finds none of its own
+//! writes a new one when the comment next changes and keeps that one current;
+//! the other identity's comment stays as it was. The record remembers both,
+//! so switching back edits the old comment instead of adding a third.
 
 use std::collections::HashMap;
 
@@ -34,9 +41,10 @@ use termloop_domain::{
     TaskSourceConfiguration, TaskSourceProvider, github_pull_request_repository, valid_commit_oid,
 };
 use termloop_providers::{
-    CommitStatusState, CommitStatusWrite, GitHubClient, GitHubRepository, GitHubWriteFailure,
-    ProviderFailure, VerdictCommentEvaluator, VerdictCommentStep, VerdictCommentVerdict,
-    plain_status_description, render_verdict_comment, verdict_status_context,
+    CommitStatusState, CommitStatusWrite, GitHubActor, GitHubClient, GitHubRepository,
+    GitHubWriteFailure, ProviderFailure, VerdictCommentEvaluator, VerdictCommentStep,
+    VerdictCommentVerdict, plain_status_description, render_verdict_comment,
+    verdict_status_context,
 };
 
 use crate::{CoreError, CoreRuntime, store_error};
@@ -109,20 +117,27 @@ fn stops_the_pass(failure: VerdictPublicationFailure) -> bool {
 /// The host writes a pass needs. `GitHubClient` is the real one; tests use
 /// a fake.
 pub trait PullRequestVerdictHost {
+    /// Who the writes to `repository` are made as. Each write names it: one
+    /// that is the App's never falls back to a person.
+    fn write_actor(&self, repository: &GitHubRepository)
+    -> Result<GitHubActor, GitHubWriteFailure>;
     fn set_commit_status(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         commit_oid: &str,
         status: &CommitStatusWrite,
     ) -> Result<(), GitHubWriteFailure>;
     fn create_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure>;
     fn update_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         comment_id: u64,
         body: &str,
@@ -130,31 +145,41 @@ pub trait PullRequestVerdictHost {
 }
 
 impl PullRequestVerdictHost for GitHubClient {
+    fn write_actor(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<GitHubActor, GitHubWriteFailure> {
+        GitHubClient::write_actor(self, repository)
+    }
+
     fn set_commit_status(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         commit_oid: &str,
         status: &CommitStatusWrite,
     ) -> Result<(), GitHubWriteFailure> {
-        GitHubClient::set_commit_status(self, repository, commit_oid, status)
+        GitHubClient::set_commit_status(self, actor, repository, commit_oid, status)
     }
 
     fn create_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure> {
-        GitHubClient::create_pull_request_comment(self, repository, number, body)
+        GitHubClient::create_pull_request_comment(self, actor, repository, number, body)
     }
 
     fn update_pull_request_comment(
         &self,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         comment_id: u64,
         body: &str,
     ) -> Result<(), GitHubWriteFailure> {
-        GitHubClient::update_pull_request_comment(self, repository, comment_id, body)
+        GitHubClient::update_pull_request_comment(self, actor, repository, comment_id, body)
     }
 }
 
@@ -189,7 +214,8 @@ struct PlannedStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PlannedComment {
-    comment_id: Option<u64>,
+    /// The comments on record, by who can edit them.
+    record: PullRequestVerdictPublication,
     body: String,
     digest: String,
 }
@@ -225,6 +251,13 @@ impl std::fmt::Debug for VerdictPublicationPass {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct WrittenComment {
+    comment_id: u64,
+    app_id: Option<u64>,
+    digest: String,
+}
+
 /// What the host confirmed for one plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerdictPublicationOutcome {
@@ -232,10 +265,9 @@ pub struct VerdictPublicationOutcome {
     source_id: String,
     desired_digest: String,
     statuses: Vec<PublishedVerdictStatus>,
-    /// `(comment id, body digest)` of a comment written.
-    comment: Option<(u64, String)>,
-    /// The stored comment no longer exists; the next pass creates one.
-    comment_gone: bool,
+    comment: Option<WrittenComment>,
+    /// This comment no longer exists; the next pass creates one.
+    comment_gone: Option<u64>,
     failure: Option<VerdictPublicationFailure>,
     /// Not attempted because an earlier write of the pass stopped it.
     skipped: bool,
@@ -316,7 +348,7 @@ fn failed(
         desired_digest: plan.desired_digest.clone(),
         statuses,
         comment: None,
-        comment_gone: false,
+        comment_gone: None,
         failure: Some(failure),
         skipped: false,
     }
@@ -326,9 +358,14 @@ fn execute_plan(
     host: &dyn PullRequestVerdictHost,
     plan: &VerdictPublicationPlan,
 ) -> VerdictPublicationOutcome {
+    let actor = match host.write_actor(&plan.repository) {
+        Ok(actor) => actor,
+        Err(failure) => return failed(plan, publication_failure(failure), Vec::new()),
+    };
     let mut written = Vec::with_capacity(plan.statuses.len());
     for status in &plan.statuses {
         if let Err(failure) = host.set_commit_status(
+            actor,
             &plan.repository,
             &status.published.commit_oid,
             &status.write,
@@ -345,18 +382,31 @@ fn execute_plan(
     let Some(comment) = &plan.comment else {
         return outcome;
     };
-    let result = match comment.comment_id {
+    let app_id = match actor {
+        GitHubActor::Personal => None,
+        GitHubActor::App(app_id) => Some(app_id),
+    };
+    let own_comment = comment.record.comment_of(app_id);
+    let result = match own_comment {
         Some(comment_id) => host
-            .update_pull_request_comment(&plan.repository, comment_id, &comment.body)
+            .update_pull_request_comment(actor, &plan.repository, comment_id, &comment.body)
             .map(|()| comment_id),
-        None => host.create_pull_request_comment(&plan.repository, plan.number, &comment.body),
+        None => {
+            host.create_pull_request_comment(actor, &plan.repository, plan.number, &comment.body)
+        }
     };
     match result {
-        Ok(comment_id) => outcome.comment = Some((comment_id, comment.digest.clone())),
+        Ok(comment_id) => {
+            outcome.comment = Some(WrittenComment {
+                comment_id,
+                app_id,
+                digest: comment.digest.clone(),
+            });
+        }
         // Someone deleted the comment: forget it, so the next pass creates
         // one. That is a retry, not a failure.
-        Err(GitHubWriteFailure::NotFound) if comment.comment_id.is_some() => {
-            outcome.comment_gone = true;
+        Err(GitHubWriteFailure::NotFound) if own_comment.is_some() => {
+            outcome.comment_gone = own_comment;
         }
         Err(failure) => outcome.failure = Some(publication_failure(failure)),
     }
@@ -593,7 +643,7 @@ impl CoreRuntime {
         let comment = (record.comment_id.is_none()
             || record.comment_digest.as_deref() != Some(comment_digest.as_str()))
         .then_some(PlannedComment {
-            comment_id: record.comment_id,
+            record: record.clone(),
             body: comment_body,
             digest: comment_digest,
         });
@@ -823,13 +873,11 @@ impl CoreRuntime {
         for status in &outcome.statuses {
             record.record_status(status.clone());
         }
-        if let Some((comment_id, digest)) = &outcome.comment {
-            record.comment_id = Some(*comment_id);
-            record.comment_digest = Some(digest.clone());
+        if let Some(comment) = &outcome.comment {
+            record.record_comment(comment.app_id, comment.comment_id, comment.digest.clone());
         }
-        if outcome.comment_gone {
-            record.comment_id = None;
-            record.comment_digest = None;
+        if let Some(comment_id) = outcome.comment_gone {
+            record.forget_comment(comment_id);
         }
         // Steps that left the Playbook are forgotten, which also bounds the
         // record by the Playbook's own step limit.
