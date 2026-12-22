@@ -12,6 +12,7 @@ import {
 import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from "../teams-transport.js";
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
+import { daemonAgentWork } from "./agent-work.js";
 import { daemonGitHubApp } from "./github-app.js";
 import { daemonProjectSettings } from "./project-settings.js";
 import { daemonRunEnvironment } from "./run-environment.js";
@@ -336,6 +337,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     runEnvironment: daemonRunEnvironment(() => newest()?.live() ?? null),
+    work: daemonAgentWork(() => newest()?.live() ?? null),
     team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     github: daemonGitHubApp(() => newest()?.live() ?? null),
     subscribe(listener) {

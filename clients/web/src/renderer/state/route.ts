@@ -7,6 +7,7 @@
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
     - `#/projects/<projectId>/settings`      the Project's settings
     - `#/add-project`                        add a Project (admins only)
+    - `#/work`                               work people asked agents for
     - `#/team/agents`                        the server's Team agents
     - `#/team/agents/<agentId>`              one agent
     - `#/team/new-agent`                     add an agent (admins only)
@@ -17,6 +18,7 @@ export type Route =
   | Readonly<{ view: "overview" }>
   | Readonly<{ view: "addProject" }>
   | Readonly<{ view: "github" }>
+  | Readonly<{ view: "work" }>
   | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
@@ -56,6 +58,7 @@ export function parseRoute(hash: string): Route {
   const segments = path.split("/").filter(Boolean);
   if (segments[0] === "add-project" && segments.length === 1) return { view: "addProject" };
   if (segments[0] === "github" && segments.length === 1) return { view: "github" };
+  if (segments[0] === "work" && segments.length === 1) return { view: "work" };
   if (segments[0] === "team") return parseTeamRoute(segments);
   if (segments[0] !== "projects" || !segments[1]) return { view: "overview" };
   const projectId = decode(segments[1]);
@@ -85,6 +88,8 @@ export function routeHref(route: Route): string {
       return "#/add-project";
     case "github":
       return "#/github";
+    case "work":
+      return "#/work";
     case "teamAgents":
       return "#/team/agents";
     case "teamAgent":

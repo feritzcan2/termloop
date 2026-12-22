@@ -51,10 +51,22 @@ export function shortCommit(oid: string | null | undefined): string | null {
     commit id are plain GitHub names. The repository must be the one the
     server's pull-request source reported, never one an agent wrote. */
 export function githubCommitUrl(repository: Readonly<{ owner: string; name: string }> | null, oid: string | null | undefined): string | null {
-  if (!repository || !oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(oid)) return null;
+  if (!oid || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(oid)) return null;
+  const page = githubRepositoryUrl(repository);
+  return page && `${page}/commit/${oid.toLowerCase()}`;
+}
+
+/** A pull request's page on GitHub, on the same terms. */
+export function githubPullRequestUrl(repository: Readonly<{ owner: string; name: string }> | null, number: number): string | null {
+  const page = githubRepositoryUrl(repository);
+  return page && Number.isSafeInteger(number) && number > 0 ? `${page}/pull/${number}` : null;
+}
+
+function githubRepositoryUrl(repository: Readonly<{ owner: string; name: string }> | null): string | null {
+  if (!repository) return null;
   const { owner, name } = repository;
   if (!/^[A-Za-z0-9_-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(name) || /^\.{1,2}$/.test(name)) return null;
-  return `https://github.com/${owner}/${name}/commit/${oid.toLowerCase()}`;
+  return `https://github.com/${owner}/${name}`;
 }
 
 /** `owner/repo#N` for a pull request. */

@@ -1,6 +1,7 @@
 import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
+import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
@@ -108,9 +109,11 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     now,
   });
 
+  const work = fixtureAgentWork(scenario === "admin", (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
+
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin") } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

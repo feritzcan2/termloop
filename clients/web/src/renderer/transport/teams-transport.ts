@@ -1,3 +1,4 @@
+import type { AgentWorkPort } from "../state/agent-work.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
@@ -42,13 +43,14 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       other. `team` reads for the Team pages; its three agent writes, and
       `settings`, send on the same terms. So do the three writes of
       `github`, whose status anyone reads, and the save of
-      `runEnvironment`, which anyone reads. */
+      `runEnvironment` and the two writes of `work`, which anyone reads. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
   setup?: ProjectSetupPort;
   settings?: ProjectSettingsPort;
   runEnvironment?: RunEnvironmentPort;
+  work?: AgentWorkPort;
   team?: TeamPort;
   github?: GitHubAppPort;
 }

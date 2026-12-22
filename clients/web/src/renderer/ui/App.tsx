@@ -5,6 +5,7 @@ import { cleanLine } from "../model/untrusted.js";
 import { isTeamRoute, routeHref, type Route, type TeamRoute } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
+import { AgentWorkView, type AgentWorkAccess } from "./AgentWork.js";
 import { useAppearance, type AppearancePreference } from "./appearance.js";
 import { BoardView } from "./Board.js";
 import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
@@ -48,7 +49,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
-      else if (route.view === "addProject" || route.view === "github" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
+      else if (route.view === "addProject" || route.view === "github" || route.view === "work" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "change" || route.view === "projectSettings") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
@@ -65,7 +66,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...teamAccessFor(props.source, state), port: props.source.runEnvironment ?? null }} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...teamAccessFor(props.source, state), port: props.source.runEnvironment ?? null }} work={{ ...teamAccessFor(props.source, state), port: props.source.work ?? null }} team={teamAccessFor(props.source, state)} github={{ ...teamAccessFor(props.source, state), port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -112,7 +113,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -134,10 +135,11 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} now={now} />;
+  if (route.view === "work") return <AgentWorkView snapshot={state.snapshot} access={props.work} now={now} />;
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} runEnvironment={props.runEnvironment} github={props.github} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "work" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -180,6 +182,7 @@ function Sidebar(props: { state: ProjectionState; route: Route; appearance: Appe
           <Glyph name="overview" /><span className="nav-label">Overview</span>
           {model?.needsPerson.length ? <span className="nav-count hot" title={`${model.needsPerson.length} need a person`}>{model.needsPerson.length}<span className="visually-hidden"> need a person</span></span> : null}
         </a></li>
+        <NavItem href={routeHref({ view: "work" })} glyph="branch" label="Agent work" current={route.view === "work"} />
       </ul>
       <h2 className="nav-section">Projects</h2>
       {props.canAdd ? <ul className="nav-list nav-add">
