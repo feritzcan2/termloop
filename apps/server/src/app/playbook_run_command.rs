@@ -39,7 +39,8 @@ pub(super) fn container_runtime(state_directory: &std::path::Path) -> Arc<Contai
                 ContainerProgram::default()
             }),
     };
-    let runtime = ContainerRuntime::new(program, state_directory);
+    let runtime = ContainerRuntime::new(program, state_directory)
+        .with_warnings(|reason| tracing::warn!(reason, "the container engine failed"));
     Arc::new(match std::env::var(PROXY_IMAGE_SETTING) {
         Err(std::env::VarError::NotPresent) => runtime,
         Ok(image) if termloop_core::valid_image_reference(&image) => {

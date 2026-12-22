@@ -564,6 +564,16 @@ const SWEEP_ENTRY_LIMIT: usize = 4_096;
 /// the directory. Which exact directory may be swept is the caller's policy
 /// question; this primitive only refuses to walk anywhere else.
 pub fn sweep_directory_files(path: &Path) -> Result<SweptDirectory, PlatformError> {
+    let mut swept = clear_directory_files(path)?;
+    if swept.retained_entries == 0 && swept.failures == 0 {
+        swept.directory_removed = remove_dir_if_empty(path)?;
+    }
+    Ok(swept)
+}
+
+/// [`sweep_directory_files`] for a directory that has to stay: it removes the
+/// plain files directly inside and never the directory itself.
+pub fn clear_directory_files(path: &Path) -> Result<SweptDirectory, PlatformError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -601,9 +611,6 @@ pub fn sweep_directory_files(path: &Path) -> Result<SweptDirectory, PlatformErro
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(_) => swept.failures = swept.failures.saturating_add(1),
         }
-    }
-    if swept.retained_entries == 0 && swept.failures == 0 {
-        swept.directory_removed = remove_dir_if_empty(path)?;
     }
     Ok(swept)
 }
@@ -1051,6 +1058,15 @@ mod tests {
         std::fs::create_dir_all(&staged).unwrap();
         std::fs::write(staged.join("playbook.json"), b"{}").unwrap();
         std::fs::write(staged.join("stray.txt"), b"anything").unwrap();
+
+        // Clearing takes the files alone.
+        let kept = root.join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("run.conf"), b"").unwrap();
+        let cleared = super::clear_directory_files(&kept).unwrap();
+        assert_eq!(cleared.removed_files, 1);
+        assert!(!cleared.directory_removed);
+        assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 0);
 
         // Every plain file goes, including one the staging flow never wrote,
         // and the emptied directory goes with them.

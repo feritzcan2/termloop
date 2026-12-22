@@ -12,8 +12,10 @@ use std::time::{Duration, Instant};
 
 use super::arguments::{container_user, labels};
 use super::{
-    ContainerProgram, ContainerRuntime, INSPECT_TIMEOUT, RunContainerFailure, RunContainerRequest,
+    ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
+    ENGINE_VARIABLES, INSPECT_TIMEOUT, RunContainerFailure, RunContainerRequest,
 };
+use crate::runtime::playbook_fixer::submission::one_line;
 
 /// A widely used open source proxy as its distributor packages it. An admin
 /// pulls it; the daemon never does.
@@ -31,6 +33,18 @@ const PROXY_PIDS_MAX: u32 = 64;
 const PROXY_MEMORY_MB: u32 = 256;
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READY_PAUSE: Duration = Duration::from_millis(200);
+/// The pauses before a proxy that did not start is tried again. Docker Desktop
+/// can answer for a while that a file just written does not exist.
+const START_PAUSES: [Duration; 4] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(3),
+];
+/// No attempt outlasts this, counted from the first failure.
+const START_RETRIED_FOR: Duration = Duration::from_secs(10);
+/// How much of the engine's own words a warning repeats.
+const ENGINE_ERROR_MAX_BYTES: usize = 400;
 /// Where the configurations are kept, below the server's state directory.
 pub(super) const CONFIGURATION_DIRECTORY: &str = "run-proxy";
 const CONFIGURATION_TARGET: &str = "/etc/termloop/squid.conf";
@@ -125,31 +139,117 @@ impl ContainerRuntime {
             &configuration,
             squid_configuration(hosts).as_bytes(),
         )
-        .map_err(|_| failed)?;
-        self.answered(&network_arguments(server_id, name, request))
-            .ok_or(RunContainerFailure::NetworkUnavailable)?;
+        .map_err(|error| {
+            let reason = one_line(&error.to_string(), ENGINE_ERROR_MAX_BYTES);
+            (self.warn)(&format!(
+                "a run's proxy configuration could not be written: {reason}"
+            ));
+            failed
+        })?;
+        self.answered_or_warned(
+            "a run's network could not be created",
+            &network_arguments(server_id, name, request),
+        )
+        .ok_or(RunContainerFailure::NetworkUnavailable)?;
         let proxy = proxy_name(name);
-        self.answered(
+        self.run_proxy(
+            &proxy,
             &proxy_arguments(server_id, name, request, &configuration, &self.proxy_image)
                 .ok_or(failed)?,
         )
         .ok_or(failed)?;
-        self.answered(&["network", "connect", "--", "bridge", &proxy].map(str::to_owned))
-            .ok_or(failed)?;
+        self.answered_or_warned(
+            "a run's proxy could not be connected",
+            &["network", "connect", "--", "bridge", &proxy].map(str::to_owned),
+        )
+        .ok_or(failed)?;
         let began = Instant::now();
-        while !self
-            .call(
+        loop {
+            let answer = self.call(
                 &["exec", "--", &proxy, "sh", "-c", PROXY_LISTENS],
                 INSPECT_TIMEOUT,
-            )
-            .is_some_and(|answer| answer.success())
-        {
+            );
+            if answer.as_ref().is_some_and(ContainerAnswer::success) {
+                return Ok(());
+            }
             if began.elapsed() > READY_TIMEOUT {
+                self.warn_of("a run's proxy does not listen", answer.as_ref());
                 return Err(failed);
             }
             std::thread::sleep(READY_PAUSE);
         }
-        Ok(())
+    }
+
+    /// Starts the proxy's container, again after a short pause when the
+    /// engine refused. One that did not answer in time is not asked again.
+    fn run_proxy(&self, proxy: &str, arguments: &[String]) -> Option<()> {
+        let mut answer = self.cli.call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES);
+        let began = Instant::now();
+        for pause in START_PAUSES {
+            let refused = answer
+                .as_ref()
+                .is_some_and(|answer| answer.code.is_some_and(|code| code != 0));
+            if !refused {
+                break;
+            }
+            std::thread::sleep(pause);
+            // A refused start can leave a container that holds the name.
+            if !self.remove(proxy) {
+                break;
+            }
+            let left = START_RETRIED_FOR.saturating_sub(began.elapsed());
+            if left.is_zero() {
+                break;
+            }
+            let again = self.cli.call(arguments, left, ANSWER_MAX_BYTES);
+            if again.as_ref().is_some_and(ContainerAnswer::success) {
+                self.warn_of(
+                    "a run's proxy only started when tried again",
+                    answer.as_ref(),
+                );
+            }
+            answer = again;
+        }
+        if answer.as_ref().is_some_and(ContainerAnswer::success) {
+            return Some(());
+        }
+        self.warn_of("a run's proxy could not be started", answer.as_ref());
+        None
+    }
+
+    fn answered_or_warned(&self, what: &str, arguments: &[String]) -> Option<()> {
+        let answer = self.cli.call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES);
+        if answer.as_ref().is_some_and(ContainerAnswer::success) {
+            return Some(());
+        }
+        self.warn_of(what, answer.as_ref());
+        None
+    }
+
+    fn warn_of(&self, what: &str, answer: Option<&ContainerAnswer>) {
+        (self.warn)(&format!("{what}: {}", engine_error(answer)));
+    }
+}
+
+/// Why the engine did not do it, in its own words: one bounded line. An
+/// address or path from the daemon's environment is only named.
+fn engine_error(answer: Option<&ContainerAnswer>) -> String {
+    let Some(answer) = answer else {
+        return "the container program could not run".into();
+    };
+    let mut text = String::from_utf8_lossy(&answer.stderr).into_owned();
+    for variable in ENGINE_VARIABLES {
+        if let Ok(value) = std::env::var(variable)
+            && !value.is_empty()
+        {
+            text = text.replace(&value, variable);
+        }
+    }
+    let line = one_line(&text, ENGINE_ERROR_MAX_BYTES);
+    match (answer.code, line.is_empty()) {
+        (None, _) => "no answer in time".into(),
+        (Some(code), true) => format!("exit code {code}"),
+        (Some(_), false) => line,
     }
 }
 

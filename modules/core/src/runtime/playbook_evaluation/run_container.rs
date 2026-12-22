@@ -226,6 +226,8 @@ pub struct ContainerRuntime {
     name_prefix: &'static str,
     proxy_image: String,
     proxy_directory: PathBuf,
+    /// Told, in one bounded line, why the engine failed.
+    warn: Box<dyn Fn(&str) + Send + Sync>,
     /// Set once the containers an earlier daemon left behind are gone. No
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
@@ -249,16 +251,29 @@ impl ContainerRuntime {
         state_directory: &Path,
         cli: Arc<dyn ContainerCli>,
     ) -> Self {
+        let proxy_directory = state_directory.join(proxy::CONFIGURATION_DIRECTORY);
+        // Long before the first run: an engine in a virtual machine can miss
+        // a new directory for a while. Writing a configuration makes up for a
+        // failure here, or reports it.
+        let _ = termloop_platform::ensure_private_directory(&proxy_directory);
         Self {
             program,
             cli,
             identity_path: state_directory.join(SERVER_IDENTITY_FILE),
             name_prefix: NAME_PREFIX,
             proxy_image: proxy::RUN_PROXY_IMAGE_DEFAULT.to_owned(),
-            proxy_directory: state_directory.join(proxy::CONFIGURATION_DIRECTORY),
+            proxy_directory,
+            warn: Box::new(|_| ()),
             swept: Mutex::default(),
             availability: Mutex::default(),
         }
+    }
+
+    /// Where the reason of an engine failure is logged.
+    #[must_use]
+    pub fn with_warnings(mut self, warn: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        self.warn = Box::new(warn);
+        self
     }
 
     pub fn program(&self) -> ContainerProgram {

@@ -295,8 +295,10 @@ fn without_a_working_proxy_no_run_starts() {
         });
         let runtime = ContainerRuntime::with_cli(ContainerProgram::Docker, &folders.0, cli.clone());
         assert_eq!(start(&folders, runtime), Err(expected), "{failing}");
-        assert!(cli.calls_of("run").len() <= 1);
-        assert_eq!(cli.calls_of("rm").len(), 2);
+        // Only a proxy that was refused is tried again, its name freed first.
+        let retries = if failing == "--detach" { 4 } else { 0 };
+        assert!(cli.calls_of("run").len() <= 1 + retries);
+        assert_eq!(cli.calls_of("rm").len(), 2 + retries);
         assert_eq!(cli.calls_of("network").last().unwrap()[1], "rm");
         assert_eq!(
             std::fs::read_dir(folders.0.join("run-proxy"))
@@ -307,13 +309,124 @@ fn without_a_working_proxy_no_run_starts() {
     }
 }
 
+/// A runtime that keeps its warnings.
+fn warning_runtime(
+    folders: &Folders,
+    cli: Arc<FakeCli>,
+) -> (Arc<ContainerRuntime>, Arc<Mutex<Vec<String>>>) {
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let kept = warnings.clone();
+    let runtime = ContainerRuntime::with_cli(ContainerProgram::Docker, &folders.0, cli)
+        .with_warnings(move |line| kept.lock().unwrap().push(line.to_owned()));
+    (Arc::new(runtime), warnings)
+}
+
+const NOT_SHARED_YET: &str = "docker: Error response from daemon: invalid mount config for type \"bind\": bind source path does not exist\n\nRun 'docker run --help' for more information\n";
+
+#[test]
+fn the_configuration_directory_is_there_before_any_run() {
+    let folders = Folders::new();
+    let cli = engine(|_| exited(0, ""));
+    let _runtime = runtime(&folders, cli.clone());
+    let directory = folders.0.join("run-proxy");
+    assert!(directory.is_dir());
+    assert!(cli.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_proxy_refused_at_first_is_started_again() {
+    let folders = Folders::new();
+    let refusals = std::sync::atomic::AtomicU32::new(0);
+    let cli = engine(move |call| {
+        let first =
+            call[0] == "run" && refusals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        if first {
+            failed(NOT_SHARED_YET)
+        } else {
+            exited(0, "")
+        }
+    });
+    let (runtime, warnings) = warning_runtime(&folders, cli.clone());
+    let run = runtime.start(&request(&folders, listed())).unwrap();
+    let proxy = format!("{}-proxy", run.container.name);
+    // The same container again, after whatever was left of the first is gone.
+    let runs = cli.calls_of("run");
+    assert_eq!(runs.len(), 3);
+    assert_eq!(runs[0], runs[1]);
+    assert!(runs[0].contains(&proxy) && !runs[2].contains(&proxy));
+    assert_eq!(
+        cli.calls_of("rm"),
+        [["rm", "--force", "--volumes", "--", &proxy]]
+    );
+    assert_eq!(
+        *warnings.lock().unwrap(),
+        [
+            "a run's proxy only started when tried again: docker: Error response from daemon: invalid mount config for type \"bind\": bind source path does not exist Run 'docker run --help' for more information"
+        ]
+    );
+}
+
+#[test]
+fn a_proxy_that_never_starts_is_given_up_with_the_engines_reason() {
+    let folders = Folders::new();
+    let cli = engine(|call| {
+        if call[0] == "run" {
+            failed(&format!("no\r\n\u{1b}[31m{}", "x".repeat(5_000)))
+        } else {
+            exited(0, "")
+        }
+    });
+    let (runtime, warnings) = warning_runtime(&folders, cli.clone());
+    let began = Instant::now();
+    assert_eq!(
+        runtime.start(&request(&folders, listed())),
+        Err(RunContainerFailure::ProxyFailed)
+    );
+    assert!(began.elapsed() < Duration::from_secs(15));
+    assert_eq!(cli.calls_of("run").len(), 5);
+    // The last calls remove the run's containers and its network.
+    let calls = cli.calls.lock().unwrap().clone();
+    let last = calls[calls.len() - 3..]
+        .iter()
+        .map(|call| call[..2].join(" "))
+        .collect::<Vec<_>>();
+    assert_eq!(last, ["rm --force", "rm --force", "network rm"]);
+    let left = std::fs::read_dir(folders.0.join("run-proxy")).unwrap();
+    assert_eq!(left.count(), 0);
+    let warnings = warnings.lock().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].starts_with("a run's proxy could not be started: no [31mxxx"));
+    assert!(warnings[0].len() < 500 && !warnings[0].contains(char::is_control));
+}
+
+#[test]
+fn an_engine_that_does_not_answer_is_not_asked_for_the_proxy_again() {
+    let folders = Folders::new();
+    let cli = engine(|call| {
+        if call[0] == "run" {
+            timed_out("")
+        } else {
+            exited(0, "")
+        }
+    });
+    let (runtime, warnings) = warning_runtime(&folders, cli.clone());
+    assert_eq!(
+        runtime.start(&request(&folders, listed())),
+        Err(RunContainerFailure::ProxyFailed)
+    );
+    assert_eq!(cli.calls_of("run").len(), 1);
+    assert_eq!(
+        *warnings.lock().unwrap(),
+        ["a run's proxy could not be started: no answer in time"]
+    );
+}
+
 #[test]
 fn the_sweep_takes_proxies_networks_and_configurations_of_this_server() {
     let folders = Folders::new();
     started(&folders, environment(), FakeCli::new(|_| exited(0, "")));
     let server = server_id(&folders);
     let left = folders.0.join("run-proxy");
-    std::fs::create_dir_all(&left).unwrap();
     std::fs::write(left.join("termloop-run-1.conf"), "").unwrap();
     let cli = engine(|call| {
         exited(
@@ -342,7 +455,8 @@ fn the_sweep_takes_proxies_networks_and_configurations_of_this_server() {
             vec!["network", "rm", "--", "termloop-run-1-network"],
         ]
     );
-    assert!(!left.exists());
+    // The directory stays for the runs to come.
+    assert_eq!(std::fs::read_dir(&left).unwrap().count(), 0);
     let cli = engine(|call| exited(0, if call[0] == "network" { "bridge" } else { "" }));
     assert!(!runtime(&folders, cli.clone()).sweep_orphans());
     assert_eq!(cli.calls_of("network").len(), 1);

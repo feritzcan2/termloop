@@ -107,8 +107,9 @@ impl ContainerRuntime {
                 return None;
             }
         }
-        // A configuration nobody mounts any more is only litter.
-        let _ = termloop_platform::sweep_directory_files(&self.proxy_directory);
+        // A configuration nobody mounts any more is only litter. The directory
+        // stays: an engine in a virtual machine can miss a new one for a while.
+        let _ = termloop_platform::clear_directory_files(&self.proxy_directory);
         Some(())
     }
 
@@ -166,7 +167,7 @@ impl ContainerRuntime {
             .fold(networks, |gone, name| self.remove_volume(name) && gone)
     }
 
-    fn remove(&self, container: &str) -> bool {
+    pub(super) fn remove(&self, container: &str) -> bool {
         self.removed(
             &["rm", "--force", "--volumes", "--", container],
             "no such container",
