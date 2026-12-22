@@ -13,8 +13,8 @@ use sha2::{Digest, Sha256};
 use termloop_domain::TaskSourceProvider;
 use termloop_platform::MonotonicDeadline;
 use termloop_providers::{
-    GITHUB_APP_REQUEST_TIMEOUT, GitHubAppConnection, GitHubAppFailure, GitHubAppIdentity,
-    GitHubAppInstallation, GitHubAppManifest,
+    GITHUB_APP_REQUEST_TIMEOUT, GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure,
+    GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
 };
 
 use super::GitHubAppStore;
@@ -327,6 +327,24 @@ fn observe_project(
                 GitHubAppInstallation::NotInstalled => "notInstalled",
             }
             .into();
+            if state == GitHubAppInstallation::Installed {
+                // The installation was just looked up; this asks again only
+                // when an admin may have raised the permission since.
+                let access = deadline
+                    .and_then(|deadline| deadline.remaining())
+                    .map(|left| {
+                        app.contents_access(&repository, left.min(GITHUB_APP_REQUEST_TIMEOUT))
+                    });
+                match access {
+                    Some(Ok(GitHubAppContentsAccess::Write)) => {
+                        row["contentsPermission"] = "write".into();
+                    }
+                    Some(Ok(GitHubAppContentsAccess::ReadOnly)) => {
+                        row["contentsPermission"] = "readOnly".into();
+                    }
+                    _ => {}
+                }
+            }
         }
         Err(failure) => row["reason"] = unknown_reason(failure).into(),
     }

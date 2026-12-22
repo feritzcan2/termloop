@@ -28,9 +28,9 @@ pub use commit_checks::{CommitCheck, CommitCheckState, CommitChecks};
 pub use github_app::test_support as github_app_test_support;
 pub use github_app::{
     GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
-    GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure,
-    GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest, GitHubAppManifestError,
-    GitHubAppRegistration,
+    GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection,
+    GitHubAppContentsAccess, GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation,
+    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, LivePullRequest,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
@@ -86,9 +86,9 @@ pub use pull_request_landings::{
 pub use pull_request_verdicts::{
     CommitStatusState, CommitStatusWrite, GitHubWriteFailure,
     PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VERDICT_STATUS_CONTEXT_PREFIX,
-    VERDICT_STATUS_DESCRIPTION_MAX_CHARS, VerdictCommentEvaluator, VerdictCommentStep,
-    VerdictCommentVerdict, neutralized_text, plain_status_description, render_verdict_comment,
-    verdict_status_context,
+    VERDICT_STATUS_DESCRIPTION_MAX_CHARS, VerdictCommentEvaluator, VerdictCommentFix,
+    VerdictCommentStep, VerdictCommentVerdict, neutralized_text, plain_status_description,
+    render_verdict_comment, verdict_status_context,
 };
 
 pub use pull_request_changes::{

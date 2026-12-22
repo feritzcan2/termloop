@@ -320,6 +320,9 @@ pub enum CoreError {
     /// copy the agent reads.
     #[error("{0}")]
     RunCommandRefused(crate::RunCommandRefusal),
+    /// The caller cannot submit a change now; fixed copy the agent reads.
+    #[error("{0}")]
+    ChangeSubmissionRefused(crate::ChangeSubmissionRefusal),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {

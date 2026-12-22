@@ -95,6 +95,10 @@ pub struct PlaybookMilestone {
     /// documents written before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
+    /// The Team agent that may change the pull request after this step's own
+    /// agent blocked it. Never the agent that decides the step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_team_agent_id: Option<String>,
     /// The hours this step is checked in, replacing the Playbook's own
     /// window for this step. `None` follows the Playbook.
     #[serde(default)]
@@ -649,6 +653,9 @@ impl PlaybookMilestone {
                 .team_agent_id
                 .as_deref()
                 .is_none_or(crate::valid_team_agent_id)
+            && self.fixer_team_agent_id.as_deref().is_none_or(|fixer| {
+                crate::valid_team_agent_id(fixer) && self.team_agent_id.as_deref() != Some(fixer)
+            })
             && self
                 .active_hours
                 .as_ref()
@@ -813,6 +820,7 @@ mod tests {
             restart_on_new_pull_request: false,
             evaluator_models: None,
             team_agent_id: None,
+            fixer_team_agent_id: None,
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
             on_enter: None,
@@ -1158,6 +1166,7 @@ mod tests {
     fn a_step_overrides_its_evaluator_model_per_provider() {
         let with = |codex: Option<&str>, claude: Option<&str>| PlaybookMilestone {
             team_agent_id: None,
+            fixer_team_agent_id: None,
             evaluator_models: Some(PlaybookStepEvaluatorModels {
                 codex_model: codex.map(str::to_owned),
                 claude_model: claude.map(str::to_owned),

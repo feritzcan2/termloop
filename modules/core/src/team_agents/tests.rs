@@ -31,6 +31,15 @@ fn message(result: Result<Value, CoreError>) -> String {
 /// Names `agent_id` on the first step of the Project's Playbook, through the
 /// command a client uses.
 fn attach(runtime: &mut CoreRuntime, project: &str, agent_id: &str) -> Result<Value, CoreError> {
+    attach_with_fixer(runtime, project, agent_id, None)
+}
+
+fn attach_with_fixer(
+    runtime: &mut CoreRuntime,
+    project: &str,
+    agent_id: &str,
+    fixer: Option<&str>,
+) -> Result<Value, CoreError> {
     let current = runtime
         .get_playbook(json!({ "projectId": project }))
         .unwrap();
@@ -46,6 +55,7 @@ fn attach(runtime: &mut CoreRuntime, project: &str, agent_id: &str) -> Result<Va
         "deterministicCheck": null,
         "agentReport": "off",
         "teamAgentId": agent_id,
+        "fixerTeamAgentId": fixer,
     });
     let document = json!({
         "projectId": project,
@@ -150,7 +160,7 @@ fn saving_an_agent_checks_its_content_name_and_revision() {
         ("provider", json!("gemini")),
         ("model", json!("opus")),
         ("reasoning", json!("thinking")),
-        ("permission", json!("write")),
+        ("permission", json!("admin")),
         ("extra", json!(true)),
     ] {
         let mut params = draft("Other", 1);
@@ -199,6 +209,7 @@ fn an_agent_in_use_or_built_in_is_not_deleted() {
             "milestoneTitle": "Reviewed",
             "pipelineName": "Ship",
             "active": true,
+            "role": "decides",
         }])
     );
     let refusal = message(runtime.delete_team_agent(json!({ "id": id, "expectedRevision": 1 })));
@@ -230,5 +241,78 @@ fn an_agent_in_use_or_built_in_is_not_deleted() {
     ));
     // A Playbook cannot name it any more.
     assert!(message(attach(&mut runtime, &project, &id)).contains("step \"Reviewed\""));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn whoever_changes_a_pull_request_never_decides_about_it() {
+    let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+    let mut writer = draft("Fixer", 0);
+    writer["permission"] = json!("write");
+    let created = runtime.create_team_agent(writer).unwrap();
+    let fixer = created["agent"]["id"].as_str().unwrap().to_owned();
+
+    for (decides, fixes, refused) in [
+        (
+            fixer.as_str(),
+            None,
+            "Whoever fixes a change never judges it",
+        ),
+        (
+            "pr-reviewer",
+            Some("pr-reviewer"),
+            "names one agent as its judge and its fixer",
+        ),
+        (
+            "pr-reviewer",
+            Some("nobody"),
+            "names an agent this server does not have",
+        ),
+    ] {
+        let message = message(attach_with_fixer(&mut runtime, &project, decides, fixes));
+        assert!(message.contains(refused), "{message}");
+    }
+    let reader = runtime.create_team_agent(draft("Reader", 1)).unwrap();
+    let reader = reader["agent"]["id"].as_str().unwrap().to_owned();
+    let refusal = message(attach_with_fixer(
+        &mut runtime,
+        &project,
+        "pr-reviewer",
+        Some(&reader),
+    ));
+    assert!(refusal.contains("without the permission to write code"));
+
+    attach_with_fixer(&mut runtime, &project, &reader, Some(&fixer)).unwrap();
+    let shown = runtime
+        .get_playbook(json!({ "projectId": project }))
+        .unwrap();
+    assert_eq!(
+        shown["playbook"]["milestones"][0]["fixerTeamAgentId"],
+        json!(fixer)
+    );
+    // Neither agent can be edited into the other role while a step names it.
+    let mut promoted = update(&reader, "Reader", 2);
+    promoted["permission"] = json!("write");
+    assert!(message(runtime.update_team_agent(promoted)).contains("cannot decide a step"));
+    assert!(
+        message(runtime.update_team_agent(update(&fixer, "Fixer", 2)))
+            .contains("needs the permission to write code")
+    );
+    let used = message(runtime.delete_team_agent(json!({ "id": fixer, "expectedRevision": 2 })));
+    assert!(used.contains("\"Reviewed\" in Pipeline (Ship)"), "{used}");
+    let listed = runtime.list_team_agents();
+    let role = |id: &str| {
+        listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["id"] == id)
+            .unwrap()["attachments"][0]["role"]
+            .clone()
+    };
+    assert_eq!(
+        (role(&reader), role(&fixer)),
+        ("decides".into(), "fixes".into())
+    );
     std::fs::remove_dir_all(root).unwrap();
 }

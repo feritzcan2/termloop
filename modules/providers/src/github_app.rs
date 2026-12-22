@@ -19,6 +19,7 @@
 //! dropped with the App. Durable storage of the App belongs to core.
 
 mod api;
+mod change_push;
 mod jwt;
 mod manifest;
 mod registration;
@@ -29,6 +30,7 @@ pub use api::{
     GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
     GitHubAppApiResponse,
 };
+pub use change_push::{GitHubAppBotAuthor, GitHubAppContentsAccess, LivePullRequest};
 pub use manifest::{GitHubAppManifest, GitHubAppManifestError};
 pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
 
@@ -137,6 +139,8 @@ pub(crate) enum AppAccess {
     CommitCompare,
     CommitChecksRead,
     JobLogRead,
+    /// Pushing one commit to one repository.
+    ContentsWrite,
 }
 
 impl AppAccess {
@@ -168,6 +172,7 @@ impl AppAccess {
                 "metadata": "read",
             }),
             Self::JobLogRead => json!({ "actions": "read", "metadata": "read" }),
+            Self::ContentsWrite => json!({ "contents": "write" }),
         }
     }
 }
@@ -203,12 +208,15 @@ struct AppCache {
     /// the personal login's.
     suppressions: HashMap<String, GitHubSuppression>,
     paused_until_epoch_ms: Option<u64>,
+    /// The account id of the App's own bot, which never changes.
+    bot_user_id: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
 struct CachedInstallation {
     /// `None`: not installed.
     found: Option<Installation>,
+    asked_at_epoch_ms: u64,
     until_epoch_ms: u64,
 }
 
@@ -216,6 +224,8 @@ struct CachedInstallation {
 struct Installation {
     id: u64,
     suspended: bool,
+    /// Its owner accepted that the App may push.
+    contents_write: bool,
 }
 
 struct CachedToken {
@@ -412,6 +422,7 @@ impl GitHubAppConnection {
                         .filter(|id| *id > 0)
                         .ok_or(GitHubAppFailure::Malformed)?,
                     suspended: !body["suspended_at"].is_null(),
+                    contents_write: body["permissions"]["contents"] == "write",
                 })
             }
             // Only GitHub's plain "Not Found" means not installed. An App
@@ -433,6 +444,7 @@ impl GitHubAppConnection {
             key,
             CachedInstallation {
                 found,
+                asked_at_epoch_ms: now,
                 until_epoch_ms: now.saturating_add(lifetime),
             },
         );

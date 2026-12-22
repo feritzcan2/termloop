@@ -1227,6 +1227,7 @@ impl CoreRuntime {
         if !last_manual_moves.is_empty() {
             view["lastManualMoves"] = json!(last_manual_moves);
         }
+        self.project_playbook_fixers(&project_id, &mut view);
         Ok(view)
     }
 }
@@ -1503,6 +1504,7 @@ pub(crate) mod tests {
             restart_on_new_pull_request: false,
             evaluator_models: None,
             team_agent_id: None,
+            fixer_team_agent_id: None,
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,

@@ -3110,6 +3110,7 @@
         "playbook_evaluation_read",
         "playbook_evaluation_complete",
         "playbook_run_command",
+        "playbook_change_submit",
         "playbook_step_read",
         "playbook_step_report",
         "propose_jira_task"
@@ -3125,7 +3126,8 @@
         "steward",
         "improver",
         "agentCreator",
-        "playbookEvaluator"
+        "playbookEvaluator",
+        "playbookFixer"
       ]
     },
     "mcpToolSettingsDto": {
@@ -3195,7 +3197,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 44,
+          "maxItems": 45,
           "uniqueItems": true
         }
       }
@@ -3603,6 +3605,19 @@
           "type": "array",
           "maxItems": 10,
           "items": { "type": "string", "minLength": 1, "maxLength": 1000 }
+        },
+        "protectedPaths": {
+          "description": "Paths no Team agent may change in a pull request, as glob patterns matched without regard to case. Results always carry the ones that apply. Left out of a set request, the saved ones stay.",
+          "type": "array",
+          "maxItems": 100,
+          "items": { "type": "string", "minLength": 1, "maxLength": 200 }
+        },
+        "fixerAttemptsMax": {
+          "description": "How many runs a step's fixer gets for one Task. 0 starts none. Left out of a set request, the saved number stays.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5,
+          "x-rust-type": "u32"
         }
       }
     },
@@ -17774,6 +17789,13 @@
           "maxLength": 64,
           "pattern": "^[a-z0-9-]{1,64}$"
         },
+        "fixerTeamAgentId": {
+          "description": "The Team agent with the write permission that may change the pull request after teamAgentId blocked it at this step. It never decides the step, so it cannot be teamAgentId itself. Absent or null: nobody changes anything.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
+        },
         "evaluatorModels": {
           "description": "This step's own evaluator model per provider, overriding the Project's Playbook evaluator settings. Null follows the Project setting.",
           "anyOf": [
@@ -17888,6 +17910,13 @@
         },
         "teamAgentId": {
           "description": "The Team agent (teamAgent.list) that decides this step for a Task without an Agent of its own. Its provider, model, reasoning and instructions are used, and evaluatorModels is not. Absent or null follows the Project's settings.",
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9-]{1,64}$"
+        },
+        "fixerTeamAgentId": {
+          "description": "The Team agent with the write permission that may change the pull request after teamAgentId blocked it at this step. It never decides the step, so it cannot be teamAgentId itself. Absent or null: nobody changes anything.",
           "type": ["string", "null"],
           "minLength": 1,
           "maxLength": 64,
@@ -18572,6 +18601,73 @@
         }
       }
     },
+    "playbookFixerOutcome": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookFixerOutcome",
+      "description": "pushed: one commit is on the pull request's branch, and the step is judged again at it.",
+      "type": "string",
+      "enum": ["inProgress", "pushed", "nothingPushed"]
+    },
+    "playbookFixerRunDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookFixerRunDto",
+      "description": "One run of a step's fixer for one commit of a Task's pull request.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "taskId", "milestoneId", "milestoneTitle", "teamAgentId", "teamAgentName", "headCommit", "attempt", "startedAtEpochMs", "outcome"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "headCommit": { "description": "The commit the step was blocked at.", "type": "string", "minLength": 40, "maxLength": 64 },
+        "attempt": { "type": "integer", "minimum": 1, "x-rust-type": "u32" },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "outcome": { "$ref": "#/$defs/playbookFixerOutcome" },
+        "pushedCommit": { "type": "string", "minLength": 40, "maxLength": 64 },
+        "summary": { "description": "The agent's own untrusted words about its change.", "type": "string", "minLength": 1, "maxLength": 300 },
+        "reason": { "description": "Why nothing was pushed. It may name untrusted paths.", "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "playbookFixerWaitReason": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookFixerWaitReason",
+      "description": "Why a step's fixer has not started. pullRequestRefused: the pull request is closed, moved on, or its branch is one nothing is pushed to.",
+      "type": "string",
+      "enum": [
+        "evaluationCapacity",
+        "teamAgentMissing",
+        "teamAgentUnavailable",
+        "fixerCannotWrite",
+        "runEnvironmentMissing",
+        "containerRuntimeUnavailable",
+        "runImageMissing",
+        "runContainerFailed",
+        "workspaceFailed",
+        "githubAppMissing",
+        "githubAppNotInstalled",
+        "githubAppSuspended",
+        "githubAppContentsRead",
+        "githubUnavailable",
+        "pullRequestRefused"
+      ]
+    },
+    "playbookFixerWaitDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookFixerWaitDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "milestoneId", "headCommit"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "headCommit": { "type": "string", "minLength": 40, "maxLength": 64 },
+        "reason": { "$ref": "#/$defs/playbookFixerWaitReason" }
+      }
+    },
     "playbookRuntimeResult": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookRuntimeResult",
@@ -18588,6 +18684,18 @@
         "stateRevision"
       ],
       "properties": {
+        "fixerRuns": {
+          "description": "Runs of the steps' fixers, the newest first. Absent when there was none.",
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/playbookFixerRunDto" }
+        },
+        "fixerWaits": {
+          "description": "Blocked steps whose fixer has not started yet. Absent when there is none.",
+          "type": "array",
+          "maxItems": 4096,
+          "items": { "$ref": "#/$defs/playbookFixerWaitDto" }
+        },
         "processingTaskIds": {
           "description": "Every Task whose own Playbook step check is running. Each Task is checked independently.",
           "type": "array",
@@ -19220,9 +19328,9 @@
     "teamAgentPermission": {
       "x-codegen": true,
       "x-codegen-name": "TeamAgentPermission",
-      "description": "What a Team agent may do while it decides a step. read: read the checkout and the pull request, change nothing. run: also run commands, only inside the run's own container, which needs an enabled run environment in the Project. More levels may be added.",
+      "description": "What a Team agent may do while it decides a step. read: read the checkout and the pull request, change nothing. run: also run commands, only inside the run's own container, which needs an enabled run environment in the Project. write: change the pull request after a step's own agent blocked it, in such a container; the server commits and pushes the change as its GitHub App. An agent that may write never decides a step. More levels may be added.",
       "type": "string",
-      "enum": ["read", "run"]
+      "enum": ["read", "run", "write"]
     },
     "teamAgentAttachmentDto": {
       "x-codegen": true,
@@ -19237,7 +19345,8 @@
         "milestoneId": { "type": "string", "minLength": 1, "maxLength": 64 },
         "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
         "pipelineName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "active": { "description": "False for a step of a saved pipeline that is not the one in use.", "type": "boolean" }
+        "active": { "description": "False for a step of a saved pipeline that is not the one in use.", "type": "boolean" },
+        "role": { "description": "What the agent does at the step: decides it, or fixes what was blocked there.", "type": "string", "enum": ["decides", "fixes"] }
       }
     },
     "teamAgentDto": {
@@ -20768,8 +20877,18 @@
         },
         "reason": {
           "$ref": "#/$defs/githubAppUnknownReason"
+        },
+        "contentsPermission": {
+          "$ref": "#/$defs/githubAppContentsPermission"
         }
       }
+    },
+    "githubAppContentsPermission": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubAppContentsPermission",
+      "description": "Whether the installation may push commits. readOnly: the App lacks Contents: Read and write, or its owner has not accepted it on this installation yet.",
+      "type": "string",
+      "enum": ["readOnly", "write"]
     },
     "githubAppStatusResult": {
       "x-codegen": true,

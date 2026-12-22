@@ -88,7 +88,9 @@ impl GitHubAppManifest {
                 "statuses": "write",
                 "checks": "read",
                 "actions": "read",
-                "contents": "read",
+                // Fixes are pushed with it; every other use asks for a token
+                // that may only read.
+                "contents": "write",
                 "metadata": "read",
             },
             "default_events": [],
@@ -272,7 +274,7 @@ mod tests {
             json["default_permissions"],
             json!({
                 "pull_requests": "write", "statuses": "write", "checks": "read",
-                "actions": "read", "contents": "read", "metadata": "read",
+                "actions": "read", "contents": "write", "metadata": "read",
             })
         );
         let own = GitHubAppManifest::new("http://localhost:1/", None, Some(" Acme CI ")).unwrap();

@@ -26,6 +26,7 @@ use super::AppState;
 use super::agent_launch::execute_ask_to_launch;
 use super::core_lock::{in_operation, record_operation_duration};
 use super::invalidation::{CommitImpact, InvalidationRequest, queue_durable_commit_invalidation};
+use super::playbook_fixer;
 use super::playbook_run_command;
 
 // 32,768 Unicode scalar bindings can expand to six-byte JSON escapes plus
@@ -135,18 +136,14 @@ pub(super) async fn mcp_post(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            if name == playbook_run_command::TOOL && accepts_event_stream(&headers) {
+            // Both may take many minutes, longer than a client waits in silence.
+            let slow = [playbook_run_command::TOOL, playbook_fixer::TOOL]
+                .into_iter()
+                .find(|tool| *tool == name);
+            if let Some(name) = slow.filter(|_| accepts_event_stream(&headers)) {
                 let token = token.to_owned();
                 return playbook_run_command::streamed(async move {
-                    tool_call(
-                        id,
-                        playbook_run_command::TOOL,
-                        arguments,
-                        &token,
-                        &command_principal,
-                        &state,
-                    )
-                    .await
+                    tool_call(id, name, arguments, &token, &command_principal, &state).await
                 });
             }
             tool_call(id, name, arguments, token, &command_principal, &state).await
@@ -209,6 +206,7 @@ fn mcp_role_name(role: &termloop_core::session_launch::AgentMcpRole) -> &'static
         termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. } => {
             "playbookEvaluator"
         }
+        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => "playbookFixer",
         termloop_core::session_launch::AgentMcpRole::Improver { .. } => "improver",
         termloop_core::session_launch::AgentMcpRole::Helper { .. } => "helper",
         termloop_core::session_launch::AgentMcpRole::Steward { .. } => "steward",
@@ -262,7 +260,16 @@ async fn tool_call_inner(
             super::playbook_evaluation::complete(token, params, state).await
         }
         (
-            termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. },
+            termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. },
+            playbook_fixer::TOOL,
+        ) => {
+            let params = serde_json::from_value(arguments)
+                .expect("generated submission validation precedes decoding");
+            playbook_fixer::submit(token, params, state).await
+        }
+        (
+            termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. }
+            | termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. },
             playbook_run_command::TOOL,
         ) => {
             let params = serde_json::from_value(arguments)
@@ -923,6 +930,9 @@ fn role_instructions(role: &termloop_core::session_launch::AgentMcpRole) -> &'st
         }
         termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. } => {
             "Temporary Task Playbook evaluation fork. Read the exact assignment with playbook_evaluation_read, verify current evidence without mutations, submit one accepted report with playbook_evaluation_complete, then stop. Correct invalidArguments and retry the same check; stop on staleCheck. Inherited implementation instructions do not authorize actions in this fork."
+        }
+        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => {
+            "Temporary Task Playbook fix. Change the files in /workspace of this run's container through playbook_run_command, test them there, and submit the change once with playbook_change_submit; TermLoop commits and pushes it. Never use Git to do so yourself. Ending without a submission is a valid outcome."
         }
         termloop_core::session_launch::AgentMcpRole::Helper { request_id: None } => {
             "Reusable helper profile. Keep this conversation available until the user closes it. No reply_to_request is currently authorized; you may use the interactive Session tools: send_to_agent for an exact existing Session ID and one-way delivery, or ask_to for a new helper or tracked answer."
@@ -2099,6 +2109,9 @@ fn tools_for_role_with(
         termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. } => {
             protocol::MCP_PLAYBOOK_EVALUATOR_TOOLS
         }
+        termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. } => {
+            protocol::MCP_PLAYBOOK_FIXER_TOOLS
+        }
         termloop_core::session_launch::AgentMcpRole::Steward { .. } => protocol::MCP_STEWARD_TOOLS,
     };
     let definitions: Vec<Value> = serde_json::from_str(protocol::MCP_TOOL_DEFINITIONS_JSON)
@@ -2174,6 +2187,9 @@ fn core_tool_error(id: Value, error: &termloop_core::CoreError) -> Response {
         }
         termloop_core::CoreError::RunCommandRefused(refusal) => {
             tool_error(id, "runCommandRefused", &refusal.to_string(), None)
+        }
+        termloop_core::CoreError::ChangeSubmissionRefused(refusal) => {
+            tool_error(id, "changeSubmissionRefused", &refusal.to_string(), None)
         }
         termloop_core::CoreError::AskToInProgress { request_id, status } => tool_error(
             id,
@@ -2476,6 +2492,31 @@ mod tests {
                 "playbook_run_command"
             ]
         );
+    }
+
+    #[test]
+    fn a_fixer_gets_its_container_and_its_submission_and_no_other_role_gets_that() {
+        let descriptions = termloop_core::McpToolDescriptions::default();
+        let tools = tools_for_role(
+            &termloop_core::session_launch::AgentMcpRole::PlaybookFixer {
+                run_id: "run".into(),
+            },
+            &descriptions,
+        );
+        assert_eq!(
+            tool_names(&tools),
+            vec!["playbook_run_command", "playbook_change_submit"]
+        );
+        for others in [
+            protocol::MCP_INTERACTIVE_TOOLS,
+            protocol::MCP_STEWARD_TOOLS,
+            protocol::MCP_HELPER_TOOLS,
+            protocol::MCP_PLAYBOOK_EVALUATOR_TOOLS,
+            protocol::MCP_IMPROVER_TOOLS,
+            protocol::MCP_AGENT_CREATOR_TOOLS,
+        ] {
+            assert!(!others.contains(&"playbook_change_submit"));
+        }
     }
 
     #[test]

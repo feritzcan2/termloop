@@ -723,6 +723,8 @@ impl CoreRuntime {
             )));
         }
         let waiting_kind = waiting_on.as_ref().map(|waiting_on| waiting_on.kind);
+        let blocked = (verdict == termloop_domain::PlaybookStepVerdict::Blocked)
+            .then(|| (evidence.clone(), criteria.clone()));
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
             let mut result = runtime.apply_playbook_step_verdicts(
@@ -755,6 +757,17 @@ impl CoreRuntime {
                 )
             {
                 result["watchProposal"] = proposal;
+            }
+            if let Some((evidence, criteria)) = blocked
+                && let Some(milestone_id) = evaluation.assignment["step"]["milestoneId"].as_str()
+            {
+                runtime.request_playbook_fix(
+                    &evaluation.capability.project_id,
+                    &evaluation.task_id,
+                    milestone_id,
+                    evidence,
+                    &criteria,
+                );
             }
             Ok(result)
         })
@@ -902,6 +915,7 @@ impl CoreRuntime {
                 .evaluations
                 .values()
                 .any(|e| e.session_id == session_id)
+            || self.playbook_fixer.has_session(session_id)
             || self
                 .terminal
                 .contains_session(session_id)
@@ -1038,6 +1052,7 @@ impl CoreRuntime {
                         .evaluations
                         .values()
                         .any(|e| e.session_id == s.id)
+                    && !self.playbook_fixer.has_session(&s.id)
             })
             .map(|s| s.id.clone())
             .collect())

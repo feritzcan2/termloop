@@ -859,3 +859,115 @@ fn a_real_engine_isolates_a_run() {
     assert!(ContainerRuntime::new(ContainerProgram::Docker, &folders.0).sweep_orphans());
     assert!(!left_behind.container.is_running());
 }
+
+#[test]
+#[ignore = "needs a Docker engine with the alpine image"]
+fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
+    use changed_files::ChangeSource as _;
+
+    let folders = Folders::new();
+    let source = folders.source();
+    std::fs::create_dir_all(source.join("src")).unwrap();
+    for (path, content) in [
+        ("src/kept.txt", "kept"),
+        ("src/edited.txt", "before"),
+        ("src/gone.txt", "gone"),
+        ("became-a-link", "file"),
+    ] {
+        std::fs::write(source.join(path), content).unwrap();
+    }
+    let runtime = Arc::new(ContainerRuntime::new(ContainerProgram::Docker, &folders.0));
+    let prepared = runtime
+        .start(&RunContainerRequest {
+            run_id: "termloop-test-changes".into(),
+            environment: ProjectRunEnvironment {
+                enabled: true,
+                image: "alpine".into(),
+                memory_mb: 256,
+                cpus: 1,
+                command_timeout_seconds: 20,
+                total_seconds: 300,
+                ..ProjectRunEnvironment::unconfigured("termloop-test-project")
+            },
+            source,
+        })
+        .expect("the container starts");
+    struct Removed(Arc<RunContainer>);
+    impl Drop for Removed {
+        fn drop(&mut self) {
+            self.0.remove();
+        }
+    }
+    let removed = Removed(prepared.container.clone());
+    let container = &prepared.container;
+    let made = container
+        .run_command(
+            "printf after > src/edited.txt; rm src/gone.txt became-a-link; ln -s /etc/passwd became-a-link; \
+             mkfifo pipe; mkdir -p 'new one/deep' built; echo x > 'new one/deep/a b.sh'; chmod +x 'new one/deep/a b.sh'; echo x > built/out; \
+             sleep 321 &",
+            None,
+        )
+        .unwrap();
+    assert_eq!(made.exit_code, Some(0), "{}", made.output);
+    let changes = container.changed_files().unwrap();
+    assert!(matches!(
+        container.run_command("true", None),
+        Err(RunCommandRefusal::Busy)
+    ));
+    let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+    let mut folders_made = text(changes.new_folders().unwrap())
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    folders_made.sort();
+    assert_eq!(folders_made, ["./built", "./new one"]);
+    let listed = text(changes.differences(&["./built".into()]).unwrap());
+    let mut shown = listed
+        .lines()
+        .map(|line| {
+            let side = if line.starts_with('\t') {
+                "after"
+            } else {
+                "before"
+            };
+            let line = line.trim_start_matches('\t');
+            let (kind, path) = (&line[..1], line.split_once("  ").unwrap().1);
+            format!("{side} {kind} {path}")
+        })
+        .collect::<Vec<_>>();
+    shown.sort();
+    assert_eq!(
+        shown,
+        [
+            "after f ./src/edited.txt",
+            "after l ./became-a-link",
+            "after o ./pipe",
+            "after x ./new one/deep/a b.sh",
+            "before f ./became-a-link",
+            "before f ./src/edited.txt",
+            "before f ./src/gone.txt",
+        ],
+        "{listed}"
+    );
+    let edited = "./src/edited.txt".to_owned();
+    assert_eq!(
+        text(changes.sizes(std::slice::from_ref(&edited)).unwrap()).trim(),
+        "5"
+    );
+    assert_eq!(changes.read(&edited, 5).unwrap(), b"after");
+    assert_eq!(
+        changes.read(&edited, 4),
+        Err(changed_files::ChangeReadFailure::TooLong)
+    );
+    // A link is never followed, whatever the listing said.
+    assert!(changes.read("./became-a-link", 100).is_err());
+    assert!(changes.sizes(&["./became-a-link".into()]).is_err());
+    drop(changes);
+    assert_eq!(
+        container.run_command("true", None).unwrap().exit_code,
+        Some(0)
+    );
+    let left = container.run_command("ps -o args", None).unwrap();
+    assert!(!left.output.contains("sleep 321"), "{}", left.output);
+    drop(removed);
+}

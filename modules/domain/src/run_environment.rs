@@ -4,6 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::{
+    FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, PROTECTED_PATH_PATTERN_MAX_BYTES,
+    PROTECTED_PATHS_DEFAULT, PROTECTED_PATHS_MAX, valid_protected_path_pattern,
+};
+
 pub const RUN_IMAGE_MAX_BYTES: usize = 255;
 pub const RUN_MEMORY_MIN_MB: u32 = 256;
 pub const RUN_MEMORY_MAX_MB: u32 = 65_536;
@@ -45,6 +50,14 @@ pub struct ProjectRunEnvironment {
     pub command_timeout_seconds: u32,
     pub total_seconds: u32,
     pub setup_commands: Vec<String>,
+    /// Paths no agent's change may touch. `None` protects
+    /// [`PROTECTED_PATHS_DEFAULT`]; an empty list protects nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protected_paths: Option<Vec<String>>,
+    /// How often a step's fixer may try per Task. `None` is
+    /// [`FIXER_ATTEMPTS_DEFAULT`]; zero starts none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_attempts_max: Option<u32>,
 }
 
 impl ProjectRunEnvironment {
@@ -60,6 +73,28 @@ impl ProjectRunEnvironment {
             command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
             total_seconds: RUN_TOTAL_DEFAULT_SECONDS,
             setup_commands: vec![],
+            protected_paths: None,
+            fixer_attempts_max: None,
+        }
+    }
+
+    pub fn effective_protected_paths(&self) -> Vec<String> {
+        self.protected_paths
+            .clone()
+            .unwrap_or_else(|| PROTECTED_PATHS_DEFAULT.map(str::to_owned).to_vec())
+    }
+
+    pub fn effective_fixer_attempts_max(&self) -> u32 {
+        self.fixer_attempts_max.unwrap_or(FIXER_ATTEMPTS_DEFAULT)
+    }
+
+    /// Only what decides how commands run: changing the rules for changes
+    /// does not end the runs under way.
+    pub fn for_commands(&self) -> Self {
+        Self {
+            protected_paths: None,
+            fixer_attempts_max: None,
+            ..self.clone()
         }
     }
 
@@ -115,6 +150,22 @@ impl ProjectRunEnvironment {
         if self.setup_commands.len() > RUN_SETUP_COMMANDS_MAX {
             return Some(format!(
                 "setupCommands: at most {RUN_SETUP_COMMANDS_MAX} commands"
+            ));
+        }
+        if self.protected_paths.as_ref().is_some_and(|paths| {
+            paths.len() > PROTECTED_PATHS_MAX
+                || !paths.iter().all(|path| valid_protected_path_pattern(path))
+        }) {
+            return Some(format!(
+                "protectedPaths: at most {PROTECTED_PATHS_MAX} patterns such as .github/** or docs/*.md, each relative to the repository and at most {PROTECTED_PATH_PATTERN_MAX_BYTES} bytes"
+            ));
+        }
+        if self
+            .fixer_attempts_max
+            .is_some_and(|attempts| attempts > FIXER_ATTEMPTS_LIMIT)
+        {
+            return Some(format!(
+                "fixerAttemptsMax: must be between 0 and {FIXER_ATTEMPTS_LIMIT}"
             ));
         }
         self.setup_commands
@@ -268,7 +319,10 @@ mod tests {
         assert!(environment().is_valid());
         assert!(ProjectRunEnvironment::unconfigured("project").is_valid());
         type Change = fn(&mut ProjectRunEnvironment);
-        let changes: [Change; 14] = [
+        let changes: [Change; 17] = [
+            |value| value.protected_paths = Some(vec!["../x".into()]),
+            |value| value.protected_paths = Some(vec!["a".into(); PROTECTED_PATHS_MAX + 1]),
+            |value| value.fixer_attempts_max = Some(FIXER_ATTEMPTS_LIMIT + 1),
             |value| value.project_id.clear(),
             |value| value.image.clear(),
             |value| value.memory_mb = RUN_MEMORY_MIN_MB - 1,

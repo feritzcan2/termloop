@@ -77,6 +77,15 @@ fn launch(runtime: &mut CoreRuntime, project: &str) -> PlaybookEvaluationLaunch 
 
 fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
     let (observation, mcp) = super::preview_transport_bindings(plan);
+    if plan.playbook_fixer_context.is_some() {
+        return super::playbook_fixer::playbook_fixer_launch(
+            plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+        )
+        .unwrap();
+    }
     super::playbook_evaluation::playbook_evaluator_launch(
         plan,
         termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
@@ -104,7 +113,7 @@ pub(crate) fn planned_evaluator(plan: &super::AgentLaunchPlan) -> PlannedEvaluat
             .unwrap()
             .permission
             .clone(),
-        headless: plan.runs_headless_playbook_evaluator(),
+        headless: plan.runs_headless(),
         launch: delivered(plan),
     }
 }

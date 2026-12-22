@@ -38,6 +38,7 @@ mod mcp;
 mod playbook_agent_report;
 mod playbook_deterministic;
 mod playbook_evaluation;
+mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
 mod runtime_health;
@@ -225,6 +226,9 @@ fn generated_mcp_tool_catalog()
             }
             if termloop_contract::current::MCP_PLAYBOOK_EVALUATOR_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::PlaybookEvaluator);
+            }
+            if termloop_contract::current::MCP_PLAYBOOK_FIXER_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::PlaybookFixer);
             }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);
@@ -479,6 +483,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let run_containers = playbook_run_command::container_runtime(&state_directory);
     core.configure_run_containers(run_containers.clone());
     playbook_run_command::sweep_orphans(run_containers);
+    playbook_fixer::sweep_leftovers(&state_directory);
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()

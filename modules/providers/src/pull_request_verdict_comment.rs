@@ -24,6 +24,8 @@ pub const PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES: usize = 32 * 1024;
 const TITLE_MAX_CHARS: usize = 120;
 const EVIDENCE_MAX_CHARS: usize = 1_000;
 const ZERO_WIDTH_SPACE: char = '\u{200B}';
+const AGENT_NAME_MAX_CHARS: usize = 80;
+const FIX_TEXT_MAX_CHARS: usize = 300;
 const FOOTER_RESERVE_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +48,10 @@ impl VerdictCommentVerdict {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum VerdictCommentEvaluator {
+    /// The Team agent the step names, by its untrusted name.
+    TeamAgent(String),
     /// A temporary evaluator agent reviewed the step.
     Agent,
     /// A deterministic check read the host.
@@ -69,6 +73,18 @@ pub struct VerdictCommentStep {
     pub commit_oid: Option<String>,
     /// Untrusted recorded evidence.
     pub evidence: String,
+    /// What the step's fixer did last about this pull request's head.
+    pub fix: Option<VerdictCommentFix>,
+}
+
+/// The result of one fixer run. Every text is untrusted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerdictCommentFix {
+    pub agent_name: String,
+    /// `None` when nothing was pushed.
+    pub pushed_commit: Option<String>,
+    /// What the agent says it changed, or why nothing was pushed.
+    pub text: String,
 }
 
 /// Renders the comment body for `steps`, in Playbook order.
@@ -102,12 +118,16 @@ pub fn render_verdict_comment(steps: &[VerdictCommentStep]) -> String {
 
 fn render_step(position: usize, step: &VerdictCommentStep) -> String {
     let title = code_span(&neutralized_text(&step.title, TITLE_MAX_CHARS, false));
-    let by = match step.evaluator {
-        Some(VerdictCommentEvaluator::Agent) => " by an evaluator agent",
-        Some(VerdictCommentEvaluator::Check) => " by a deterministic check",
-        Some(VerdictCommentEvaluator::TaskAgent) => " as reported by the Task's agent",
-        Some(VerdictCommentEvaluator::Person) => " as set by a person in TermLoop",
-        None => "",
+    let by = match &step.evaluator {
+        Some(VerdictCommentEvaluator::TeamAgent(name)) => format!(
+            " by {}",
+            code_span(&neutralized_text(name, AGENT_NAME_MAX_CHARS, false))
+        ),
+        Some(VerdictCommentEvaluator::Agent) => " by an evaluator agent".into(),
+        Some(VerdictCommentEvaluator::Check) => " by a deterministic check".into(),
+        Some(VerdictCommentEvaluator::TaskAgent) => " as reported by the Task's agent".into(),
+        Some(VerdictCommentEvaluator::Person) => " as set by a person in TermLoop".into(),
+        None => String::new(),
     };
     // A full commit id is hex only, so its short form is safe as-is; it is
     // still put in code so it never autolinks.
@@ -124,7 +144,28 @@ fn render_step(position: usize, step: &VerdictCommentStep) -> String {
         section.push('\n');
         section.push_str(&fenced_block(&evidence));
     }
+    if let Some(fix) = &step.fix {
+        section.push('\n');
+        section.push_str(&render_fix(fix));
+    }
     section
+}
+
+fn render_fix(fix: &VerdictCommentFix) -> String {
+    let name = code_span(&neutralized_text(
+        &fix.agent_name,
+        AGENT_NAME_MAX_CHARS,
+        false,
+    ));
+    let result = match fix.pushed_commit.as_deref().filter(|oid| full_oid(oid)) {
+        Some(oid) => format!("pushed commit `{}`", &oid[..7]),
+        None => "pushed nothing".to_owned(),
+    };
+    let text = neutralized_text(&fix.text, FIX_TEXT_MAX_CHARS, false);
+    if text.trim().is_empty() {
+        return format!("Fix by {name}: {result}\n");
+    }
+    format!("Fix by {name}: {result}: {}\n", code_span(&text))
 }
 
 fn full_oid(oid: &str) -> bool {
@@ -253,6 +294,7 @@ mod tests {
             evaluator: Some(VerdictCommentEvaluator::Agent),
             commit_oid: Some(OID.into()),
             evidence: evidence.into(),
+            fix: None,
         }
     }
 
@@ -320,6 +362,36 @@ mod tests {
     }
 
     #[test]
+    fn names_and_fixer_results_are_bounded_and_stay_inside_code() {
+        let hostile = "`` @team <b>#1</b>\n**x** https://evil.example ".repeat(40);
+        let mut judged = step("Review", "");
+        judged.evaluator = Some(VerdictCommentEvaluator::TeamAgent(hostile.clone()));
+        for pushed_commit in [Some(OID.to_owned()), None] {
+            judged.fix = Some(VerdictCommentFix {
+                agent_name: hostile.clone(),
+                pushed_commit,
+                text: hostile.clone(),
+            });
+            let body = render_verdict_comment(std::slice::from_ref(&judged));
+            let outside = outside_code(&body);
+            for escaped in ["team", "<b>", "**x**", "evil"] {
+                assert!(!outside.contains(escaped), "{outside}");
+            }
+            assert!(!body.contains("@team") && !body.contains("https://"));
+            assert!(body.len() < 2_000);
+        }
+        judged.evaluator = Some(VerdictCommentEvaluator::TeamAgent("Reviewer".into()));
+        judged.fix = Some(VerdictCommentFix {
+            agent_name: "Mender".into(),
+            pushed_commit: Some(OID.into()),
+            text: "Check the bound".into(),
+        });
+        let body = render_verdict_comment(&[judged]);
+        assert!(body.contains("Passed by `Reviewer`, for commit `0123456`"));
+        assert!(body.contains("Fix by `Mender`: pushed commit `0123456`: `Check the bound`\n"));
+    }
+
+    #[test]
     fn renders_steps_in_order_with_verdict_evaluator_and_short_commit() {
         let body = render_verdict_comment(&[
             step("Code review", "The change is small and tested."),
@@ -329,6 +401,7 @@ mod tests {
                 evaluator: Some(VerdictCommentEvaluator::Check),
                 commit_oid: None,
                 evidence: String::new(),
+                fix: None,
             },
         ]);
         assert!(body.starts_with("### TermLoop Playbook\n"));

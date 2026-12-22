@@ -132,6 +132,10 @@ struct CurrentState {
     /// one up, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     project_run_environments: Vec<termloop_domain::ProjectRunEnvironment>,
+    /// Runs of steps' fixers. Omitted when there was none, so state without
+    /// any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_fixer_runs: Vec<termloop_domain::PlaybookFixerRunRecord>,
     #[serde(default)]
     provisioning_operations: Vec<WorktreeProvisioningOperation>,
     #[serde(default)]
@@ -230,6 +234,7 @@ impl Default for CurrentState {
             pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
             project_run_environments: vec![],
+            playbook_fixer_runs: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
             cleanup_operations: vec![],

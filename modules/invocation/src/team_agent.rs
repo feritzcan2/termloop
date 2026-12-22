@@ -76,9 +76,10 @@ fn default_instructions(template: &PromptTemplate) -> &'static str {
         .trim()
 }
 
-/// Appends the Team agent's section to an evaluator's rendered Task context
+/// Appends `template`, the Team agent's section, to a run's rendered prompt
 /// and names its bindings. Without a Team agent both stay as they were.
 pub(super) fn append_team_agent(
+    template: &PromptTemplate,
     team_agent: Option<&PlaybookEvaluatorTeamAgent>,
     bindings: &mut Vec<(String, String)>,
     rendered: &mut String,
@@ -95,7 +96,6 @@ pub(super) fn append_team_agent(
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
-    let template = &PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE;
     assistant::validate_template_asset(template)?;
     let section = bind_ordered(
         template.body(),

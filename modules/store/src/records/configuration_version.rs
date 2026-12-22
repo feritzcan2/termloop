@@ -396,6 +396,9 @@ fn playbook_milestone_snapshot(
     if let Some(team_agent_id) = &milestone.team_agent_id {
         snapshot["teamAgentId"] = json!(team_agent_id);
     }
+    if let Some(fixer) = &milestone.fixer_team_agent_id {
+        snapshot["fixerTeamAgentId"] = json!(fixer);
+    }
     if let Some(hours) = &milestone.active_hours {
         snapshot["activeHours"] = json!(hours);
     }

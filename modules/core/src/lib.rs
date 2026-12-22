@@ -69,6 +69,11 @@ pub use runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceStep, PreparedEvaluation,
 };
 pub use runtime::playbook_evaluation::workspace_worktree::EvaluationWorktrees;
+pub use runtime::playbook_fixer::{
+    CHANGE_FILE_MAX_BYTES, CHANGE_FILES_MAX, CHANGE_TOTAL_MAX_BYTES, ChangeSubmission,
+    ChangeSubmissionRefusal, FixerPreparation, PreparedFixer, PushedChange, SubmissionFailure,
+    sweep_fixer_commits,
+};
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
@@ -219,6 +224,7 @@ pub struct CoreRuntime {
     pub(crate) runtime_epoch: u64,
     pub(crate) observation_transport: Option<AgentObservationTransport>,
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
+    pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
@@ -735,6 +741,12 @@ impl CoreRuntime {
                 termloop_platform::current_epoch_ms(),
             )
             .map_err(store_error)?;
+        store
+            .interrupt_playbook_fixer_runs_on_restart(
+                &write_authority,
+                termloop_platform::current_epoch_ms(),
+            )
+            .map_err(store_error)?;
         let provider_cache = store.open_provider_cache().map_err(store_error)?;
         let (agent_runtime_sender, agent_runtime_signals) = std::sync::mpsc::channel();
         let (ask_to_requests, ask_to_by_source, ask_to_conversations) =
@@ -746,6 +758,7 @@ impl CoreRuntime {
             runtime_epoch,
             observation_transport: None,
             playbook_evaluation: Default::default(),
+            playbook_fixer: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:

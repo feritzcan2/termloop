@@ -19,8 +19,8 @@ use crate::github_accounts::repository_not_visible;
 use crate::github_app::{AppAccess, GitHubActor};
 
 pub use crate::pull_request_verdict_comment::{
-    PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VerdictCommentEvaluator, VerdictCommentStep,
-    VerdictCommentVerdict, neutralized_text, render_verdict_comment,
+    PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VerdictCommentEvaluator, VerdictCommentFix,
+    VerdictCommentStep, VerdictCommentVerdict, neutralized_text, render_verdict_comment,
 };
 
 /// Every status context TermLoop writes starts with this.

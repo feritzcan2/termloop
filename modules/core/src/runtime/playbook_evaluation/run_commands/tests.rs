@@ -21,10 +21,10 @@ use crate::session_launch::{
     AgentMcpRole, PlannedEvaluator, PlaybookEvaluationLaunch, planned_evaluator,
 };
 
-struct Run {
-    runtime: CoreRuntime,
-    root: PathBuf,
-    project: String,
+pub(crate) struct Run {
+    pub(crate) runtime: CoreRuntime,
+    pub(crate) root: PathBuf,
+    pub(crate) project: String,
     cli: Arc<FakeCli>,
 }
 
@@ -49,7 +49,7 @@ impl Run {
     /// A Teams Project whose pull request stands at a step of a Team agent
     /// with `permission`, on a server with a working container engine. The
     /// Project has no run environment yet.
-    fn new(permission: &str) -> Self {
+    pub(crate) fn new(permission: &str) -> Self {
         let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
         runtime.configure_agent_observations(crate::test_agent_observation_transport(root.clone()));
         import_pull_request_task(&mut runtime, &root, &project, Some(HEAD_A));
@@ -120,11 +120,11 @@ impl Run {
             .unwrap();
     }
 
-    fn enable(&mut self) {
+    pub(crate) fn enable(&mut self) {
         self.save(configuration(&self.project.clone()));
     }
 
-    fn claim(&mut self, check_id: &str) -> StewardRoutineClaim {
+    pub(crate) fn claim(&mut self, check_id: &str) -> StewardRoutineClaim {
         let claim = claim(&mut self.runtime, &self.project, check_id);
         install_fake(&mut self.runtime, &claim);
         claim
@@ -140,7 +140,7 @@ impl Run {
         result["evaluation"]["reason"].as_str().unwrap().to_owned()
     }
 
-    fn plan(&mut self, claim: &StewardRoutineClaim) -> PlannedEvaluator {
+    pub(crate) fn plan(&mut self, claim: &StewardRoutineClaim) -> PlannedEvaluator {
         let prepared = prepare(&mut self.runtime, claim);
         assert!(
             self.runtime
@@ -157,7 +157,17 @@ impl Run {
     }
 
     /// Registers the started evaluator as the server does, under `token`.
-    fn register(&mut self, session_id: &str, check_id: &str, token: &str) {
+    pub(crate) fn register(&mut self, session_id: &str, check_id: &str, token: &str) {
+        self.register_as(
+            session_id,
+            AgentMcpRole::PlaybookEvaluator {
+                check_id: check_id.into(),
+            },
+            token,
+        );
+    }
+
+    pub(crate) fn register_as(&mut self, session_id: &str, role: AgentMcpRole, token: &str) {
         let session = SessionRecord {
             id: session_id.into(),
             project_id: self.project.clone(),
@@ -189,14 +199,9 @@ impl Run {
             .store
             .insert_session(&self.runtime.write_authority, session)
             .unwrap();
-        self.runtime.mcp_authorizer.register(
-            session_id.into(),
-            1,
-            AgentMcpRole::PlaybookEvaluator {
-                check_id: check_id.into(),
-            },
-            token.into(),
-        );
+        self.runtime
+            .mcp_authorizer
+            .register(session_id.into(), 1, role, token.into());
     }
 
     fn started(permission: &str) -> Self {
@@ -544,10 +549,50 @@ fn the_configuration_is_validated_and_revision_checked() {
     set(&mut run, revision, &untrimmed).unwrap();
     assert_eq!(
         get(&mut run)["configuration"],
-        serde_json::to_value(configuration(&project)).unwrap()
+        serde_json::to_value(ProjectRunEnvironment {
+            protected_paths: Some(
+                termloop_domain::PROTECTED_PATHS_DEFAULT
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect()
+            ),
+            fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
+            ..configuration(&project)
+        })
+        .unwrap()
     );
     assert!(matches!(
         set(&mut run, revision, &configuration(&project)),
         Err(CoreError::RevisionConflict)
     ));
+
+    // What a fixer may do is kept when a client that does not know it saves
+    // the rest, and is refused when it is not usable.
+    let mut fixing = configuration(&project);
+    fixing.protected_paths = Some(vec!["deploy/**".into()]);
+    fixing.fixer_attempts_max = Some(0);
+    let revision = run.runtime.state_revision();
+    set(&mut run, revision, &fixing).unwrap();
+    let revision = run.runtime.state_revision();
+    set(&mut run, revision, &configuration(&project)).unwrap();
+    let kept = get(&mut run)["configuration"].clone();
+    assert_eq!(kept["protectedPaths"], json!(["deploy/**"]));
+    assert_eq!(kept["fixerAttemptsMax"], 0);
+    let revision = run.runtime.state_revision();
+    for (paths, attempts, field) in [
+        (vec!["/etc/**".to_owned()], 1, "protectedPaths: "),
+        (
+            vec![],
+            termloop_domain::FIXER_ATTEMPTS_LIMIT + 1,
+            "fixerAttemptsMax: ",
+        ),
+    ] {
+        fixing.protected_paths = Some(paths);
+        fixing.fixer_attempts_max = Some(attempts);
+        let refused = set(&mut run, revision, &fixing);
+        assert!(
+            matches!(&refused, Err(CoreError::InvalidParams(problem)) if problem.starts_with(field)),
+            "{refused:?}"
+        );
+    }
 }

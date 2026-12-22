@@ -306,56 +306,24 @@ pub fn playbook_evaluator_headless(
         delivered.push_str("\n\n");
         delivered.push_str(section.trim_start());
     }
-    let codex_project_trust = if managed_worktree {
-        CodexProjectTrust::ManagedWorkspace
-    } else {
-        CodexProjectTrust::Inherit
-    };
-    let base = termloop_launch::LaunchRequest {
-        model: &selection.model,
-        reasoning: &selection.reasoning,
+    let mut resolved = resolve_headless_manifest(
+        agent_id,
+        cwd,
+        selection,
         conversation,
-        mcp: Some(mcp.connection()),
-        task_worktree_instructions: (codex_project_trust == CodexProjectTrust::ManagedWorkspace)
-            .then_some(&TASK_WORKTREE_AGENT_TEMPLATE),
-        codex_project_trust,
-        approved_tools: if run_environment.is_some() {
+        observation,
+        mcp,
+        managed_worktree,
+        if run_environment.is_some() {
             &PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS
         } else {
             &PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS
         },
-        mcp_tool_timeout_seconds: context.run_environment.as_ref().map(|environment| {
-            environment
-                .command_timeout_seconds
-                .saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
-        }),
-        ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)
-    };
-    let mut resolved = match agent_id {
-        "claude" => termloop_launch::resolve(termloop_launch::LaunchRequest {
-            permission: &selection.permission,
-            observation,
-            claude_print: Some(termloop_launch::ClaudePrintPolicy {
-                tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
-                allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
-                denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
-            }),
-            ..base
-        })?,
-        // `codex exec` ignores the user's configuration and rules, runs every
-        // command in the read-only sandbox without network access, and never
-        // asks for approval. It reports no hook or App Server status, so it
-        // takes no observation transport.
-        "codex" => termloop_launch::resolve(termloop_launch::LaunchRequest {
-            execution: Some(termloop_launch::CodexExecutionPolicy {
-                sandbox: termloop_launch::CodexSandbox::ReadOnly,
-                network: false,
-                web_search: false,
-            }),
-            ..base
-        })?,
-        _ => return Err(InvocationError::UnsupportedAgent(agent_id.to_owned())),
-    };
+        context
+            .run_environment
+            .as_ref()
+            .map(|environment| command_answer_seconds(environment.command_timeout_seconds)),
+    )?;
     let context_template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
     let run_template = &run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE;
     let mut source = format!(
@@ -386,6 +354,76 @@ pub fn playbook_evaluator_headless(
     }
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())
+}
+
+/// How long an agent waits for one answer of a tool that runs commands.
+pub(super) fn command_answer_seconds(command_timeout_seconds: u32) -> u32 {
+    command_timeout_seconds.saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
+}
+
+/// The launch of an agent that runs once, read-only and unattended, and may
+/// call exactly `approved_tools` of TermLoop's MCP server. It carries the
+/// evaluator template as its provenance, by which Core knows such a Session.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_headless_manifest(
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    managed_worktree: bool,
+    approved_tools: &[&str],
+    mcp_tool_timeout_seconds: Option<u32>,
+) -> Result<ResolvedLaunchManifest, InvocationError> {
+    if selection.permission != "plan" {
+        return Err(InvocationError::UnsupportedPermission {
+            agent_id: agent_id.to_owned(),
+            permission: selection.permission.clone(),
+        });
+    }
+    let codex_project_trust = if managed_worktree {
+        CodexProjectTrust::ManagedWorkspace
+    } else {
+        CodexProjectTrust::Inherit
+    };
+    let base = termloop_launch::LaunchRequest {
+        model: &selection.model,
+        reasoning: &selection.reasoning,
+        conversation,
+        mcp: Some(mcp.connection()),
+        task_worktree_instructions: (codex_project_trust == CodexProjectTrust::ManagedWorkspace)
+            .then_some(&TASK_WORKTREE_AGENT_TEMPLATE),
+        codex_project_trust,
+        approved_tools,
+        mcp_tool_timeout_seconds,
+        ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, &PLAYBOOK_EVALUATOR_TEMPLATE)
+    };
+    match agent_id {
+        "claude" => termloop_launch::resolve(termloop_launch::LaunchRequest {
+            permission: &selection.permission,
+            observation,
+            claude_print: Some(termloop_launch::ClaudePrintPolicy {
+                tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
+                allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
+                denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
+            }),
+            ..base
+        }),
+        // `codex exec` ignores the user's configuration and rules, runs every
+        // command in the read-only sandbox without network access, and never
+        // asks for approval. It reports no hook or App Server status, so it
+        // takes no observation transport.
+        "codex" => termloop_launch::resolve(termloop_launch::LaunchRequest {
+            execution: Some(termloop_launch::CodexExecutionPolicy {
+                sandbox: termloop_launch::CodexSandbox::ReadOnly,
+                network: false,
+                web_search: false,
+            }),
+            ..base
+        }),
+        _ => Err(InvocationError::UnsupportedAgent(agent_id.to_owned())),
+    }
 }
 
 fn resolve_evaluator_manifest(
@@ -425,6 +463,33 @@ fn resolve_evaluator_manifest(
 fn bind_task_context(
     context: &PlaybookEvaluatorTaskContext,
 ) -> Result<(Vec<(String, String)>, String), InvocationError> {
+    let bindings = task_context_bindings(context)?;
+    let template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
+    assistant::validate_template_asset(template)?;
+    let ordered = bindings
+        .iter()
+        .map(|(name, value)| (*name, value.as_str()))
+        .collect::<Vec<_>>();
+    let mut rendered = bind_ordered(template.body(), &ordered)?
+        .trim_end()
+        .to_owned();
+    let mut bindings = bindings
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value))
+        .collect();
+    team_agent::append_team_agent(
+        &team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
+        context.team_agent.as_ref(),
+        &mut bindings,
+        &mut rendered,
+    )?;
+    Ok((bindings, rendered))
+}
+
+/// The values of the Task context, in the order its asset names them.
+pub(super) fn task_context_bindings(
+    context: &PlaybookEvaluatorTaskContext,
+) -> Result<Vec<(&'static str, String)>, InvocationError> {
     let milestone_title = context.milestone_title.trim();
     let complete_when = context.complete_when.trim();
     if milestone_title.is_empty()
@@ -453,7 +518,7 @@ fn bind_task_context(
             },
         )
     };
-    let bindings = [
+    Ok([
         ("milestone_title", milestone_title.to_owned()),
         ("complete_when", complete_when.to_owned()),
         (
@@ -534,21 +599,7 @@ fn bind_task_context(
     ]
     .into_iter()
     .chain(ci_results::ci_bindings(&context.ci_results))
-    .collect::<Vec<_>>();
-    let template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
-    assistant::validate_template_asset(template)?;
-    let ordered = bindings
-        .iter()
-        .map(|(name, value)| (*name, value.as_str()))
-        .collect::<Vec<_>>();
-    let rendered = bind_ordered(template.body(), &ordered)?;
-    let mut rendered = rendered.trim_end().to_owned();
-    let mut bindings = bindings
-        .into_iter()
-        .map(|(name, value)| (name.to_owned(), value))
-        .collect();
-    team_agent::append_team_agent(context.team_agent.as_ref(), &mut bindings, &mut rendered)?;
-    Ok((bindings, rendered))
+    .collect())
 }
 
 /// The number of an `OWNER/REPO#N` pull request reference: the one form of

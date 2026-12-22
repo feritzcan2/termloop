@@ -312,15 +312,16 @@ fn status_shows_public_facts_and_every_following_project_and_no_secret() {
                 row["projectName"].as_str().unwrap(),
                 row["installation"].as_str().unwrap(),
                 row.get("reason").and_then(Value::as_str),
+                row.get("contentsPermission").and_then(Value::as_str),
             )
         })
         .collect::<Vec<_>>();
     assert_eq!(
         rows,
         [
-            ("installed", "installed", None),
-            ("elsewhere", "notInstalled", None),
-            ("no-remote", "unknown", Some("repositoryUnknown")),
+            ("installed", "installed", None, Some("readOnly")),
+            ("elsewhere", "notInstalled", None, None),
+            ("no-remote", "unknown", Some("repositoryUnknown"), None),
         ]
     );
 

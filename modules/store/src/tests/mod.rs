@@ -162,6 +162,7 @@ mod mcp_settings;
 mod migration;
 mod playbook;
 mod playbook_evaluation;
+mod playbook_fixer;
 mod project;
 mod project_branch_cleanup;
 mod project_run_environment;

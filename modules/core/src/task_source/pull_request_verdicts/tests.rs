@@ -1215,3 +1215,88 @@ fn an_app_that_cannot_write_is_a_shown_failure_and_nobody_writes_instead() {
         "permissionDenied"
     );
 }
+
+#[test]
+fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() {
+    let mut fixture = Fixture::new(true);
+    let mut playbook = fixture
+        .runtime
+        .store
+        .playbook_for_project(&fixture.project_id)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    playbook.milestones[0].team_agent_id = Some("pr-reviewer".into());
+    let revision = fixture.runtime.state_revision();
+    let runtime = &mut fixture.runtime;
+    runtime
+        .store
+        .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+        .unwrap();
+    let name = runtime
+        .effective_team_agents()
+        .into_iter()
+        .find(|agent| agent.id == "pr-reviewer")
+        .unwrap()
+        .name;
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "It panics.", NOW);
+
+    let mut run = termloop_domain::PlaybookFixerRunRecord {
+        id: "run-1".into(),
+        project_id: fixture.project_id.clone(),
+        task_id: "pr-task".into(),
+        milestone_id: "pr-open".into(),
+        milestone_title: "Review".into(),
+        team_agent_id: "fixer".into(),
+        team_agent_name: "Fixer".into(),
+        head_commit: HEAD_A.into(),
+        attempt: 1,
+        started_at_epoch_ms: NOW,
+        finished_at_epoch_ms: None,
+        outcome: termloop_domain::PlaybookFixerOutcome::InProgress,
+        pushed_commit: None,
+        summary: None,
+        reason: None,
+    };
+    let runtime = &mut fixture.runtime;
+    runtime
+        .store
+        .start_playbook_fixer_run(&runtime.write_authority, run.clone(), 2)
+        .unwrap();
+    let host = FakeHost::default();
+    fixture.pass(&host, NOW + 10);
+    let description = host.calls().iter().find_map(|call| match call {
+        Call::Status { description, .. } => Some(description.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        description.unwrap(),
+        format!("Blocked by {name}: needs attention")
+    );
+    let body = |host: &FakeHost| match host.calls().last().cloned() {
+        Some(Call::Create { body, .. } | Call::Update { body, .. }) => body,
+        other => panic!("the comment is written last: {other:?}"),
+    };
+    assert!(body(&host).contains(&format!("Blocked by `{name}`, for commit `aaaaaaa`")));
+    assert!(!body(&host).contains("Fix by"), "it has no result yet");
+
+    run.outcome = termloop_domain::PlaybookFixerOutcome::NothingPushed;
+    run.finished_at_epoch_ms = Some(NOW + 20);
+    run.reason = Some("CLAUDE.md is protected".into());
+    let runtime = &mut fixture.runtime;
+    runtime
+        .store
+        .finish_playbook_fixer_run(&runtime.write_authority, run)
+        .unwrap();
+    let host = FakeHost::default();
+    fixture.pass(&host, NOW + 30);
+    assert!(
+        body(&host).contains("Fix by `Fixer`: pushed nothing: `CLAUDE.md is protected`"),
+        "{}",
+        body(&host)
+    );
+    assert!(host.statuses().is_empty());
+    let shown = |head| fixture.runtime.published_fix("pr-task", "pr-open", head);
+    assert!(shown(Some(HEAD_A)).is_some());
+    assert!(shown(Some(HEAD_B)).is_none(), "it is about another commit");
+}

@@ -19,7 +19,7 @@ const EVALUATOR_UNAVAILABLE: &str = "evaluatorUnavailable";
 impl CoreRuntime {
     /// Whether `task_id` was imported by a GitHub pull-request Task Source.
     /// Such a link exists only as that import's record.
-    pub(super) fn task_is_pull_request_import(&self, task_id: &str) -> bool {
+    pub(crate) fn task_is_pull_request_import(&self, task_id: &str) -> bool {
         self.store
             .issue_links()
             .iter()
@@ -172,7 +172,7 @@ impl CoreRuntime {
     /// What a forked evaluator would have known about the Task. The step's
     /// title and completion rule come from the claim being evaluated, and so
     /// does the head commit: the verdict is recorded against that commit.
-    fn unattended_evaluator_context(
+    pub(super) fn unattended_evaluator_context(
         &self,
         task_id: &str,
         assignment: &Value,

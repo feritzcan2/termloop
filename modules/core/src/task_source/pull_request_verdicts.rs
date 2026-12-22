@@ -32,7 +32,11 @@
 //! the other identity's comment stays as it was. The record remembers both,
 //! so switching back edits the old comment instead of adding a third.
 
+mod attribution;
+
 use std::collections::HashMap;
+
+use attribution::agent_description;
 
 use sha2::{Digest, Sha256};
 use termloop_domain::{
@@ -416,7 +420,7 @@ fn execute_plan(
 /// One step of what a Task should show.
 struct DesiredStep {
     milestone_id: String,
-    status: Option<(PublishedVerdictState, String, &'static str)>,
+    status: Option<(PublishedVerdictState, String, String)>,
     /// `None` for a step the comment does not list.
     comment: Option<VerdictCommentStep>,
 }
@@ -634,7 +638,7 @@ impl CoreRuntime {
                     write: CommitStatusWrite {
                         context: verdict_status_context(&step.milestone_id)?,
                         state: status_state(state),
-                        description: plain_status_description(description),
+                        description: plain_status_description(&description),
                     },
                     published,
                 })
@@ -685,8 +689,12 @@ impl CoreRuntime {
             let answer = answers.iter().find(|answer| {
                 answer.milestone_id == milestone.id && answer.routine_id == milestone.routine_id
             });
+            let fix = self.published_fix(task_id, &milestone.id, current_head.as_deref());
             let step = match answer {
                 Some(answer) => {
+                    let team_agent = (answer.evaluator == PlaybookStepEvaluator::Routine)
+                        .then(|| self.deciding_team_agent_name(milestone))
+                        .flatten();
                     let bound = answer
                         .reviewed_head_oid
                         .as_deref()
@@ -699,7 +707,7 @@ impl CoreRuntime {
                                 Some((
                                     published_state(answer.verdict),
                                     reviewed.clone(),
-                                    description(answer.verdict),
+                                    agent_description(answer.verdict, team_agent.as_deref()),
                                 )),
                                 Some(reviewed),
                             ),
@@ -710,7 +718,7 @@ impl CoreRuntime {
                                     (
                                         PublishedVerdictState::Pending,
                                         head,
-                                        "Waiting to be checked for this commit",
+                                        "Waiting to be checked for this commit".to_owned(),
                                     )
                                 }),
                                 None,
@@ -721,7 +729,7 @@ impl CoreRuntime {
                                 (
                                     published_state(answer.verdict),
                                     head,
-                                    description(answer.verdict),
+                                    description(answer.verdict).to_owned(),
                                 )
                             }),
                             current_head.clone(),
@@ -733,23 +741,32 @@ impl CoreRuntime {
                         comment: Some(VerdictCommentStep {
                             title: milestone.title.clone(),
                             verdict: comment_verdict(answer.verdict),
-                            evaluator: Some(comment_evaluator(answer.evaluator)),
+                            evaluator: Some(match team_agent {
+                                Some(name) => VerdictCommentEvaluator::TeamAgent(name),
+                                None => comment_evaluator(answer.evaluator),
+                            }),
                             commit_oid: comment_commit,
                             evidence: answer.evidence.clone(),
+                            fix,
                         }),
                     }
                 }
                 None if position == PlaybookPosition::At(index) => DesiredStep {
                     milestone_id: milestone.id.clone(),
-                    status: current_head
-                        .clone()
-                        .map(|head| (PublishedVerdictState::Pending, head, "Not checked yet")),
+                    status: current_head.clone().map(|head| {
+                        (
+                            PublishedVerdictState::Pending,
+                            head,
+                            "Not checked yet".to_owned(),
+                        )
+                    }),
                     comment: Some(VerdictCommentStep {
                         title: milestone.title.clone(),
                         verdict: VerdictCommentVerdict::NotCheckedYet,
                         evaluator: None,
                         commit_oid: current_head.clone(),
                         evidence: String::new(),
+                        fix,
                     }),
                 },
                 None => {
@@ -767,7 +784,7 @@ impl CoreRuntime {
                             status: Some((
                                 PublishedVerdictState::Pending,
                                 published.commit_oid.clone(),
-                                "Not reached yet",
+                                "Not reached yet".to_owned(),
                             )),
                             comment: None,
                         });

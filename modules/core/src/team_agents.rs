@@ -51,6 +51,13 @@ struct Attachment<'a> {
     milestone: &'a PlaybookMilestone,
 }
 
+impl Attachment<'_> {
+    /// A step never names one agent in both roles.
+    fn decides(&self, id: &str) -> bool {
+        self.milestone.team_agent_id.as_deref() == Some(id)
+    }
+}
+
 impl CoreRuntime {
     /// Every Team agent as it stands: built-ins first, then added ones.
     pub(crate) fn effective_team_agents(&self) -> Vec<TeamAgent> {
@@ -89,7 +96,11 @@ impl CoreRuntime {
                 .flat_map(move |(pipeline_name, active, milestones)| {
                     milestones
                         .iter()
-                        .filter(move |milestone| milestone.team_agent_id.as_deref() == Some(id))
+                        .filter(move |milestone| {
+                            [&milestone.team_agent_id, &milestone.fixer_team_agent_id]
+                                .into_iter()
+                                .any(|named| named.as_deref() == Some(id))
+                        })
                         .map(move |milestone| Attachment {
                             project_id: &project.id,
                             project_name: &project.name,
@@ -121,6 +132,7 @@ impl CoreRuntime {
                     "milestoneTitle": attachment.milestone.title,
                     "pipelineName": attachment.pipeline_name,
                     "active": attachment.active,
+                    "role": if attachment.decides(&agent.id) { "decides" } else { "fixes" },
                 }))
                 .collect::<Vec<_>>(),
         })
@@ -182,6 +194,26 @@ impl CoreRuntime {
                 other.name
             )));
         }
+        // The two roles never mix: what decides a step cannot change it, and
+        // what changes a pull request does not decide about it.
+        let writes = agent.permission == TeamAgentPermission::Write;
+        if let Some(attachment) = self
+            .team_agent_attachments(&agent.id)
+            .find(|attachment| attachment.decides(&agent.id) == writes)
+        {
+            return Err(CoreError::InvalidParams(format!(
+                "permission: \"{}\" {} \"{}\" in {}. {}",
+                agent.name,
+                if writes { "decides" } else { "fixes" },
+                attachment.milestone.title,
+                attachment.project_name,
+                if writes {
+                    "An agent that writes code cannot decide a step; choose another agent for that step first"
+                } else {
+                    "A step's fixer needs the permission to write code; remove it from that step first"
+                },
+            )));
+        }
         // Saving an agent as it already is, an untouched built-in included,
         // changes nothing.
         let revision = if agents.contains(&agent) {
@@ -224,7 +256,7 @@ impl CoreRuntime {
                 more => format!(" and {more} more"),
             };
             return Err(CoreError::InvalidParams(format!(
-                "\"{}\" still decides {named}{more}. Choose another agent for those Playbook steps first",
+                "\"{}\" still works on {named}{more}. Choose another agent for those Playbook steps first",
                 agent.name
             )));
         }
@@ -235,19 +267,44 @@ impl CoreRuntime {
         Ok(json!({ "revision": revision }))
     }
 
-    /// Refuses a Playbook whose step names an agent this server lacks.
-    /// `steps` pairs each such step's title with its agent id.
-    pub(crate) fn require_known_team_agents<'a>(
+    /// Refuses a Playbook whose step names an agent this server lacks, one
+    /// whose permission does not fit its role, or the same agent twice.
+    /// `steps` gives each step's title, deciding agent, and fixer.
+    pub(crate) fn require_usable_team_agents<'a>(
         &self,
-        steps: impl Iterator<Item = (&'a str, &'a str)>,
+        steps: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>,
     ) -> Result<(), CoreError> {
-        let mut agents = None;
-        for (title, id) in steps {
-            let agents = agents.get_or_insert_with(|| self.effective_team_agents());
-            if !agents.iter().any(|agent| agent.id == id) {
+        let agents = self.effective_team_agents();
+        for (title, decides, fixes) in steps {
+            let permission_of = |field: &str, id: &str| {
+                agents
+                    .iter()
+                    .find(|agent| agent.id == id)
+                    .map(|agent| agent.permission)
+                    .ok_or_else(|| {
+                        CoreError::InvalidParams(format!(
+                            "{field}: step \"{title}\" names an agent this server does not have"
+                        ))
+                    })
+            };
+            if let Some(id) = decides
+                && permission_of("teamAgentId", id)? == TeamAgentPermission::Write
+            {
                 return Err(CoreError::InvalidParams(format!(
-                    "teamAgentId: step \"{title}\" names an agent this server does not have"
+                    "teamAgentId: step \"{title}\" is decided by an agent that writes code. Whoever fixes a change never judges it; name it as fixerTeamAgentId instead"
                 )));
+            }
+            if let Some(id) = fixes {
+                if decides == Some(id) {
+                    return Err(CoreError::InvalidParams(format!(
+                        "fixerTeamAgentId: step \"{title}\" names one agent as its judge and its fixer"
+                    )));
+                }
+                if permission_of("fixerTeamAgentId", id)? != TeamAgentPermission::Write {
+                    return Err(CoreError::InvalidParams(format!(
+                        "fixerTeamAgentId: step \"{title}\" names an agent without the permission to write code"
+                    )));
+                }
             }
         }
         Ok(())
@@ -278,27 +335,35 @@ impl CoreRuntime {
         assignment: &Value,
     ) -> Option<Result<(TeamAgent, AgentLaunchSelection), &'static str>> {
         let id = self.assigned_team_agent_id(project_id, assignment)?;
-        let Some(agent) = self
+        Some(self.launchable_team_agent(id))
+    }
+
+    /// A Team agent with the selection it runs under, or why it cannot run.
+    pub(crate) fn launchable_team_agent(
+        &self,
+        id: &str,
+    ) -> Result<(TeamAgent, AgentLaunchSelection), &'static str> {
+        let agent = self
             .effective_team_agents()
             .into_iter()
             .find(|agent| agent.id == id)
-        else {
-            return Some(Err(TEAM_AGENT_MISSING));
-        };
+            .ok_or(TEAM_AGENT_MISSING)?;
         if !self.can_run_playbook_evaluator(&agent.provider) {
-            return Some(Err(TEAM_AGENT_UNAVAILABLE));
+            return Err(TEAM_AGENT_UNAVAILABLE);
         }
         // The agent's own process reads only, whatever else it may do:
         // commands run in the run's container and not through the agent.
         let permission = match agent.permission {
-            TeamAgentPermission::Read | TeamAgentPermission::Run => READ_PERMISSION,
+            TeamAgentPermission::Read | TeamAgentPermission::Run | TeamAgentPermission::Write => {
+                READ_PERMISSION
+            }
         };
         let selection = AgentLaunchSelection::new(
             agent.model.as_deref().unwrap_or("default"),
             permission,
             agent.reasoning.as_deref().unwrap_or("default"),
         );
-        Some(Ok((agent, selection)))
+        Ok((agent, selection))
     }
 }
 

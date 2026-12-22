@@ -13,6 +13,7 @@ pub enum AgentMcpProfile {
     Steward,
     Helper,
     PlaybookEvaluator,
+    PlaybookFixer,
 }
 
 impl AgentMcpProfile {

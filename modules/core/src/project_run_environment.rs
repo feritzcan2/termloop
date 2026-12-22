@@ -27,7 +27,7 @@ impl CoreRuntime {
             .cloned()
             .unwrap_or_else(|| ProjectRunEnvironment::unconfigured(&project_id));
         Ok(json!({
-            "configuration": configuration,
+            "configuration": with_effective_rules(configuration),
             "stateRevision": self.store.revision(),
         }))
     }
@@ -45,6 +45,23 @@ impl CoreRuntime {
             .map_err(|_| CoreError::InvalidParams("configuration".into()))?;
         if !self.project_exists(&configuration.project_id) {
             return Err(CoreError::NotFound);
+        }
+        // A client that does not know the rules for changes keeps them.
+        if let Some(saved) = self
+            .store
+            .project_run_environments()
+            .iter()
+            .find(|saved| saved.project_id == configuration.project_id)
+        {
+            if configuration.protected_paths.is_none() {
+                configuration.protected_paths = saved.protected_paths.clone();
+            }
+            if configuration.fixer_attempts_max.is_none() {
+                configuration.fixer_attempts_max = saved.fixer_attempts_max;
+            }
+        }
+        for path in configuration.protected_paths.iter_mut().flatten() {
+            *path = path.trim().to_owned();
         }
         configuration.image = configuration.image.trim().to_owned();
         for command in &mut configuration.setup_commands {
@@ -64,9 +81,17 @@ impl CoreRuntime {
         if configuration.enabled {
             self.retry_steps_waiting_for_run_environment(&configuration.project_id);
         }
+        self.retry_waiting_fixers(|request| request.project_id == configuration.project_id);
         Ok(json!({
-            "configuration": configuration,
+            "configuration": with_effective_rules(configuration),
             "stateRevision": state_revision,
         }))
     }
+}
+
+/// Clients always see the rules that apply, chosen or not.
+fn with_effective_rules(mut configuration: ProjectRunEnvironment) -> ProjectRunEnvironment {
+    configuration.protected_paths = Some(configuration.effective_protected_paths());
+    configuration.fixer_attempts_max = Some(configuration.effective_fixer_attempts_max());
+    configuration
 }

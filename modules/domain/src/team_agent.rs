@@ -26,6 +26,10 @@ pub enum TeamAgentPermission {
     /// Also runs commands, only inside its run's own container. The agent
     /// itself reads exactly what `Read` does.
     Run,
+    /// Everything `Run` does, and may hand its container's changed files to
+    /// TermLoop, which commits them to the pull request. Only a step's fixer
+    /// has it; an agent that decides a step never does.
+    Write,
 }
 
 /// A named agent of this server that decides the Playbook steps naming it.

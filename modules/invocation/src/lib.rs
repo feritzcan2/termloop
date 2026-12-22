@@ -7,6 +7,7 @@ mod ci_results;
 mod jira_task;
 mod personal_agent;
 mod playbook_evaluation;
+mod playbook_fixer;
 mod profiles;
 pub use ci_results::{
     PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
@@ -21,6 +22,9 @@ pub use playbook_evaluation::{
     PlaybookEvaluatorCheckout, PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorTaskContext,
     playbook_evaluator_for_conversation, playbook_evaluator_headless,
     playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
+};
+pub use playbook_fixer::{
+    PLAYBOOK_FIXER_MCP_TOOLS, PlaybookFixerContext, PlaybookFixerFinding, playbook_fixer_headless,
 };
 mod project_workflow;
 mod run_environment;
@@ -315,6 +319,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
+        playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
+        playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,

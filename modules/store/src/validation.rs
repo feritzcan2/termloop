@@ -81,6 +81,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::playbook_evaluation::records_are_invalid,
     ),
     (
+        "playbook fixer runs",
+        super::records::playbook_fixer::runs_are_invalid,
+    ),
+    (
         "project run environments",
         super::records::project_run_environment::environments_are_invalid,
     ),

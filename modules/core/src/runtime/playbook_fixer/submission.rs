@@ -1,0 +1,443 @@
+//! Turning a run's changes into one commit on the pull request's branch.
+//!
+//! The daemon does all of it, as the server's GitHub App: it asks GitHub what
+//! the pull request is now, reads the checked change out of the container,
+//! commits it in a private repository of its own, asks GitHub again, and
+//! pushes. The agent only says when, and gives one line of text.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case};
+use termloop_gitio::{CommitIdentity, GitError, GitRunner, ObjectId, PushOutcome, PushTarget};
+use termloop_providers::{
+    GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
+    LivePullRequest,
+};
+
+use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
+use crate::runtime::playbook_evaluation::run_container::RunContainer;
+
+/// Each question to GitHub; one may take a token request before its own.
+const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
+/// Private folders of commits being made, below the state directory.
+const CHECKOUTS_FOLDER: &str = "teams-fixer-commits";
+/// The commit's subject after `fix: `.
+const SUBJECT_MAX_CHARS: usize = 100;
+const TRAILER_MAX_CHARS: usize = 100;
+
+/// GitHub, as a submission needs it. All of it acts as the App.
+pub(crate) trait ChangeHost: Send + Sync {
+    fn contents_access(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<GitHubAppContentsAccess, GitHubAppFailure>;
+    fn pull_request(
+        &self,
+        repository: &GitHubRepository,
+        number: u64,
+    ) -> Result<LivePullRequest, GitHubAppFailure>;
+    fn author(&self, repository: &GitHubRepository) -> Result<CommitIdentity, GitHubAppFailure>;
+    fn push_target(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+    ) -> Result<PushTarget, GitHubAppFailure>;
+}
+
+impl ChangeHost for GitHubAppConnection {
+    fn contents_access(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<GitHubAppContentsAccess, GitHubAppFailure> {
+        GitHubAppConnection::contents_access(self, repository, GITHUB_TIMEOUT)
+    }
+
+    fn pull_request(
+        &self,
+        repository: &GitHubRepository,
+        number: u64,
+    ) -> Result<LivePullRequest, GitHubAppFailure> {
+        self.live_pull_request(repository, number, GITHUB_TIMEOUT)
+    }
+
+    fn author(&self, repository: &GitHubRepository) -> Result<CommitIdentity, GitHubAppFailure> {
+        self.bot_author(repository, GITHUB_TIMEOUT)
+            .map(|author| CommitIdentity {
+                name: author.name,
+                email: author.email,
+            })
+    }
+
+    fn push_target(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+    ) -> Result<PushTarget, GitHubAppFailure> {
+        let authorization = self.push_authorization(repository, GITHUB_TIMEOUT)?;
+        // One push, one token.
+        self.forget_push_authorization(repository);
+        PushTarget::github(&repository.owner, &repository.name, branch, authorization)
+            .map_err(|_| GitHubAppFailure::Malformed)
+    }
+}
+
+/// The pull request a run may push to, and the branches nothing is pushed
+/// to whatever the pull request says.
+#[derive(Clone)]
+pub(crate) struct ChangeDestination {
+    pub(crate) host: Arc<dyn ChangeHost>,
+    pub(crate) repository: GitHubRepository,
+    pub(crate) pull_request_number: u64,
+    /// The commit the step was blocked at.
+    pub(crate) head: String,
+    /// Every branch the Project tracks or names in its configuration.
+    pub(crate) tracked_branches: Vec<String>,
+}
+
+impl ChangeDestination {
+    /// The branch to push to, as GitHub has the pull request right now.
+    /// Blocking: asks GitHub.
+    pub(crate) fn branch(&self) -> Result<String, SubmissionFailure> {
+        match self.host.contents_access(&self.repository) {
+            Ok(GitHubAppContentsAccess::Write) => {}
+            Ok(_) => {
+                return Err(SubmissionFailure::last(
+                    "The server's GitHub App may not write to this repository any more",
+                ));
+            }
+            Err(failure) => return Err(github_failure(failure)),
+        }
+        let live = self
+            .host
+            .pull_request(&self.repository, self.pull_request_number)
+            .map_err(github_failure)?;
+        if !live.open {
+            return Err(SubmissionFailure::last(
+                "The pull request is not open any more",
+            ));
+        }
+        if !live.same_repository {
+            return Err(SubmissionFailure::last(
+                "The pull request's branch is not in this repository, so nothing is pushed to it",
+            ));
+        }
+        let branch = fold_case(&live.head_branch);
+        if [&live.base_branch, &live.default_branch]
+            .into_iter()
+            .chain(&self.tracked_branches)
+            .any(|kept| fold_case(kept) == branch)
+        {
+            return Err(SubmissionFailure::last(
+                "The pull request's branch is one the Project tracks, and nothing is ever pushed to those",
+            ));
+        }
+        if live.head_commit != self.head {
+            return Err(moved());
+        }
+        Ok(live.head_branch)
+    }
+}
+
+fn moved() -> SubmissionFailure {
+    SubmissionFailure::last(
+        "The pull request has a newer commit than the one this run started from",
+    )
+}
+
+/// Why nothing was pushed, and whether trying again in this run could help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubmissionFailure {
+    pub reason: String,
+    pub(crate) last: bool,
+}
+
+impl SubmissionFailure {
+    /// The work stopped where nobody can say how far it got.
+    pub fn unknown() -> Self {
+        Self::last("The submission stopped unexpectedly, so it is not known whether it was pushed")
+    }
+
+    fn last(reason: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            last: true,
+        }
+    }
+
+    fn again(reason: &str) -> Self {
+        Self {
+            reason: reason.into(),
+            last: false,
+        }
+    }
+}
+
+impl From<ChangeRefusal> for SubmissionFailure {
+    fn from(refusal: ChangeRefusal) -> Self {
+        Self {
+            reason: one_line(&refusal.0, FIXER_REASON_MAX_BYTES),
+            last: false,
+        }
+    }
+}
+
+fn github_failure(failure: GitHubAppFailure) -> SubmissionFailure {
+    match failure {
+        GitHubAppFailure::Refused => {
+            SubmissionFailure::last("GitHub refused the server's App access to this repository")
+        }
+        GitHubAppFailure::Unauthorized => {
+            SubmissionFailure::last("GitHub does not accept the server's App")
+        }
+        _ => SubmissionFailure::again(
+            "GitHub could not be asked about the pull request; submit again in a moment",
+        ),
+    }
+}
+
+/// One submission, ready to run outside the core lock.
+pub struct ChangeSubmission {
+    pub(crate) run_id: String,
+    pub(crate) container: Arc<RunContainer>,
+    /// The pooled checkout. Only its repository is read, never its files.
+    pub(crate) checkout: PathBuf,
+    pub(crate) state_directory: PathBuf,
+    pub(crate) destination: ChangeDestination,
+    pub(crate) protected_paths: Vec<String>,
+    pub(crate) summary: String,
+    pub(crate) team_agent_name: String,
+    pub(crate) milestone_title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushedChange {
+    pub commit: String,
+    pub files: usize,
+    /// New files and folders the repository ignores, which were left out.
+    pub ignored: usize,
+}
+
+impl ChangeSubmission {
+    pub fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
+    /// Blocking: the container, Git, and GitHub. Never call it under the core
+    /// lock. `may_push` is asked last, right before the push to the branch it
+    /// is given.
+    pub fn execute(
+        &self,
+        may_push: impl FnOnce(&str) -> bool,
+    ) -> Result<PushedChange, SubmissionFailure> {
+        self.destination.branch()?;
+        let author = self
+            .destination
+            .host
+            .author(&self.destination.repository)
+            .map_err(github_failure)?;
+        let head =
+            ObjectId::from_hex(self.destination.head.clone().into_bytes()).map_err(git_failure)?;
+        let runner = GitRunner::discover().map_err(git_failure)?;
+        let facts = runner
+            .inspect_repository(&self.checkout)
+            .map_err(git_failure)?;
+        let folder = facts
+            .worktree_root
+            .as_deref()
+            .and_then(|root| facts.resolved_path.strip_prefix(root).ok())
+            .and_then(slash_path)
+            .ok_or_else(|| {
+                SubmissionFailure::last("The server could not find the Project in its checkout")
+            })?;
+        let private = PrivateFolder::create(&self.state_directory).ok_or_else(|| {
+            SubmissionFailure::last("The server could not make a private folder for the commit")
+        })?;
+        let repository = runner
+            .prepare_repository(&private.0, &facts.common_dir, &head)
+            .map_err(git_failure)?;
+        let collected = {
+            let files = self.container.changed_files().map_err(|refusal| {
+                SubmissionFailure {
+                    reason: refusal.to_string(),
+                    last: refusal
+                        != crate::runtime::playbook_evaluation::run_container::RunCommandRefusal::Busy,
+                }
+            })?;
+            collect_changes(
+                &files,
+                &repository,
+                &ChangeLimits {
+                    folder: &folder,
+                    protected_paths: &self.protected_paths,
+                },
+            )?
+        };
+        let message = commit_message(&self.summary, &self.team_agent_name, &self.milestone_title);
+        let commit = repository
+            .make_commit(&collected.changes, &author, &message)
+            .map_err(git_failure)?;
+        // Everything above took a while: only what GitHub says now counts.
+        let branch = self.destination.branch()?;
+        let target = self
+            .destination
+            .host
+            .push_target(&self.destination.repository, &branch)
+            .map_err(github_failure)?;
+        if !may_push(&branch) {
+            return Err(SubmissionFailure::last(
+                "This run ended, or an admin changed its agent or Project, before the push",
+            ));
+        }
+        let pushed = PushedChange {
+            commit: commit.as_hex().to_owned(),
+            files: collected.changes.len(),
+            ignored: collected.ignored,
+        };
+        match repository.push(&commit, &target) {
+            Ok(PushOutcome::Pushed) => Ok(pushed),
+            Ok(PushOutcome::Unauthorized) => Err(SubmissionFailure::last(
+                "GitHub refused the push: the server's App may not write to this repository",
+            )),
+            Ok(PushOutcome::Rejected) => Err(SubmissionFailure::last(
+                "GitHub refused the push, for example because of a branch or push rule",
+            )),
+            // Whether an unanswered push arrived is only known by looking.
+            Ok(PushOutcome::Moved) | Err(_) => match self.destination.host.pull_request(
+                &self.destination.repository,
+                self.destination.pull_request_number,
+            ) {
+                Ok(live) if live.head_commit == pushed.commit => Ok(pushed),
+                Ok(live) if live.head_commit != self.destination.head => Err(moved()),
+                Ok(_) => Err(SubmissionFailure::again(
+                    "The push did not reach GitHub; submit again in a moment",
+                )),
+                Err(_) => Err(SubmissionFailure::last(
+                    "The push got no answer, so it is not known whether the commit arrived",
+                )),
+            },
+        }
+    }
+}
+
+/// A folder of the daemon for one commit, removed with the value.
+struct PrivateFolder(PathBuf);
+
+impl PrivateFolder {
+    fn create(state_directory: &Path) -> Option<Self> {
+        let parent = state_directory.join(CHECKOUTS_FOLDER);
+        termloop_platform::ensure_private_directory(&parent).ok()?;
+        let folder = parent.join(termloop_platform::generate_uuid_v4());
+        if folder.symlink_metadata().is_ok() {
+            return None;
+        }
+        termloop_platform::ensure_private_directory(&folder).ok()?;
+        Some(Self(folder))
+    }
+}
+
+impl Drop for PrivateFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Removes what a daemon that stopped in the middle left behind. Blocking.
+pub fn sweep_fixer_commits(state_directory: &Path) {
+    let parent = state_directory.join(CHECKOUTS_FOLDER);
+    if parent
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+    {
+        let _ = std::fs::remove_dir_all(parent);
+    }
+}
+
+fn slash_path(path: &Path) -> Option<String> {
+    path.components()
+        .map(|part| match part {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(|parts| parts.join("/"))
+}
+
+fn git_failure(error: GitError) -> SubmissionFailure {
+    match error {
+        GitError::CheckoutContentChanged => SubmissionFailure::again(
+            "The commit did not contain exactly the submitted change, so it was not used",
+        ),
+        _ => SubmissionFailure::last("Git could not make the commit on the server"),
+    }
+}
+
+/// The agent's own words, on one line and bounded; `None` when nothing is
+/// left of them.
+pub(crate) fn clean_summary(summary: &str) -> Option<String> {
+    Some(one_line(summary, FIXER_SUMMARY_MAX_BYTES)).filter(|summary| !summary.is_empty())
+}
+
+/// `text` without line breaks, control, or invisible characters.
+pub(crate) fn one_line(text: &str, max_bytes: usize) -> String {
+    let mut line = String::new();
+    for word in text
+        .split(|character: char| character.is_whitespace() || character.is_control())
+        .filter(|word| !word.is_empty())
+    {
+        let word = word
+            .chars()
+            .filter(|character| {
+                !matches!(character,
+                    '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+            })
+            .collect::<String>();
+        for character in std::iter::once(' ')
+            .filter(|_| !line.is_empty() && !word.is_empty())
+            .chain(word.chars())
+            .collect::<Vec<_>>()
+        {
+            if line.len() + character.len_utf8() > max_bytes {
+                return line.trim_end().to_owned();
+            }
+            line.push(character);
+        }
+    }
+    line
+}
+
+/// Text that means nothing to Git, GitHub, or CI: no trailer, mention, issue
+/// reference, or instruction to skip CI can come out of it.
+fn inert(text: &str, max_chars: usize) -> String {
+    one_line(text, FIXER_SUMMARY_MAX_BYTES)
+        .chars()
+        .filter(|character| !matches!(character, '#' | '@' | '*' | '`' | '<' | '>'))
+        .map(|character| match character {
+            '[' => '(',
+            ']' => ')',
+            other => other,
+        })
+        .take(max_chars)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+fn commit_message(summary: &str, team_agent: &str, step: &str) -> String {
+    let subject = inert(summary, SUBJECT_MAX_CHARS);
+    let subject = if subject.is_empty() {
+        "address the review".to_owned()
+    } else {
+        subject
+    };
+    format!(
+        "fix: {subject}\n\nTermLoop-Team-Agent: {}\nTermLoop-Step: {}\n",
+        inert(team_agent, TRAILER_MAX_CHARS),
+        inert(step, TRAILER_MAX_CHARS),
+    )
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

@@ -18,6 +18,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+pub(crate) mod fixer_lease;
+
 use serde_json::{Value, json};
 use termloop_domain::{
     IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookStepVerdict,
@@ -39,7 +41,7 @@ use crate::{CoreError, CoreRuntime};
 pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 2;
 /// The wait reason of a step whose Project has no free workspace, or whose
 /// server has no free run container.
-const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
+pub(crate) const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
 
 /// Which commit one run judges.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,6 +206,15 @@ pub(crate) struct EvaluationWorkspacePool {
 }
 
 impl EvaluationWorkspacePool {
+    /// Every place for a container is taken, those being removed included.
+    fn containers_are_full(&self) -> bool {
+        self.leases
+            .values()
+            .filter(|lease| lease.run.is_some())
+            .count()
+            >= RUN_CONTAINERS_MAX
+    }
+
     fn free_slot(&self, project_id: &str) -> Option<usize> {
         (0..EVALUATION_WORKSPACES_PER_PROJECT).find(|slot| {
             !self
@@ -335,13 +346,7 @@ impl CoreRuntime {
                 }
             }
         };
-        let containers_full = run.is_some()
-            && pool
-                .leases
-                .values()
-                .filter(|lease| lease.run.is_some())
-                .count()
-                >= RUN_CONTAINERS_MAX;
+        let containers_full = run.is_some() && pool.containers_are_full();
         let Some(slot) = pool
             .free_slot(&capability.project_id)
             .filter(|_| !containers_full)
@@ -362,7 +367,13 @@ impl CoreRuntime {
                 ),
             ));
         };
-        let request = self.evaluation_workspace_request(capability, &task_id, slot)?;
+        let request = self.evaluation_workspace_request(
+            run_id,
+            &capability.project_id,
+            &task_id,
+            slot,
+            self.evaluation_commit(capability, &task_id),
+        )?;
         self.playbook_evaluation.workspaces.leases.insert(
             run_id.clone(),
             Lease {
@@ -532,6 +543,7 @@ impl CoreRuntime {
                         .playbook_evaluation
                         .evaluations
                         .contains_key(run_id.as_str())
+                    && !self.playbook_fixer.runs.contains_key(run_id.as_str())
                     && !lease
                         .session_id
                         .as_deref()
@@ -577,6 +589,7 @@ impl CoreRuntime {
         self.retry_waiting_evaluations(|reason, project_id| {
             reason == NO_FREE_WORKSPACE && (project_id == lease.project_id || lease.run.is_some())
         });
+        self.retry_waiting_fixers(|request| request.waits_for(NO_FREE_WORKSPACE));
     }
 
     /// Asks every waiting step whose reason and Project match again now.
@@ -641,15 +654,17 @@ impl CoreRuntime {
 
     fn evaluation_workspace_request(
         &self,
-        capability: &TrackerCheckCapability,
+        run_id: &str,
+        project_id: &str,
         task_id: &str,
         slot: usize,
+        commit: EvaluationCommit,
     ) -> Result<EvaluationWorkspaceRequest, CoreError> {
         let project_folder = self
             .store
             .projects()
             .iter()
-            .find(|project| project.id == capability.project_id)
+            .find(|project| project.id == project_id)
             .map(|project| PathBuf::from(&project.folder_path))
             .ok_or(CoreError::NotFound)?;
         let link = self.store.issue_links().iter().find(|link| {
@@ -658,15 +673,15 @@ impl CoreRuntime {
         let pull_request_number =
             link.and_then(|link| link.external_id.as_deref()?.parse::<u64>().ok());
         Ok(EvaluationWorkspaceRequest {
-            run_id: capability.check_id.clone(),
-            project_id: capability.project_id.clone(),
+            run_id: run_id.to_owned(),
+            project_id: project_id.to_owned(),
             slot,
             project_folder,
             repository: link
                 .and_then(|link| github_pull_request_repository(link.url.as_deref()?))
                 .map(str::to_owned),
             pull_request_number,
-            commit: self.evaluation_commit(capability, task_id),
+            commit,
             tracked_branches: link
                 .and_then(|link| link.source_id.as_deref())
                 .and_then(|source_id| {

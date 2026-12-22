@@ -80,21 +80,30 @@ impl CoreRuntime {
             .into_iter()
             .find(|agent| agent.id == agent_id)
             .filter(|agent| agent.permission == TeamAgentPermission::Run)?;
-        Some(
-            self.store
-                .project_run_environments()
-                .iter()
-                .find(|environment| environment.project_id == project_id && environment.enabled)
-                .cloned()
-                .ok_or(RUN_ENVIRONMENT_MISSING),
-        )
+        Some(self.enabled_run_environment(project_id))
     }
 
-    /// The container of the run this token's evaluator answers, while that
+    /// The Project's run environment, as far as it decides how commands run.
+    pub(crate) fn enabled_run_environment(
+        &self,
+        project_id: &str,
+    ) -> Result<ProjectRunEnvironment, &'static str> {
+        self.store
+            .project_run_environments()
+            .iter()
+            .find(|environment| environment.project_id == project_id && environment.enabled)
+            .map(ProjectRunEnvironment::for_commands)
+            .ok_or(RUN_ENVIRONMENT_MISSING)
+    }
+
+    /// The container of the run this token's agent works in, while that
     /// run may use it. The container is found through the caller's own check
     /// and Session, so nothing a caller says can name another run's.
     pub fn run_container_of(&self, token: &str) -> Result<Arc<RunContainer>, CoreError> {
         let refused = || CoreError::RunCommandRefused(RunCommandRefusal::NotAvailable);
+        if let Ok(run) = self.authenticated_fixer_run(token) {
+            return Ok(run.container.clone());
+        }
         let evaluation = self
             .authenticated_playbook_evaluation(token)
             .map_err(|_| refused())?;
@@ -153,4 +162,4 @@ impl CoreRuntime {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

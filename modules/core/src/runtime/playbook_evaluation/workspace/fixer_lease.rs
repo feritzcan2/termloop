@@ -1,0 +1,108 @@
+//! Workspaces for the agents that change a pull request. They share the pool
+//! and its limits with the evaluators: such a run also starts from one exact
+//! commit in a container of its own.
+
+use std::sync::Arc;
+
+use termloop_domain::ProjectRunEnvironment;
+
+use super::{
+    EvaluationCommit, EvaluationWorkspacePlan, Lease, NO_FREE_WORKSPACE, PreparedEvaluation,
+};
+use crate::CoreRuntime;
+use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
+use crate::runtime::playbook_evaluation::run_container::{
+    CONTAINER_RUNTIME_UNAVAILABLE, RunContainer,
+};
+
+/// The wait reason when the checkout itself cannot be prepared.
+pub(crate) const FIXER_WORKSPACE_FAILED: &str = "workspaceFailed";
+
+impl CoreRuntime {
+    /// Leases a workspace at `head`, or names why there is none now.
+    pub(crate) fn lease_fixer_workspace(
+        &mut self,
+        run_id: &str,
+        project_id: &str,
+        task_id: &str,
+        head: &str,
+        environment: ProjectRunEnvironment,
+    ) -> Result<EvaluationWorkspacePlan, &'static str> {
+        let pool = &self.playbook_evaluation.workspaces;
+        let containers = pool
+            .containers
+            .clone()
+            .ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
+        let provider = pool.provider.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
+        let ci_source = pool.ci_source.clone();
+        let slot = pool
+            .free_slot(project_id)
+            .filter(|_| !pool.containers_are_full())
+            .ok_or(NO_FREE_WORKSPACE)?;
+        let request = self
+            .evaluation_workspace_request(
+                run_id,
+                project_id,
+                task_id,
+                slot,
+                EvaluationCommit::PullRequestHead {
+                    head: Some(head.to_owned()),
+                },
+            )
+            .map_err(|_| FIXER_WORKSPACE_FAILED)?;
+        self.playbook_evaluation.workspaces.leases.insert(
+            run_id.to_owned(),
+            Lease {
+                project_id: project_id.to_owned(),
+                slot,
+                commit: request.commit.clone(),
+                prepared: None,
+                session_id: None,
+                run: Some(environment.clone()),
+                container: None,
+                ending: false,
+            },
+        );
+        Ok(EvaluationWorkspacePlan {
+            provider,
+            ci_source,
+            request,
+            run: Some((containers, environment)),
+        })
+    }
+
+    /// From here on the lease answers for the container.
+    pub(crate) fn settle_fixer_workspace(&mut self, run_id: &str, prepared: &PreparedEvaluation) {
+        let container = prepared.run.as_ref().map(|run| run.container.clone());
+        let pool = &mut self.playbook_evaluation.workspaces;
+        match (pool.leases.get_mut(run_id), container) {
+            (Some(lease), container) => {
+                lease.container = container;
+                lease.prepared = Some((prepared.clone(), termloop_platform::current_epoch_ms()));
+            }
+            (None, Some(container)) => pool
+                .ended_containers
+                .push(EndedRunContainer::new(run_id, container)),
+            (None, None) => {}
+        }
+    }
+
+    /// Ends the lease of a run that never started an agent.
+    pub(crate) fn end_fixer_workspace(&mut self, run_id: &str) {
+        self.end_evaluation_workspace_lease(run_id);
+    }
+
+    /// The run's container while the run may still use it.
+    pub(crate) fn leased_fixer_container(
+        &self,
+        run_id: &str,
+        session_id: &str,
+    ) -> Option<Arc<RunContainer>> {
+        self.playbook_evaluation
+            .workspaces
+            .leases
+            .get(run_id)
+            .filter(|lease| lease.session_id.as_deref() == Some(session_id))
+            .and_then(|lease| lease.container.clone())
+    }
+}

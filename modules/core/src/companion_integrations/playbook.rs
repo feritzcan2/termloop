@@ -107,6 +107,9 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent for every step that names no Team agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) team_agent_id: Option<String>,
+    /// Absent for every step without a fixer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) fixer_team_agent_id: Option<String>,
     /// Absent for every step that follows the Playbook's hours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) active_hours: Option<PlaybookActiveHours>,
@@ -188,12 +191,18 @@ impl CoreRuntime {
         if !self.project_exists(&draft.project_id) {
             return Err(CoreError::NotFound);
         }
-        self.require_known_team_agents(
+        self.require_usable_team_agents(
             draft
                 .milestones
                 .iter()
                 .chain(draft.saved_pipelines.iter().flat_map(|p| &p.milestones))
-                .filter_map(|step| Some((step.title.as_str(), step.team_agent_id.as_deref()?))),
+                .map(|step| {
+                    (
+                        step.title.as_str(),
+                        step.team_agent_id.as_deref(),
+                        step.fixer_team_agent_id.as_deref(),
+                    )
+                }),
         )?;
         let current = self.store.playbook_for_project(&draft.project_id).cloned();
         if current.as_ref().map_or(0, |value| value.revision) != draft.expected_playbook_revision {
@@ -832,6 +841,7 @@ fn materialize_pipeline(
             restart_on_new_pull_request: draft.restart_on_new_pull_request,
             evaluator_models: draft.evaluator_models.clone(),
             team_agent_id: draft.team_agent_id.clone(),
+            fixer_team_agent_id: draft.fixer_team_agent_id.clone(),
             active_hours: draft.active_hours.clone(),
             steward_delivery: draft.steward_delivery,
             on_enter: draft.on_enter.clone(),
@@ -955,6 +965,9 @@ fn playbook_projection(
         });
         if let Some(team_agent_id) = &value.team_agent_id {
             projected["teamAgentId"] = json!(team_agent_id);
+        }
+        if let Some(fixer) = &value.fixer_team_agent_id {
+            projected["fixerTeamAgentId"] = json!(fixer);
         }
         // The schema has no null for `onEnter`: a step without one omits it.
         if let Some(on_enter) = &value.on_enter {

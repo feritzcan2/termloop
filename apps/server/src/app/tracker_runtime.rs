@@ -174,17 +174,18 @@ impl TrackerReportCapabilityRegistry {
 
 pub(super) async fn run_tracker_deadlines(state: AppState) {
     loop {
+        super::playbook_fixer::advance(&state).await;
         super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
         let next_wake = {
             let mut core = state.core.lock().await;
-            match (
+            [
                 core.next_tracker_deadline_epoch_ms(),
                 core.next_tracker_schedule_epoch_ms(),
-            ) {
-                (Some(left), Some(right)) => Some(left.min(right)),
-                (Some(value), None) | (None, Some(value)) => Some(value),
-                (None, None) => None,
-            }
+                core.next_fixer_due_epoch_ms(),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
         };
         let Some(next_wake) = next_wake else {
             let _ =

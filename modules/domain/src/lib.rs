@@ -58,6 +58,17 @@ pub use workflow::{
     WorkflowStepResultOutcome,
 };
 
+mod change_rules;
+pub use change_rules::{
+    CHANGE_PATH_MAX_BYTES, ChangePathProblem, PROTECTED_PATH_PATTERN_MAX_BYTES,
+    PROTECTED_PATHS_DEFAULT, PROTECTED_PATHS_MAX, change_path_problem, fold_case,
+    is_protected_path, valid_protected_path_pattern,
+};
+mod playbook_fixer;
+pub use playbook_fixer::{
+    FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES,
+    PLAYBOOK_FIXER_RUNS_PER_PROJECT_MAX, PlaybookFixerOutcome, PlaybookFixerRunRecord,
+};
 mod run_environment;
 pub use run_environment::{
     ProjectRunEnvironment, RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
@@ -181,6 +192,8 @@ pub enum McpToolName {
     PlaybookEvaluationComplete,
     #[serde(rename = "playbook_run_command")]
     PlaybookRunCommand,
+    #[serde(rename = "playbook_change_submit")]
+    PlaybookChangeSubmit,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -260,13 +273,14 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 45] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
         Self::PlaybookEvaluationRead,
         Self::PlaybookEvaluationComplete,
         Self::PlaybookRunCommand,
+        Self::PlaybookChangeSubmit,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -315,6 +329,7 @@ impl McpToolName {
             Self::PlaybookEvaluationRead => "playbook_evaluation_read",
             Self::PlaybookEvaluationComplete => "playbook_evaluation_complete",
             Self::PlaybookRunCommand => "playbook_run_command",
+            Self::PlaybookChangeSubmit => "playbook_change_submit",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -368,6 +383,7 @@ impl std::str::FromStr for McpToolName {
             "playbook_evaluation_read" => Ok(Self::PlaybookEvaluationRead),
             "playbook_evaluation_complete" => Ok(Self::PlaybookEvaluationComplete),
             "playbook_run_command" => Ok(Self::PlaybookRunCommand),
+            "playbook_change_submit" => Ok(Self::PlaybookChangeSubmit),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1651,6 +1667,7 @@ mod tests {
                 "playbook_evaluation_read",
                 "playbook_evaluation_complete",
                 "playbook_run_command",
+                "playbook_change_submit",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

@@ -4,6 +4,7 @@ mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
 mod playbook_evaluation;
+pub(crate) mod playbook_fixer;
 mod unattended_playbook_evaluator;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
 mod agent_library;
@@ -161,6 +162,7 @@ pub struct AgentLaunchPlan {
     /// Set only for a fresh evaluator of a Task without its own Agent: what
     /// that Agent would have known, delivered after the evaluator prompt.
     playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
+    playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -249,6 +251,11 @@ pub enum AgentMcpRole {
     PlaybookEvaluator {
         check_id: String,
     },
+    /// Changes what a step's judge blocked. It can neither read nor answer
+    /// the step.
+    PlaybookFixer {
+        run_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -280,6 +287,7 @@ impl AgentMcpRole {
             Self::PlaybookEvaluator { .. } => {
                 termloop_invocation::AgentMcpProfile::PlaybookEvaluator
             }
+            Self::PlaybookFixer { .. } => termloop_invocation::AgentMcpProfile::PlaybookFixer,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -292,7 +300,8 @@ impl AgentMcpRole {
             Self::Interactive
             | Self::Improver { .. }
             | Self::Helper { .. }
-            | Self::PlaybookEvaluator { .. } => AgentResumeLane::Ordinary,
+            | Self::PlaybookEvaluator { .. }
+            | Self::PlaybookFixer { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -402,7 +411,7 @@ impl AgentLaunchPlan {
             transport: self
                 .observation_transport
                 .as_ref()
-                .filter(|_| !(self.agent_id == "codex" && self.runs_headless_playbook_evaluator())),
+                .filter(|_| !(self.agent_id == "codex" && self.runs_headless())),
             mode: ProviderRuntimeMode::OptionalObservation,
             authorizer: &self.mcp_authorizer,
             mcp: self
@@ -712,6 +721,7 @@ impl CoreRuntime {
             task_kickoff: None,
             workflow_launch: None,
             playbook_evaluator_context: None,
+            playbook_fixer_context: None,
         })
     }
 
@@ -1849,6 +1859,7 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         self.revalidate_playbook_evaluator_launch(plan)?;
+        self.revalidate_playbook_fixer_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -1988,6 +1999,13 @@ impl CoreRuntime {
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
                 managed_worktree,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::PlaybookFixer { .. }) {
+            playbook_fixer::playbook_fixer_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
             )
         } else if let Some((request_id, message)) = plan.helper_prompt.as_ref() {
             let mcp = mcp.ok_or(CoreError::AgentUnsupported)?;

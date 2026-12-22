@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 use termloop_domain::{ProjectRunEnvironment, RunNetwork};
 use termloop_platform::{CommandOutputTail, CommandRequest, CommandTermination};
 
+pub(crate) mod changed_files;
+
 use super::run_commands::{RUN_CONTAINER_FAILED, RUN_IMAGE_MISSING};
 use super::run_output::{bounded_output, split};
 

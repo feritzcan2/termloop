@@ -7,6 +7,7 @@ mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
 pub(crate) mod playbook_evaluation;
 mod playbook_evaluation_history;
+pub mod playbook_fixer;
 pub(crate) mod preview_tickets;
 pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
