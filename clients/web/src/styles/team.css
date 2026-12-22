@@ -66,3 +66,13 @@
 .github-dot.status-passed { color: var(--status-passed); }
 .github-dot.status-waiting { color: var(--status-waiting); }
 .github-dot.status-blocked { color: var(--status-blocked); }
+
+/* ---------- Which agents a Project's steps use ---------- */
+.step-agents { list-style: none; margin: .7rem 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
+.step-agents > li { padding: .7rem .9rem; overflow-wrap: anywhere; }
+.step-agents > li + li { border-top: 1px solid var(--border); }
+.step-agents .path-facts { margin-top: .4rem; }
+.step-agents label { font-size: var(--text-label); font-weight: 500; }
+.step-agents select { min-width: 0; }
+.step-agents-warning + .step-agents-warning { margin-top: .5rem; }
+.step-agents-warning ul { margin: .25rem 0 0; padding-left: 1.1rem; }

@@ -7,11 +7,14 @@ import {
 } from "../state/run-environment.js";
 import { loadedFrom, type Loaded } from "./parts.js";
 
+/** Where other parts of the settings page point to. */
+export const RUN_ENVIRONMENT_SECTION_ID = "run-environment";
+
 /** What this connection may do with run environments. */
 export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; admin: boolean; connected: boolean }>;
 
 /** A Project's run environment, read when the page opens. */
-export function RunEnvironmentSection(props: { projectId: string; access: RunEnvironmentAccess }) {
+export function RunEnvironmentSection(props: { projectId: string; access: RunEnvironmentAccess; onSaved?: (() => void) | undefined }) {
   const { projectId } = props;
   const { port, connected } = props.access;
   const [status, setStatus] = useState<Loaded<RunEnvironmentStatus>>({ kind: "loading" });
@@ -22,21 +25,21 @@ export function RunEnvironmentSection(props: { projectId: string; access: RunEnv
     return () => { current = false; };
   }, [port, connected, projectId]);
   if (!port) return null;
-  return <section className="detail-section">
+  return <section id={RUN_ENVIRONMENT_SECTION_ID} className="detail-section" tabIndex={-1}>
     <h3 className="section-title">Run environment</h3>
     <p className="field-hint">Where agents with the "Run commands" permission build and test a change: a container of its own for each run, without any credential, removed afterwards.</p>
     {status.kind === "loading" ? <p className="quiet" aria-busy="true">Reading the run environment…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
-        : <RunEnvironmentSettings key={projectId} status={status.value} access={props.access} />}
+        : <RunEnvironmentSettings key={projectId} status={status.value} access={props.access} onSaved={props.onSaved} />}
   </section>;
 }
 
-export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess }) {
+export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess; onSaved?: (() => void) | undefined }) {
   const { status, access } = props;
   return <>
     <p className={status.runtime.state === "available" ? "field-hint" : "access-notice"} role="status">{runtimeSentence(status.runtime)}</p>
     {access.admin && access.port
-      ? <RunEnvironmentForm saved={status.configuration} port={access.port} connected={access.connected} />
+      ? <RunEnvironmentForm saved={status.configuration} port={access.port} connected={access.connected} onSaved={props.onSaved} />
       : <RunEnvironmentFacts value={status.configuration} />}
   </>;
 }
@@ -74,7 +77,7 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
   </>;
 }
 
-function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunEnvironmentPort; connected: boolean }) {
+function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunEnvironmentPort; connected: boolean; onSaved: (() => void) | undefined }) {
   const [base, setBase] = useState(props.saved);
   const [draft, setDraft] = useState(() => runEnvironmentDraft(props.saved));
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +101,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
       setBase(result.value);
       setDraft(runEnvironmentDraft(result.value));
       setDone(true);
+      props.onSaved?.();
     });
   };
   const number = (key: "memoryMb" | "cpus" | "commandTimeoutSeconds" | "totalSeconds", label: string) => <>

@@ -2,11 +2,13 @@ import { TermLoopControlError, type AccessDeviceScope, type ParamsFor, type Resu
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
+import type { SetupResult } from "../../state/project-setup.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
+import { PLAYBOOK_CHANGED, playbookUpdateParams, withStepAgents, type StepAgentChoices, type StepAgentsResult } from "../../state/step-agents.js";
 
 /** Every control method a Project's settings page sends, kept apart from
     the dashboard's other lists so none widens another. */
-export const PROJECT_SETTINGS_METHODS = ["taskSource.list", "taskSource.pullRequestUpdate"] as const;
+export const PROJECT_SETTINGS_METHODS = ["taskSource.list", "taskSource.pullRequestUpdate", "playbook.get", "playbook.update"] as const;
 
 export type ProjectSettingsMethod = (typeof PROJECT_SETTINGS_METHODS)[number];
 
@@ -45,31 +47,54 @@ function settingsFailure(error: unknown): string {
   return detail ? `Saving failed: ${detail}` : "Saving failed.";
 }
 
+const STEP_AGENT_ATTEMPTS = 3;
+
+/** Names the steps' agents in the Playbook as the server has it now, if that
+    is still the revision the choices were made on. The server's own revision
+    also moves with unrelated work, so losing to that alone is tried again. */
+async function updateStepAgents(connection: ControlConnection, projectId: string, playbookRevision: number, choices: StepAgentChoices): Promise<StepAgentsResult> {
+  for (let attempt = 1; ; attempt += 1) {
+    const { playbook, stateRevision } = await connection.call("playbook.get", { projectId });
+    if (playbook?.revision !== playbookRevision) return PLAYBOOK_CHANGED;
+    try {
+      const saved = await connection.call("playbook.update", playbookUpdateParams(withStepAgents(playbook, choices), stateRevision));
+      return { ok: true, playbook: saved.playbook };
+    } catch (error) {
+      if (attempt >= STEP_AGENT_ATTEMPTS || !(error instanceof TermLoopControlError) || error.code !== "conflict") throw error;
+    }
+  }
+}
+
 /** The settings port on one live connection. `onChanged` asks the dashboard
     to reload after an attempt. */
 export function daemonProjectSettings(
   current: () => Readonly<{ connection: ControlConnection; identity: ConnectionIdentity | null }> | null,
   onChanged: () => void,
 ): ProjectSettingsPort {
+  /** One change on the live connection, sent only for an admin. */
+  const change = async <T>(run: (connection: ControlConnection) => Promise<T>): Promise<T | Readonly<{ ok: false; message: string }>> => {
+    const live = current();
+    if (!live) return { ok: false, message: "Not connected to the TermLoop server." };
+    const { connection, identity } = live;
+    if (!PROJECT_SETTINGS_METHODS.every((method) => settingsAllowed(method, connection.scope, identity))) {
+      return { ok: false, message: "This device can only view, so it cannot change settings." };
+    }
+    try {
+      return await run(connection);
+    } catch (error) {
+      return { ok: false, message: settingsFailure(error) };
+    } finally {
+      onChanged();
+    }
+  };
   return {
-    setPublishResults: async (projectId, sourceId, publish) => {
-      const live = current();
-      if (!live) return { ok: false, message: "Not connected to the TermLoop server." };
-      const { connection, identity } = live;
-      if (!PROJECT_SETTINGS_METHODS.every((method) => settingsAllowed(method, connection.scope, identity))) {
-        return { ok: false, message: "This device can only view, so it cannot change settings." };
-      }
-      try {
-        const listed = await connection.call("taskSource.list", { projectId });
-        const source = listed.pullRequestSources?.find((value) => value.id === sourceId);
-        if (!source) return { ok: false, message: "The server no longer has this pull-request source." };
-        await updatePublishResults((method, params) => connection.call(method, params), source, publish, listed.stateRevision);
-        return { ok: true, value: null };
-      } catch (error) {
-        return { ok: false, message: settingsFailure(error) };
-      } finally {
-        onChanged();
-      }
-    },
+    setPublishResults: (projectId, sourceId, publish) => change<SetupResult<null>>(async (connection) => {
+      const listed = await connection.call("taskSource.list", { projectId });
+      const source = listed.pullRequestSources?.find((value) => value.id === sourceId);
+      if (!source) return { ok: false, message: "The server no longer has this pull-request source." };
+      await updatePublishResults((method, params) => connection.call(method, params), source, publish, listed.stateRevision);
+      return { ok: true, value: null };
+    }),
+    setStepAgents: (projectId, playbookRevision, choices) => change((connection) => updateStepAgents(connection, projectId, playbookRevision, choices)),
   };
 }

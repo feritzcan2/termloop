@@ -5,8 +5,9 @@ import { applyFixtureDecision } from "./fixture-decide.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
-import { fixtureTeam } from "./fixture-team.js";
+import { fixtureTeam, fixtureTeamAgents } from "./fixture-team.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
+import { PLAYBOOK_CHANGED, withStepAgents } from "../../state/step-agents.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
@@ -81,6 +82,18 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       if (!project?.pullRequestSources.some((source) => source.id === sourceId)) return { ok: false, message: "The server no longer has this pull-request source." };
       putProject({ ...project, pullRequestSources: project.pullRequestSources.map((source) => source.id === sourceId ? { ...source, publishVerdicts: publish, generation: source.generation + 1 } : source) });
       return { ok: true, value: null };
+    },
+    setStepAgents: async (projectId, playbookRevision, choices) => {
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      if (!current || project?.playbook?.revision !== playbookRevision) return PLAYBOOK_CHANGED;
+      const at = now();
+      const playbook = { ...withStepAgents(project.playbook, choices), revision: playbookRevision + 1, updatedAtEpochMs: at };
+      const projects = current.projects.map((value) => value === project ? { ...project, playbook } : value);
+      const { agents, revision } = current.teamAgents ?? { agents: [], revision: 1 };
+      // The agents list the steps that name them, so both change at once.
+      current = { ...current, observedAtEpochMs: at, projects, teamAgents: fixtureTeamAgents(projects, agents, revision) };
+      for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
+      return { ok: true, playbook };
     },
   };
 

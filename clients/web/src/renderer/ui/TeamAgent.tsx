@@ -73,7 +73,7 @@ function Attachments(props: { agent: TeamAgentDto }) {
         {attachment.active ? null : <span className="chip">Saved pipeline {cleanLine(attachment.pipelineName, 80)}, not in use</span>}
       </li>)}
     </ul> : <p className="quiet">No Playbook step names this agent yet.</p>}
-    <p className="field-hint team-note">A step names it with <code className="setup-command">"{agent.permission === "write" ? "fixerTeamAgentId" : "teamAgentId"}": "{agent.id}"</code> in the Project's Playbook (termloopctl playbook apply).</p>
+    <p className="field-hint team-note">An admin chooses it as a step's {agent.permission === "write" ? "fixer" : "deciding agent"} in the Project's settings, under Steps and agents.</p>
   </section>;
 }
 
@@ -293,7 +293,7 @@ function DeleteAgent(props: { agent: TeamAgentDto; revision: number; port: TeamP
   };
   return <section className="detail-section">
     <h3 className="section-title">Delete</h3>
-    {inUse ? <p className="quiet">The steps above still name this agent. Choose another agent for them in the Playbook, then it can be deleted.</p> : null}
+    {inUse ? <p className="quiet">The steps above still name this agent. Choose another agent for them in the Project's settings, then it can be deleted.</p> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     <div className="access-actions">
       {confirming ? <>

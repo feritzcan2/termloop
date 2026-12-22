@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
-import type { TaskSourcePullRequestDto } from "@termloop/contract/current";
+import type { TaskSourcePullRequestDto, TeamAgentDto } from "@termloop/contract/current";
 import { formatAgo } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
 import { PUBLISH_RESULTS_HINT, type ProjectSettingsPort } from "../state/project-settings.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import type { GitHubAppAccess } from "./GitHubApp.js";
 import { PageHead } from "./parts.js";
 import { RunEnvironmentSection, type RunEnvironmentAccess } from "./RunEnvironment.js";
+import { StepAgentsSection } from "./StepAgents.js";
 
 /** Present only for a session the server reported as full scope. */
 export type SettingsControls = Readonly<{ port: ProjectSettingsPort; connected: boolean }>;
@@ -23,7 +25,8 @@ const PUBLICATION_FAILURES: Record<NonNullable<NonNullable<TaskSourcePullRequest
 
 /** One Project's settings. Everyone sees them; `edit` lets an admin change
     them. */
-export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; runEnvironment?: RunEnvironmentAccess; now: number }) {
+export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; now: number }) {
+  const [environmentSaves, setEnvironmentSaves] = useState(0);
   const { project } = props.project;
   const sources = props.project.pullRequestSources;
   const name = cleanLine(project.name, 120) || "Unnamed Project";
@@ -42,7 +45,8 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
           : sources.map((source) => <PublishSetting key={source.id} source={source} named={sources.length > 1} edit={props.edit} now={props.now} />)}
         {props.edit ? null : <p className="field-hint">Only an admin can change these settings.</p>}
       </section>
-      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} /> : null}
+      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} edit={props.edit} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
+      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
     </div>
   </>;
 }

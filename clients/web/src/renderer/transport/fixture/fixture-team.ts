@@ -21,6 +21,11 @@ export const FIXTURE_TEAM_AGENTS: readonly StoredAgent[] = [
     instructions: "Look for a release note under docs/releases that describes this change.",
     provider: "codex", model: null, reasoning: null, permission: "read",
   },
+  {
+    id: "agent-code-fixer", builtIn: false, name: "Code Fixer", description: "Fixes what a step's deciding agent blocked.",
+    instructions: "Fix only what the finding names, and keep the change as small as it can be.",
+    provider: "claude", model: null, reasoning: null, permission: "write",
+  },
 ];
 
 /** The agents as the server lists them: with the steps that name each. */
@@ -29,9 +34,9 @@ export function fixtureTeamAgents(projects: readonly TeamsProjectSnapshot[], age
     revision,
     agents: agents.map((agent) => ({
       ...agent,
-      attachments: projects.flatMap(({ project, playbook }) => (playbook?.milestones ?? []).filter((milestone) => milestone.teamAgentId === agent.id).map((milestone) => ({
+      attachments: projects.flatMap(({ project, playbook }) => (playbook?.milestones ?? []).filter((milestone) => milestone.teamAgentId === agent.id || milestone.fixerTeamAgentId === agent.id).map((milestone) => ({
         projectId: project.id, projectName: project.name, milestoneId: milestone.id, milestoneTitle: milestone.title,
-        pipelineName: playbook!.activePipelineName, active: true,
+        pipelineName: playbook!.activePipelineName, active: true, role: milestone.teamAgentId === agent.id ? "decides" as const : "fixes" as const,
       }))),
     })),
   };

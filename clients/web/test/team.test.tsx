@@ -103,7 +103,7 @@ describe("what the Team pages send", () => {
     expect(await team.runtimes()).toEqual({ ok: true, value: { agents: [], signInKnown: false } });
     for (const method of server.calls) expect([...DASHBOARD_METHODS, ...TEAM_READ_METHODS]).toContain(method);
     const snapshot = events.find((event) => event.kind === "snapshot");
-    expect(snapshot?.kind === "snapshot" && snapshot.snapshot.teamAgents?.agents.length).toBe(3);
+    expect(snapshot?.kind === "snapshot" && snapshot.snapshot.teamAgents?.agents.length).toBe(4);
     unsubscribe();
   });
 
@@ -132,7 +132,7 @@ describe("the agents", () => {
     expect(admin).toContain("Claude · opus · high reasoning");
     expect(admin).toContain("Decides Payments API: PR review");
     expect(admin).toContain("Not attached to a step yet");
-    expect(admin.match(/permission-badge/g)).toHaveLength(3);
+    expect(admin.match(/permission-badge/g)).toHaveLength(4);
     expect(admin).toContain(routeHref({ view: "newTeamAgent" }));
     expect(page({ view: "teamAgents" }, false)).not.toContain(routeHref({ view: "newTeamAgent" }));
   });
