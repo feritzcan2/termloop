@@ -9,9 +9,11 @@
 // only ever connects through discovery — this module never reads or forwards
 // tokens itself.
 
+import type { BundledDaemonExit } from "../platform/telemetry-failures.js";
+
 export type DaemonChild = {
   pid: number | undefined;
-  onExit(listener: (code: number | null) => void): void;
+  onExit(listener: (code: number | null, signal: string | null) => void): void;
   terminate(): void;
 };
 
@@ -83,6 +85,8 @@ export type BundledDaemonDeps = {
    * external or client-only daemon is never asked to shut down.
    */
   requestDaemonShutdown(): Promise<boolean>;
+  /** Told about an exit after readiness, or a start that used every attempt. */
+  reportExit(exit: BundledDaemonExit): void;
 };
 
 export class BundledDaemonSupervisor {
@@ -90,6 +94,7 @@ export class BundledDaemonSupervisor {
   #child: DaemonChild | undefined;
   #attempts = 0;
   #stopping = false;
+  #lastExit: { code: number | null; signal: string | null } | undefined;
 
   constructor(
     readonly deps: BundledDaemonDeps,
@@ -185,6 +190,11 @@ export class BundledDaemonSupervisor {
       // The attempt budget is exhausted; connection logic keeps degrading to
       // the existing daemonUnavailable state.
       this.#state = "failed";
+      this.deps.reportExit({
+        phase: "startup",
+        code: this.#lastExit?.code ?? null,
+        signal: this.#lastExit?.signal ?? null,
+      });
     }
   }
 
@@ -193,14 +203,17 @@ export class BundledDaemonSupervisor {
     this.#state = "starting";
     const child = this.deps.spawnDaemon();
     this.#child = child;
-    child.onExit(() => {
+    this.#lastExit = undefined;
+    child.onExit((code, signal) => {
       exited = true;
       if (this.#child !== child) return;
+      this.#lastExit = { code, signal };
       this.#child = undefined;
       if (!this.#stopping && this.#state === "running") {
         // Unexpected exit after readiness: restart within the same bounded
         // attempt budget.
         this.#state = "starting";
+        this.deps.reportExit({ phase: "running", code, signal });
         void this.#runAttempts();
       }
     });

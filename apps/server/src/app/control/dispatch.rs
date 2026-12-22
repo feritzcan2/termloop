@@ -1960,6 +1960,21 @@ async fn dispatch_inner(
                 entity_scopes: None,
             });
         }
+        // A missing CLI or an unusable worktree is refused by the preview, before
+        // the launch owner that logs its own failures is ever reached.
+        if let Err(error) = &result
+            && matches!(
+                request.method.as_str(),
+                "session.previewAgent" | "quickAction.preview" | "task.previewAgent"
+            )
+        {
+            tracing::warn!(
+                %error,
+                method = %request.method,
+                task_id = requested_task_id.as_deref().unwrap_or_default(),
+                "agent launch preview refused"
+            );
+        }
         match result {
             Ok(result) if protocol::validate_method_result(&request.method, &result) => {
                 ControlResponse {

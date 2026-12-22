@@ -143,6 +143,31 @@ async fn execute_launch_attempt<T>(
     deadline: Instant,
     commit: impl FnOnce(&mut CoreRuntime, &mut AgentLaunchPlan, Instant) -> Result<T, CoreError>,
 ) -> Result<T, CoreError> {
+    let started = Instant::now();
+    let session_id = plan.session_id().to_owned();
+    let result = run_launch_attempt(state, plan, preparation, deadline, commit).await;
+    // Fork attempts are retried and logged by their owner.
+    if let Err(error) = &result
+        && !matches!(preparation, LaunchPreparation::Fork)
+    {
+        tracing::warn!(
+            %error,
+            %session_id,
+            launch_kind = preparation.label(),
+            elapsed_ms = started.elapsed().as_millis(),
+            "agent launch failed"
+        );
+    }
+    result
+}
+
+async fn run_launch_attempt<T>(
+    state: &AppState,
+    plan: AgentLaunchPlan,
+    preparation: LaunchPreparation,
+    deadline: Instant,
+    commit: impl FnOnce(&mut CoreRuntime, &mut AgentLaunchPlan, Instant) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
     let mut plan =
         prepare_launch_plan(&state.git_observation_gate, plan, preparation, deadline).await?;
     if let Some(error) = plan.get_mut().observation_warning() {
