@@ -24,6 +24,8 @@ fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMil
         check_id: None,
         on_yes,
         on_no,
+        on_yes_actions: Vec::new(),
+        on_no_actions: Vec::new(),
     }
 }
 

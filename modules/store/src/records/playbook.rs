@@ -381,7 +381,8 @@ impl Store {
     /// state derived from that same batch in one durable commit. Waiting
     /// findings must never exist without their verdict, and a moved Task must
     /// never retain a finding that the same run made stale. An answer that took
-    /// an exit moves its Task along `route_move` in the same commit.
+    /// an exit moves its Task along `route_move` in the same commit, and
+    /// `actions` are what its step does about it.
     #[allow(clippy::too_many_arguments)]
     pub fn record_playbook_step_progress_with_routine(
         &mut self,
@@ -391,6 +392,7 @@ impl Store {
         routine: TrackerConfiguration,
         evaluation: Option<termloop_domain::PlaybookEvaluationRecord>,
         route_move: Option<PlaybookRouteMove>,
+        actions: Vec<termloop_domain::PlaybookActionRun>,
         expected_revision: u64,
     ) -> Result<Vec<PlaybookStepProgress>, StoreError> {
         if expected_revision != self.state.revision {
@@ -452,6 +454,7 @@ impl Store {
             }
             super::playbook_route::apply_route_move(&mut next, &task_id, route_move)?;
         }
+        super::playbook_action::add_runs(&mut next, actions);
         // Named, so a refused verdict can say which records refused it.
         if let Some(rule) = crate::validation::invalid_state_rule(&next) {
             return Err(StoreError::InvalidState { rule });

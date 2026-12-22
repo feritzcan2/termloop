@@ -11,6 +11,7 @@ mod jira;
 mod jira_browse;
 mod jira_write;
 mod openai_voice;
+mod pull_request_action_comment;
 mod pull_request_changes;
 mod pull_request_landings;
 mod pull_request_people;
@@ -84,6 +85,7 @@ pub use pull_request_landings::{
     MAX_MERGED_PULL_REQUESTS_PER_BRANCH, MergedPullRequest, TrackedBranchMerges,
 };
 
+pub use pull_request_action_comment::pull_request_action_marker;
 pub use pull_request_verdicts::{
     CommitStatusState, CommitStatusWrite, GitHubWriteFailure,
     PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VERDICT_STATUS_CONTEXT_PREFIX,

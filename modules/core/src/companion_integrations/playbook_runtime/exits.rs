@@ -41,15 +41,16 @@ impl CoreRuntime {
         })
     }
 
-    /// The exit `answer`, about to be stored for the step its Task stands at,
-    /// takes. `for_fixer` says that a no asks the step's fixer first.
-    pub(crate) fn planned_exit(
+    /// Which step `answer`, about to be stored for the one its Task stands
+    /// at, answers, and how. `None` when it answers nothing, or when a no is
+    /// not final yet: `for_fixer` says that one asks the step's fixer first.
+    pub(crate) fn given_answer(
         &self,
         project_id: &str,
         answer: &PlaybookStepProgress,
         for_fixer: bool,
         now_epoch_ms: u64,
-    ) -> Option<PlaybookRouteMove> {
+    ) -> Option<(usize, PlaybookStepAnswer)> {
         let playbook = self.store.playbook_for_project(project_id)?;
         let (position, _) = self.task_playbook_position(&answer.task_id)?;
         let PlaybookPosition::At(index) = position else {
@@ -58,7 +59,6 @@ impl CoreRuntime {
         if playbook.milestones[index].id != answer.milestone_id {
             return None;
         }
-        let route = self.walking_route(playbook, &answer.task_id, position)?;
         let reviewed = answer.reviewed_head_oid.as_deref();
         if let (Some(reviewed), Some(current)) =
             (reviewed, self.pull_request_task_head_oid(&answer.task_id))
@@ -66,9 +66,9 @@ impl CoreRuntime {
         {
             return None;
         }
-        let reply = match answer.verdict {
-            PlaybookStepVerdict::Passed => PlaybookStepAnswer::Yes,
-            PlaybookStepVerdict::Waiting => return None,
+        match answer.verdict {
+            PlaybookStepVerdict::Passed => Some((index, PlaybookStepAnswer::Yes)),
+            PlaybookStepVerdict::Waiting => None,
             PlaybookStepVerdict::Blocked => {
                 let uninspected = answer
                     .waiting_on
@@ -84,12 +84,23 @@ impl CoreRuntime {
                             now_epoch_ms,
                         )
                     });
-                if uninspected || fixer_first {
-                    return None;
-                }
-                PlaybookStepAnswer::No
+                (!uninspected && !fixer_first).then_some((index, PlaybookStepAnswer::No))
             }
-        };
+        }
+    }
+
+    /// The exit `answer`, about to be stored for the step its Task stands at,
+    /// takes. `for_fixer` says that a no asks the step's fixer first.
+    pub(crate) fn planned_exit(
+        &self,
+        project_id: &str,
+        answer: &PlaybookStepProgress,
+        for_fixer: bool,
+        now_epoch_ms: u64,
+    ) -> Option<PlaybookRouteMove> {
+        let (index, reply) = self.given_answer(project_id, answer, for_fixer, now_epoch_ms)?;
+        let playbook = self.store.playbook_for_project(project_id)?;
+        let route = self.walking_route(playbook, &answer.task_id, PlaybookPosition::At(index))?;
         route.leave(
             &playbook.milestones,
             index,
@@ -119,9 +130,10 @@ impl CoreRuntime {
         }
     }
 
-    /// Takes the no exit of a step whose fixer just ended without a push. The
-    /// step's stored answer still stands, so nobody is asked again first.
-    pub(crate) fn take_no_exit_after_fixer(
+    /// Lets the no of a step whose fixer just ended without a push count: its
+    /// exit is taken and its actions are asked for. The step's stored answer
+    /// still stands, so nobody is asked again first.
+    pub(crate) fn settle_no_after_fixer(
         &mut self,
         project_id: &str,
         task_id: &str,
@@ -146,20 +158,27 @@ impl CoreRuntime {
         }) else {
             return Ok(());
         };
-        let Some(route_move) = self.planned_exit(project_id, answer, true, now_epoch_ms) else {
+        let route_move = self.planned_exit(project_id, answer, true, now_epoch_ms);
+        let actions = self.planned_actions(project_id, answer, true, now_epoch_ms);
+        let takes_exit = route_move.is_some();
+        if !takes_exit && actions.is_empty() {
             return Ok(());
-        };
+        }
         let routine_id = answer.routine_id.clone();
         self.store
-            .take_playbook_exit(
+            .settle_playbook_answer(
                 &self.write_authority,
                 project_id,
                 task_id,
                 answers,
                 route_move,
+                actions,
                 self.store.revision(),
             )
             .map_err(crate::store_error)?;
+        if !takes_exit {
+            return Ok(());
+        }
         self.tracker_runtime
             .cancel_step_task_check(&routine_id, task_id);
         self.ask_step_after_exit(task_id, now_epoch_ms);

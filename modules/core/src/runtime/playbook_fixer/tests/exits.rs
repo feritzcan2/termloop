@@ -87,3 +87,37 @@ fn a_fixer_that_waits_for_setup_keeps_the_task_at_the_step() {
     assert_eq!(fixing.waits_after_a_try(), GITHUB_APP_MISSING);
     assert_eq!(fixing.position(), PlaybookPosition::At(0));
 }
+
+#[test]
+fn the_comment_on_a_no_waits_until_the_fixer_did_not_help() {
+    let mut fixing = Fixing::new();
+    let runtime = &mut fixing.run.runtime;
+    let mut playbook = runtime
+        .store
+        .playbook_for_project(&fixing.run.project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    playbook.milestones[0].on_no_actions = vec![termloop_domain::PlaybookStepAction::Comment {
+        text: "A person is needed.".into(),
+    }];
+    let revision = runtime.state_revision();
+    runtime
+        .store
+        .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+        .unwrap();
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    let run = fixing.started();
+    assert!(fixing.view().get("actionRuns").is_none());
+    // The step has no exit on no; its action runs all the same.
+    fixing.run.runtime.fail_fixer_launch(&run);
+    assert_eq!(fixing.position(), PlaybookPosition::At(0));
+    assert_eq!(fixing.view()["actionRuns"][0]["answer"], "no");
+    assert_eq!(fixing.view()["actionRuns"][0]["headCommit"], HEAD_A);
+    // The same no, given again, is the same answer.
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    assert_eq!(
+        fixing.view()["actionRuns"].as_array().map(Vec::len),
+        Some(1)
+    );
+}

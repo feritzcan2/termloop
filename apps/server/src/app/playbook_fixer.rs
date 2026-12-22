@@ -100,7 +100,7 @@ pub(super) async fn submit(
     .map_err(|_| CoreError::Store("the submission ended unexpectedly".into()))
 }
 
-async fn invalidate(state: &AppState) {
+pub(super) async fn invalidate(state: &AppState) {
     let state_revision = state.core.lock().await.state_revision();
     super::invalidation::queue_invalidation(
         &state.invalidation_requests,

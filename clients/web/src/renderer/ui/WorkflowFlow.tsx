@@ -1,13 +1,15 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookMilestoneDto, TeamAgentDto } from "@termloop/contract/current";
-import { checkLabel } from "../model/change-model.js";
-import { cleanLine } from "../model/untrusted.js";
+import { checkLabel, gateKind, type GateKind } from "../model/change-model.js";
+import { cleanLine, cleanText } from "../model/untrusted.js";
 import { stepLabel, stepName, targetLabel } from "../model/workflow-exits.js";
+import { stepComment } from "../model/workflow-actions.js";
 import type { WorkflowProblem } from "../model/workflow-draft.js";
 import { flowLayout, flowLinePaths, FLOW_UNITS_PER_REM, ownPoints, type FlowBox, type FlowCounts, type FlowLayout, type FlowLine, type FlowStep } from "../model/workflow-flow.js";
 import { routeHref } from "../state/route.js";
 import { agentDecides } from "../state/step-agents.js";
-import { GateIcon, Glyph, StatusIcon } from "./icons.js";
+import { Glyph, StatusIcon } from "./icons.js";
+import { KindBadge, kindHint, KindMark } from "./StepKind.js";
 
 const rem = (units: number) => `${units / FLOW_UNITS_PER_REM}rem`;
 const place = (box: FlowBox) => ({ left: rem(box.x), top: rem(box.y), width: rem(box.width), height: rem(box.height) });
@@ -52,7 +54,7 @@ export function WorkflowFlow(props: {
             index={index}
             at={layout.steps[index]!}
             agents={agents}
-            count={counts?.steps.get(step.id) ?? null}
+            counts={counts}
             countHref={list(false)}
             problems={props.problems.filter((problem) => problem.stepId === step.id)}
             selected={index === chosen}
@@ -64,7 +66,7 @@ export function WorkflowFlow(props: {
         {layout.stopped ? <EndNode box={layout.stopped} tone="stopped" label="Stopped" hint="needs a person" count={counts?.stopped ?? null} href={list(true)} /> : null}
       </div>
     </div>
-    <Legend layout={layout} />
+    <Legend layout={layout} kinds={KIND_ORDER.filter((kind) => steps.some((step) => gateKind(step) === kind))} />
   </>;
 }
 
@@ -149,20 +151,9 @@ function answeredBy(step: PlaybookMilestoneDto, agents: readonly TeamAgentDto[])
   return `${step.gate === "human" ? `Needs the approval of ${cleanLine(step.approver, 80) || "a person"}. ` : ""}Answered by ${agent}.`;
 }
 
-/** The same in the few words a node has room for. */
-function answeredByShort(step: PlaybookMilestoneDto, agents: readonly TeamAgentDto[]): string {
-  const check = step.deterministicCheck;
-  if (check) {
-    const branch = check.baseBranch ? cleanLine(check.baseBranch, 120) : null;
-    switch (check.kind) {
-      case "pullRequestOpen": return "PR is open";
-      case "pullRequestChecksPassing": return "PR checks pass";
-      case "pullRequestMerged": return branch ? `merged to ${branch}` : "PR is merged";
-      case "changeReachedBranch": case "branchCommitted": return branch ? `reached ${branch}` : "reached the branch";
-      default: return "checked by TermLoop";
-    }
-  }
-  if (step.gate === "human") return `approval: ${cleanLine(step.approver, 80) || "a person"}`;
+/** Whose answer it is, in the line a node has for it. */
+function answererName(step: PlaybookMilestoneDto, agents: readonly TeamAgentDto[]): string {
+  if (step.gate === "human") return cleanLine(step.approver, 80) || "A person";
   return step.teamAgentId ? agentName(step.teamAgentId, agents) : "Default agent";
 }
 
@@ -172,56 +163,68 @@ function StepNode(props: {
   index: number;
   at: FlowStep;
   agents: readonly TeamAgentDto[];
-  count: number | null;
+  counts: FlowCounts | null;
   countHref: string;
   problems: readonly WorkflowProblem[];
   selected: boolean;
   onSelect: () => void;
 }) {
-  const { step, steps, index, at, agents } = props;
+  const { step, steps, index, at, agents, counts } = props;
   const id = useId();
-  const waits = at.no.kind === "stay";
-  const fixer = at.action && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
+  const kind = gateKind(step);
+  const count = counts?.steps.get(step.id) ?? null;
+  const working = kind !== "deterministic" && Boolean(counts?.answering.has(step.id));
+  const fixer = agentDecides(step) && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
+  const comments = { yes: stepComment(step, "yes"), no: stepComment(step, "no") };
   const answered = answeredBy(step, agents);
+  const onNo = `${fixer ? `${fixer} pushes a fix and the question is asked again. If it is not fixed: ` : ""}${comments.no === null ? "" : "posts a comment on the pull request, then "}`;
   return <>
-    <article className={`flow-node${props.selected ? " selected" : ""}${props.problems.length ? " wrong" : ""}`} style={place(at)}>
+    <article className={`flow-node kind-${kind}${props.selected ? " selected" : ""}${props.problems.length ? " wrong" : ""}`} style={place(at)}>
       <header>
-        <span className="path-index" aria-hidden="true">{index + 1}</span>
+        <KindBadge kind={kind} working={working} />
         {props.problems.length ? <span className="flow-wrong" title={props.problems.map((problem) => problem.text).join("\n")}><Glyph name="attention" /></span> : null}
-        {props.count === null ? null : <Count count={props.count} what="waiting" href={props.countHref} />}
-        {waits && !fixer ? <span className="flow-again" title="If no: wait, ask again"><Glyph name="again" /></span> : null}
+        {count === null ? null : <Count count={count} href={props.countHref} short />}
       </header>
       <h3><button type="button" className="flow-open stretched" aria-pressed={props.selected} aria-describedby={id} title={stepName(step)} onClick={props.onSelect}>
-        <span className="visually-hidden">{index + 1} · </span>{stepName(step)}
+        <span className="path-index">{index + 1} · </span>{stepName(step)}
       </button></h3>
-      <p className="flow-by" title={answered} aria-hidden="true">
-        <GateIcon gate={agentDecides(step) ? step.gate === "human" ? "human" : "automatic" : "deterministic"} /><span>{answeredByShort(step, agents)}</span>
-      </p>
+      {kind === "deterministic" ? null : <p className="flow-by" title={answered} aria-hidden="true">{answererName(step, agents)}</p>}
       <p id={id} className="visually-hidden">
-        {props.problems.map((problem) => `Problem: ${problem.text} `)}{answered} If yes: {targetLabel(steps, at.yes)}. If no: {fixer ? `${fixer} pushes a fix and the question is asked again. If it is not fixed: ` : ""}{targetLabel(steps, at.no)}.
+        {props.problems.map((problem) => `Problem: ${problem.text} `)}{answered} If yes: {comments.yes === null ? "" : "posts a comment on the pull request, then "}{targetLabel(steps, at.yes)}. If no: {onNo}{targetLabel(steps, at.no)}.
       </p>
+      {at.no.kind === "stay" && !at.action ? <span className="flow-again" title="If no: wait, ask again"><Glyph name="again" /></span> : null}
     </article>
-    {at.action && fixer ? <aside className="flow-action" style={place(at.action)} aria-label={`Action on no of step ${index + 1}`} title={`${fixer} pushes a fix, then the question is asked again`}>
-      <strong>{fixer}</strong><span>pushes a fix</span>
+    {at.yesAction ? <aside className="flow-action" style={place(at.yesAction)} aria-label={`Action on yes of step ${index + 1}`}><CommentRow text={comments.yes ?? ""} /></aside> : null}
+    {at.action ? <aside className={`flow-action${fixer ? " by-agent" : ""}`} style={place(at.action)} aria-label={`Action on no of step ${index + 1}`}>
+      {fixer ? <p className="flow-fix" title={`${fixer} pushes a fix, then the question is asked again`}><KindMark kind="automatic" working={counts?.fixing.has(step.id) ?? false} /><span><strong>{fixer}</strong><span>{counts?.fixing.has(step.id) ? "is fixing now" : "pushes a fix"}</span></span></p> : null}
+      {comments.no === null ? null : <CommentRow text={comments.no} unlessFixed={fixer !== null} />}
     </aside> : null}
   </>;
 }
 
+/** A comment TermLoop posts: no agent is in it, so it does not look like one. */
+function CommentRow(props: { text: string; unlessFixed?: boolean }) {
+  return <p className="flow-comment" title={`${props.unlessFixed ? "If it is not fixed, posts" : "Posts"} on the pull request:\n${cleanText(props.text, 2_100)}`}><Glyph name="comment" /><span>{props.unlessFixed ? "else comments" : "Posts a comment"}</span></p>;
+}
+
 /** Shown when there is something to look at; zero is only read out. */
-function Count(props: { count: number; what: string; href: string }) {
-  const text = `${props.count} ${props.what}`;
-  return props.count ? <a className="flow-count" href={props.href}>{text}</a> : <span className="visually-hidden">{text}</span>;
+function Count(props: { count: number; href: string; short?: boolean }) {
+  const { count } = props;
+  const what = count === 1 ? " change" : " changes";
+  return count ? <a className="flow-count" href={props.href} title={props.short ? `${count}${what} here` : undefined}>{count}{props.short ? <span className="visually-hidden">{what}</span> : what}</a> : <span className="visually-hidden">0 changes</span>;
 }
 
 function EndNode(props: { box: FlowBox; tone: "done" | "stopped"; label: string; hint?: string; count: number | null; href: string }) {
   return <div className={`flow-end ${props.tone}`} style={place(props.box)} title={props.hint ? `${props.label}: ${props.hint}` : undefined}>
     <strong><StatusIcon tone={props.tone} />{props.label}{props.hint ? <span className="visually-hidden">, {props.hint}</span> : null}</strong>
-    {props.count === null ? null : <Count count={props.count} what={props.count === 1 ? "change" : "changes"} href={props.href} />}
+    {props.count === null ? null : <Count count={props.count} href={props.href} />}
   </div>;
 }
 
+const KIND_ORDER: readonly GateKind[] = ["automatic", "deterministic", "human"];
+
 /** Explains only what this flow has. */
-function Legend(props: { layout: FlowLayout }) {
+function Legend(props: { layout: FlowLayout; kinds: readonly GateKind[] }) {
   const { steps, lines } = props.layout;
   const has = (kind: FlowLine["kind"]) => lines.some((line) => line.kind === kind);
   const sample = (kind: FlowLine["kind"]) => {
@@ -229,6 +232,7 @@ function Legend(props: { layout: FlowLayout }) {
     return <svg className={`flow-line ${kind}`} viewBox="0 0 26 10" aria-hidden="true"><path className="flow-stroke" d={paths.line} /><path className="flow-head" d={paths.arrow} /></svg>;
   };
   return <ul className="flow-legend" aria-label="Legend">
+    {props.kinds.map((kind) => <li key={kind}><KindMark kind={kind} />{kindHint(kind)}</li>)}
     <li>{sample("next")}yes, on to the next step</li>
     {has("yes") ? <li>{sample("yes")}yes, to another place</li> : null}
     {has("no") ? <li>{sample("no")}no</li> : null}

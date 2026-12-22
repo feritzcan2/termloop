@@ -121,6 +121,12 @@ pub struct PlaybookMilestone {
     pub on_yes: crate::PlaybookYesExit,
     #[serde(default, skip_serializing_if = "crate::PlaybookNoExit::is_default")]
     pub on_no: crate::PlaybookNoExit,
+    /// What TermLoop does once the step was answered. A document without any
+    /// is stored exactly as before actions existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_yes_actions: Vec<crate::PlaybookStepAction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub on_no_actions: Vec<crate::PlaybookStepAction>,
 }
 
 /// When a step's unpassed verdict is handed to the Steward.
@@ -685,6 +691,8 @@ impl PlaybookMilestone {
                 .on_enter
                 .as_ref()
                 .is_none_or(crate::PlaybookStepOnEnter::is_valid)
+            && crate::playbook_actions_problem(&self.on_yes_actions).is_none()
+            && crate::playbook_actions_problem(&self.on_no_actions).is_none()
             // Whether an exit's step exists is a rule about the whole
             // pipeline, checked when it is saved.
             && match &self.on_yes {
@@ -867,6 +875,8 @@ mod tests {
             check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
+            on_yes_actions: Vec::new(),
+            on_no_actions: Vec::new(),
         }
     }
 

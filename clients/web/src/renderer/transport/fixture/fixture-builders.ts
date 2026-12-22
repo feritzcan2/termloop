@@ -1,4 +1,5 @@
 import type {
+  PlaybookActionRunDto,
   PlaybookDeterministicCheckDto,
   PlaybookDto,
   PlaybookEvaluationDto,
@@ -37,6 +38,8 @@ export type MilestoneSpec = Readonly<{
   checkId?: string;
   onYes?: PlaybookMilestoneDto["onYes"];
   onNo?: PlaybookMilestoneDto["onNo"];
+  onYesActions?: PlaybookMilestoneDto["onYesActions"];
+  onNoActions?: PlaybookMilestoneDto["onNoActions"];
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -85,6 +88,8 @@ export type ChangeSpec = Readonly<{
   manualMove?: Readonly<Omit<PlaybookManualMoveDto, "taskId" | "playbookRevision">>;
   /** The runs of its steps' fixers, the newest first. */
   fixerRuns?: readonly Readonly<Omit<PlaybookFixerRunDto, "id" | "taskId">>[];
+  /** What its steps did about its answers, the newest first. */
+  actionRuns?: readonly Readonly<Omit<PlaybookActionRunDto, "taskId">>[];
 }>;
 
 export type ProjectSpec = Readonly<{
@@ -144,6 +149,8 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     ...(spec.checkId ? { checkId: spec.checkId } : {}),
     ...(spec.onYes ? { onYes: spec.onYes } : {}),
     ...(spec.onNo ? { onNo: spec.onNo } : {}),
+    ...(spec.onYesActions ? { onYesActions: spec.onYesActions } : {}),
+    ...(spec.onNoActions ? { onNoActions: spec.onNoActions } : {}),
   };
 }
 
@@ -305,6 +312,9 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     } : {}),
     ...(project.changes.some((change) => change.fixerRuns) ? {
       fixerRuns: project.changes.flatMap((change) => (change.fixerRuns ?? []).map((run) => ({ ...run, id: `fix-${change.taskId}-${run.milestoneId}-${run.attempt}`, taskId: change.taskId }))),
+    } : {}),
+    ...(project.changes.some((change) => change.actionRuns) ? {
+      actionRuns: project.changes.flatMap((change) => (change.actionRuns ?? []).map((run) => ({ ...run, taskId: change.taskId }))),
     } : {}),
     stateRevision: 1,
   } : null;

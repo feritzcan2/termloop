@@ -1,0 +1,556 @@
+//! Carrying out what a Playbook step does once it is answered.
+//!
+//! The one kind is a comment an admin wrote, posted on the Task's own pull
+//! request by the server's GitHub App and never by a person's login. It asks
+//! for the same source, repository, and pull request that publishing verdicts
+//! does. An action never touches the answer or the Task's place.
+//!
+//! An answer is one that takes an exit (`playbook_runtime/exits.rs`): a yes,
+//! or a no that is final for its commit, so not while the step's fixer still
+//! has a turn. The intent is stored in the same commit as the answer, once per
+//! Task, entry into the step, head commit, and answer.
+//!
+//! A comment is posted at most once. Before a call that could post it the
+//! stored run says so (`unconfirmed`); the call's answer takes that back. When
+//! no clear answer came, or the daemon stopped in between, the comment is
+//! looked for by its hidden marker first and posted only when GitHub says that
+//! it is not there.
+
+use termloop_domain::{
+    IssueLinkProvider, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
+    PlaybookStepAction, PlaybookStepAnswer, PlaybookStepProgress, TaskSourceProvider,
+    github_pull_request_repository, playbook_action_comment, valid_commit_oid,
+};
+use termloop_providers::{
+    GitHubActor, GitHubClient, GitHubRepository, GitHubWriteFailure, ProviderFailure,
+    pull_request_action_marker,
+};
+
+use super::pull_request_verdicts::{
+    VERDICT_PUBLICATION_ATTEMPTS_MAX, VerdictPublicationFailure, link_pull_request,
+    publication_failure, retry_delay_ms,
+};
+use crate::{CoreRuntime, store_error};
+
+/// Most actions one round of the server carries out.
+pub const PLAYBOOK_ACTIONS_PER_ROUND_MAX: usize = 8;
+/// How long an action waits for what a person must set up.
+const WAIT_MAX_MS: u64 = 24 * 60 * 60_000;
+/// The pause before asking again whether the App is installed.
+const APP_MISSING_RETRY_MS: u64 = 5 * 60_000;
+/// Runs a client is shown for one Project, the newest.
+const PROJECTED_RUNS_MAX: usize = 200;
+
+/// What an action needs from the host. `GitHubClient` is the real one; tests
+/// use a fake.
+pub trait PlaybookActionHost {
+    fn write_actor(&self, repository: &GitHubRepository)
+    -> Result<GitHubActor, GitHubWriteFailure>;
+    fn create_comment(
+        &self,
+        app_id: u64,
+        repository: &GitHubRepository,
+        number: u64,
+        body: &str,
+    ) -> Result<u64, GitHubWriteFailure>;
+    /// The comment App `app_id` wrote with this marker, `None` only when it
+    /// surely is not there.
+    fn find_comment(
+        &self,
+        app_id: u64,
+        repository: &GitHubRepository,
+        number: u64,
+        marker: &str,
+        since_epoch_ms: u64,
+    ) -> Result<Option<u64>, GitHubWriteFailure>;
+}
+
+impl PlaybookActionHost for GitHubClient {
+    fn write_actor(
+        &self,
+        repository: &GitHubRepository,
+    ) -> Result<GitHubActor, GitHubWriteFailure> {
+        GitHubClient::write_actor(self, repository)
+    }
+
+    fn create_comment(
+        &self,
+        app_id: u64,
+        repository: &GitHubRepository,
+        number: u64,
+        body: &str,
+    ) -> Result<u64, GitHubWriteFailure> {
+        self.create_pull_request_comment(GitHubActor::App(app_id), repository, number, body)
+    }
+
+    fn find_comment(
+        &self,
+        app_id: u64,
+        repository: &GitHubRepository,
+        number: u64,
+        marker: &str,
+        since_epoch_ms: u64,
+    ) -> Result<Option<u64>, GitHubWriteFailure> {
+        self.find_pull_request_action_comment(app_id, repository, number, marker, since_epoch_ms)
+    }
+}
+
+/// One comment to post, planned under the core lock.
+pub struct PlaybookActionPlan {
+    /// The run as it was before this attempt was recorded.
+    before: PlaybookActionRun,
+    repository: GitHubRepository,
+    number: u64,
+    marker: String,
+    body: String,
+    github: Option<GitHubClient>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlaybookActionOutcome {
+    Posted(u64),
+    /// Nothing was sent, and nothing can be until the App is installed.
+    AppMissing,
+    Failed {
+        reason: PlaybookActionReason,
+        /// The comment may be there all the same.
+        may_exist: bool,
+    },
+}
+
+impl PlaybookActionPlan {
+    /// What to settle when the execution itself stops unexpectedly.
+    pub fn abandoned(&self) -> PlaybookActionOutcome {
+        PlaybookActionOutcome::Failed {
+            reason: PlaybookActionReason::ProviderUnavailable,
+            may_exist: true,
+        }
+    }
+
+    /// Blocking: asks GitHub. Never call it under the core lock.
+    pub fn execute(&self) -> PlaybookActionOutcome {
+        match &self.github {
+            Some(github) => self.execute_with(github),
+            None => PlaybookActionOutcome::AppMissing,
+        }
+    }
+
+    pub fn execute_with(&self, host: &dyn PlaybookActionHost) -> PlaybookActionOutcome {
+        let failed = |failure, may_exist| PlaybookActionOutcome::Failed {
+            reason: action_reason(publication_failure(failure)),
+            may_exist,
+        };
+        let app_id = match host.write_actor(&self.repository) {
+            Ok(GitHubActor::App(app_id)) => app_id,
+            Ok(GitHubActor::Personal) => return PlaybookActionOutcome::AppMissing,
+            Err(failure) => return failed(failure, self.before.unconfirmed),
+        };
+        if self.before.unconfirmed {
+            match host.find_comment(
+                app_id,
+                &self.repository,
+                self.number,
+                &self.marker,
+                self.before.created_at_epoch_ms,
+            ) {
+                Ok(Some(comment_id)) => return PlaybookActionOutcome::Posted(comment_id),
+                Ok(None) => {}
+                Err(failure) => return failed(failure, true),
+            }
+        }
+        match host.create_comment(app_id, &self.repository, self.number, &self.body) {
+            Ok(comment_id) => PlaybookActionOutcome::Posted(comment_id),
+            Err(failure) => failed(failure, may_have_posted(failure)),
+        }
+    }
+}
+
+/// Whether a failed call could have reached GitHub and been carried out.
+fn may_have_posted(failure: GitHubWriteFailure) -> bool {
+    match failure {
+        GitHubWriteFailure::PermissionDenied
+        | GitHubWriteFailure::NotFound
+        | GitHubWriteFailure::Rejected
+        | GitHubWriteFailure::InvalidRequest
+        | GitHubWriteFailure::Provider(
+            ProviderFailure::RateLimited | ProviderFailure::Unauthorized,
+        ) => false,
+        GitHubWriteFailure::Provider(_) => true,
+    }
+}
+
+fn action_reason(failure: VerdictPublicationFailure) -> PlaybookActionReason {
+    match failure {
+        VerdictPublicationFailure::PermissionDenied => PlaybookActionReason::PermissionDenied,
+        VerdictPublicationFailure::CredentialsInvalid => PlaybookActionReason::CredentialsInvalid,
+        VerdictPublicationFailure::RateLimited => PlaybookActionReason::RateLimited,
+        VerdictPublicationFailure::ProviderUnavailable => PlaybookActionReason::ProviderUnavailable,
+        VerdictPublicationFailure::NotFound => PlaybookActionReason::NotFound,
+        VerdictPublicationFailure::Rejected => PlaybookActionReason::Rejected,
+        VerdictPublicationFailure::MalformedResponse => PlaybookActionReason::MalformedResponse,
+    }
+}
+
+/// When a waiting run is tried next. Its record alone decides, so a restart
+/// neither hurries nor forgets it.
+fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
+    let Some(last) = run.last_attempt_at_epoch_ms else {
+        return 0;
+    };
+    last.saturating_add(match run.reason {
+        Some(PlaybookActionReason::GithubAppNotInstalled) => APP_MISSING_RETRY_MS,
+        Some(PlaybookActionReason::RateLimited) => {
+            retry_delay_ms(VerdictPublicationFailure::RateLimited, run.attempts)
+        }
+        _ => retry_delay_ms(VerdictPublicationFailure::ProviderUnavailable, run.attempts),
+    })
+}
+
+/// The run once nothing more is tried for it.
+fn given_up(run: PlaybookActionRun, reason: PlaybookActionReason, now: u64) -> PlaybookActionRun {
+    PlaybookActionRun {
+        state: PlaybookActionState::Failed,
+        reason: Some(if run.unconfirmed {
+            PlaybookActionReason::OutcomeUnknown
+        } else {
+            reason
+        }),
+        finished_at_epoch_ms: Some(now),
+        ..run
+    }
+}
+
+/// The run while it waits for something a person must set up.
+fn waiting_for(
+    run: PlaybookActionRun,
+    reason: PlaybookActionReason,
+    now: u64,
+) -> PlaybookActionRun {
+    if now.saturating_sub(run.created_at_epoch_ms) >= WAIT_MAX_MS {
+        return given_up(run, reason, now);
+    }
+    PlaybookActionRun {
+        reason: Some(reason),
+        ..run
+    }
+}
+
+/// Why a run cannot be tried now, or ever.
+enum Obstacle {
+    Wait(PlaybookActionReason),
+    Final(PlaybookActionReason),
+}
+
+impl CoreRuntime {
+    /// What the step of `answer`, about to be stored, does about it. Nothing
+    /// for a Task without a pull request: every action is about one.
+    pub(crate) fn planned_actions(
+        &self,
+        project_id: &str,
+        answer: &PlaybookStepProgress,
+        for_fixer: bool,
+        now_epoch_ms: u64,
+    ) -> Vec<PlaybookActionRun> {
+        let Some((index, given)) = self.given_answer(project_id, answer, for_fixer, now_epoch_ms)
+        else {
+            return Vec::new();
+        };
+        let Some(step) = self
+            .store
+            .playbook_for_project(project_id)
+            .and_then(|playbook| playbook.milestones.get(index))
+        else {
+            return Vec::new();
+        };
+        let actions = match given {
+            PlaybookStepAnswer::Yes => &step.on_yes_actions,
+            PlaybookStepAnswer::No => &step.on_no_actions,
+        };
+        let Some(head) = answer
+            .reviewed_head_oid
+            .as_deref()
+            .or_else(|| self.pull_request_task_head_oid(&answer.task_id))
+            .filter(|head| valid_commit_oid(head))
+        else {
+            return Vec::new();
+        };
+        let entry = self
+            .store
+            .playbook_task_route(&answer.task_id)
+            .map_or(0, |route| route.entries_of(&step.id));
+        actions
+            .iter()
+            .map(|action| PlaybookActionRun {
+                id: termloop_platform::generate_uuid_v4(),
+                project_id: project_id.to_owned(),
+                task_id: answer.task_id.clone(),
+                milestone_id: step.id.clone(),
+                milestone_title: step.title.clone(),
+                entry,
+                head_commit: head.to_owned(),
+                answer: given,
+                kind: action.kind(),
+                created_at_epoch_ms: now_epoch_ms,
+                state: PlaybookActionState::Waiting,
+                reason: None,
+                attempts: 0,
+                last_attempt_at_epoch_ms: None,
+                unconfirmed: false,
+                comment_id: None,
+                finished_at_epoch_ms: None,
+            })
+            .collect()
+    }
+
+    /// The next action to carry out, its attempt recorded. Actions that can
+    /// no longer be carried out are given up, those that lack something say
+    /// what.
+    pub fn plan_next_playbook_action(&mut self, now_epoch_ms: u64) -> Option<PlaybookActionPlan> {
+        let mut due = self
+            .store
+            .playbook_action_runs()
+            .iter()
+            .filter(|run| {
+                run.state == PlaybookActionState::Waiting && due_at_epoch_ms(run) <= now_epoch_ms
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        due.sort_by_key(|run| run.created_at_epoch_ms);
+        for run in due {
+            let planned = if run.attempts >= VERDICT_PUBLICATION_ATTEMPTS_MAX {
+                Err(Obstacle::Final(PlaybookActionReason::OutcomeUnknown))
+            } else {
+                self.action_target(&run)
+            };
+            let (repository, number, comment) = match planned {
+                Ok(target) => target,
+                Err(obstacle) => {
+                    let next = match obstacle {
+                        Obstacle::Wait(reason) => waiting_for(run, reason, now_epoch_ms),
+                        Obstacle::Final(reason) => given_up(run, reason, now_epoch_ms),
+                    };
+                    self.keep_action_run(next);
+                    continue;
+                }
+            };
+            let Some(marker) = pull_request_action_marker(&run.id) else {
+                self.keep_action_run(given_up(run, PlaybookActionReason::Rejected, now_epoch_ms));
+                continue;
+            };
+            let attempt = PlaybookActionRun {
+                attempts: run.attempts + 1,
+                last_attempt_at_epoch_ms: Some(now_epoch_ms),
+                unconfirmed: true,
+                ..run.clone()
+            };
+            // Without the record of it the call is not made.
+            if !self.keep_action_run(attempt) {
+                continue;
+            }
+            return Some(PlaybookActionPlan {
+                before: run,
+                repository,
+                number,
+                body: format!("{marker}\n{comment}"),
+                marker,
+                github: self.github_client.clone(),
+            });
+        }
+        None
+    }
+
+    /// Where the comment goes and what it says now, checked against current
+    /// state: an admin may have changed or removed it since the answer.
+    fn action_target(
+        &self,
+        run: &PlaybookActionRun,
+    ) -> Result<(GitHubRepository, u64, String), Obstacle> {
+        let unavailable = PlaybookActionReason::PullRequestUnavailable;
+        let gone = || Obstacle::Final(unavailable);
+        self.store
+            .tasks()
+            .iter()
+            .find(|task| {
+                task.id == run.task_id
+                    && task.project_id == run.project_id
+                    && task.archived_at_epoch_ms.is_none()
+            })
+            .ok_or_else(gone)?;
+        let link = self
+            .store
+            .issue_links()
+            .iter()
+            .find(|link| {
+                link.task_id == run.task_id && link.provider == IssueLinkProvider::PullRequest
+            })
+            .ok_or_else(gone)?;
+        let (repository, number) = link_pull_request(link).ok_or_else(gone)?;
+        if link
+            .head_oid
+            .as_deref()
+            .is_some_and(|head| head != run.head_commit)
+        {
+            return Err(Obstacle::Final(PlaybookActionReason::HeadMoved));
+        }
+        let step = self
+            .store
+            .playbook_for_project(&run.project_id)
+            .and_then(|playbook| {
+                playbook
+                    .milestones
+                    .iter()
+                    .find(|step| step.id == run.milestone_id)
+            });
+        let action = step.and_then(|step| {
+            match run.answer {
+                PlaybookStepAnswer::Yes => &step.on_yes_actions,
+                PlaybookStepAnswer::No => &step.on_no_actions,
+            }
+            .iter()
+            .find(|action| action.kind() == run.kind)
+            .map(|action| (step, action))
+        });
+        let Some((step, PlaybookStepAction::Comment { text })) = action else {
+            return Err(Obstacle::Final(PlaybookActionReason::ActionRemoved));
+        };
+        let source = self
+            .store
+            .task_source_configurations()
+            .iter()
+            .find(|source| {
+                link.source_id.as_deref() == Some(source.id.as_str())
+                    && source.project_id == run.project_id
+                    && source.provider == TaskSourceProvider::GithubPullRequests
+                    && source.enabled
+                    && source.publish_verdicts
+            })
+            .ok_or(Obstacle::Wait(PlaybookActionReason::PublishingOff))?;
+        if !self.source_observes(&source.id, &repository) {
+            return Err(Obstacle::Wait(unavailable));
+        }
+        Ok((
+            repository,
+            number,
+            playbook_action_comment(text, &step.title, run.answer),
+        ))
+    }
+
+    /// Whether `repository` is the one this source reads its pull requests
+    /// from now. A merged pull request is no longer listed after a restart,
+    /// so any pull request of the source tells.
+    fn source_observes(&self, source_id: &str, repository: &GitHubRepository) -> bool {
+        let slug = format!("{}/{}", repository.owner, repository.name);
+        self.task_source_runtime
+            .entries
+            .get(source_id)
+            .is_some_and(|entry| {
+                entry.candidates.iter().any(|observation| {
+                    github_pull_request_repository(&observation.candidate.url)
+                        .is_some_and(|observed| observed.eq_ignore_ascii_case(&slug))
+                })
+            })
+    }
+
+    /// Records what GitHub answered. Never changes an answer or a route.
+    pub fn settle_playbook_action(
+        &mut self,
+        plan: &PlaybookActionPlan,
+        outcome: PlaybookActionOutcome,
+        now_epoch_ms: u64,
+    ) {
+        // Its Task or Project may be gone, and its record with it.
+        let Some(run) = self
+            .store
+            .playbook_action_runs()
+            .iter()
+            .find(|run| run.id == plan.before.id && run.state == PlaybookActionState::Waiting)
+            .cloned()
+        else {
+            return;
+        };
+        let next = match outcome {
+            PlaybookActionOutcome::Posted(comment_id) => PlaybookActionRun {
+                state: PlaybookActionState::Done,
+                reason: None,
+                unconfirmed: false,
+                comment_id: Some(comment_id),
+                finished_at_epoch_ms: Some(now_epoch_ms),
+                ..run
+            },
+            // Nothing was sent: the attempt is given back.
+            PlaybookActionOutcome::AppMissing => waiting_for(
+                PlaybookActionRun {
+                    attempts: plan.before.attempts,
+                    unconfirmed: plan.before.unconfirmed,
+                    ..run
+                },
+                PlaybookActionReason::GithubAppNotInstalled,
+                now_epoch_ms,
+            ),
+            PlaybookActionOutcome::Failed { reason, may_exist } => {
+                let run = PlaybookActionRun {
+                    unconfirmed: may_exist,
+                    reason: Some(reason),
+                    ..run
+                };
+                if run.attempts >= VERDICT_PUBLICATION_ATTEMPTS_MAX {
+                    given_up(run, reason, now_epoch_ms)
+                } else {
+                    run
+                }
+            }
+        };
+        self.keep_action_run(next);
+    }
+
+    fn keep_action_run(&mut self, run: PlaybookActionRun) -> bool {
+        self.store
+            .update_playbook_action_run(&self.write_authority, run)
+            .map_err(store_error)
+            .is_ok()
+    }
+
+    /// The Project's actions, for clients.
+    pub(crate) fn project_playbook_actions(
+        &self,
+        project_id: &str,
+        result: &mut serde_json::Value,
+    ) {
+        let runs = self
+            .store
+            .playbook_action_runs()
+            .iter()
+            .rev()
+            .filter(|run| run.project_id == project_id)
+            .take(PROJECTED_RUNS_MAX)
+            .map(|run| {
+                let mut row = serde_json::json!({
+                    "taskId": run.task_id,
+                    "milestoneId": run.milestone_id,
+                    "milestoneTitle": run.milestone_title,
+                    "kind": run.kind,
+                    "answer": run.answer,
+                    "headCommit": run.head_commit,
+                    "state": run.state,
+                    "createdAtEpochMs": run.created_at_epoch_ms,
+                });
+                if let Some(reason) = run.reason {
+                    row["reason"] = serde_json::json!(reason);
+                }
+                if let Some(at) = run.finished_at_epoch_ms {
+                    row["finishedAtEpochMs"] = serde_json::json!(at);
+                }
+                if let Some(id) = run.comment_id {
+                    row["commentId"] = serde_json::json!(id);
+                }
+                row
+            })
+            .collect::<Vec<_>>();
+        if !runs.is_empty() {
+            result["actionRuns"] = serde_json::json!(runs);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

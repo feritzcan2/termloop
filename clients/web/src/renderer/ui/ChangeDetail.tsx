@@ -1,13 +1,15 @@
 import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
+import type { ActionRunView } from "../model/action-model.js";
 import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
+import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { TerminalsSection } from "./TerminalPanel.js";
-import { AttentionNote, Elapsed, GateBadge, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
+import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
 
 export type { DecisionControls } from "./DecisionPanel.js";
 
@@ -48,7 +50,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook steps.</p>
-            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} now={now} />)}</ol>}
+            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} working={change.verdict === "evaluating" && step.isCurrent && step.gate !== "deterministic"} now={now} />)}</ol>}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
             {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
@@ -166,7 +168,7 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
   </div>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; now: number }) {
+function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number }) {
   const { step, now } = props;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
     <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
@@ -174,7 +176,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; now:
       <header className="path-head">
         <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
         <StepStateBadge state={step.state} />
-        <GateBadge gate={step.gate} />
+        <KindBadge kind={step.gate} working={props.working} />
         {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       <dl className="path-facts">
@@ -198,6 +200,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; now:
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
         : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
       {step.fixer ? <StepFixer fixer={step.fixer} now={now} /> : null}
+      {step.actions.length ? <StepActionRuns runs={step.actions} now={now} /> : null}
     </div>
   </li>;
 }
@@ -219,6 +222,20 @@ function PushedFix(props: { run: FixerRunView; now: number; showStep?: boolean }
       <div><dt>When</dt><dd><time dateTime={new Date(run.atEpochMs).toISOString()}>{formatTimestamp(run.atEpochMs)}</time> ({formatAgo(run.atEpochMs, now)})</dd></div>
     </dl>
   </div>;
+}
+
+/** What the step posted, or could not post, about its answers. */
+function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number }) {
+  return <ul className="team-runs" aria-label="Comments of this step">
+    {props.runs.map((run) => <li key={run.key}>
+      <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
+      <div className="team-run-main">
+        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}</p>
+        {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
+      </div>
+      <Elapsed since={run.atEpochMs} now={props.now} />
+    </li>)}
+  </ul>;
 }
 
 /** The step's fixer and what each of its runs did. Agent text and paths are

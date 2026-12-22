@@ -181,6 +181,9 @@ impl Store {
             .playbook_fixer_runs
             .retain(|run| run.project_id != project_id);
         self.state
+            .playbook_action_runs
+            .retain(|run| run.project_id != project_id);
+        self.state
             .agent_work
             .retain(|work| work.project_id != project_id);
         self.state

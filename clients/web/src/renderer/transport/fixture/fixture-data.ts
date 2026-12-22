@@ -419,8 +419,8 @@ function mobile(now: number): ProjectSpec {
     folder: "/srv/termloop/repos/mobile-app",
     pipelineName: "Change to TestFlight",
     milestones: [
-      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", onNo: { kind: "stop" } },
-      { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" } },
+      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", onNo: { kind: "stop" }, onNoActions: [{ kind: "comment", text: "{{step}} answered {{answer}}. @acme/mobile, please take a look." }] },
+      { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" }, onYesActions: [{ kind: "comment", text: "On its way to TestFlight." }] },
       { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed.", onNo: { kind: "goTo", milestoneId: "pr-review" } },
     ],
     trackedBranches: ["main"],
@@ -435,6 +435,9 @@ function mobile(now: number): ProjectSpec {
         headOid: OID.pushHead,
         pullRequest: { ...repo, number: 233, headBranch: "feat/push-deeplink", baseBranch: "main", author: "kai" },
         landings: [{ branch: "main", commit_oid: OID.pushMain, pull_request_number: 233, landed_at_epoch_ms: now - 2 * D }],
+        actionRuns: [
+          { milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "comment", answer: "yes", headCommit: OID.pushHead, state: "failed", reason: "githubAppNotInstalled", createdAtEpochMs: now - 2 * D, finishedAtEpochMs: now - D },
+        ],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Route parsing covered by unit tests; unknown routes fall back to Home.", decidedAtEpochMs: now - 3 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.pushHead, pullRequestNumber: 233 },
           "merged-main": { verdict: "passed", evidence: "Pull request #233 merged into main.", decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.pushHead, pullRequestNumber: 233 },
@@ -471,6 +474,9 @@ function mobile(now: number): ProjectSpec {
         answers: {
           "pr-review": { verdict: "blocked", evidence: "Prices in <b>tr-TR</b> still show a decimal point.", decidedAtEpochMs: now - 5 * H, nextAttemptAtEpochMs: null, pullRequestNumber: 238 },
         },
+        actionRuns: [
+          { milestoneId: "pr-review", milestoneTitle: "PR review", kind: "comment", answer: "no", headCommit: OID.xssHead, state: "done", createdAtEpochMs: now - 5 * H, finishedAtEpochMs: now - 5 * H + M, commentId: 1_001 },
+        ],
         stopped: { milestoneId: "pr-review", milestoneTitle: "PR review", reason: "stepAnsweredNo", evidence: "Prices in <b>tr-TR</b> still show a decimal point.", stoppedAtEpochMs: now - 5 * H },
         route: { path: ["pr-review"], stepEntries: [], lastExit: { milestoneId: "pr-review", milestoneTitle: "PR review", answer: "no", to: "stopped", stopReason: "stepAnsweredNo", takenAtEpochMs: now - 5 * H } },
       },

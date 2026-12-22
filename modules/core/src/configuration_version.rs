@@ -226,6 +226,8 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
+            on_yes_actions: None,
+            on_no_actions: None,
         })
     }
 }
@@ -638,8 +640,15 @@ impl CoreRuntime {
                     json!({
                         "projectId": plan.project_id,
                         "activePipelineName": snapshot.active_pipeline_name,
-                        "milestones": snapshot.milestones,
-                        "savedPipelines": snapshot.saved_pipelines,
+                        "milestones": naming_actions(json!(snapshot.milestones)),
+                        "savedPipelines": snapshot
+                            .saved_pipelines
+                            .iter()
+                            .map(|pipeline| json!({
+                                "name": pipeline.name,
+                                "milestones": naming_actions(json!(pipeline.milestones)),
+                            }))
+                            .collect::<Vec<_>>(),
                         "activeHours": snapshot.active_hours,
                         "watches": snapshot.watches,
                         "maxStepEntries": snapshot.max_step_entries,
@@ -1001,6 +1010,19 @@ fn parse_new_routine_snapshot(content: &str) -> Result<NewRoutineSnapshot, CoreE
         .try_into()
 }
 
+/// A version is the whole Playbook: a step without actions there has none,
+/// where an update that leaves them out would keep the current ones.
+fn naming_actions(mut milestones: Value) -> Value {
+    for step in milestones.as_array_mut().into_iter().flatten() {
+        for field in ["onYesActions", "onNoActions"] {
+            if step.get(field).is_none() {
+                step[field] = json!([]);
+            }
+        }
+    }
+    milestones
+}
+
 fn parse_playbook_snapshot(content: &str) -> Result<PlaybookSnapshot, CoreError> {
     if let Ok(snapshot) = serde_json::from_str(content) {
         return Ok(snapshot);
@@ -1146,7 +1168,7 @@ fn serialize(value: &impl Serialize) -> Result<String, CoreError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use termloop_domain::{ProcessDescriptor, SessionKind, SessionRecord};
     use termloop_store::{Store, issue_core_write_authority_for_composition};
@@ -1210,7 +1232,7 @@ mod tests {
         (runtime, state_path, target)
     }
 
-    fn insert_improver_session(
+    pub(crate) fn insert_improver_session(
         runtime: &mut CoreRuntime,
         session_id: &str,
         project_id: String,

@@ -905,7 +905,7 @@ impl CoreRuntime {
         self.pending_agent_forks.remove(&run.session_id);
         if nothing_pushed {
             // A refused write leaves the exit to the step's next answer.
-            let _ = self.take_no_exit_after_fixer(
+            let _ = self.settle_no_after_fixer(
                 &project_id,
                 &task_id,
                 &milestone_id,

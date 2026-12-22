@@ -94,6 +94,7 @@ pub use settings_improvement::{SettingsImproverEntry, settings_entry_kind};
 pub use skills::{SkillCatalogPlan, SkillDeploymentAgent, SkillDeploymentPlan};
 pub use task_source::{
     FollowedTaskChange, JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver,
+    PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan,
     PullRequestLandingObservation, PullRequestVerdictHost, TaskSourceBoard, TaskSourceBoardList,
     TaskSourceBoardObserver, TaskSourceBoardSelection, TaskSourceCandidateSnapshot,
     TaskSourceCandidateView, TaskSourceConfiguration, TaskSourceDelete, TaskSourceFailure,

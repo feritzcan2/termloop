@@ -4,6 +4,7 @@ import type {
 } from "@termloop/contract/current";
 import { stepAgentChoices, stepAgentProblems } from "../state/step-agents.js";
 import { deterministicCheckLabel } from "./change-model.js";
+import { commentProblem, stepComment } from "./workflow-actions.js";
 import { exitProblemLabel, exitProblems } from "./workflow-exits.js";
 
 /** Edits of a workflow before it is saved. The draft is the server's own
@@ -172,6 +173,10 @@ export function workflowProblems(draft: PlaybookDto, agents: readonly TeamAgentD
       step.rewind && !steps.slice(0, index).some((earlier) => earlier.id === step.rewind!.toMilestoneId)
         ? "Its send-back rule names a step that no longer comes before it." : null,
       agentProblems[step.id] ?? null,
+      ...(["yes", "no"] as const).map((answer) => {
+        const problem = commentProblem(stepComment(step, answer));
+        return problem && `On ${answer}: ${problem}`;
+      }),
     ];
     return texts.flatMap((text) => text ? [{ stepId: step.id, text }] : []);
   });

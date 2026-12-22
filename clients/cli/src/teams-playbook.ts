@@ -74,7 +74,7 @@ export const EXAMPLE_PLAYBOOK: PlaybookDocument = {
 
 const MILESTONE_KEYS = [
   "id", "title", "gate", "completeWhen", "whileWaiting", "retryDelaySeconds", "approver", "deterministicCheck",
-  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery", "checkId", "onYes", "onNo",
+  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery", "checkId", "onYes", "onNo", "onYesActions", "onNoActions",
 ] as const;
 
 /// Reads a Playbook file: either a document like `EXAMPLE_PLAYBOOK`, or the
@@ -136,6 +136,7 @@ export function playbookProblems(document: PlaybookDocument): string[] {
     milestones.forEach((milestone, index) => {
       const step = `${label}step ${index + 1}${typeof milestone.id === "string" ? ` (${milestone.id})` : ""}`;
       for (const problem of exitProblems(milestone, milestones)) problems.push(`${step}: ${problem}`);
+      for (const problem of actionProblems(milestone)) problems.push(`${step}: ${problem}`);
       for (const problem of milestoneProblems(milestone, milestones.slice(0, index))) problems.push(`${step}: ${problem}`);
       if (typeof milestone.id === "string") {
         if (seen.has(milestone.id)) problems.push(`${step}: id is used by an earlier step`);
@@ -166,6 +167,31 @@ function exitProblems(milestone: PlaybookMilestoneDraftDto, milestones: Playbook
       problems.push(`${field} leads to its own step`);
     } else if (!milestones.some((step) => step.id === exit.milestoneId)) {
       problems.push(`${field}.milestoneId must name a step of the same pipeline`);
+    }
+  }
+  return problems;
+}
+
+/// What a step does once answered. The comment's placeholders are the
+/// daemon's `playbook_action.rs`.
+function actionProblems(milestone: PlaybookMilestoneDraftDto): string[] {
+  const problems: string[] = [];
+  for (const field of ["onYesActions", "onNoActions"] as const) {
+    const actions: unknown = milestone[field];
+    if (actions === undefined) continue;
+    if (!Array.isArray(actions)) {
+      problems.push(`${field} must be a list`);
+      continue;
+    }
+    if (actions.length > 1) problems.push(`${field}: only one comment per answer is possible`);
+    for (const action of actions as unknown[]) {
+      if (!isRecord(action) || action.kind !== "comment") {
+        problems.push(`${field}.kind must be "comment"${isRecord(action) && action.kind === "fix" ? "; a fix is the step's fixerTeamAgentId" : ""}`);
+      } else if (typeof action.text !== "string" || !action.text.trim() || bytes(action.text) > 2_048) {
+        problems.push(`${field}.text must be 1-2048 bytes of text`);
+      } else if (action.text.replace(/\{\{(?:step|answer)\}\}/g, "").includes("{{")) {
+        problems.push(`${field}.text can only fill in {{step}} and {{answer}}`);
+      }
     }
   }
   return problems;

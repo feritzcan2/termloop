@@ -53,6 +53,13 @@
   --status-passed: #4fb874;
   --status-blocked: #f0716b;
   --status-done: #8b8ff0;
+  /* An agent's own quiet accent: violet, so never read as selected or as an
+     answer. */
+  --agent-wash: color-mix(in srgb, var(--status-done) 9%, var(--surface));
+  --agent-wash-strong: color-mix(in srgb, var(--status-done) 15%, var(--surface));
+  --agent-chip: color-mix(in srgb, var(--status-done) 26%, var(--surface));
+  --agent-border: color-mix(in srgb, var(--status-done) 42%, var(--surface));
+  --agent-text: color-mix(in srgb, var(--status-done) 55%, var(--foreground));
   --danger-text: #ff8f88;
   --danger-wash: rgba(240, 113, 107, .13);
   --warning-text: #e8c06a;

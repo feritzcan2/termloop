@@ -1,4 +1,6 @@
-use termloop_domain::{PlaybookRouteMove, PlaybookStepProgress, PlaybookTaskRoute};
+use termloop_domain::{
+    PlaybookActionRun, PlaybookRouteMove, PlaybookStepProgress, PlaybookTaskRoute,
+};
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
 
@@ -15,17 +17,20 @@ impl Store {
             .find(|route| route.task_id == task_id)
     }
 
-    /// Moves one Task along an exit of its step in one commit: `answers` is
-    /// the Task's complete answer set, the one that took the exit included.
+    /// Records what an answer of one Task leads to in one commit: `answers` is
+    /// the Task's complete answer set, that answer included, `route_move` the
+    /// exit it takes, if any, and `actions` what its step does about it.
     /// Answers the move retires and every on-demand finding about the Task go
     /// with it.
-    pub fn take_playbook_exit(
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle_playbook_answer(
         &mut self,
         _authority: &CoreWriteAuthority,
         project_id: &str,
         task_id: &str,
         answers: Vec<PlaybookStepProgress>,
-        route_move: PlaybookRouteMove,
+        route_move: Option<PlaybookRouteMove>,
+        actions: Vec<PlaybookActionRun>,
         expected_revision: u64,
     ) -> Result<(), StoreError> {
         if expected_revision != self.state.revision {
@@ -33,7 +38,10 @@ impl Store {
         }
         let mut next = self.state.clone();
         super::playbook::replace_task_answers(&mut next, project_id, task_id, &answers)?;
-        apply_route_move(&mut next, task_id, route_move)?;
+        if let Some(route_move) = route_move {
+            apply_route_move(&mut next, task_id, route_move)?;
+        }
+        super::playbook_action::add_runs(&mut next, actions);
         if let Some(rule) = crate::validation::invalid_state_rule(&next) {
             return Err(StoreError::InvalidState { rule });
         }

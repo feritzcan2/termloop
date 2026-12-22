@@ -90,7 +90,7 @@ pub fn verdict_publication_failure_wire(failure: VerdictPublicationFailure) -> &
     }
 }
 
-fn publication_failure(failure: GitHubWriteFailure) -> VerdictPublicationFailure {
+pub(super) fn publication_failure(failure: GitHubWriteFailure) -> VerdictPublicationFailure {
     match failure {
         GitHubWriteFailure::PermissionDenied => VerdictPublicationFailure::PermissionDenied,
         GitHubWriteFailure::NotFound => VerdictPublicationFailure::NotFound,
@@ -472,7 +472,7 @@ fn comment_evaluator(evaluator: PlaybookStepEvaluator) -> VerdictCommentEvaluato
 
 /// `(owner/name, number)` of a pull-request link whose URL, external id, and
 /// source all agree.
-fn link_pull_request(link: &IssueLink) -> Option<(GitHubRepository, u64)> {
+pub(super) fn link_pull_request(link: &IssueLink) -> Option<(GitHubRepository, u64)> {
     let url = link.url.as_deref()?;
     let repository = GitHubRepository::from_slug(github_pull_request_repository(url)?)?;
     let external_id = link.external_id.as_deref()?;
@@ -483,7 +483,7 @@ fn link_pull_request(link: &IssueLink) -> Option<(GitHubRepository, u64)> {
     (number > 0 && url.ends_with(&format!("/pull/{number}"))).then_some((repository, number))
 }
 
-fn retry_delay_ms(failure: VerdictPublicationFailure, attempts: u32) -> u64 {
+pub(super) fn retry_delay_ms(failure: VerdictPublicationFailure, attempts: u32) -> u64 {
     let base = RETRY_BASE_MS.saturating_mul(1 << attempts.saturating_sub(1).min(10));
     let base = if failure == VerdictPublicationFailure::RateLimited {
         base.max(RETRY_RATE_LIMITED_MS)

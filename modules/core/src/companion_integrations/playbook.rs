@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use termloop_domain::{
     PlaybookActiveHours, PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookGateKind,
-    PlaybookMilestone, PlaybookPipeline, PlaybookStepProgress, PlaybookStepVerdict,
-    RoutineActionHandling, RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES,
-    TaskStatus, TrackerConfiguration,
+    PlaybookMilestone, PlaybookPipeline, PlaybookStepAction, PlaybookStepProgress,
+    PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode, StewardConfiguration,
+    TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus, TrackerConfiguration,
 };
 use termloop_store::PlaybookApply;
 
@@ -135,6 +135,11 @@ pub(crate) struct PlaybookMilestoneDraft {
         skip_serializing_if = "termloop_domain::PlaybookNoExit::is_default"
     )]
     pub(crate) on_no: termloop_domain::PlaybookNoExit,
+    /// Absent keeps what the stored step does; an empty list removes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) on_yes_actions: Option<Vec<PlaybookStepAction>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) on_no_actions: Option<Vec<PlaybookStepAction>>,
 }
 
 fn steward_delivery_is_default(value: &termloop_domain::PlaybookStewardDelivery) -> bool {
@@ -691,10 +696,11 @@ impl CoreRuntime {
         {
             return Err(CoreError::InvalidParams("milestoneIds".into()));
         }
-        // Each Task's path and entry counts would grow this bounded result; why
+        // Actions are done by TermLoop alone. Each Task's path and entry counts would grow this bounded result; why
         // one stopped is what a decision needs.
         if let Some(runtime) = runtime.as_object_mut() {
             runtime.remove("taskRoutes");
+            runtime.remove("actionRuns");
         }
         let mut detailed = detail_milestone_ids.iter().cloned().collect::<HashSet<_>>();
         for step in runtime["steps"].as_array_mut().into_iter().flatten() {
@@ -911,9 +917,49 @@ fn materialize_pipeline(
             check_id: draft.check_id.clone(),
             on_yes: draft.on_yes.clone(),
             on_no: draft.on_no.clone(),
+            on_yes_actions: step_actions(
+                "onYesActions",
+                draft,
+                draft.on_yes_actions.as_deref(),
+                current_milestone.map(|step| &step.on_yes_actions),
+            )?,
+            on_no_actions: step_actions(
+                "onNoActions",
+                draft,
+                draft.on_no_actions.as_deref(),
+                current_milestone.map(|step| &step.on_no_actions),
+            )?,
         });
     }
     Ok((milestones, changed))
+}
+
+/// One answer's actions as they are stored: the drafted ones, else those the
+/// step has.
+fn step_actions(
+    field: &str,
+    step: &PlaybookMilestoneDraft,
+    drafted: Option<&[PlaybookStepAction]>,
+    current: Option<&Vec<PlaybookStepAction>>,
+) -> Result<Vec<PlaybookStepAction>, CoreError> {
+    let Some(drafted) = drafted else {
+        return Ok(current.cloned().unwrap_or_default());
+    };
+    let actions = drafted
+        .iter()
+        .map(
+            |PlaybookStepAction::Comment { text }| PlaybookStepAction::Comment {
+                text: text.replace("\r\n", "\n"),
+            },
+        )
+        .collect::<Vec<_>>();
+    match termloop_domain::playbook_actions_problem(&actions) {
+        None => Ok(actions),
+        Some(problem) => Err(CoreError::InvalidParams(format!(
+            "{field} of step \"{}\": {problem}",
+            step.title
+        ))),
+    }
 }
 
 fn step_check_prompt(instructions: &str) -> Result<String, CoreError> {
@@ -1047,6 +1093,12 @@ fn playbook_projection(
         }
         if !value.on_no.is_default() {
             projected["onNo"] = json!(value.on_no);
+        }
+        if !value.on_yes_actions.is_empty() {
+            projected["onYesActions"] = json!(value.on_yes_actions);
+        }
+        if !value.on_no_actions.is_empty() {
+            projected["onNoActions"] = json!(value.on_no_actions);
         }
         Ok(projected)
     };

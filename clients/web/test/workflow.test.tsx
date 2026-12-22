@@ -50,6 +50,8 @@ const field = (label: string) => {
   const id = [...host.querySelectorAll<HTMLLabelElement>(".step-panel label")].find((value) => value.textContent!.startsWith(label))?.htmlFor;
   return id ? document.getElementById(id) as HTMLSelectElement : null;
 };
+const toggle = (label: string) => [...host.querySelectorAll<HTMLElement>(".step-toggle")].find((value) => value.textContent!.startsWith(label))!.querySelector("input")!;
+const comment = (answer: string) => host.querySelector<HTMLTextAreaElement>(`[aria-label="Comment on ${answer}"]`)!;
 const write = (value: HTMLElement, text: string) => act(async () => {
   const type = value.tagName === "SELECT" ? HTMLSelectElement : value.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement;
   Object.getOwnPropertyDescriptor(type.prototype, "value")!.set!.call(value, text);
@@ -61,18 +63,36 @@ describe("the flow", () => {
     await show({ project: MOBILE, admin: false });
     expect(host.querySelector(".flow-end.start")!.getAttribute("title")).toBe("Starts when a PR opens against main");
     const said = cards().map((card) => document.getElementById(card.querySelector("button")!.getAttribute("aria-describedby")!)!.textContent!);
-    expect(said[0]).toContain("If yes: 2 · Merged to main. If no: Code Fixer pushes a fix and the question is asked again. If it is not fixed: Stopped, needs a person.");
-    expect(said[1]).toContain("If no: wait, ask again.");
+    expect(said[0]).toContain("If yes: 2 · Merged to main. If no: Code Fixer pushes a fix and the question is asked again. If it is not fixed: posts a comment on the pull request, then Stopped, needs a person.");
+    expect(said[1]).toContain("If yes: posts a comment on the pull request, then 3 · Shipped to TestFlight. If no: wait, ask again.");
     expect(said[2]).toContain("If yes: Done. If no: 1 · PR review.");
     expect(cards().map((card) => card.querySelector(".flow-again") !== null)).toEqual([false, true, false]);
-    expect(host.querySelector(".flow-action")!.textContent).toBe("Code Fixerpushes a fix");
-    expect([...host.querySelectorAll(".flow-label")].map((label) => label.textContent).sort()).toEqual(["asks again", "no", "no", "not fixed"]);
+    expect([...host.querySelectorAll(".flow-action")].map((action) => action.textContent)).toEqual(["Code Fixerpushes a fixelse comments", "Posts a comment"]);
+    // Only what an agent does looks like an agent.
+    expect([...host.querySelectorAll(".flow-action")].map((action) => action.querySelector(".kind-automatic") !== null)).toEqual([true, false]);
+    expect([...host.querySelectorAll(".flow-label")].map((label) => label.textContent).sort()).toEqual(["asks again", "no", "no", "not fixed", "yes"]);
     expect(host.querySelectorAll(".flow-canvas .flow-line.next")).toHaveLength(4);
     // A zero is only read out.
-    expect([...host.querySelectorAll(".flow-count")].map((count) => count.textContent)).toEqual(["1 waiting", "1 change", "1 change"]);
-    expect(cards()[0]!.textContent).toContain("0 waiting");
+    expect([...host.querySelectorAll(".flow-count")].map((count) => count.textContent)).toEqual(["1 change", "1 change", "1 change"]);
+    expect(cards()[0]!.textContent).toContain("0 changes");
     expect(host.querySelector(".flow-end.stopped a")!.getAttribute("href")).toBe("#/projects/proj-mobile?attention&list");
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
+  });
+
+  it("tells who answers a step apart by more than colour, and names the kinds it has", async () => {
+    await show();
+    expect(cards().map((card) => card.querySelector(".kind-badge")!.textContent)).toEqual(["Agent, Working", "Automatic", "Agent", "Automatic", "Approval"]);
+    expect(cards().map((card) => card.querySelector(".flow-by")?.textContent ?? null)).toEqual(["PR Reviewer", null, "Environment Verifier", null, "release captain"]);
+    expect(cards().map((card) => card.querySelector(".kind-mark.working") !== null)).toEqual([true, false, false, false, false]);
+    const legend = host.querySelector(".flow-legend")!.textContent!;
+    for (const kind of ["An agent answers", "TermLoop reads it itself, no agent", "Needs a person's approval"]) expect(legend).toContain(kind);
+  });
+
+  it("names no kind the flow does not have", async () => {
+    await show({ project: MOBILE });
+    expect(host.querySelector(".flow-legend")!.textContent).not.toContain("approval");
+    await open(1);
+    expect(host.querySelector(".step-panel .kind-badge")!.textContent).toBe("Automatic");
   });
 
   it("marks the selected step's own lines, and draws no end nothing leads to", async () => {
@@ -88,7 +108,7 @@ describe("the flow", () => {
     await show({ project: MOBILE, admin: false });
     await open(0);
     const panel = host.querySelector(".step-panel")!;
-    expect(panel.textContent).toContain("Action on noCode Fixer pushes a fix");
+    expect(panel.textContent).toContain("Action on noCode Fixer pushes a fix. If it is not fixed, posts a comment:{{step}} answered {{answer}}.");
     expect(panel.querySelector("input, select, textarea")).toBeNull();
     expect(host.querySelector(".flow-insert")).toBeNull();
     for (const text of ["Save workflow", "Add step", "New Check"]) expect(button(text)).toBeUndefined();
@@ -105,11 +125,18 @@ describe("editing", () => {
     await open(0);
     await write(field("If no, go to")!, "stop");
     await write(field("Name")!, "Review");
-    await write(field("Action on no")!, "agent-code-fixer");
+    await write(field("On no, push a fix")!, "agent-code-fixer");
+    await press(toggle("On no, post"));
+    await press(toggle("On yes, post"));
+    await write(comment("no"), "Look, {{who}}.");
+    expect(host.querySelector(".step-panel [role=alert]")!.textContent).toContain("On no: The comment can only fill in {{step}} and {{answer}}.");
+    expect(button("Save workflow").disabled).toBe(true);
+    await write(comment("no"), "Look, @octocat.");
+    await press(toggle("On yes, post"));
     expect(host.textContent).toContain("Unsaved changes");
     await press(button("Save workflow"));
     const [first, ...rest] = PAYMENTS.playbook!.milestones;
-    expect(sent).toEqual([{ ...PAYMENTS.playbook!, milestones: [{ ...first, title: "Review", onNo: { kind: "stop" }, fixerTeamAgentId: "agent-code-fixer" }, ...rest] }]);
+    expect(sent).toEqual([{ ...PAYMENTS.playbook!, milestones: [{ ...first, title: "Review", onNo: { kind: "stop" }, fixerTeamAgentId: "agent-code-fixer", onNoActions: [{ kind: "comment", text: "Look, @octocat." }] }, ...rest] }]);
     expect(host.textContent).toContain("Saved.");
     expect(host.textContent).not.toContain("Unsaved changes");
     expect(cards()[0]!.textContent).toContain("Review");
@@ -144,7 +171,8 @@ describe("editing", () => {
     await show();
     await open(1);
     expect(field("Answered by")).toBeNull();
-    expect(field("Action on no")).toBeNull();
+    expect(field("On no, push a fix")).toBeNull();
+    expect(toggle("On no, post")).toBeDefined();
     expect((field("Branch") as unknown as HTMLInputElement).value).toBe("development");
     expect([...field("Check")!.options].map((option) => option.text)).toEqual(["Your own question", "Pull request merged into development (no agent)", "PR review", "PR is merged (no agent)", "CI is green (no agent)", "Release note written"]);
     await write(field("Check")!, "check-notes");
@@ -233,6 +261,14 @@ describe("in the dashboard", () => {
     expect(note.querySelector("b")).toBeNull();
     expect(host.querySelector(".route-note")!.textContent).toContain("Its path: PR review");
     expect(host.querySelector(".path-step.current")!.textContent).toContain("Stopped here");
+    expect([...host.querySelectorAll(".path-step .kind-badge")].map((badge) => badge.textContent)).toEqual(["Agent", "Automatic", "Agent"]);
+    // What its step did about the answer, and why another could not.
+    const did = host.querySelector('[aria-label="Comments of this step"]')!;
+    expect(did.textContent).toContain("PostedComment on no");
+    expect(did.querySelector("a")!.getAttribute("href")).toBe("https://github.com/acme/mobile-app/pull/238#issuecomment-1001");
+    await go(routeHref({ view: "change", projectId: "proj-mobile", taskId: "task-push" }));
+    await wait(20);
+    expect(host.querySelector('[aria-label="Comments of this step"]')!.textContent).toMatch(/Not postedComment on yes.*never posted as a person/);
     store.stop();
   });
 });

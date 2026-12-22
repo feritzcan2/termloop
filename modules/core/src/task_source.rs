@@ -17,6 +17,7 @@ mod observer;
 mod projection;
 mod proposal;
 mod pull_request;
+mod pull_request_actions;
 mod pull_request_landing;
 mod pull_request_verdicts;
 pub use observer::{
@@ -34,6 +35,9 @@ pub(crate) use pull_request::OwnPullRequest;
 pub use pull_request::{
     TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
     TaskSourceRefreshRequest,
+};
+pub use pull_request_actions::{
+    PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan,
 };
 pub use pull_request_landing::{FollowedTaskChange, PullRequestLandingObservation};
 pub use pull_request_verdicts::{

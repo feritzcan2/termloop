@@ -451,6 +451,11 @@ function exitsText(milestone: PlaybookMilestoneDto): string {
   return `${yes}${no}`;
 }
 
+/// What a step does once answered, beside its fixer.
+function actionsText({ onYesActions, onNoActions }: PlaybookMilestoneDto): string {
+  return `${onYesActions?.length ? ", comments on yes" : ""}${onNoActions?.length ? ", comments on no" : ""}`;
+}
+
 function playbookLines(result: PlaybookGetResult): string[] {
   const playbook = result.playbook;
   if (!playbook || playbook.milestones.length === 0) return ["No Playbook applied. Next: termloopctl playbook apply --project <id> --file <playbook.json> (start from: termloopctl playbook apply --print-example)"];
@@ -461,7 +466,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
       const decidedBy = milestone.gate === "human"
         ? `person (${plain(milestone.approver)})`
         : check ? `check ${check.kind}${check.baseBranch ? ` ${plain(check.baseBranch)}` : ""}` : milestone.teamAgentId ? `Team agent ${plain(milestone.teamAgentId)}` : "evaluator agent";
-      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}${milestone.fixerTeamAgentId ? `, fixed by Team agent ${plain(milestone.fixerTeamAgentId)}` : ""}, rechecked every ${milestone.retryDelaySeconds}s${exitsText(milestone)}`;
+      return `  ${index + 1}. ${plain(milestone.title)} [${plain(milestone.id)}], decided by ${decidedBy}${milestone.fixerTeamAgentId ? `, fixed by Team agent ${plain(milestone.fixerTeamAgentId)}` : ""}, rechecked every ${milestone.retryDelaySeconds}s${exitsText(milestone)}${actionsText(milestone)}`;
     }),
     "  Then: done.",
     ...(playbook.maxStepEntries === undefined ? [] : [`  Exits bring a Task into the same step at most ${playbook.maxStepEntries} time${playbook.maxStepEntries === 1 ? "" : "s"}.`]),

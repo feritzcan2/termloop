@@ -71,6 +71,12 @@ pub use change_rules::{
     PROTECTED_PATHS_DEFAULT, PROTECTED_PATHS_MAX, change_path_problem, fold_case,
     is_protected_path, valid_protected_path_pattern,
 };
+mod playbook_action;
+pub use playbook_action::{
+    PLAYBOOK_ACTION_COMMENT_MAX_BYTES, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionProblem,
+    PlaybookActionReason, PlaybookActionRun, PlaybookActionState, PlaybookStepAction,
+    PlaybookStepActionKind, playbook_action_comment, playbook_actions_problem,
+};
 mod playbook_fixer;
 pub use playbook_fixer::{
     FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES,

@@ -361,6 +361,38 @@ test("playbook runtime says where each Task stands and why it waits", async () =
   assert.deepEqual(client.calls.map((call) => call.method).sort(), ["playbook.get", "playbook.runtime", "task.list"]);
 });
 
+test("playbook show and apply carry a step's actions", async () => {
+  const [review, merged] = EXAMPLE_PLAYBOOK.milestones;
+  const acting = {
+    ...EXAMPLE_PLAYBOOK,
+    milestones: [
+      { ...review, onNoActions: [{ kind: "comment", text: "{{step}} said {{answer}}, @octocat" }] },
+      { ...merged, onYesActions: [] },
+    ],
+  };
+  const document = playbookDocumentFrom(JSON.stringify(acting));
+  assert.deepEqual(document.milestones[0].onNoActions, acting.milestones[0].onNoActions);
+  assert.equal("onYesActions" in document.milestones[0], false);
+  assert.deepEqual(document.milestones[1].onYesActions, []);
+  assert.deepEqual(playbookProblems(document), []);
+
+  const text = (value) => [{ kind: "comment", text: value }];
+  const problems = playbookProblems({ ...acting, milestones: [
+    { ...review, onYesActions: text("{{branch}}"), onNoActions: [{ kind: "fix" }] },
+    { ...merged, onYesActions: text("é".repeat(1025)), onNoActions: [...text("a"), ...text("b")] },
+  ] }).join("\n");
+  assert.match(problems, /step 1 .*: onYesActions\.text can only fill in/);
+  assert.match(problems, /step 1 .*: onNoActions\.kind must be "comment"; a fix is the step's fixerTeamAgentId/);
+  assert.match(problems, /step 2 .*: onYesActions\.text must be 1-2048 bytes/);
+  assert.match(problems, /step 2 .*: onNoActions: only one comment/);
+
+  const playbook = { ...acting, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
+  const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
+  const [, first, second] = shown.human.split("\n");
+  assert.match(first, /, comments on no$/);
+  assert.doesNotMatch(second, /comments/);
+});
+
 test("playbook show, apply and runtime know a step's exits", async () => {
   const [review, merged, verified] = EXAMPLE_PLAYBOOK.milestones;
   const branching = {

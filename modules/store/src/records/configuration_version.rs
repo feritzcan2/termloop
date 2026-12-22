@@ -420,6 +420,12 @@ fn playbook_milestone_snapshot(
     if !milestone.on_no.is_default() {
         snapshot["onNo"] = json!(milestone.on_no);
     }
+    if !milestone.on_yes_actions.is_empty() {
+        snapshot["onYesActions"] = json!(milestone.on_yes_actions);
+    }
+    if !milestone.on_no_actions.is_empty() {
+        snapshot["onNoActions"] = json!(milestone.on_no_actions);
+    }
     snapshot
 }
 

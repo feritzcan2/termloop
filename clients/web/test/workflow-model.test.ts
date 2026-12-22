@@ -4,6 +4,7 @@ import type { ControlConnection } from "../src/renderer/access/access-connection
 import { projectBoard, findChange } from "../src/renderer/model/board-model.js";
 import { decisionChoices } from "../src/renderer/model/decision-plan.js";
 import { addStep, applyCheck, askOwnQuestion, chooseExit, chooseStepEntries, exitChoice, moveStep, removeStep, stepCheck, workflowProblems, writeBaseBranch, writeQuestion } from "../src/renderer/model/workflow-draft.js";
+import { commentProblem, COMMENT_MAX_BYTES, writeComment } from "../src/renderer/model/workflow-actions.js";
 import { exitProblems, noTarget, yesTarget } from "../src/renderer/model/workflow-exits.js";
 import { flowLayout, flowLinePaths, ownPoints, type FlowBox, type FlowLayout } from "../src/renderer/model/workflow-flow.js";
 import { passedMilestoneCount, type ConnectionIdentity } from "../src/renderer/state/decision.js";
@@ -61,7 +62,7 @@ describe("the flow", () => {
     const [dx, dy] = [Math.sign(to.x - from.x) * .5, Math.sign(to.y - from.y) * .5];
     return { left: Math.min(from.x + dx, to.x - dx), right: Math.max(from.x + dx, to.x - dx), top: Math.min(from.y + dy, to.y - dy), bottom: Math.max(from.y + dy, to.y - dy) };
   });
-  const boxes = (flow: FlowLayout) => [flow.start, flow.done, ...flow.stopped ? [flow.stopped] : [], ...flow.steps, ...flow.steps.flatMap((step) => step.action ?? [])];
+  const boxes = (flow: FlowLayout) => [flow.start, flow.done, ...flow.stopped ? [flow.stopped] : [], ...flow.steps, ...flow.steps.flatMap((step) => [step.action ?? [], step.yesAction ?? []].flat())];
 
   function expectClean(flow: FlowLayout) {
     const solid = boxes(flow).map(rect);
@@ -112,6 +113,29 @@ describe("the flow", () => {
     expect(flowLayout(five, 500).steps[0]!.width).toBeGreaterThan(170);
   });
 
+  const CHECK = { kind: "pullRequestMerged", baseBranch: "main" } as const;
+  const COMMENT = [{ kind: "comment" as const, text: "Hi." }];
+
+  it("draws a step TermLoop reads itself smaller, on the same rail, and fits the usual five", () => {
+    const flow = flowLayout(steps({ id: "a", fixerTeamAgentId: "fixer", onNoActions: COMMENT }, { id: "b", check: CHECK, onYesActions: COMMENT }, { id: "c" }, { id: "d", check: CHECK }, { id: "e", gate: "human" }), 1110);
+    expectClean(flow);
+    expect(flow.width).toBeLessThanOrEqual(1110.5);
+    const [agent, , , automatic, person] = flow.steps;
+    expect(automatic!.height).toBeLessThan(agent!.height);
+    expect(automatic!.width).toBeLessThan(flow.steps[2]!.width);
+    expect(person!.height).toBe(agent!.height);
+    expect(new Set([flow.start, ...flow.steps, flow.done].map((box) => box.y + box.height / 2)).size).toBe(1);
+  });
+
+  it("puts a comment on a yes above its step, and one on a no between the step and its exit", () => {
+    const flow = flowLayout(steps({ id: "a", onYesActions: COMMENT, onNoActions: COMMENT, onNo: { kind: "stop" } }, { id: "b", onNoActions: COMMENT }), 1000);
+    expectClean(flow);
+    expect(flow.steps[0]!.yesAction!.y).toBeLessThan(flow.steps[0]!.y);
+    expect(drawn(flow)).toEqual([[0, "act", "yes"], [0, "no", "no"], [1, "no", "no"], [1, "again", "asks again"], [0, "no", "then"]]);
+    // The way on after a yes stays the rail.
+    expect(flow.lines.filter((line) => line.kind === "next")).toHaveLength(3);
+  });
+
   it("draws jumps ahead above the rail, jumps back below it, and a stop to its own end", () => {
     const flow = flowLayout(steps({ id: "a", onYes: goTo("c") }, { id: "b", onNo: goTo("a") }, { id: "c", onYes: { kind: "done" }, onNo: goTo("b") }, { id: "d", onNo: { kind: "stop" } }), 1400);
     expectClean(flow);
@@ -157,7 +181,8 @@ describe("the flow", () => {
         const other = () => goTo(`s${pick(count)}`);
         const [yes, no] = [pick(4), pick(4)];
         return {
-          id: `s${index}`, ...(pick(3) === 0 ? { fixerTeamAgentId: "fixer" } : {}),
+          id: `s${index}`, ...(pick(3) === 0 ? { check: CHECK } : pick(3) === 0 ? { fixerTeamAgentId: "fixer" } : {}),
+          ...(pick(3) === 0 ? { onYesActions: COMMENT } : {}), ...(pick(3) === 0 ? { onNoActions: COMMENT } : {}),
           ...(yes === 0 ? { onYes: { kind: "done" as const } } : yes === 1 ? { onYes: other() } : {}),
           ...(no === 0 ? { onNo: { kind: "stop" as const } } : no === 1 ? { onNo: other() } : {}),
         };
@@ -188,6 +213,12 @@ describe("editing a draft", () => {
     expect(chooseExit(chooseExit(base, "a", "yes", "step:c"), "a", "yes", "next")).toStrictEqual(base);
     expect(chooseStepEntries(chooseStepEntries(base, base, 5), base, 3)).toStrictEqual(base);
     expect(chooseStepEntries(FULL, FULL, 3).maxStepEntries).toBe(3);
+  });
+
+  it("accepts a comment as the server does", () => {
+    for (const text of [null, "Hi @octocat", "{{step}} {{answer}} }}", "a".repeat(COMMENT_MAX_BYTES)]) expect(commentProblem(text)).toBeNull();
+    for (const text of [" ", "{{branch}}", "{{ step }}", "{{step", "é".repeat(1_025)]) expect(commentProblem(text)).not.toBeNull();
+    expect(writeComment(writeComment(base, "a", "yes", "x"), "a", "yes", null)).toStrictEqual(base);
   });
 
   it("moves steps, and names an empty step and a send-back rule left behind", () => {
@@ -260,6 +291,14 @@ describe("saving a workflow", () => {
       savedPipelines: [{ name: "Old", milestones: [kept(FULL.milestones[2]!)] }],
       expectedPlaybookRevision: 6, expectedRevision: 40,
     });
+  });
+
+  it("says which actions were taken away, for an update that leaves them out keeps them", async () => {
+    const { workflow, sent } = port(ADMIN, (method) => method === "playbook.get" ? { playbook: FULL, stateRevision: 40 } : { playbook: FULL, stateRevision: 41 });
+    await workflow.save(writeComment(writeComment(FULL, "verify", "no", null), "verify", "yes", "Done."));
+    const [review, , verify] = (sent[1]!.params as PlaybookDto).milestones;
+    expect(verify).toMatchObject({ onNoActions: [], onYesActions: [{ kind: "comment", text: "Done." }] });
+    expect(review!.onNoActions).toEqual(FULL.milestones[0]!.onNoActions);
   });
 
   it("never overwrites a newer workflow, and passes on which step the server refused", async () => {

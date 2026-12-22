@@ -659,6 +659,8 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         check_id: None,
         on_yes: Default::default(),
         on_no: Default::default(),
+        on_yes_actions: Vec::new(),
+        on_no_actions: Vec::new(),
     };
     store
         .state

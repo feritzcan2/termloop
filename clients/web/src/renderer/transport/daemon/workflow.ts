@@ -1,6 +1,7 @@
 import { TermLoopControlError, type AccessDeviceScope, type PlaybookDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
+import { namingRemovedActions } from "../../model/workflow-actions.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
 import type { ChecksResult, WorkflowPort } from "../../state/workflow.js";
 import { updatePlaybook } from "./project-settings.js";
@@ -77,7 +78,7 @@ export function daemonWorkflow(current: () => Live | null, onChanged: () => void
       if (!workflowAllowed("playbook.update", live.connection.scope, live.identity)) return VIEW_ONLY;
       const edited = (playbook: PlaybookDto): PlaybookDto => ({
         ...playbook,
-        milestones: draft.milestones,
+        milestones: namingRemovedActions(playbook.milestones, draft.milestones),
         ...(draft.maxStepEntries === undefined ? {} : { maxStepEntries: draft.maxStepEntries }),
       });
       try {

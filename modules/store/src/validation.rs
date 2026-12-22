@@ -89,6 +89,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::playbook_fixer::runs_are_invalid,
     ),
     (
+        "playbook action runs",
+        super::records::playbook_action::runs_are_invalid,
+    ),
+    (
         "agent work",
         super::records::agent_work::records_are_invalid,
     ),

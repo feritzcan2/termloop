@@ -1,4 +1,6 @@
 import type { PlaybookMilestoneDto, PlaybookRuntimeResult, PlaybookStepAnswer } from "@termloop/contract/current";
+import { gateKind } from "./change-model.js";
+import { stepComment } from "./workflow-actions.js";
 import { noTarget, yesTarget, type ExitTarget } from "./workflow-exits.js";
 
 /** The workflow drawn left to right: Start, the steps and Done on one rail,
@@ -10,8 +12,9 @@ export const FLOW_UNITS_PER_REM = 14;
 export type FlowPoint = Readonly<{ x: number; y: number }>;
 export type FlowBox = Readonly<{ x: number; y: number; width: number; height: number }>;
 
-/** `next` is the rail itself; `again` leads from an Action back to its step. */
-export type FlowLineKind = "next" | PlaybookStepAnswer | "again";
+/** `next` is the rail itself; `act` leads to what a step does on a yes, and
+    `again` from what it does on a no back to the question. */
+export type FlowLineKind = "next" | PlaybookStepAnswer | "act" | "again";
 
 export type FlowLine = Readonly<{
   kind: FlowLineKind;
@@ -28,8 +31,10 @@ export type FlowLine = Readonly<{
 export type FlowStep = FlowBox & Readonly<{
   yes: ExitTarget;
   no: ExitTarget;
-  /** Below the step: the agent that acts on a no. */
+  /** Below the step: what it does on a no, before the exit. */
   action: FlowBox | null;
+  /** Above the step: what it does on a yes. */
+  yesAction: FlowBox | null;
 }>;
 
 export type FlowLayout = Readonly<{
@@ -47,23 +52,32 @@ export type FlowLayout = Readonly<{
 
 const EDGE = 4;
 const START_WIDTH = 100;
+const START_HEIGHT = 60;
 const END_WIDTH = 84;
 const END_HEIGHT = 44;
-const STEP_HEIGHT = 88;
+/** A step somebody answers, and one TermLoop reads itself: a checkpoint. */
+const STEP_HEIGHT = 86;
+const CHECKPOINT_HEIGHT = 60;
 /** Smallest and largest; in between they take the room there is. */
-const STEP_WIDTH = [140, 208] as const;
+const STEP_WIDTH = [141, 208] as const;
+const ACTING_WIDTH = [150, 208] as const;
+const CHECKPOINT_WIDTH = [116, 146] as const;
 const GAP = [36, 56] as const;
 /** Where the smallest does not fit either, the flow scrolls at this size. */
 const SCROLLING = 0.6;
 
 const LANE = 24;
 const LANE_CLEARANCE = 28;
-const ACTION_INSET = 28;
-const ACTION_HEIGHT = 40;
+const ACTION_INSET = 18;
+const FIX_HEIGHT = 38;
+const COMMENT_HEIGHT = 24;
+const YES_ACTION_GAP = 32;
+/** Room for the mark that hangs from a step that asks again. */
+const HANGING = 10;
 const ACTION_GAP = 46;
 const ACTION_CLEARANCE = 38;
 const LABEL_HEIGHT = 16;
-const LABEL_WIDTHS = { yes: 26, no: 24, "asks again": 62, "not fixed": 54 } as const;
+const LABEL_WIDTHS = { yes: 26, no: 24, "asks again": 62, "not fixed": 54, then: 30 } as const;
 
 /** One or more exits with the same answer to the same place: one line that
     the others join. `left` and `right` are in columns, a quarter column off
@@ -92,18 +106,22 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   const count = steps.length;
   const done = count;
   const stop = count + 1;
-  const ends = 2 * EDGE + START_WIDTH + END_WIDTH;
-  const smallest = ends + count * STEP_WIDTH[0] + (count + 1) * GAP[0];
-  const largest = ends + count * STEP_WIDTH[1] + (count + 1) * GAP[1];
+  const exits = steps.map((step, index) => {
+    const fixes = step.deterministicCheck === null && Boolean(step.fixerTeamAgentId);
+    const comments = { yes: stepComment(step, "yes") !== null, no: stepComment(step, "no") !== null };
+    const checkpoint = gateKind(step) === "deterministic";
+    return {
+      yes: yesTarget(steps, index), no: noTarget(steps, index), fixes, commentsYes: comments.yes, acts: fixes || comments.no,
+      actionHeight: (fixes ? FIX_HEIGHT : 0) + (comments.no ? COMMENT_HEIGHT : 0),
+      height: checkpoint ? CHECKPOINT_HEIGHT : STEP_HEIGHT,
+      range: fixes || comments.yes || comments.no ? ACTING_WIDTH : checkpoint ? CHECKPOINT_WIDTH : STEP_WIDTH,
+    };
+  });
+  const total = (at: 0 | 1) => 2 * EDGE + START_WIDTH + END_WIDTH + (count + 1) * GAP[at] + exits.reduce((sum, exit) => sum + exit.range[at], 0);
+  const [smallest, largest] = [total(0), total(1)];
   const size = room === null || room < smallest ? SCROLLING : Math.min(1, (room - smallest) / (largest - smallest));
-  const stepWidth = grow(STEP_WIDTH, size);
   const gap = grow(GAP, size);
 
-  const exits = steps.map((step, index) => ({
-    yes: yesTarget(steps, index),
-    no: noTarget(steps, index),
-    acts: step.deterministicCheck === null && Boolean(step.fixerTeamAgentId),
-  }));
   const above = new Map<string, Route>();
   const below = new Map<string, Route>();
   exits.forEach((exit, from) => {
@@ -125,24 +143,28 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   const lower = assignLanes([...below.values()]);
   const lanes = (routes: readonly Laned[]) => Math.max(0, ...routes.map((route) => route.lane + 1));
 
-  const top = EDGE + (upper.length ? LANE_CLEARANCE + (lanes(upper) - 1) * LANE + LABEL_HEIGHT / 2 : 0);
-  const bottom = top + STEP_HEIGHT;
-  const rail = top + STEP_HEIGHT / 2;
-  const anyAction = exits.some((exit) => exit.acts);
-  const firstLower = bottom + (anyAction ? ACTION_GAP + ACTION_HEIGHT + ACTION_CLEARANCE : LANE_CLEARANCE);
-  const upperY = (lane: number) => top - LANE_CLEARANCE - lane * LANE;
-  const lowerY = (lane: number) => firstLower + lane * LANE;
+  // Everything is centred on the rail, so its height follows from the tallest.
+  const over = Math.max(START_HEIGHT / 2, ...exits.map((exit) => exit.height / 2 + (exit.commentsYes ? YES_ACTION_GAP + COMMENT_HEIGHT : 0)));
+  const rail = EDGE + (upper.length ? LANE_CLEARANCE + (lanes(upper) - 1) * LANE + LABEL_HEIGHT / 2 : 0) + over;
 
-  const start: FlowBox = { x: EDGE, y: rail - 30, width: START_WIDTH, height: 60 };
-  const firstX = EDGE + START_WIDTH + gap;
-  const placed = exits.map(({ yes, no, acts }, index): FlowStep => {
-    const x = firstX + index * (stepWidth + gap);
+  const start: FlowBox = { x: EDGE, y: rail - START_HEIGHT / 2, width: START_WIDTH, height: START_HEIGHT };
+  let endX = EDGE + START_WIDTH + gap;
+  const placed = exits.map((exit): FlowStep => {
+    const [x, y, width] = [endX, rail - exit.height / 2, grow(exit.range, size)];
+    endX += width + gap;
+    const beside = { x: x + ACTION_INSET, width: width - 2 * ACTION_INSET };
     return {
-      yes, no, x, y: top, width: stepWidth, height: STEP_HEIGHT,
-      action: acts ? { x: x + ACTION_INSET, y: bottom + ACTION_GAP, width: stepWidth - 2 * ACTION_INSET, height: ACTION_HEIGHT } : null,
+      yes: exit.yes, no: exit.no, x, y, width, height: exit.height,
+      action: exit.acts ? { ...beside, y: y + exit.height + ACTION_GAP, height: exit.actionHeight } : null,
+      yesAction: exit.commentsYes ? { ...beside, y: y - YES_ACTION_GAP - COMMENT_HEIGHT, height: COMMENT_HEIGHT } : null,
     };
   });
-  const endX = firstX + count * (stepWidth + gap);
+  const lowEdge = (box: FlowBox) => box.y + box.height;
+  const bottom = Math.max(rail + START_HEIGHT / 2, ...placed.map(lowEdge));
+  const firstLower = Math.max(bottom + LANE_CLEARANCE, ...placed.flatMap((step) => step.action ? [lowEdge(step.action) + ACTION_CLEARANCE] : []));
+  const upperY = (lane: number) => rail - over - LANE_CLEARANCE - lane * LANE;
+  const lowerY = (lane: number) => firstLower + lane * LANE;
+
   const doneBox: FlowBox = { x: endX, y: rail - END_HEIGHT / 2, width: END_WIDTH, height: END_HEIGHT };
   const stopRoute = lower.find((route) => route.to === stop);
   const stopped: FlowBox | null = stopRoute || stoppedChanges > 0
@@ -151,21 +173,22 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   /** Where lines meet the top or bottom of a step: arrivals on its left,
       departures on its right, an Action's own lines between them. */
   const port = (step: FlowStep, side: "in" | "out", at: number, of: number, narrow: boolean) => {
-    const slots = narrow ? (of > 1 ? [10, 20] : [14]) : (of > 1 ? [step.width * .2, step.width * .34] : [step.width * .25]);
+    const slots = narrow ? (of > 1 ? [7, 14.5] : [10]) : (of > 1 ? [step.width * .2, step.width * .34] : [step.width * .25]);
     return step.x + (side === "in" ? slots[at]! : step.width - slots[of - 1 - at]!);
   };
+  const beside = (step: FlowStep, outer: boolean) => outer ? step.yesAction : step.action;
   /** Lines that nest do not cross: above, the outer one leaves first and
       arrives last; below it is the other way round, and a stop leaves last. */
   const departure = (routes: readonly Laned[], route: Laned, from: number) => {
     const outer = routes === upper;
     const order = routes.filter((other) => other.from.includes(from) && !(other.answer === "no" && !outer && placed[from]!.action))
       .sort((a, b) => outer ? b.lane - a.lane : Number(a.to === stop) - Number(b.to === stop) || a.lane - b.lane);
-    return port(placed[from]!, "out", order.indexOf(route), order.length, !outer && placed[from]!.action !== null);
+    return port(placed[from]!, "out", order.indexOf(route), order.length, beside(placed[from]!, outer) !== null);
   };
   const arrival = (routes: readonly Laned[], route: Laned) => {
     const outer = routes === upper;
     const order = routes.filter((other) => other.to === route.to).sort((a, b) => outer ? a.lane - b.lane : b.lane - a.lane);
-    return port(placed[route.to]!, "in", order.indexOf(route), order.length, !outer && placed[route.to]!.action !== null);
+    return port(placed[route.to]!, "in", order.indexOf(route), order.length, beside(placed[route.to]!, outer) !== null);
   };
   const label = (text: keyof typeof LABEL_WIDTHS, x: number, y: number) => ({ text, x, y, width: LABEL_WIDTHS[text], height: LABEL_HEIGHT });
 
@@ -176,43 +199,50 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   exits.forEach(({ yes }, index) => {
     if (yes.kind === "done" ? index === count - 1 : yes.kind === "step" && yes.index === index + 1) next(index, placed[index]!, placed[index + 1] ?? doneBox);
   });
-  for (const step of placed) {
-    if (!step.action) continue;
+  placed.forEach((step, index) => {
     const middle = step.x + step.width / 2;
-    const labelY = bottom + ACTION_GAP / 2 - 1;
-    const index = placed.indexOf(step);
-    lines.push({ kind: "no", step: index, points: [{ x: middle - 32, y: bottom }, { x: middle - 32, y: step.action.y }], joins: false, label: label("no", middle - 32, labelY - 2) });
-    lines.push({ kind: "again", step: index, points: [{ x: middle + 14, y: step.action.y }, { x: middle + 14, y: bottom }], joins: false, label: label("asks again", middle + 14, labelY + 2) });
-  }
+    if (step.yesAction) {
+      const from = lowEdge(step.yesAction);
+      lines.push({ kind: "act", step: index, points: [{ x: middle, y: step.y }, { x: middle, y: from }], joins: false, label: label("yes", middle, (step.y + from) / 2 + 2) });
+    }
+    if (!step.action) return;
+    const from = lowEdge(step);
+    const labelY = from + ACTION_GAP / 2 - 1;
+    // A comment is no new answer: it is asked again only where the no waits.
+    const asksAgain = exits[index]!.fixes || step.no.kind === "stay";
+    const x = asksAgain ? middle - 32 : middle;
+    lines.push({ kind: "no", step: index, points: [{ x, y: from }, { x, y: step.action.y }], joins: false, label: label("no", x, labelY - 2) });
+    if (asksAgain) lines.push({ kind: "again", step: index, points: [{ x: middle + 14, y: step.action.y }, { x: middle + 14, y: from }], joins: false, label: label("asks again", middle + 14, labelY + 2) });
+  });
   for (const route of upper) {
     const y = upperY(route.lane);
     const target = placed[route.to];
-    const end = target ? { x: arrival(upper, route), y: top } : { x: doneBox.x + doneBox.width / 2, y: doneBox.y };
+    const end = target ? { x: arrival(upper, route), y: target.y } : { x: doneBox.x + doneBox.width / 2, y: doneBox.y };
     for (const from of route.from) {
       const x = departure(upper, route, from);
-      lines.push({ kind: route.answer, step: from, points: [{ x, y: top }, { x, y }, { x: end.x, y }, end], joins: from !== Math.min(...route.from), label: label(route.answer, x + 12 + LABEL_WIDTHS[route.answer] / 2, y) });
+      lines.push({ kind: route.answer, step: from, points: [{ x, y: placed[from]!.y }, { x, y }, { x: end.x, y }, end], joins: from !== Math.min(...route.from), label: label(route.answer, x + 12 + LABEL_WIDTHS[route.answer] / 2, y) });
     }
   }
   for (const route of lower) {
     const y = lowerY(route.lane);
-    const tail = route.to === stop ? [{ x: endX, y }] : [{ x: arrival(lower, route), y }, { x: arrival(lower, route), y: bottom }];
+    const tail = route.to === stop ? [{ x: endX, y }] : [{ x: arrival(lower, route), y }, { x: arrival(lower, route), y: lowEdge(placed[route.to]!) }];
     for (const from of route.from) {
-      // What an Action could not fix leaves from the Action.
+      // After an Action the exit leaves from it.
       const action = route.answer === "no" ? placed[from]!.action : null;
       const x = action ? action.x + action.width / 2 : departure(lower, route, from);
-      const y0 = action ? action.y + action.height : bottom;
+      const y0 = lowEdge(action ?? placed[from]!);
       const away = 12 + LABEL_WIDTHS[route.answer] / 2;
       lines.push({
         kind: route.answer, step: from, points: [{ x, y: y0 }, { x, y }, ...tail],
         joins: from !== (route.to === stop ? Math.min(...route.from) : Math.max(...route.from)),
-        label: action ? label("not fixed", x, y0 + 15) : label(route.answer, route.to === stop ? x + away : x - away, y),
+        label: action ? label(exits[from]!.fixes ? "not fixed" : "then", x, y0 + 15) : label(route.answer, route.to === stop ? x + away : x - away, y),
       });
     }
   }
 
   const lowest = Math.max(
-    bottom,
-    anyAction ? bottom + ACTION_GAP + ACTION_HEIGHT : 0,
+    bottom + HANGING,
+    ...placed.flatMap((step) => step.action ? [lowEdge(step.action)] : []),
     lower.length ? lowerY(lanes(lower) - 1) + LABEL_HEIGHT / 2 : 0,
     stopped ? stopped.y + stopped.height : 0,
   );
@@ -259,12 +289,23 @@ export function flowLinePaths(points: readonly FlowPoint[]): Readonly<{ line: st
 
 /** How many open changes stand at each step, are done, and are stopped. Null
     when the server's view of the Project could not be read. */
-export type FlowCounts = Readonly<{ steps: ReadonlyMap<string, number>; done: number; stopped: number }>;
+export type FlowCounts = Readonly<{
+  steps: ReadonlyMap<string, number>;
+  done: number;
+  stopped: number;
+  /** Steps an agent is answering now, and steps whose fixer is at work. */
+  answering: ReadonlySet<string>;
+  fixing: ReadonlySet<string>;
+}>;
 
 export function flowCounts(runtime: PlaybookRuntimeResult | null): FlowCounts | null {
   return runtime && {
     steps: new Map(runtime.steps.map((step) => [step.milestoneId, step.waitingTaskIds.length])),
     done: runtime.doneTaskIds.length,
     stopped: runtime.stoppedTasks?.length ?? 0,
+    answering: new Set(runtime.steps
+      .filter((step) => runtime.evaluations.some((run) => run.routineId === step.routineId && run.sessionId !== null && !run.reason))
+      .map((step) => step.milestoneId)),
+    fixing: new Set((runtime.fixerRuns ?? []).filter((run) => run.outcome === "inProgress").map((run) => run.milestoneId)),
   };
 }

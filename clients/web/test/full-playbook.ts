@@ -9,6 +9,7 @@ export const FULL_STEP: Required<PlaybookMilestoneDto> = {
   activeHours: { startMinute: 540, endMinute: 1_080, timeZone: "Europe/Istanbul", weekdays: ["monday"] },
   onEnter: { delaySeconds: 30, instruction: "Say hello." }, stewardDelivery: "everyCheck", checkId: "check-1",
   onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "pr-review" },
+  onYesActions: [{ kind: "comment", text: "{{step}} is done." }], onNoActions: [{ kind: "comment", text: "Please look." }],
 };
 export const CHECK_STEP: PlaybookMilestoneDto = { ...FULL_STEP, id: "merged", title: "Merged", routineId: "routine-merged", rewind: null, activeHours: null, evaluatorModels: null, deterministicCheck: { kind: "pullRequestMerged", baseBranch: "main" } };
 export const FULL: Required<PlaybookDto> = {

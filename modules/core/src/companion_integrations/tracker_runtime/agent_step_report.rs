@@ -318,33 +318,21 @@ impl CoreRuntime {
                 waiting_since_epoch_ms: None,
             };
             let route_move = self.planned_exit(&project_id, &answer, false, now_epoch_ms);
+            let actions = self.planned_actions(&project_id, &answer, false, now_epoch_ms);
             let takes_exit = route_move.is_some();
             answers.push(answer);
             let revision = self.store.revision();
-            match route_move {
-                Some(route_move) => self
-                    .store
-                    .take_playbook_exit(
-                        &self.write_authority,
-                        &project_id,
-                        &task_id,
-                        answers,
-                        route_move,
-                        revision,
-                    )
-                    .map_err(store_error)?,
-                None => {
-                    self.store
-                        .replace_task_playbook_progress(
-                            &self.write_authority,
-                            &project_id,
-                            &task_id,
-                            answers,
-                            revision,
-                        )
-                        .map_err(store_error)?;
-                }
-            }
+            self.store
+                .settle_playbook_answer(
+                    &self.write_authority,
+                    &project_id,
+                    &task_id,
+                    answers,
+                    route_move,
+                    actions,
+                    revision,
+                )
+                .map_err(store_error)?;
             self.pending_playbook_steward_requests
                 .release(&task_id, &milestone.id);
             // A check claimed before this verdict must not land afterwards

@@ -15,6 +15,7 @@ import type {
   TeamAgentDto,
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import { stepActionRuns, type ActionRunView } from "./action-model.js";
 import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
@@ -74,6 +75,8 @@ export type StepView = Readonly<{
   decisionReason: string;
   /** The agent that changes the pull request after this step was blocked. */
   fixer: StepFixerView | null;
+  /** What the step did about its answers beside that, the newest first. */
+  actions: readonly ActionRunView[];
   /** On the change's own path. Null when the server keeps no path for it:
       the steps are then walked in order. */
   walked: boolean | null;
@@ -413,6 +416,7 @@ export function changeView(
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),
       fixer: stepFixer(milestone, task.id, snapshot, agents, repository),
+      actions: stepActionRuns(milestone.id, task.id, snapshot, candidate ? httpsUrl(candidate.url) : null),
       walked,
     };
   });

@@ -140,6 +140,10 @@ struct CurrentState {
     /// any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     playbook_fixer_runs: Vec<termloop_domain::PlaybookFixerRunRecord>,
+    /// What steps did or have to do about their answers. Omitted when there
+    /// was none, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_action_runs: Vec<termloop_domain::PlaybookActionRun>,
     /// Work people asked Team agents for, in the order it was asked. Omitted
     /// when there was none, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -252,6 +256,7 @@ impl Default for CurrentState {
             project_run_environments: vec![],
             project_run_caches: vec![],
             playbook_fixer_runs: vec![],
+            playbook_action_runs: vec![],
             agent_work: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],

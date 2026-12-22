@@ -944,6 +944,14 @@ impl CoreRuntime {
                 completed_at_epoch_ms,
             )
         });
+        let actions = answers.first().filter(|_| answered).map(|answer| {
+            self.planned_actions(
+                &assignment.project_id,
+                answer,
+                for_fixer,
+                completed_at_epoch_ms,
+            )
+        });
         let exit_taken = route_move.as_ref().map(|moved| moved.taken.clone());
         let step_answers = answers
             .iter()
@@ -1178,6 +1186,7 @@ impl CoreRuntime {
                         record
                     }),
                 route_move,
+                actions.unwrap_or_default(),
                 self.store.revision(),
             )
             .map_err(verdict_not_recorded)?;
@@ -1371,6 +1380,7 @@ impl CoreRuntime {
         }
         self.project_routes(playbook, &mut view);
         self.project_playbook_fixers(&project_id, &mut view);
+        self.project_playbook_actions(&project_id, &mut view);
         Ok(view)
     }
 }
@@ -1654,6 +1664,8 @@ pub(crate) mod tests {
             check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
+            on_yes_actions: Vec::new(),
+            on_no_actions: Vec::new(),
         }
     }
 

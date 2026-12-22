@@ -98,6 +98,8 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             check_id: None,
             on_yes: Default::default(),
             on_no: Default::default(),
+            on_yes_actions: Vec::new(),
+            on_no_actions: Vec::new(),
         }],
         updated_at_epoch_ms: 1,
         watches: Vec::new(),
@@ -595,6 +597,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
             routine.clone(),
             Some(receipt.clone()),
             None,
+            Vec::new(),
             revision,
         )
         .unwrap();
@@ -622,6 +625,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
             mismatched,
             None,
             None,
+            Vec::new(),
             before_revision,
         ),
         Err(StoreError::NotFound | StoreError::ConstraintViolation)
@@ -1662,12 +1666,13 @@ fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
     let blocked = answer("task-1", PlaybookStepVerdict::Blocked);
     let revision = store.revision();
     assert!(matches!(
-        store.take_playbook_exit(
+        store.settle_playbook_answer(
             &authority,
             "project-a",
             "task-1",
             vec![blocked.clone()],
-            route_move.clone(),
+            Some(route_move.clone()),
+            Vec::new(),
             revision - 1,
         ),
         Err(StoreError::RevisionConflict)
@@ -1675,12 +1680,13 @@ fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
     // Another Task's move is refused as a whole.
     assert!(
         store
-            .take_playbook_exit(
+            .settle_playbook_answer(
                 &authority,
                 "project-a",
                 "task-2",
                 vec![answer("task-2", PlaybookStepVerdict::Blocked)],
-                route_move.clone(),
+                Some(route_move.clone()),
+                Vec::new(),
                 revision,
             )
             .is_err()
@@ -1688,12 +1694,13 @@ fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
     assert_eq!(store.revision(), revision);
     assert!(store.playbook_task_routes().is_empty());
     store
-        .take_playbook_exit(
+        .settle_playbook_answer(
             &authority,
             "project-a",
             "task-1",
             vec![blocked.clone()],
-            route_move.clone(),
+            Some(route_move.clone()),
+            Vec::new(),
             revision,
         )
         .unwrap();
@@ -1748,4 +1755,91 @@ fn a_projects_checks_reload_and_leave_with_the_project() {
         .unwrap();
     assert!(store.playbook_checks("p").is_none());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
+    use termloop_domain::{
+        PlaybookActionReason, PlaybookActionRun, PlaybookActionState, PlaybookStepActionKind,
+        PlaybookStepAnswer,
+    };
+    let (path, mut store, authority) = project_with_pipeline("action");
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("ction_runs")
+    );
+    let run = |id: &str, task: &str| PlaybookActionRun {
+        id: id.into(),
+        project_id: "project-a".into(),
+        task_id: task.into(),
+        milestone_id: "dev-merge".into(),
+        milestone_title: "Merged".into(),
+        entry: 0,
+        head_commit: "a".repeat(40),
+        answer: PlaybookStepAnswer::No,
+        kind: PlaybookStepActionKind::Comment,
+        created_at_epoch_ms: 10,
+        state: PlaybookActionState::Waiting,
+        reason: None,
+        attempts: 0,
+        last_attempt_at_epoch_ms: None,
+        unconfirmed: false,
+        comment_id: None,
+        finished_at_epoch_ms: None,
+    };
+    for id in ["run-1", "run-2"] {
+        let revision = store.revision();
+        store
+            .settle_playbook_answer(
+                &authority,
+                "project-a",
+                "task-1",
+                vec![answer("task-1", PlaybookStepVerdict::Blocked)],
+                None,
+                vec![run(id, "task-1")],
+                revision,
+            )
+            .unwrap();
+    }
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_action_runs(), [run("run-1", "task-1")]);
+    let failed = PlaybookActionRun {
+        state: PlaybookActionState::Failed,
+        reason: Some(PlaybookActionReason::Rejected),
+        attempts: 1,
+        last_attempt_at_epoch_ms: Some(11),
+        finished_at_epoch_ms: Some(12),
+        ..run("run-1", "task-1")
+    };
+    store
+        .update_playbook_action_run(&authority, failed.clone())
+        .unwrap();
+    // What has ended does not start again.
+    assert!(
+        store
+            .update_playbook_action_run(&authority, run("run-1", "task-1"))
+            .is_err()
+    );
+    // Room is made from what ended for other Tasks, never from this one.
+    let max = termloop_domain::PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX;
+    let mut state = store.state.clone();
+    for index in 1..=max {
+        let mut next = run(&format!("more-{index}"), "task-2");
+        next.entry = index as u32;
+        super::super::records::playbook_action::add_runs(&mut state, vec![next]);
+    }
+    assert_eq!(state.playbook_action_runs.len(), max);
+    assert!(
+        state
+            .playbook_action_runs
+            .iter()
+            .all(|run| run.task_id == "task-2")
+    );
+    store
+        .delete_project_and_related_records(&authority, "project-a")
+        .unwrap();
+    assert!(store.playbook_action_runs().is_empty());
+    let _ = std::fs::remove_file(&path);
 }

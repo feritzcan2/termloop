@@ -18341,7 +18341,19 @@
           "pattern": "^[a-z0-9-]{1,64}$"
         },
         "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
-        "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
+        "onNo": { "$ref": "#/$defs/playbookNoExitDto" },
+        "onYesActions": {
+          "description": "What TermLoop does once this step was answered yes. Absent when there is nothing.",
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        },
+        "onNoActions": {
+          "description": "What TermLoop does once the step's no is final for the commit: at once for a step without a fixer, else only when the fixer has no turn left. The fixer itself stays fixerTeamAgentId. Absent when there is nothing.",
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        }
       }
     },
     "playbookMilestoneDraftDto": {
@@ -18476,7 +18488,19 @@
           "pattern": "^[a-z0-9-]{1,64}$"
         },
         "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
-        "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
+        "onNo": { "$ref": "#/$defs/playbookNoExitDto" },
+        "onYesActions": {
+          "description": "What TermLoop does once this step was answered yes, at most one action of each kind. Absent keeps what the stored step of this id has; an empty list removes it.",
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        },
+        "onNoActions": {
+          "description": "What TermLoop does once the step's no is final for the commit, at most one action of each kind. Absent keeps what the stored step of this id has; an empty list removes it. The fixer is fixerTeamAgentId, not an entry here.",
+          "type": "array",
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        }
       }
     },
     "playbookPipelineDraftDto": {
@@ -18501,6 +18525,80 @@
           },
           "maxItems": 24
         }
+      }
+    },
+    "playbookStepActionKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepActionKind",
+      "description": "comment: posts text on the change's pull request as the server's GitHub App.",
+      "type": "string",
+      "enum": ["comment"]
+    },
+    "playbookStepActionDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepActionDto",
+      "description": "Something TermLoop does when a step is answered. It never changes the answer or where the Task goes.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "text": {
+          "description": "Present exactly for comment: the Markdown an admin wrote, posted as it is. {{step}} becomes the step's title and {{answer}} yes or no; any other {{...}} is refused.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "x-utf8-max-bytes": 2048
+        }
+      }
+    },
+    "playbookActionState": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionState",
+      "description": "waiting: not done yet, and tried again by itself; reason says what it waits for, if anything. failed: it is not tried again.",
+      "type": "string",
+      "enum": ["waiting", "done", "failed"]
+    },
+    "playbookActionReason": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionReason",
+      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has no GitHub App on the repository, and nothing is posted as a person. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. The rest is what GitHub answered.",
+      "type": "string",
+      "enum": [
+        "publishingOff",
+        "githubAppNotInstalled",
+        "permissionDenied",
+        "credentialsInvalid",
+        "rateLimited",
+        "providerUnavailable",
+        "notFound",
+        "rejected",
+        "malformedResponse",
+        "outcomeUnknown",
+        "headMoved",
+        "actionRemoved",
+        "pullRequestUnavailable"
+      ]
+    },
+    "playbookActionRunDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionRunDto",
+      "description": "One action of one answer about one commit of a Task's pull request. It runs at most once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "milestoneId", "milestoneTitle", "kind", "answer", "headCommit", "state", "createdAtEpochMs"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneTitle": { "description": "The step's title when it was answered.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "headCommit": { "type": "string", "minLength": 40, "maxLength": 64 },
+        "state": { "$ref": "#/$defs/playbookActionState" },
+        "reason": { "$ref": "#/$defs/playbookActionReason" },
+        "createdAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "commentId": { "description": "GitHub's id of the posted comment.", "type": "integer", "minimum": 1, "x-rust-type": "u64" }
       }
     },
     "playbookYesExitDto": {
@@ -19388,6 +19486,12 @@
           "type": "array",
           "maxItems": 4096,
           "items": { "$ref": "#/$defs/playbookFixerWaitDto" }
+        },
+        "actionRuns": {
+          "description": "What the steps' actions did or wait for, the newest first. Absent when there was none.",
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/playbookActionRunDto" }
         },
         "processingTaskIds": {
           "description": "Every Task whose own Playbook step check is running. Each Task is checked independently.",
