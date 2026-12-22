@@ -22,6 +22,11 @@ pub const RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS: u32 = 600;
 pub const RUN_TOTAL_MIN_SECONDS: u32 = 300;
 pub const RUN_TOTAL_MAX_SECONDS: u32 = 7_200;
 pub const RUN_TOTAL_DEFAULT_SECONDS: u32 = 1_800;
+/// What `/workspace` and the home directory of one run may hold together when
+/// they are on disk.
+pub const RUN_DISK_MIN_MB: u32 = 1_024;
+pub const RUN_DISK_MAX_MB: u32 = 524_288;
+pub const RUN_DISK_DEFAULT_MB: u32 = 20_480;
 pub const RUN_SETUP_COMMANDS_MAX: usize = 10;
 pub const RUN_SETUP_COMMAND_MAX_BYTES: usize = 1_000;
 
@@ -34,6 +39,18 @@ pub enum RunNetwork {
     /// Everything the container engine's plain bridge reaches, which includes
     /// the server's own network. There is no allow-list.
     Open,
+}
+
+/// Where a run's `/workspace` and home directory are kept.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunWorkspaceStorage {
+    /// In the container's own memory, within its limit.
+    #[default]
+    Memory,
+    /// In volumes of the container engine made for the run and removed with
+    /// it. The daemon watches their size; the engine does not cap it.
+    Disk,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,6 +75,12 @@ pub struct ProjectRunEnvironment {
     /// [`FIXER_ATTEMPTS_DEFAULT`]; zero starts none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixer_attempts_max: Option<u32>,
+    /// `None` is [`RunWorkspaceStorage::Memory`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_storage: Option<RunWorkspaceStorage>,
+    /// `None` is [`RUN_DISK_DEFAULT_MB`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_mb: Option<u32>,
 }
 
 impl ProjectRunEnvironment {
@@ -75,6 +98,8 @@ impl ProjectRunEnvironment {
             setup_commands: vec![],
             protected_paths: None,
             fixer_attempts_max: None,
+            workspace_storage: None,
+            disk_mb: None,
         }
     }
 
@@ -88,12 +113,22 @@ impl ProjectRunEnvironment {
         self.fixer_attempts_max.unwrap_or(FIXER_ATTEMPTS_DEFAULT)
     }
 
-    /// Only what decides how commands run: changing the rules for changes
-    /// does not end the runs under way.
+    pub fn effective_workspace_storage(&self) -> RunWorkspaceStorage {
+        self.workspace_storage.unwrap_or_default()
+    }
+
+    pub fn effective_disk_mb(&self) -> u32 {
+        self.disk_mb.unwrap_or(RUN_DISK_DEFAULT_MB)
+    }
+
+    /// Only what decides how commands run, a default like the same value
+    /// chosen: changing the rules for changes does not end the runs under way.
     pub fn for_commands(&self) -> Self {
         Self {
             protected_paths: None,
             fixer_attempts_max: None,
+            workspace_storage: Some(self.effective_workspace_storage()),
+            disk_mb: Some(self.effective_disk_mb()),
             ..self.clone()
         }
     }
@@ -136,6 +171,12 @@ impl ProjectRunEnvironment {
                 self.total_seconds,
                 RUN_TOTAL_MIN_SECONDS,
                 RUN_TOTAL_MAX_SECONDS,
+            ),
+            (
+                "diskMb",
+                self.effective_disk_mb(),
+                RUN_DISK_MIN_MB,
+                RUN_DISK_MAX_MB,
             ),
         ] {
             if !(min..=max).contains(&value) {
@@ -319,7 +360,9 @@ mod tests {
         assert!(environment().is_valid());
         assert!(ProjectRunEnvironment::unconfigured("project").is_valid());
         type Change = fn(&mut ProjectRunEnvironment);
-        let changes: [Change; 17] = [
+        let changes: [Change; 19] = [
+            |value| value.disk_mb = Some(RUN_DISK_MIN_MB - 1),
+            |value| value.disk_mb = Some(RUN_DISK_MAX_MB + 1),
             |value| value.protected_paths = Some(vec!["../x".into()]),
             |value| value.protected_paths = Some(vec!["a".into(); PROTECTED_PATHS_MAX + 1]),
             |value| value.fixer_attempts_max = Some(FIXER_ATTEMPTS_LIMIT + 1),
@@ -343,5 +386,16 @@ mod tests {
             change(&mut value);
             assert!(!value.is_valid(), "change {index}");
         }
+    }
+
+    #[test]
+    fn choosing_a_default_changes_nothing_for_a_run_under_way() {
+        let mut chosen = environment();
+        chosen.workspace_storage = Some(RunWorkspaceStorage::Memory);
+        chosen.disk_mb = Some(RUN_DISK_DEFAULT_MB);
+        assert_ne!(chosen, environment());
+        assert_eq!(chosen.for_commands(), environment().for_commands());
+        chosen.workspace_storage = Some(RunWorkspaceStorage::Disk);
+        assert_ne!(chosen.for_commands(), environment().for_commands());
     }
 }

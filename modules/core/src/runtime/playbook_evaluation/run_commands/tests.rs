@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use termloop_domain::{
-    PlaybookStepVerdict, ProcessDescriptor, RunNetwork, SessionKind, SessionRecord,
+    PlaybookStepVerdict, ProcessDescriptor, RunNetwork, RunWorkspaceStorage, SessionKind,
+    SessionRecord,
 };
 
 use super::*;
@@ -319,6 +320,7 @@ fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
         (RunContainerFailure::ImageMissing, RUN_IMAGE_MISSING),
         (RunContainerFailure::CreateFailed, RUN_CONTAINER_FAILED),
         (RunContainerFailure::CopyFailed, RUN_CONTAINER_FAILED),
+        (RunContainerFailure::DiskLimit, RUN_DISK_LIMIT),
     ] {
         let mut run = Run::new("run");
         run.enable();
@@ -423,6 +425,54 @@ fn a_run_loses_its_commands_with_the_permission_or_the_environment() {
     }
     // An agent that only reads never had any.
     assert!(Run::started("read").refused("first-token"));
+}
+
+#[test]
+fn a_run_over_its_disk_budget_ends_and_its_step_waits_with_the_reason() {
+    let mut run = Run::started("run");
+    let container = run.runtime.run_container_of("first-token").unwrap();
+    // Nobody but the run itself, and only once it is over, ends it.
+    run.runtime.end_run_over_disk_limit("first-token");
+    run.runtime.end_run_over_disk_limit("no-token");
+    assert!(!run.refused("first-token"));
+
+    container.go_over_disk_budget();
+    assert_eq!(
+        container.run_command("true", None),
+        Err(RunCommandRefusal::DiskLimit)
+    );
+    run.runtime.end_run_over_disk_limit("first-token");
+    assert!(run.refused("first-token"));
+    assert!(run.runtime.playbook_evaluation.evaluations.is_empty());
+    let waits = run
+        .runtime
+        .playbook_evaluation
+        .waiting
+        .values()
+        .map(|wait| wait.reason.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(waits, [RUN_DISK_LIMIT]);
+    // No verdict was recorded for the change, and its container is handed
+    // over for removal like any ended run's.
+    assert!(run.runtime.store.playbook_step_progress().is_empty());
+    run.runtime
+        .playbook_evaluation
+        .workspaces
+        .leases
+        .get_mut("first")
+        .unwrap()
+        .session_id = None;
+    assert!(run.runtime.release_ended_evaluation_workspaces());
+    assert_eq!(run.runtime.take_ended_run_containers().len(), 1);
+    // It is not tried again at once, but it is when an admin saves the
+    // environment.
+    assert!(
+        claim(&mut run.runtime, &run.project, "spin")
+            .capability
+            .is_none()
+    );
+    run.enable();
+    assert!(run.claim("next").capability.is_some());
 }
 
 #[test]
@@ -557,6 +607,8 @@ fn the_configuration_is_validated_and_revision_checked() {
                     .collect()
             ),
             fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
+            workspace_storage: Some(RunWorkspaceStorage::Memory),
+            disk_mb: Some(termloop_domain::RUN_DISK_DEFAULT_MB),
             ..configuration(&project)
         })
         .unwrap()
@@ -571,6 +623,8 @@ fn the_configuration_is_validated_and_revision_checked() {
     let mut fixing = configuration(&project);
     fixing.protected_paths = Some(vec!["deploy/**".into()]);
     fixing.fixer_attempts_max = Some(0);
+    fixing.workspace_storage = Some(RunWorkspaceStorage::Disk);
+    fixing.disk_mb = Some(50_000);
     let revision = run.runtime.state_revision();
     set(&mut run, revision, &fixing).unwrap();
     let revision = run.runtime.state_revision();
@@ -578,6 +632,8 @@ fn the_configuration_is_validated_and_revision_checked() {
     let kept = get(&mut run)["configuration"].clone();
     assert_eq!(kept["protectedPaths"], json!(["deploy/**"]));
     assert_eq!(kept["fixerAttemptsMax"], 0);
+    assert_eq!(kept["workspaceStorage"], "disk");
+    assert_eq!(kept["diskMb"], 50_000);
     let revision = run.runtime.state_revision();
     for (paths, attempts, field) in [
         (vec!["/etc/**".to_owned()], 1, "protectedPaths: "),

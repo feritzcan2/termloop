@@ -1,7 +1,7 @@
 # Task Playbook evaluation: running commands
 
 - id: `builtin.agent.playbook-evaluator-run-environment`
-- version: `1`
+- version: `2`
 
 ## Running commands
 
@@ -14,10 +14,13 @@ stays limited as described above; never try to build or test with it.
   stands at, without its Git data. Every command starts there. Changes made in
   it are discarded with the container, so change what a build needs, but never
   present such a change as part of the pull request.
-- Only `/workspace`, `$HOME`, and `/tmp` can be written. They are kept in
-  memory and share the container's {{memory_mb}} MB with everything it runs;
-  `/workspace` and `$HOME` hold at most {{folder_mb}} MB each. There is no root,
-  and no credential of any kind.
+- Only `/workspace`, `$HOME`, and `/tmp` can be written. There is no root, and
+  no credential of any kind.
+- Storage: {{storage}}. With `memory` all three folders share the container's
+  {{memory_mb}} MB with everything it runs, and `/workspace` and `$HOME` hold at
+  most {{folder_mb}} MB each. With `disk` only `/tmp` is in that memory;
+  `/workspace` and `$HOME` may hold {{disk_mb}} MB together, and a run that uses
+  more is stopped at once and can run nothing more.
 - Network: {{network}}. With `none` nothing can be downloaded: a command that
   needs a dependency the image or the setup did not provide fails for that
   reason, not because of the change.

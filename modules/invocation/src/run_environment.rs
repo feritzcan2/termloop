@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 1,
+    version: 2,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -23,6 +23,8 @@ const SETUP_COMMAND_SHOWN_MAX_BYTES: usize = 300;
 pub struct PlaybookEvaluatorRunEnvironment {
     pub network: termloop_domain::RunNetwork,
     pub memory_mb: u32,
+    pub storage: termloop_domain::RunWorkspaceStorage,
+    pub disk_mb: u32,
     pub command_timeout_seconds: u32,
     pub commands_max: u32,
     pub setup: Vec<PlaybookEvaluatorSetupCommand>,
@@ -93,8 +95,17 @@ pub(super) fn bind_run_environment(
         .collect::<Vec<_>>()
         .join("\n");
     let bindings = vec![
+        (
+            "storage",
+            match environment.storage {
+                termloop_domain::RunWorkspaceStorage::Memory => "`memory`",
+                termloop_domain::RunWorkspaceStorage::Disk => "`disk`",
+            }
+            .to_owned(),
+        ),
         ("memory_mb", environment.memory_mb.to_string()),
         ("folder_mb", (environment.memory_mb / 2).to_string()),
+        ("disk_mb", environment.disk_mb.to_string()),
         (
             "network",
             match environment.network {

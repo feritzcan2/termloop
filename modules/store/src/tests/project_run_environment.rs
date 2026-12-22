@@ -86,3 +86,12 @@ fn a_run_environment_survives_reopen_and_goes_with_its_project() {
     );
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn an_environment_saved_before_a_setting_existed_reads_and_writes_unchanged() {
+    let saved = r#"{"projectId":"one","enabled":true,"image":"node:22","network":"open","memoryMb":4096,"cpus":2,"commandTimeoutSeconds":600,"totalSeconds":1800,"setupCommands":["npm ci"]}"#;
+    let read = serde_json::from_str::<ProjectRunEnvironment>(saved).unwrap();
+    assert_eq!(read, environment("one"));
+    assert!(read.is_valid());
+    assert_eq!(serde_json::to_string(&read).unwrap(), saved);
+}

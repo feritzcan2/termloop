@@ -88,19 +88,25 @@ impl RunContainer {
         {
             let mut state = lock(&self.state);
             if state.closed {
-                return Err(RunCommandRefusal::ContainerGone);
+                return Err(state.refusal());
             }
             if state.busy {
                 return Err(RunCommandRefusal::Busy);
             }
             state.busy = true;
+            state.changes_read = true;
         }
         let held = ChangedFiles { container: self };
         self.kill_commands();
-        if lock(&self.state).closed {
-            return Err(RunCommandRefusal::ContainerGone);
+        if self.is_closed() {
+            return Err(self.refusal());
         }
         Ok(held)
+    }
+
+    /// Whether a submission read its changes, which it may still push.
+    pub(crate) fn changes_were_read(&self) -> bool {
+        lock(&self.state).changes_read
     }
 }
 

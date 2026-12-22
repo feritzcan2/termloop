@@ -560,3 +560,21 @@ fn a_run_ends_with_its_agent_its_time_or_its_step_but_never_during_a_submission(
             .contains("out of time")
     );
 }
+
+#[test]
+fn a_fixer_over_its_disk_budget_ends_with_the_reason() {
+    let mut fixing = Fixing::new();
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    let run_id = fixing.started();
+    let runtime = &mut fixing.run.runtime;
+    let container = runtime.run_container_of(FIXER).unwrap();
+    runtime.end_run_over_disk_limit(FIXER);
+    assert!(runtime.playbook_fixer.runs.contains_key(&run_id));
+    container.go_over_disk_budget();
+    runtime.end_run_over_disk_limit(FIXER);
+    assert!(runtime.playbook_fixer.runs.is_empty());
+    let record = runtime.store.playbook_fixer_runs()[0].clone();
+    assert_eq!(record.outcome, PlaybookFixerOutcome::NothingPushed);
+    assert!(record.reason.unwrap().contains("more disk"));
+    assert!(runtime.run_container_of(FIXER).is_err());
+}

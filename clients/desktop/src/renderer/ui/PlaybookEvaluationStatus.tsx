@@ -15,6 +15,7 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   containerRuntimeUnavailable: "The server cannot run containers now.",
   runImageMissing: "The run environment's image is not on the server.",
   runContainerFailed: "The container for this step's commands could not be started.",
+  runDiskLimit: "This step's run used more disk than the run environment allows and was stopped.",
 };
 
 export function PlaybookEvaluationStatus(props: {

@@ -6,14 +6,20 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use termloop_domain::{ProjectRunEnvironment, TeamAgentPermission};
+use termloop_domain::{
+    PlaybookEvaluationOutcome, PlaybookFixerOutcome, ProjectRunEnvironment, TeamAgentPermission,
+};
 
 use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RunCommandRefusal, RunContainer,
 };
+use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
+use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
 
-/// Containers of all Projects together, those being removed included.
+/// Runs with a container, of all Projects together and those being removed
+/// included. The short container that readies a run's volumes belongs to its
+/// run and exists only before the run's own.
 pub const RUN_CONTAINERS_MAX: usize = 4;
 /// What a run may take from its claim until its commands can start: the
 /// checkout, CI, the container, and the copy, each with its own limit.
@@ -24,12 +30,17 @@ pub(super) const RUN_PREPARATION_ALLOWANCE_MS: u64 = 10 * 60 * 1_000;
 pub(crate) const RUN_ENVIRONMENT_MISSING: &str = "runEnvironmentMissing";
 pub(crate) const RUN_IMAGE_MISSING: &str = "runImageMissing";
 pub(crate) const RUN_CONTAINER_FAILED: &str = "runContainerFailed";
+/// The run used more disk than its Project allows, or could not be measured.
+pub(crate) const RUN_DISK_LIMIT: &str = "runDiskLimit";
+const RUN_ENDED_OVER_DISK_LIMIT: &str =
+    "The run used more disk than the Project's run environment allows and was stopped.";
 /// What an admin fixes with the Project's run environment.
-const RUN_ENVIRONMENT_REASONS: [&str; 4] = [
+const RUN_ENVIRONMENT_REASONS: [&str; 5] = [
     RUN_ENVIRONMENT_MISSING,
     CONTAINER_RUNTIME_UNAVAILABLE,
     RUN_IMAGE_MISSING,
     RUN_CONTAINER_FAILED,
+    RUN_DISK_LIMIT,
 ];
 
 /// A container whose run is over. Its workspace and its place among
@@ -123,6 +134,82 @@ impl CoreRuntime {
             Some(Ok(environment)) if environment == *container.environment() => Ok(container),
             _ => Err(refused()),
         }
+    }
+
+    /// Ends the caller's own run, whose container went over its disk budget.
+    /// A step's check then waits with the typed reason and is tried again on
+    /// the step's cadence, or once an admin saves the run environment; a
+    /// fixer's attempt is over. The agent's Session is left to the sweep.
+    pub fn end_run_over_disk_limit(&mut self, token: &str) {
+        if let Ok(run) = self.authenticated_fixer_run(token) {
+            // What was read for a submission may still be pushed, and that
+            // submission then says how the run ended.
+            let ended = run.container.is_over_disk_budget() && !run.container.changes_were_read();
+            if ended {
+                self.end_fixer_over_disk_limit(token);
+            }
+            return;
+        }
+        let Ok(evaluation) = self.authenticated_playbook_evaluation(token) else {
+            return;
+        };
+        let check_id = evaluation.capability.check_id.clone();
+        if !self
+            .playbook_evaluation
+            .workspaces
+            .leases
+            .get(&check_id)
+            .and_then(|lease| lease.container.as_ref())
+            .is_some_and(|container| container.is_over_disk_budget())
+        {
+            return;
+        }
+        let _ = self.interrupt_evaluation_record(
+            &check_id,
+            PlaybookEvaluationOutcome::Interrupted,
+            RUN_ENDED_OVER_DISK_LIMIT,
+        );
+        let claim = StewardRoutineClaim {
+            capability: Some(evaluation.capability),
+            result: evaluation.assignment,
+        };
+        if self
+            .defer_playbook_evaluation(&claim, RUN_DISK_LIMIT)
+            .is_err()
+            && let Some(capability) = &claim.capability
+        {
+            self.release_steward_routine_claim(capability);
+        }
+        self.playbook_evaluation.evaluations.remove(&check_id);
+        self.mcp_authorizer.remove(&evaluation.session_id);
+        self.pending_agent_forks.remove(&evaluation.session_id);
+    }
+
+    fn end_fixer_over_disk_limit(&mut self, token: &str) {
+        let Ok(principal) = self.mcp_authorizer.authenticate(token) else {
+            return;
+        };
+        let AgentMcpRole::PlaybookFixer { run_id } = principal.role() else {
+            return;
+        };
+        self.playbook_fixer.runs.remove(run_id);
+        let record = self
+            .store
+            .playbook_fixer_runs()
+            .iter()
+            .find(|run| run.id == *run_id && run.outcome == PlaybookFixerOutcome::InProgress)
+            .cloned();
+        if let Some(mut record) = record {
+            record.finished_at_epoch_ms =
+                Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
+            record.outcome = PlaybookFixerOutcome::NothingPushed;
+            record.reason = Some(RUN_ENDED_OVER_DISK_LIMIT.into());
+            let _ = self
+                .store
+                .finish_playbook_fixer_run(&self.write_authority, record);
+        }
+        self.mcp_authorizer.remove(principal.session_id());
+        self.pending_agent_forks.remove(principal.session_id());
     }
 
     /// Whether this check's run was given a container, for listing its tools.

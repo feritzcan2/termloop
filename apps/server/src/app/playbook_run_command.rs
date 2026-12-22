@@ -3,14 +3,16 @@
 //! and never under the core lock.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
-use termloop_contract::current::PlaybookRunCommandParams;
+use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
     ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES,
+    RunCommandRefusal,
 };
 
 use super::AppState;
@@ -64,10 +66,11 @@ pub(super) async fn run(
     let output =
         tokio::task::spawn_blocking(move || running.run_command(&command, timeout_seconds))
             .await
-            .map_err(|_| {
-                CoreError::RunCommandRefused(termloop_core::RunCommandRefusal::ContainerGone)
-            })?
-            .map_err(CoreError::RunCommandRefused)?;
+            .unwrap_or(Err(RunCommandRefusal::ContainerGone));
+    if output == Err(RunCommandRefusal::DiskLimit) {
+        end_over_disk_limit(token, state).await;
+    }
+    let output = output.map_err(CoreError::RunCommandRefused)?;
     state
         .core
         .lock()
@@ -81,6 +84,31 @@ pub(super) async fn run(
         "commandsLeft": output.commands_left,
         "secondsLeft": output.seconds_left,
     }))
+}
+
+/// Records that the caller's run ended for its disk use, then stops its agent
+/// and lets clients see why the step waits.
+async fn end_over_disk_limit(token: &str, state: &AppState) {
+    let state_revision = {
+        let mut core = state.core.lock().await;
+        core.end_run_over_disk_limit(token);
+        core.state_revision()
+    };
+    tracing::warn!("a run used more disk than its Project allows and was stopped");
+    super::invalidation::queue_invalidation(
+        &state.invalidation_requests,
+        super::invalidation::InvalidationRequest {
+            topics: vec![ProjectionTopic::Routine, ProjectionTopic::Playbook],
+            state_revision,
+            observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+        },
+    )
+    .await;
+    let state = state.clone();
+    tokio::spawn(async move {
+        super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
+        state.tracker_runtime_wake.notify_one();
+    });
 }
 
 /// Answers as an event stream that starts at once. An agent's HTTP client

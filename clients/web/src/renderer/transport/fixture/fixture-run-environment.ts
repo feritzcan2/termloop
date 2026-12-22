@@ -7,6 +7,7 @@ export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto 
     projectId, enabled, image: enabled ? "node:22-bookworm" : "", network: "none", memoryMb: 4_096, cpus: 2,
     commandTimeoutSeconds: 600, totalSeconds: 1_800, setupCommands: enabled ? ["npm ci --offline"] : [],
     protectedPaths: [".github/**", "**/CLAUDE.md"], fixerAttemptsMax: 2,
+    workspaceStorage: enabled ? "disk" : "memory", diskMb: 20_480,
   };
 }
 

@@ -11,13 +11,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use termloop_domain::{ProjectRunEnvironment, RunNetwork};
+use termloop_domain::ProjectRunEnvironment;
 use termloop_platform::{CommandOutputTail, CommandRequest, CommandTermination};
 
+mod arguments;
 pub(crate) mod changed_files;
+mod disk;
+mod removal;
 
-use super::run_commands::{RUN_CONTAINER_FAILED, RUN_IMAGE_MISSING};
+use super::run_commands::{RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING};
 use super::run_output::{bounded_output, split};
+use arguments::{
+    CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
+    volume_arguments,
+};
+use disk::DiskBudget;
+use removal::RunParts;
 
 /// What a command's output may add to the agent's context.
 pub const RUN_OUTPUT_MAX_BYTES: usize = 32 * 1_024;
@@ -29,10 +38,6 @@ pub const RUN_COMMANDS_MAX: u32 = 60;
 /// Kept free at the end of a run, so the agent can still report.
 pub const RUN_REPORT_RESERVE: Duration = Duration::from_secs(60);
 pub const RUN_PIDS_MAX: u32 = 1_024;
-/// How long a started container may exist beyond its run's total time before
-/// it ends by itself, should the daemon no longer be there to remove it.
-const CONTAINER_LIFETIME_GRACE: Duration = Duration::from_secs(10 * 60);
-
 const AVAILABILITY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one availability answer is reused.
 const AVAILABILITY_REUSED_FOR: Duration = Duration::from_secs(5);
@@ -40,24 +45,12 @@ const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CREATE_TIMEOUT: Duration = Duration::from_secs(60);
 const COPY_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const KILL_TIMEOUT: Duration = Duration::from_secs(15);
-const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
-const REMOVE_ATTEMPTS: usize = 3;
 /// Bounds the program's own answers: identifiers and error text.
 const ANSWER_MAX_BYTES: usize = 64 * 1_024;
 
-const LABEL_SERVER: &str = "dev.termloop.server";
-const LABEL_RUN: &str = "dev.termloop.run";
-const LABEL_PROJECT: &str = "dev.termloop.project";
 const NAME_PREFIX: &str = "termloop-run-";
-const HOME: &str = "/home/termloop";
-/// Used when the checkout's owner is root or unknown; never root.
-const FALLBACK_USER: u32 = 10_001;
 const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 
-/// The container's first process. It outlives every command, a killed one
-/// included, and ends the container by itself after `$1` seconds.
-const KEEPALIVE: &str =
-    r#"end=$(($(date +%s) + $1)); while [ "$(date +%s)" -lt "$end" ]; do sleep 5 & wait; done"#;
 /// Copies the commit. `.git` only points at a folder on the server. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
 const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git && printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
@@ -67,20 +60,6 @@ const EXECUTE: &str = r#"exec sh -lc "$1" 2>&1"#;
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
-/// Every spelling of a proxy variable. The container program may fill them
-/// from its own configuration unless they are given.
-const PROXY_VARIABLES: [&str; 10] = [
-    "HTTP_PROXY",
-    "http_proxy",
-    "HTTPS_PROXY",
-    "https_proxy",
-    "FTP_PROXY",
-    "ftp_proxy",
-    "NO_PROXY",
-    "no_proxy",
-    "ALL_PROXY",
-    "all_proxy",
-];
 /// Where the container program finds its engine, when the admin says so in
 /// the daemon's environment. They go to that program, never into a container.
 const ENGINE_VARIABLES: [&str; 4] = [
@@ -128,6 +107,8 @@ pub enum RunContainerFailure {
     ImageMissing,
     CreateFailed,
     CopyFailed,
+    /// The copy of the commit or the setup was over the disk budget.
+    DiskLimit,
 }
 
 impl RunContainerFailure {
@@ -137,6 +118,7 @@ impl RunContainerFailure {
             Self::RuntimeUnavailable => CONTAINER_RUNTIME_UNAVAILABLE,
             Self::ImageMissing => RUN_IMAGE_MISSING,
             Self::CreateFailed | Self::CopyFailed => RUN_CONTAINER_FAILED,
+            Self::DiskLimit => RUN_DISK_LIMIT,
         }
     }
 }
@@ -224,6 +206,8 @@ pub struct ContainerRuntime {
     program: ContainerProgram,
     cli: Arc<dyn ContainerCli>,
     identity_path: PathBuf,
+    /// How everything it creates on the engine is called.
+    name_prefix: &'static str,
     /// Set once the containers an earlier daemon left behind are gone. No
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
@@ -251,6 +235,7 @@ impl ContainerRuntime {
             program,
             cli,
             identity_path: state_directory.join(SERVER_IDENTITY_FILE),
+            name_prefix: NAME_PREFIX,
             swept: Mutex::default(),
             availability: Mutex::default(),
         }
@@ -283,89 +268,6 @@ impl ContainerRuntime {
         state
     }
 
-    /// Removes the containers an earlier daemon of this server left behind.
-    /// A server that never started one has no identity and asks nothing.
-    pub fn sweep_orphans(&self) -> bool {
-        match termloop_platform::read_bounded_file_if_present(&self.identity_path, 128) {
-            Ok(None) => true,
-            _ => self.swept_server_id().is_some(),
-        }
-    }
-
-    /// This server's identity, once its orphans are gone.
-    fn swept_server_id(&self) -> Option<String> {
-        let mut swept = lock(&self.swept);
-        if swept.is_none() {
-            let server_id = self.server_id()?;
-            self.remove_labelled(&server_id)?;
-            *swept = Some(server_id);
-        }
-        swept.clone()
-    }
-
-    /// Random and kept with the server's state, so two servers sharing an
-    /// engine never touch each other's containers.
-    fn server_id(&self) -> Option<String> {
-        let saved = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)
-            .ok()?
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .filter(|id| {
-                (16..=64).contains(&id.len())
-                    && id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            });
-        if saved.is_some() {
-            return saved;
-        }
-        let id = termloop_platform::generate_uuid_v4();
-        termloop_platform::write_private_file(&self.identity_path, id.as_bytes()).ok()?;
-        Some(id)
-    }
-
-    fn remove_labelled(&self, server_id: &str) -> Option<()> {
-        let server = format!("label={LABEL_SERVER}={server_id}");
-        let run = format!("label={LABEL_RUN}");
-        let listed = self.call(
-            &[
-                "ps",
-                "--all",
-                "--quiet",
-                "--no-trunc",
-                "--filter",
-                &server,
-                "--filter",
-                &run,
-            ],
-            INSPECT_TIMEOUT,
-        )?;
-        if !listed.success() {
-            return None;
-        }
-        let listed = String::from_utf8(listed.stdout).ok()?;
-        for id in listed.lines().map(str::trim).filter(|id| !id.is_empty()) {
-            if !id.bytes().all(|byte| byte.is_ascii_hexdigit()) || !self.remove(id) {
-                return None;
-            }
-        }
-        Some(())
-    }
-
-    fn remove(&self, container: &str) -> bool {
-        (0..REMOVE_ATTEMPTS).any(|_| {
-            self.call(
-                &["rm", "--force", "--volumes", "--", container],
-                REMOVE_TIMEOUT,
-            )
-            .is_some_and(|answer| {
-                answer.success()
-                    || String::from_utf8_lossy(&answer.stderr)
-                        .to_ascii_lowercase()
-                        .contains("no such container")
-            })
-        })
-    }
-
     fn call(&self, arguments: &[&str], timeout: Duration) -> Option<ContainerAnswer> {
         let arguments = arguments
             .iter()
@@ -376,62 +278,115 @@ impl ContainerRuntime {
 
     /// Starts the run's container, copies the commit into it, and runs the
     /// Project's setup commands. Blocking. Whatever fails before the setup
-    /// leaves no container behind; a failed setup command is only reported.
+    /// leaves nothing behind; a failed setup command is only reported.
     pub fn start(
         self: &Arc<Self>,
         request: &RunContainerRequest,
     ) -> Result<PreparedRun, RunContainerFailure> {
+        let container = self.create(request)?;
+        let setup = container.set_up();
+        if container.is_over_disk_budget() {
+            // Whatever its end could not remove is tried once more.
+            container.remove();
+            return Err(RunContainerFailure::DiskLimit);
+        }
+        Ok(PreparedRun { container, setup })
+    }
+
+    /// A running container that holds the commit.
+    fn create(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+    ) -> Result<Arc<RunContainer>, RunContainerFailure> {
         let server_id = self
             .swept_server_id()
             .ok_or(RunContainerFailure::RuntimeUnavailable)?;
-        match self.call(
-            &[
-                "image",
-                "inspect",
-                "--format",
-                "{{.Id}}",
-                "--",
-                &request.environment.image,
-            ],
-            INSPECT_TIMEOUT,
-        ) {
-            Some(answer) if answer.success() => {}
-            Some(ContainerAnswer { code: Some(_), .. }) => {
-                return Err(RunContainerFailure::ImageMissing);
-            }
-            _ => return Err(RunContainerFailure::RuntimeUnavailable),
+        if !self.has_image(&request.environment.image)? {
+            return Err(RunContainerFailure::ImageMissing);
         }
-        let name = format!("{NAME_PREFIX}{}", termloop_platform::generate_uuid_v4());
-        let arguments = create_arguments(self.program, &server_id, &name, request)
-            .ok_or(RunContainerFailure::CreateFailed)?;
-        let created = self
-            .cli
-            .call(&arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
-            .is_some_and(|answer| answer.success());
-        if !created {
+        let name = format!(
+            "{}{}",
+            self.name_prefix,
+            termloop_platform::generate_uuid_v4()
+        );
+        let parts = RunParts::of(&name, request);
+        let created = self.create_parts(&server_id, &name, request);
+        if let Err(failure) = created {
             // A failed or slow answer does not say that nothing was created.
-            self.remove(&name);
-            return Err(RunContainerFailure::CreateFailed);
-        }
-        let copied = self
-            .call(&["exec", "--", &name, "sh", "-c", COPY], COPY_TIMEOUT)
-            .is_some_and(|answer| answer.success());
-        if !copied {
-            self.remove(&name);
-            return Err(RunContainerFailure::CopyFailed);
+            self.remove_run(&parts);
+            return Err(failure);
         }
         let total = Duration::from_secs(request.environment.total_seconds.into());
+        let folders = run_volumes(&name, request)
+            .into_iter()
+            .map(|(_, folder)| folder)
+            .collect();
         let container = Arc::new(RunContainer {
             runtime: self.clone(),
             name,
+            parts,
+            disk: DiskBudget::new(folders, request.environment.effective_disk_mb()),
             environment: request.environment.clone(),
             ends_at_epoch_ms: termloop_platform::current_epoch_ms()
                 .saturating_add(total.as_millis() as u64),
             ends_at: Instant::now() + total,
             state: Mutex::default(),
         });
-        let setup = container.set_up();
-        Ok(PreparedRun { container, setup })
+        if let Err(refusal) = container.keep_disk_budget() {
+            container.remove();
+            return Err(match refusal {
+                RunCommandRefusal::DiskLimit => RunContainerFailure::DiskLimit,
+                _ => RunContainerFailure::CopyFailed,
+            });
+        }
+        if container.watch_disk().is_err() {
+            container.remove();
+            return Err(RunContainerFailure::CreateFailed);
+        }
+        Ok(container)
+    }
+
+    /// Creates everything in turn and copies the commit in.
+    fn create_parts(
+        &self,
+        server_id: &str,
+        name: &str,
+        request: &RunContainerRequest,
+    ) -> Result<(), RunContainerFailure> {
+        let arguments = create_arguments(self.program, server_id, name, request)
+            .ok_or(RunContainerFailure::CreateFailed)?;
+        let volumes = run_volumes(name, request);
+        for (volume, _) in &volumes {
+            self.created(&volume_arguments(server_id, volume, request))?;
+        }
+        if !volumes.is_empty() {
+            self.created(&prepare_arguments(server_id, name, request, &volumes))?;
+        }
+        self.created(&arguments)?;
+        self.call(&["exec", "--", name, "sh", "-c", COPY], COPY_TIMEOUT)
+            .is_some_and(|answer| answer.success())
+            .then_some(())
+            .ok_or(RunContainerFailure::CopyFailed)
+    }
+
+    fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
+        self.cli
+            .call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
+            .is_some_and(|answer| answer.success())
+            .then_some(())
+            .ok_or(RunContainerFailure::CreateFailed)
+    }
+
+    /// Whether the engine holds this image. None is ever pulled.
+    fn has_image(&self, image: &str) -> Result<bool, RunContainerFailure> {
+        match self.call(
+            &["image", "inspect", "--format", "{{.Id}}", "--", image],
+            INSPECT_TIMEOUT,
+        ) {
+            Some(answer) if answer.success() => Ok(true),
+            Some(ContainerAnswer { code: Some(_), .. }) => Ok(false),
+            _ => Err(RunContainerFailure::RuntimeUnavailable),
+        }
     }
 }
 
@@ -442,119 +397,6 @@ pub struct RunContainerRequest {
     pub environment: ProjectRunEnvironment,
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
-}
-
-/// The one command line that creates a container. `None` when the checkout's
-/// path cannot be written as a mount.
-fn create_arguments(
-    program: ContainerProgram,
-    server_id: &str,
-    name: &str,
-    request: &RunContainerRequest,
-) -> Option<Vec<String>> {
-    let environment = &request.environment;
-    let source = request.source.to_str().filter(|path| {
-        // The mount is one comma-separated record.
-        request.source.is_absolute()
-            && !path
-                .chars()
-                .any(|character| matches!(character, ',' | '"') || character.is_control())
-    })?;
-    let memory = format!("{}m", environment.memory_mb);
-    // The folders live in memory and count towards its limit, which bounds
-    // them together. Each one's own bound keeps a full disk an error the
-    // command sees instead of the end of its processes.
-    let folder = |path: &str, parts: u32| {
-        let copy_up = match program {
-            ContainerProgram::Docker => "",
-            ContainerProgram::Podman => ",notmpcopyup",
-        };
-        format!(
-            "{path}:rw,exec,nosuid,nodev,size={}m,mode=1777{copy_up}",
-            environment.memory_mb / parts
-        )
-    };
-    let lifetime = Duration::from_secs(environment.total_seconds.into()) + CONTAINER_LIFETIME_GRACE;
-    let mut arguments = vec![
-        "run".to_owned(),
-        "--detach".into(),
-        "--rm".into(),
-        "--pull=never".into(),
-        "--name".into(),
-        name.into(),
-        "--label".into(),
-        format!("{LABEL_SERVER}={server_id}"),
-        "--label".into(),
-        format!("{LABEL_RUN}={}", request.run_id),
-        "--label".into(),
-        format!("{LABEL_PROJECT}={}", environment.project_id),
-        "--network".into(),
-        match environment.network {
-            RunNetwork::None => "none",
-            RunNetwork::Open => "bridge",
-        }
-        .into(),
-        "--user".into(),
-        container_user(termloop_platform::path_owner(&request.source)),
-        "--cap-drop=ALL".into(),
-        "--security-opt=no-new-privileges".into(),
-        "--pids-limit".into(),
-        RUN_PIDS_MAX.to_string(),
-        "--memory".into(),
-        memory.clone(),
-        "--memory-swap".into(),
-        memory,
-        "--cpus".into(),
-        environment.cpus.to_string(),
-        "--read-only".into(),
-        "--tmpfs".into(),
-        folder("/workspace", 2),
-        "--tmpfs".into(),
-        folder(HOME, 2),
-        "--tmpfs".into(),
-        folder("/tmp", 4),
-        "--mount".into(),
-        format!("type=bind,source={source},target=/source,readonly"),
-        "--workdir".into(),
-        "/workspace".into(),
-        "--env".into(),
-        format!("HOME={HOME}"),
-        "--env".into(),
-        "CI=1".into(),
-    ];
-    for variable in PROXY_VARIABLES {
-        arguments.extend(["--env".into(), format!("{variable}=")]);
-    }
-    if program == ContainerProgram::Podman {
-        arguments.extend([
-            // The mounted checkout keeps its owner for the user above.
-            "--userns=keep-id".into(),
-            // Without it the program adds unbounded writable folders.
-            "--read-only-tmpfs=false".into(),
-        ]);
-    }
-    arguments.extend([
-        "--no-healthcheck".into(),
-        "--entrypoint".into(),
-        "sh".into(),
-        "--".into(),
-        environment.image.clone(),
-        "-c".into(),
-        KEEPALIVE.into(),
-        "termloop".into(),
-        lifetime.as_secs().to_string(),
-    ]);
-    Some(arguments)
-}
-
-/// Commands run as the checkout's owner, who can read it, and never as root.
-fn container_user(owner: Option<(u32, u32)>) -> String {
-    match owner {
-        Some((user, group)) if user != 0 => {
-            format!("{user}:{}", if group == 0 { user } else { group })
-        }
-        _ => format!("{FALLBACK_USER}:{FALLBACK_USER}"),
-    }
 }
 
 /// A container ready for its evaluator, with how its setup went.
@@ -592,19 +434,40 @@ pub enum RunCommandRefusal {
         "The run's container is gone, so nothing can run in it any more. Report what you know and say so."
     )]
     ContainerGone,
+    #[error(
+        "This run used more disk than its Project allows, so TermLoop stopped it and removed its container. Nothing can run in it any more. Say so if you still report; TermLoop records that the run ended for this reason."
+    )]
+    DiskLimit,
 }
 
 #[derive(Default)]
 struct RunState {
     busy: bool,
     closed: bool,
+    /// Why it is closed, when it was for its disk use.
+    over_disk_budget: bool,
+    /// Its changes were read for a submission, which may still push them.
+    changes_read: bool,
     commands: u32,
+}
+
+impl RunState {
+    fn refusal(&self) -> RunCommandRefusal {
+        if self.over_disk_budget {
+            RunCommandRefusal::DiskLimit
+        } else {
+            RunCommandRefusal::ContainerGone
+        }
+    }
 }
 
 /// One run's container. Only that run's evaluation holds it.
 pub struct RunContainer {
     runtime: Arc<ContainerRuntime>,
     name: String,
+    parts: RunParts,
+    /// `None` when nothing of it is on disk.
+    disk: Option<DiskBudget>,
     environment: ProjectRunEnvironment,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -640,6 +503,8 @@ impl RunContainer {
         termloop_invocation::PlaybookEvaluatorRunEnvironment {
             network: self.environment.network,
             memory_mb: self.environment.memory_mb,
+            storage: self.environment.effective_workspace_storage(),
+            disk_mb: self.environment.effective_disk_mb(),
             command_timeout_seconds: self.environment.command_timeout_seconds,
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
@@ -668,7 +533,7 @@ impl RunContainer {
             .iter()
             .map(|command| {
                 let left = ends_at.saturating_duration_since(Instant::now());
-                let ran = (left >= Duration::from_secs(1))
+                let ran = (left >= Duration::from_secs(1) && !self.is_closed())
                     .then(|| {
                         let timeout = left.min(self.command_timeout());
                         self.execute(command, timeout, output_max_bytes).ok()
@@ -702,7 +567,7 @@ impl RunContainer {
         let timeout = {
             let mut state = lock(&self.state);
             if state.closed {
-                return Err(RunCommandRefusal::ContainerGone);
+                return Err(state.refusal());
             }
             if state.busy {
                 return Err(RunCommandRefusal::Busy);
@@ -765,7 +630,7 @@ impl RunContainer {
         .map(str::to_owned);
         let Some(answer) = self.runtime.cli.call(&arguments, timeout, output_max_bytes) else {
             self.close_and_remove();
-            return Err(RunCommandRefusal::ContainerGone);
+            return Err(self.refusal());
         };
         match answer.code {
             None => self.kill_commands(),
@@ -773,9 +638,14 @@ impl RunContainer {
             // container program that could not run it speaks here.
             Some(code) if code != 0 && !answer.stderr.is_empty() && !self.is_running() => {
                 self.close_and_remove();
-                return Err(RunCommandRefusal::ContainerGone);
+                return Err(self.refusal());
             }
             Some(_) => {}
+        }
+        if !self.is_closed() {
+            self.keep_disk_budget()?;
+        } else if self.is_over_disk_budget() {
+            return Err(self.refusal());
         }
         let (output, left_out) =
             bounded_output(&answer.stdout, &answer.stdout_tail, output_max_bytes);
@@ -817,7 +687,16 @@ impl RunContainer {
 
     fn close_and_remove(&self) {
         self.close();
-        self.runtime.remove(&self.name);
+        self.runtime.remove_run(&self.parts);
+    }
+
+    fn is_closed(&self) -> bool {
+        lock(&self.state).closed
+    }
+
+    /// Why a closed run takes no command.
+    fn refusal(&self) -> RunCommandRefusal {
+        lock(&self.state).refusal()
     }
 
     /// Refuses every further command. Does not block on a running one.
@@ -825,10 +704,10 @@ impl RunContainer {
         lock(&self.state).closed = true;
     }
 
-    /// Removes the container. False when that could not be confirmed.
+    /// Removes the container and its volumes. False when that could not be confirmed.
     pub(crate) fn remove(&self) -> bool {
         self.close();
-        self.runtime.remove(&self.name)
+        self.runtime.remove_run(&self.parts)
     }
 }
 

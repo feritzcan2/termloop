@@ -1,5 +1,10 @@
+use super::arguments::{KEEPALIVE, PROXY_VARIABLES, container_user};
+use super::removal::REMOVE_ATTEMPTS;
 use super::*;
+use termloop_domain::RunNetwork;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
+
+mod disk;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 
@@ -78,6 +83,13 @@ fn is_kill(call: &[String]) -> bool {
     call.last().is_some_and(|argument| argument == KILL_ALL)
 }
 
+impl RunContainer {
+    /// Ends the run as its watchdog would.
+    pub(crate) fn go_over_disk_budget(&self) {
+        self.end_over_disk_budget();
+    }
+}
+
 /// A state directory and a checkout, removed with the value.
 struct Folders(PathBuf);
 
@@ -124,6 +136,14 @@ fn runtime(folders: &Folders, cli: Arc<FakeCli>) -> Arc<ContainerRuntime> {
         &folders.0,
         cli,
     ))
+}
+
+/// This machine's own engine. Whatever it creates is named for a test and
+/// carries this state directory's own server label.
+fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
+    let mut runtime = ContainerRuntime::new(ContainerProgram::Docker, &folders.0);
+    runtime.name_prefix = "termloop-test-";
+    Arc::new(runtime)
 }
 
 fn started(
@@ -374,6 +394,8 @@ fn a_run_starts_with_its_copy_and_its_setup_results() {
             "label=dev.termloop.run"
         ]
     );
+    assert_eq!(calls[1][..3], ["volume", "ls", "--quiet"]);
+    let calls = &calls[1..];
     assert_eq!(
         calls[1],
         ["image", "inspect", "--format", "{{.Id}}", "--", "node:22"]
@@ -453,14 +475,16 @@ fn every_failed_start_is_typed_and_leaves_no_container() {
             RunContainerFailure::RuntimeUnavailable,
             RunContainerFailure::ImageMissing,
             RunContainerFailure::CreateFailed,
-            RunContainerFailure::CopyFailed
+            RunContainerFailure::CopyFailed,
+            RunContainerFailure::DiskLimit
         ]
         .map(RunContainerFailure::reason),
         [
             "containerRuntimeUnavailable",
             "runImageMissing",
             "runContainerFailed",
-            "runContainerFailed"
+            "runContainerFailed",
+            "runDiskLimit"
         ]
     );
 }
@@ -572,6 +596,8 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     let ending = |left: Duration| RunContainer {
         runtime: container.runtime.clone(),
         name: container.name.clone(),
+        parts: container.parts.clone(),
+        disk: None,
         environment: container.environment.clone(),
         ends_at_epoch_ms: 0,
         ends_at: Instant::now() + left,
@@ -746,8 +772,7 @@ fn a_real_engine_isolates_a_run() {
     let folders = Folders::new();
     std::fs::write(folders.source().join("file.txt"), "from the commit").unwrap();
     std::fs::write(folders.source().join(".git"), "gitdir: /elsewhere").unwrap();
-    // Everything it creates carries this state directory's own server label.
-    let runtime = Arc::new(ContainerRuntime::new(ContainerProgram::Docker, &folders.0));
+    let runtime = real_runtime(&folders);
     assert_eq!(runtime.availability(), ContainerRuntimeState::Available);
     let prepared = runtime
         .start(&RunContainerRequest {
@@ -856,7 +881,7 @@ fn a_real_engine_isolates_a_run() {
         })
         .unwrap();
     let _cleanup = Removed(left_behind.container.clone());
-    assert!(ContainerRuntime::new(ContainerProgram::Docker, &folders.0).sweep_orphans());
+    assert!(real_runtime(&folders).sweep_orphans());
     assert!(!left_behind.container.is_running());
 }
 
@@ -876,7 +901,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     ] {
         std::fs::write(source.join(path), content).unwrap();
     }
-    let runtime = Arc::new(ContainerRuntime::new(ContainerProgram::Docker, &folders.0));
+    let runtime = real_runtime(&folders);
     let prepared = runtime
         .start(&RunContainerRequest {
             run_id: "termloop-test-changes".into(),

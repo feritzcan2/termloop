@@ -25,6 +25,8 @@ fn context() -> PlaybookFixerContext {
             run_environment: Some(PlaybookEvaluatorRunEnvironment {
                 network: termloop_domain::RunNetwork::None,
                 memory_mb: 2_048,
+                storage: termloop_domain::RunWorkspaceStorage::Memory,
+                disk_mb: 20_480,
                 command_timeout_seconds: 300,
                 commands_max: 40,
                 setup: vec![],

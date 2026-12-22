@@ -55,6 +55,14 @@ describe("the run environment section", () => {
     expect(render({ ...READY, configuration: { ...SAVED, enabled: false } }, false)).toContain("Off.");
   });
 
+  it("says that the disk budget is watched and not a quota", () => {
+    for (const admin of [true, false]) {
+      expect(render(READY, admin)).toContain("not a hard quota");
+      expect(render({ ...READY, configuration: { ...SAVED, workspaceStorage: "memory" } }, admin)).not.toContain("not a hard quota");
+    }
+    expect(render(READY, true)).toContain("Disk per run (MB)");
+  });
+
   it("says why the server cannot run containers", () => {
     for (const admin of [true, false]) {
       expect(render({ ...READY, runtime: { program: "podman", state: "programMissing" } }, admin)).toContain("podman is not installed");
@@ -73,7 +81,7 @@ describe("a run environment draft", () => {
   it("carries what fixers may do only when the server knows it", () => {
     const draft = runEnvironmentDraft(SAVED);
     expect(runEnvironmentOf("p", { ...draft, protectedPaths: " deploy/** \n\n", fixerAttemptsMax: "0" })).toMatchObject({ value: { protectedPaths: ["deploy/**"], fixerAttemptsMax: 0 } });
-    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, ...older } = SAVED;
+    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, workspaceStorage: _storage, diskMb: _disk, ...older } = SAVED;
     const kept = runEnvironmentOf(SAVED.projectId, runEnvironmentDraft(older));
     expect(kept).toEqual({ ok: true, value: older });
     expect(render({ ...READY, configuration: older }, true)).not.toContain("Fix attempts");
@@ -85,7 +93,7 @@ describe("a run environment draft", () => {
     for (const broken of [
       { image: " " }, { memoryMb: "255" }, { memoryMb: "1e4" }, { cpus: "0" }, { cpus: "1.5" }, { commandTimeoutSeconds: "" }, { totalSeconds: "7201" },
       { commandTimeoutSeconds: "900", totalSeconds: "600" }, { setupCommands: "true\n".repeat(11) }, { setupCommands: "ş".repeat(501) },
-      { fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) },
+      { diskMb: "1023" }, { diskMb: "524289" }, { diskMb: "" }, { fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) },
     ]) expect(runEnvironmentOf("p", { ...draft, ...broken }).ok, JSON.stringify(broken).slice(0, 80)).toBe(false);
   });
 });
@@ -129,7 +137,7 @@ describe("a step waiting for its run environment", () => {
     const project = demoSnapshot(Date.UTC(2026, 11, 22)).projects.find((value) => value.project.id === "proj-payments")!;
     const evaluations = project.runtime!.evaluations;
     const at = evaluations.findIndex((value) => value.taskId === "task-webhook");
-    const texts = (["runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed"] as const).map((reason) => {
+    const texts = (["runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit"] as const).map((reason) => {
       const waiting = { ...(evaluations[at] ?? evaluations[0]!), reason } as PlaybookEvaluationDto;
       const board = projectBoard({ ...project, runtime: { ...project.runtime!, evaluations: [waiting] } });
       return JSON.stringify(board);
@@ -138,5 +146,6 @@ describe("a step waiting for its run environment", () => {
     expect(texts[1]).toContain("cannot run containers now");
     expect(texts[2]).toContain("image is not on the server");
     expect(texts[3]).toContain("could not be started");
+    expect(texts[4]).toContain("more disk than the run environment allows");
   });
 });

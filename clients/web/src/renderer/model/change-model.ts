@@ -204,6 +204,7 @@ const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto[
   containerRuntimeUnavailable: "the server cannot run containers now",
   runImageMissing: "the run environment's image is not on the server",
   runContainerFailed: "the container for its commands could not be started",
+  runDiskLimit: "its run used more disk than the run environment allows and was stopped; an admin can raise the limit in the Project's settings",
 };
 
 export function gateKind(milestone: PlaybookMilestoneDto): GateKind {

@@ -27,7 +27,7 @@ impl CoreRuntime {
             .cloned()
             .unwrap_or_else(|| ProjectRunEnvironment::unconfigured(&project_id));
         Ok(json!({
-            "configuration": with_effective_rules(configuration),
+            "configuration": with_effective_settings(configuration),
             "stateRevision": self.store.revision(),
         }))
     }
@@ -46,7 +46,7 @@ impl CoreRuntime {
         if !self.project_exists(&configuration.project_id) {
             return Err(CoreError::NotFound);
         }
-        // A client that does not know the rules for changes keeps them.
+        // A client that does not know a setting keeps it.
         if let Some(saved) = self
             .store
             .project_run_environments()
@@ -59,6 +59,9 @@ impl CoreRuntime {
             if configuration.fixer_attempts_max.is_none() {
                 configuration.fixer_attempts_max = saved.fixer_attempts_max;
             }
+            configuration.workspace_storage =
+                configuration.workspace_storage.or(saved.workspace_storage);
+            configuration.disk_mb = configuration.disk_mb.or(saved.disk_mb);
         }
         for path in configuration.protected_paths.iter_mut().flatten() {
             *path = path.trim().to_owned();
@@ -83,15 +86,17 @@ impl CoreRuntime {
         }
         self.retry_waiting_fixers(|request| request.project_id == configuration.project_id);
         Ok(json!({
-            "configuration": with_effective_rules(configuration),
+            "configuration": with_effective_settings(configuration),
             "stateRevision": state_revision,
         }))
     }
 }
 
-/// Clients always see the rules that apply, chosen or not.
-fn with_effective_rules(mut configuration: ProjectRunEnvironment) -> ProjectRunEnvironment {
+/// Clients always see the settings that apply, chosen or not.
+fn with_effective_settings(mut configuration: ProjectRunEnvironment) -> ProjectRunEnvironment {
     configuration.protected_paths = Some(configuration.effective_protected_paths());
     configuration.fixer_attempts_max = Some(configuration.effective_fixer_attempts_max());
+    configuration.workspace_storage = Some(configuration.effective_workspace_storage());
+    configuration.disk_mb = Some(configuration.effective_disk_mb());
     configuration
 }

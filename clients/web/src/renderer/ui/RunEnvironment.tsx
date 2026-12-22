@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type { ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import {
-  OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
+  DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, RUN_ENVIRONMENT_LIMITS, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
   type RunEnvironmentDraft, type RunEnvironmentPort, type RunEnvironmentStatus,
 } from "../state/run-environment.js";
 import { loadedFrom, type Loaded } from "./parts.js";
@@ -63,6 +63,7 @@ function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto }) {
       <li><span>Image</span><code className="setup-command">{cleanLine(value.image, 255)}</code></li>
       <li><span>Network</span><span>{value.network === "open" ? OPEN_NETWORK_NOTE : "None"}</span></li>
       <li><span>Memory and CPUs</span><span>{value.memoryMb} MB, {value.cpus}</span></li>
+      {value.workspaceStorage ? <li><span>Files</span><span>{value.workspaceStorage === "disk" ? `On disk, up to ${value.diskMb} MB per run. ${DISK_BUDGET_NOTE}` : "In that memory"}</span></li> : null}
       <li><span>Time</span><span>{value.commandTimeoutSeconds} seconds per command, {value.totalSeconds} per run</span></li>
     </ul>
     {value.setupCommands.length ? <>
@@ -133,7 +134,27 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; port: RunE
       {number("commandTimeoutSeconds", "Seconds per command")}
       {number("totalSeconds", "Seconds per run")}
     </div>
-    <p className="field-hint">The copy of the code and everything commands write is kept in this memory. The time per run includes the setup commands, which may use half of it.</p>
+    <p className="field-hint">The time per run includes the setup commands, which may use half of it.</p>
+    {draft.workspaceStorage === null || draft.diskMb === null
+      ? <p className="field-hint">The copy of the code and everything commands write is kept in this memory.</p>
+      : <>
+        <fieldset className="setup-fieldset team-permissions">
+          <legend>Where a run keeps its files</legend>
+          <ul className="setup-options">
+            {([["memory", "In memory", "The copy of the code and everything commands write share the memory above. Fast, for small Projects."], ["disk", "On disk", "In storage the container engine makes for the run and removes with it. The temporary folder stays in memory. Give the run at least 1,024 MB of memory: large writes pass through it."]] as const).map(([value, label, hint]) => <li key={value}>
+              <label className="setup-option setup-template">
+                <input type="radio" name={`${id}-storage`} checked={draft.workspaceStorage === value} disabled={busy} onChange={() => edit({ workspaceStorage: value })} />
+                <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
+              </label>
+            </li>)}
+          </ul>
+        </fieldset>
+        {draft.workspaceStorage === "disk" ? <>
+          <label htmlFor={`${id}-disk`}>Disk per run (MB)</label>
+          <input id={`${id}-disk`} inputMode="numeric" autoComplete="off" value={draft.diskMb} disabled={busy} aria-describedby={`${id}-disk-hint`} onChange={(event) => edit({ diskMb: event.target.value })} />
+          <p id={`${id}-disk-hint`} className="field-hint">{DISK_BUDGET_NOTE}</p>
+        </> : null}
+      </>}
     <label htmlFor={`${id}-setup`}>Setup commands</label>
     <textarea id={`${id}-setup`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={draft.setupCommands} disabled={busy} aria-describedby={`${id}-setup-hint`} onChange={(event) => edit({ setupCommands: event.target.value })} />
     <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run in the container before the agent starts. The agent sees how they went; a failed one does not stop the run.</p>

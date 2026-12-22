@@ -3618,8 +3618,23 @@
           "minimum": 0,
           "maximum": 5,
           "x-rust-type": "u32"
+        },
+        "workspaceStorage": { "$ref": "#/$defs/projectRunWorkspaceStorage" },
+        "diskMb": {
+          "description": "What one run's workspace and home directory may hold together with disk storage. The server measures it every few seconds and ends a run that is over; it is not a hard quota. Left out of a set request, the saved number stays.",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 524288,
+          "x-rust-type": "u32"
         }
       }
+    },
+    "projectRunWorkspaceStorage": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunWorkspaceStorage",
+      "description": "Where a run's workspace and home directory are kept. memory: within the container's memory limit. disk: in volumes of the container engine made for the run and removed with it. Left out of a set request, the saved choice stays.",
+      "type": "string",
+      "enum": ["memory", "disk"]
     },
     "containerRuntimeState": {
       "x-codegen": true,
@@ -18595,7 +18610,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit"]
             },
             { "type": "null" }
           ]
@@ -18661,6 +18676,7 @@
         "containerRuntimeUnavailable",
         "runImageMissing",
         "runContainerFailed",
+        "runDiskLimit",
         "workspaceFailed",
         "githubAppMissing",
         "githubAppNotInstalled",

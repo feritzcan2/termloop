@@ -1,0 +1,120 @@
+//! The disk budget of a run whose files are in volumes of the engine. Engines
+//! rarely cap a volume, so the daemon measures it: every few seconds while the
+//! run lasts and after each command, before its result is returned. This is a
+//! watchdog and no quota: a run can be over for as long as one round takes,
+//! and a file that is deleted but still open is not seen.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::{RunCommandRefusal, RunContainer, lock};
+
+/// The pause between two rounds.
+const MEASURE_INTERVAL: Duration = Duration::from_secs(5);
+const MEASURE_TIMEOUT: Duration = Duration::from_secs(30);
+/// A round that got no answer is asked again: the end of a command that ran
+/// out of time also kills what measures at that moment.
+pub(super) const MEASURE_ATTEMPTS: usize = 3;
+const MEASURE_PAUSE: Duration = Duration::from_millis(200);
+
+/// Kilobytes in use below each argument, one line each. A folder its owner
+/// closed is opened first, so it cannot hide what is in it.
+pub(super) const MEASURE: &str = r#"find "$@" -type d ! -perm -500 -exec chmod u+rwx {} \; 2>/dev/null; du -sk -- "$@" 2>/dev/null; exit 0"#;
+
+/// What is measured, and what it may hold.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DiskBudget {
+    pub(super) folders: Vec<&'static str>,
+    pub(super) limit_kb: u64,
+}
+
+impl DiskBudget {
+    pub(super) fn new(folders: Vec<&'static str>, limit_mb: u32) -> Option<Self> {
+        (!folders.is_empty()).then(|| Self {
+            folders,
+            limit_kb: u64::from(limit_mb) * 1_024,
+        })
+    }
+}
+
+impl RunContainer {
+    /// Measures in the background until the run is over.
+    pub(super) fn watch_disk(self: &Arc<Self>) -> std::io::Result<()> {
+        if self.disk.is_none() {
+            return Ok(());
+        }
+        let container = Arc::downgrade(self);
+        std::thread::Builder::new()
+            .name("run-disk-watch".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(MEASURE_INTERVAL);
+                    let Some(container) = container.upgrade() else {
+                        return;
+                    };
+                    if container.is_closed() || container.keep_disk_budget().is_err() {
+                        return;
+                    }
+                }
+            })
+            .map(|_| ())
+    }
+
+    /// Measures once. A run over its budget, or one that no longer lets
+    /// itself be measured, is ended here: its container goes with every
+    /// process in it, and its volumes with it.
+    pub(super) fn keep_disk_budget(&self) -> Result<(), RunCommandRefusal> {
+        let Some(budget) = &self.disk else {
+            return Ok(());
+        };
+        for attempt in 0..MEASURE_ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(MEASURE_PAUSE);
+            }
+            if self.is_closed() {
+                return Err(self.refusal());
+            }
+            match self.used_kb(budget) {
+                Some(used) if used <= budget.limit_kb => return Ok(()),
+                Some(_) => return Err(self.end_over_disk_budget()),
+                None => {}
+            }
+        }
+        if self.is_running() {
+            return Err(self.end_over_disk_budget());
+        }
+        self.close_and_remove();
+        Err(self.refusal())
+    }
+
+    pub(super) fn end_over_disk_budget(&self) -> RunCommandRefusal {
+        {
+            let mut state = lock(&self.state);
+            // One already closed ended for another reason.
+            state.over_disk_budget |= !state.closed;
+            state.closed = true;
+        }
+        self.runtime.remove_run(&self.parts);
+        self.refusal()
+    }
+
+    fn used_kb(&self, budget: &DiskBudget) -> Option<u64> {
+        let mut arguments = vec!["exec", "--", &self.name, "sh", "-c", MEASURE, "termloop"];
+        arguments.extend(&budget.folders);
+        let answer = self.runtime.call(&arguments, MEASURE_TIMEOUT)?;
+        if !answer.success() {
+            return None;
+        }
+        let sizes = String::from_utf8(answer.stdout)
+            .ok()?
+            .lines()
+            .map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
+            .collect::<Option<Vec<_>>>()?;
+        (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum())
+    }
+
+    /// Whether the run was ended for its disk use.
+    pub(crate) fn is_over_disk_budget(&self) -> bool {
+        lock(&self.state).over_disk_budget
+    }
+}

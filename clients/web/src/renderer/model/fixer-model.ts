@@ -42,6 +42,7 @@ const WAITS: Record<PlaybookFixerWaitReason, string> = {
   containerRuntimeUnavailable: "The server cannot run containers now.",
   runImageMissing: "The run environment's image is not on the server.",
   runContainerFailed: "The container it works in could not be started.",
+  runDiskLimit: "Its container needs more disk than the run environment allows. An admin can raise the limit in the Project's settings.",
   workspaceFailed: "The code of this commit could not be prepared on the server.",
   githubAppMissing: "This server has no GitHub App, and a fix is never pushed as a person. An admin creates the App on the GitHub page.",
   githubAppNotInstalled: "The server's GitHub App is not installed on this repository. Install it from the GitHub page.",

@@ -1,0 +1,236 @@
+//! The argument vectors that create a run's containers and volumes. Every
+//! value is one argument; a new one must be decided here and in its test.
+
+use std::time::Duration;
+
+use termloop_domain::{RunNetwork, RunWorkspaceStorage};
+
+use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
+
+pub(super) const LABEL_SERVER: &str = "dev.termloop.server";
+pub(super) const LABEL_RUN: &str = "dev.termloop.run";
+pub(super) const LABEL_PROJECT: &str = "dev.termloop.project";
+pub(super) const HOME: &str = "/home/termloop";
+/// Used when the checkout's owner is root or unknown; never root.
+pub(super) const FALLBACK_USER: u32 = 10_001;
+/// How long a started container may exist beyond its run's total time before
+/// it ends by itself, should the daemon no longer be there to remove it.
+pub(super) const CONTAINER_LIFETIME_GRACE: Duration = Duration::from_secs(10 * 60);
+
+/// The container's first process. It outlives every command, a killed one
+/// included, and ends the container by itself after `$1` seconds.
+pub(super) const KEEPALIVE: &str =
+    r#"end=$(($(date +%s) + $1)); while [ "$(date +%s)" -lt "$end" ]; do sleep 5 & wait; done"#;
+/// Every spelling of a proxy variable. The container program may fill them
+/// from its own configuration unless they are given.
+pub(super) const PROXY_VARIABLES: [&str; 10] = [
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "FTP_PROXY",
+    "ftp_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+];
+/// Makes fresh volumes writable for the run's user, as a folder in memory is.
+/// Root of the container needs no capability for it: it owns them.
+const PREPARE: &str = r#"chmod 1777 "$@""#;
+
+/// The volumes a run keeps its files in, each with its folder in the
+/// container. None when they are kept in memory.
+pub(super) fn run_volumes(
+    name: &str,
+    request: &RunContainerRequest,
+) -> Vec<(String, &'static str)> {
+    match request.environment.effective_workspace_storage() {
+        RunWorkspaceStorage::Memory => vec![],
+        RunWorkspaceStorage::Disk => vec![
+            (format!("{name}-workspace"), "/workspace"),
+            (format!("{name}-home"), HOME),
+        ],
+    }
+}
+
+pub(super) fn prepare_name(name: &str) -> String {
+    format!("{name}-prepare")
+}
+
+/// What marks everything a run has on the engine as this server's, so it is
+/// found again after a restart.
+fn labels(server_id: &str, request: &RunContainerRequest) -> [String; 6] {
+    [
+        "--label".into(),
+        format!("{LABEL_SERVER}={server_id}"),
+        "--label".into(),
+        format!("{LABEL_RUN}={}", request.run_id),
+        "--label".into(),
+        format!("{LABEL_PROJECT}={}", request.environment.project_id),
+    ]
+}
+
+/// What every container that holds a run's image is denied and limited to.
+fn confinement(request: &RunContainerRequest) -> Vec<String> {
+    let memory = format!("{}m", request.environment.memory_mb);
+    vec![
+        "--cap-drop=ALL".into(),
+        "--security-opt=no-new-privileges".into(),
+        "--pids-limit".into(),
+        RUN_PIDS_MAX.to_string(),
+        "--memory".into(),
+        memory.clone(),
+        "--memory-swap".into(),
+        memory,
+        "--cpus".into(),
+        request.environment.cpus.to_string(),
+        "--read-only".into(),
+    ]
+}
+
+pub(super) fn volume_arguments(
+    server_id: &str,
+    volume: &str,
+    request: &RunContainerRequest,
+) -> Vec<String> {
+    let mut arguments = vec!["volume".to_owned(), "create".into()];
+    arguments.extend(labels(server_id, request));
+    arguments.extend(["--".into(), volume.into()]);
+    arguments
+}
+
+/// The short container that readies `volumes`. It has nothing else: no
+/// network, no checkout, and a fixed command.
+pub(super) fn prepare_arguments(
+    server_id: &str,
+    name: &str,
+    request: &RunContainerRequest,
+    volumes: &[(String, &'static str)],
+) -> Vec<String> {
+    let mut arguments = ["run", "--rm", "--pull=never", "--name", &prepare_name(name)]
+        .map(str::to_owned)
+        .to_vec();
+    arguments.extend(labels(server_id, request));
+    arguments.extend(["--network", "none", "--user", "0:0"].map(str::to_owned));
+    arguments.extend(confinement(request));
+    for (volume, folder) in volumes {
+        arguments.extend(["--volume".into(), format!("{volume}:{folder}:rw,nocopy")]);
+    }
+    arguments.extend(
+        [
+            "--no-healthcheck",
+            "--entrypoint",
+            "sh",
+            "--",
+            &request.environment.image,
+            "-c",
+            PREPARE,
+            "termloop",
+        ]
+        .map(str::to_owned),
+    );
+    arguments.extend(volumes.iter().map(|(_, folder)| (*folder).to_owned()));
+    arguments
+}
+
+/// The one command line that creates a run's container. `None` when the
+/// checkout's path cannot be written as a mount.
+pub(super) fn create_arguments(
+    program: ContainerProgram,
+    server_id: &str,
+    name: &str,
+    request: &RunContainerRequest,
+) -> Option<Vec<String>> {
+    let environment = &request.environment;
+    let source = request.source.to_str().filter(|path| {
+        // The mount is one comma-separated record.
+        request.source.is_absolute()
+            && !path
+                .chars()
+                .any(|character| matches!(character, ',' | '"') || character.is_control())
+    })?;
+    // Folders in memory count towards its limit, which bounds them together.
+    // Each one's own bound keeps a full disk an error the command sees
+    // instead of the end of its processes.
+    let folder = |path: &str, parts: u32| {
+        let copy_up = match program {
+            ContainerProgram::Docker => "",
+            ContainerProgram::Podman => ",notmpcopyup",
+        };
+        format!(
+            "{path}:rw,exec,nosuid,nodev,size={}m,mode=1777{copy_up}",
+            environment.memory_mb / parts
+        )
+    };
+    let lifetime = Duration::from_secs(environment.total_seconds.into()) + CONTAINER_LIFETIME_GRACE;
+    let mut arguments = ["run", "--detach", "--rm", "--pull=never", "--name", name]
+        .map(str::to_owned)
+        .to_vec();
+    arguments.extend(labels(server_id, request));
+    arguments.extend([
+        "--network".into(),
+        match environment.network {
+            RunNetwork::None => "none",
+            RunNetwork::Open => "bridge",
+        }
+        .into(),
+        "--user".into(),
+        container_user(termloop_platform::path_owner(&request.source)),
+    ]);
+    arguments.extend(confinement(request));
+    let volumes = run_volumes(name, request);
+    if volumes.is_empty() {
+        for path in ["/workspace", HOME] {
+            arguments.extend(["--tmpfs".into(), folder(path, 2)]);
+        }
+    }
+    for (volume, path) in &volumes {
+        arguments.extend(["--volume".into(), format!("{volume}:{path}:rw,nocopy")]);
+    }
+    arguments.extend([
+        "--tmpfs".into(),
+        folder("/tmp", 4),
+        "--mount".into(),
+        format!("type=bind,source={source},target=/source,readonly"),
+        "--workdir".into(),
+        "/workspace".into(),
+        "--env".into(),
+        format!("HOME={HOME}"),
+        "--env".into(),
+        "CI=1".into(),
+    ]);
+    for variable in PROXY_VARIABLES {
+        arguments.extend(["--env".into(), format!("{variable}=")]);
+    }
+    if program == ContainerProgram::Podman {
+        arguments.extend([
+            // The mounted checkout keeps its owner for the user above.
+            "--userns=keep-id".into(),
+            // Without it the program adds unbounded writable folders.
+            "--read-only-tmpfs=false".into(),
+        ]);
+    }
+    arguments.extend([
+        "--no-healthcheck".into(),
+        "--entrypoint".into(),
+        "sh".into(),
+        "--".into(),
+        environment.image.clone(),
+        "-c".into(),
+        KEEPALIVE.into(),
+        "termloop".into(),
+        lifetime.as_secs().to_string(),
+    ]);
+    Some(arguments)
+}
+
+/// Commands run as the checkout's owner, who can read it, and never as root.
+pub(super) fn container_user(owner: Option<(u32, u32)>) -> String {
+    match owner {
+        Some((user, group)) if user != 0 => {
+            format!("{user}:{}", if group == 0 { user } else { group })
+        }
+        _ => format!("{FALLBACK_USER}:{FALLBACK_USER}"),
+    }
+}

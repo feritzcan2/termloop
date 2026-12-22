@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:48c4bec339292a40db36b2d5b5fc594c613603b938281c4fac135170da8644b0";
+    "sha256:4d71cab3549467517459115dbc13eb168bae8c428e652b4de2a718783493d211";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -1510,6 +1510,18 @@ pub struct ProjectRunEnvironmentDto {
     pub protected_paths: Option<Vec<String>>,
     #[serde(rename = "fixerAttemptsMax", skip_serializing_if = "Option::is_none")]
     pub fixer_attempts_max: Option<u32>,
+    #[serde(rename = "workspaceStorage", skip_serializing_if = "Option::is_none")]
+    pub workspace_storage: Option<ProjectRunWorkspaceStorage>,
+    #[serde(rename = "diskMb", skip_serializing_if = "Option::is_none")]
+    pub disk_mb: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunWorkspaceStorage {
+    #[serde(rename = "memory")]
+    Memory,
+    #[serde(rename = "disk")]
+    Disk,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -8726,6 +8738,8 @@ pub enum PlaybookFixerWaitReason {
     RunImageMissing,
     #[serde(rename = "runContainerFailed")]
     RunContainerFailed,
+    #[serde(rename = "runDiskLimit")]
+    RunDiskLimit,
     #[serde(rename = "workspaceFailed")]
     WorkspaceFailed,
     #[serde(rename = "githubAppMissing")]
@@ -13615,6 +13629,16 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number <= 5_u64))
                 })
             })
+            && object
+                .get("workspaceStorage")
+                .is_none_or(|field| validate_project_run_workspace_storage(field))
+            && object.get("diskMb").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1024_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 524288_u64))
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -13628,10 +13652,27 @@ fn validate_project_run_environment_dto(value: &Value) -> bool {
                     "setupCommands",
                     "protectedPaths",
                     "fixerAttemptsMax",
+                    "workspaceStorage",
+                    "diskMb",
                 ]
                 .contains(&key.as_str())
             })
     })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_workspace_storage(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["memory", "disk"].contains(&text))
 }
 
 #[allow(
@@ -33155,6 +33196,7 @@ fn validate_playbook_evaluation_dto(value: &Value) -> bool {
                     "containerRuntimeUnavailable",
                     "runImageMissing",
                     "runContainerFailed",
+                    "runDiskLimit",
                 ]
                 .contains(&text)
             }) || field.is_null())
@@ -33336,6 +33378,7 @@ fn validate_playbook_fixer_wait_reason(value: &Value) -> bool {
             "containerRuntimeUnavailable",
             "runImageMissing",
             "runContainerFailed",
+            "runDiskLimit",
             "workspaceFailed",
             "githubAppMissing",
             "githubAppNotInstalled",
