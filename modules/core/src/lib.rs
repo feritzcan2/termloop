@@ -3691,7 +3691,22 @@ mod tests {
             runtime.agent_status_list().unwrap()[0]["subagents"][0]["description"],
             "Sleep 8 seconds"
         );
-        assert!(observe(&mut runtime, "SessionEnd", None, 14));
+        // A background child compacts its own context while the lead rests,
+        // and can stop before the closing `SessionStart` ever arrives.
+        for (sequence, event) in [(14, "PreCompact"), (15, "SessionStart"), (16, "PreCompact")] {
+            observe_subagent(
+                &mut runtime,
+                event,
+                AgentSubagentUpdate::Active {
+                    key: "fedcba9876543210".into(),
+                    agent_type: None,
+                    activity: None,
+                },
+                sequence,
+            );
+            assert_eq!(runtime.agent_status_list().unwrap()[0]["status"], "idle");
+        }
+        assert!(observe(&mut runtime, "SessionEnd", None, 17));
         assert_eq!(
             runtime.agent_status_list().unwrap()[0]["subagents"],
             serde_json::json!([])
