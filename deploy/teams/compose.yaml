@@ -1,0 +1,55 @@
+# TermLoop Teams: the daemon and the reverse proxy in front of it.
+# See README.md for the first start.
+name: termloop-teams
+
+services:
+  # The daemon listens on loopback only. The proxy owns the network namespace
+  # both containers share, so it reaches that loopback and is the only thing
+  # published. The daemon can be replaced without touching the proxy.
+  proxy:
+    image: caddy:2.11.9-alpine
+    command:
+      - caddy
+      - reverse-proxy
+      - --from
+      - ${TERMLOOP_SITE:-http://:8080}
+      - --to
+      - 127.0.0.1:43717
+    ports:
+      - "${TERMLOOP_BIND:-127.0.0.1}:${TERMLOOP_PORT:-8480}:8080"
+    volumes:
+      - proxy-data:/data
+    tmpfs:
+      - /config
+    read_only: true
+    cap_drop: [ALL]
+    # The caddy binary carries this file capability and does not start without it.
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  termloop:
+    image: termloop-teams:${TERMLOOP_IMAGE_TAG:-local}
+    build:
+      context: ../..
+      dockerfile: deploy/teams/Dockerfile
+      args:
+        # Empty leaves the agent CLI out; otherwise an exact version.
+        CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
+        CODEX_VERSION: ${CODEX_VERSION:-}
+    network_mode: service:proxy
+    depends_on:
+      # A new proxy container has a new network namespace to join.
+      proxy:
+        condition: service_started
+        restart: true
+    volumes:
+      - data:/data
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  data:
+  proxy-data:

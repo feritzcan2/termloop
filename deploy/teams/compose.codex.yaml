@@ -1,0 +1,7 @@
+# Lets Codex start its own command sandbox (bubblewrap) inside the container.
+# It needs user namespaces, which Docker's default seccomp profile blocks, so
+# this turns that profile off for the daemon's container. Capabilities stay
+# dropped and no-new-privileges stays on. Claude Code does not need it.
+services:
+  termloop:
+    security_opt: ["seccomp=unconfined"]
