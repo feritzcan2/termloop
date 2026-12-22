@@ -159,7 +159,7 @@ describe("the Steps and agents section", () => {
     const admin = options.admin ?? true;
     const access = { admin, connected: true };
     const settings: ProjectSettingsPort = { setPublishResults: async () => ({ ok: true, value: null }), setStepAgents: async (_project, revision, choices) => options.save!(revision, choices) };
-    const environments: RunEnvironmentPort = { read: async () => ({ ok: true, value: options.environment! }), save: async (_base, next) => ({ ok: true, value: next }) };
+    const environments: RunEnvironmentPort = { read: async () => ({ ok: true, value: options.environment! }), save: async (_base, next) => ({ ok: true, value: next }), warmCache: async () => ({ ok: true, value: null }) };
     const app = { status: async () => ({ ok: true, value: options.github! }) } as unknown as GitHubAppPort;
     await act(async () => root.render(createElement(ProjectSettingsView, {
       project: { ...PROJECT, playbook: options.playbook ?? PLAYBOOK }, now: NOW, teamAgents: options.agents ?? AGENTS,

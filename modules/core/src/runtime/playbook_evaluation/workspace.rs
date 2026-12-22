@@ -217,6 +217,7 @@ impl Lease {
             cache: Some(cache),
             container: None,
             ending: false,
+            commands: PlaybookRunCommands::default(),
         }
     }
 }
