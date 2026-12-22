@@ -3,6 +3,7 @@ mod agent_fork;
 pub(crate) mod agent_library;
 mod agent_plan;
 mod agent_restart;
+pub(crate) mod agent_work;
 mod companion;
 pub(crate) mod configuration_version;
 mod deleted_session;

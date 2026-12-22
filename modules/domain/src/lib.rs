@@ -58,6 +58,13 @@ pub use workflow::{
     WorkflowStepResultOutcome,
 };
 
+mod agent_work;
+pub use agent_work::{
+    AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX, AGENT_WORK_INSTRUCTIONS_MAX_BYTES,
+    AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX, AGENT_WORK_TITLE_MAX_CHARS, AgentWorkFailure,
+    AgentWorkRecord, AgentWorkSource, AgentWorkState, agent_work_branch,
+    valid_agent_work_instructions, valid_agent_work_title,
+};
 mod change_rules;
 pub use change_rules::{
     CHANGE_PATH_MAX_BYTES, ChangePathProblem, PROTECTED_PATH_PATTERN_MAX_BYTES,

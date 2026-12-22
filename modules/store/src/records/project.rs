@@ -178,6 +178,9 @@ impl Store {
             .playbook_fixer_runs
             .retain(|run| run.project_id != project_id);
         self.state
+            .agent_work
+            .retain(|work| work.project_id != project_id);
+        self.state
             .project_task_automation_configurations
             .retain(|configuration| configuration.project_id != project_id);
         self.state

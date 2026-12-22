@@ -233,6 +233,39 @@ fn a_moved_or_missing_branch_refuses_the_push() {
 }
 
 #[test]
+fn a_new_branch_is_created_and_an_existing_one_is_left_alone() {
+    let fixture = Fixture::new();
+    fixture.project();
+    let repository = fixture.prepare();
+    let commit = fixture.make_commit(&repository, &[write("src/app.txt", b"new\n")]);
+    let target = |branch: &str| PushTarget::local_for_tests(&fixture.remote(), branch).unwrap();
+    let before = fixture.refs();
+    assert_eq!(
+        repository
+            .push_new_branch(&commit, &target("feature"))
+            .unwrap(),
+        PushOutcome::Moved
+    );
+    assert_eq!(fixture.refs(), before);
+    assert_eq!(
+        repository
+            .push_new_branch(&commit, &target("termloop/1-new"))
+            .unwrap(),
+        PushOutcome::Pushed
+    );
+    assert_eq!(fixture.id(&fixture.remote(), "termloop/1-new"), commit);
+    // Not even a second time with the same commit.
+    let other = fixture.prepare();
+    let another = fixture.make_commit(&other, &[write("src/app.txt", b"other\n")]);
+    assert_eq!(
+        other
+            .push_new_branch(&another, &target("termloop/1-new"))
+            .unwrap(),
+        PushOutcome::Moved
+    );
+}
+
+#[test]
 fn a_refusing_remote_and_an_unreachable_one_are_told_apart() {
     let fixture = Fixture::new();
     let repository = fixture.prepare();

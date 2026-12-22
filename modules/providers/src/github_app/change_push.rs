@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::{
     AppAccess, GITHUB_APP_REQUEST_TIMEOUT, GitHubAppApiMethod, GitHubAppApiRequest,
     GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure, INSTALLATION_ABSENT_TTL_MS,
-    repository_key, status_failure, transport_failure,
+    Installation, ReadyApp, repository_key, status_failure, transport_failure,
 };
 use crate::GitHubRepository;
 
@@ -61,23 +61,31 @@ impl GitHubAppConnection {
         let Some(app) = self.app()? else {
             return Ok(GitHubAppContentsAccess::NoApp);
         };
-        let now = self.api.now_epoch_ms();
-        let key = repository_key(repository);
-        {
-            let mut cache = app.cache();
-            if cache.installations.get(&key).is_some_and(|known| {
-                known.found.is_some_and(|found| !found.contents_write)
-                    && now.saturating_sub(known.asked_at_epoch_ms) >= INSTALLATION_ABSENT_TTL_MS
-            }) {
-                cache.installations.remove(&key);
-            }
-        }
+        self.ask_again_soon(&app, repository, |found| found.contents_write);
         Ok(match self.installation(&app, repository, timeout)? {
             None => GitHubAppContentsAccess::NotInstalled,
             Some(found) if found.suspended => GitHubAppContentsAccess::Suspended,
             Some(found) if found.contents_write => GitHubAppContentsAccess::Write,
             Some(_) => GitHubAppContentsAccess::ReadOnly,
         })
+    }
+
+    /// Forgets an installation that lacked something a while ago.
+    pub(super) fn ask_again_soon(
+        &self,
+        app: &ReadyApp,
+        repository: &GitHubRepository,
+        suffices: impl Fn(Installation) -> bool,
+    ) {
+        let now = self.api.now_epoch_ms();
+        let key = repository_key(repository);
+        let mut cache = app.cache();
+        if cache.installations.get(&key).is_some_and(|known| {
+            known.found.is_some_and(|found| !suffices(found))
+                && now.saturating_sub(known.asked_at_epoch_ms) >= INSTALLATION_ABSENT_TTL_MS
+        }) {
+            cache.installations.remove(&key);
+        }
     }
 
     /// `<user id>+<slug>[bot]@users.noreply.github.com`: the bot account's
@@ -186,25 +194,42 @@ impl GitHubAppConnection {
         }
     }
 
-    fn get_as_installation(
+    pub(super) fn get_as_installation(
         &self,
         repository: &GitHubRepository,
         path: String,
         timeout: Duration,
     ) -> Result<Value, GitHubAppFailure> {
+        self.ask_as_installation(repository, AppAccess::PullRequestRead, path, None, timeout)
+    }
+
+    /// One request with a token of `access`; a body makes it a POST. The
+    /// token travels in the request's `Authorization` header.
+    pub(super) fn ask_as_installation(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        path: String,
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<Value, GitHubAppFailure> {
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
+        let (method, expected) = match body {
+            None => (GitHubAppApiMethod::Get, 200),
+            Some(_) => (GitHubAppApiMethod::Post, 201),
+        };
         let token = self
-            .repository_token(repository, AppAccess::PullRequestRead, timeout)?
+            .repository_token(repository, access, timeout)?
             .ok_or(GitHubAppFailure::Refused)?;
         let remaining = deadline.remaining().ok_or(GitHubAppFailure::Timeout)?;
         let response: GitHubAppApiResponse = self
             .api
             .send(
                 &GitHubAppApiRequest {
-                    method: GitHubAppApiMethod::Get,
+                    method,
                     path,
                     bearer: SecureSecret::new(token.secret().expose().to_vec()),
-                    body: None,
+                    body,
                 },
                 remaining.min(GITHUB_APP_REQUEST_TIMEOUT),
             )
@@ -212,7 +237,7 @@ impl GitHubAppConnection {
         if response.rate_limited {
             return Err(GitHubAppFailure::RateLimited);
         }
-        if response.status != 200 {
+        if response.status != expected {
             if response.status == 401 {
                 token.forget();
             }

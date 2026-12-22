@@ -31,6 +31,7 @@ pub use github_app::{
     GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection,
     GitHubAppContentsAccess, GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation,
     GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, LivePullRequest,
+    NewPullRequest, OpenedPullRequest,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 

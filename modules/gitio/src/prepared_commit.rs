@@ -450,6 +450,27 @@ impl PreparedRepository<'_> {
     /// parent the base commit is. No other ref is named, and the remote
     /// itself compares the branch with the base commit before it moves it.
     pub fn push(&self, commit: &ObjectId, target: &PushTarget) -> Result<PushOutcome, GitError> {
+        self.push_expecting(commit, target, self.base.as_hex())
+    }
+
+    /// Creates `target`'s branch at `commit`, whose only parent the base
+    /// commit is. A branch that already exists is `Moved` and stays as it is:
+    /// the remote itself makes sure of that.
+    pub fn push_new_branch(
+        &self,
+        commit: &ObjectId,
+        target: &PushTarget,
+    ) -> Result<PushOutcome, GitError> {
+        // An empty expected value means "must not exist".
+        self.push_expecting(commit, target, "")
+    }
+
+    fn push_expecting(
+        &self,
+        commit: &ObjectId,
+        target: &PushTarget,
+        expected: &str,
+    ) -> Result<PushOutcome, GitError> {
         // The caller's commit must be the one step it says it is.
         if self
             .only_parent(commit)?
@@ -471,7 +492,7 @@ impl PreparedRepository<'_> {
         ]
         .map(OsString::from)
         .to_vec();
-        args.push(format!("--force-with-lease={branch}:{}", self.base.as_hex()).into());
+        args.push(format!("--force-with-lease={branch}:{expected}").into());
         args.push("--".into());
         args.push(target.location.clone());
         args.push(format!("{}:{branch}", commit.as_hex()).into());

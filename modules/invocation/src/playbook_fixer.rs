@@ -104,14 +104,12 @@ pub fn playbook_fixer_headless(
         .run_environment
         .as_ref()
         .ok_or(InvocationError::InvalidPromptBinding)?;
-    if context.task.team_agent.is_none()
-        || context
-            .protected_paths
-            .iter()
-            .any(|pattern| pattern.contains(char::is_control) || pattern.contains("```"))
-    {
-        return Err(InvocationError::InvalidPromptBinding);
-    }
+    let team_agent = context
+        .task
+        .team_agent
+        .as_ref()
+        .filter(|_| may_be_listed(&context.protected_paths))
+        .ok_or(InvocationError::InvalidPromptBinding)?;
     let shown = |value| playbook_evaluation::bounded(value, FINDING_VALUE_MAX_BYTES);
     let finding = serde_json::to_string(&FindingLine {
         evidence: shown(&context.finding.evidence),
@@ -138,32 +136,79 @@ pub fn playbook_fixer_headless(
             ("file_kb", (context.file_max_bytes / 1_024).to_string()),
         ])
         .collect::<Vec<_>>();
-    let bindings = VALUES
+    unattended_change_launch(
+        agent_id,
+        cwd,
+        selection,
+        conversation,
+        observation,
+        mcp,
+        ChangePrompt {
+            template: &PLAYBOOK_FIXER_TEMPLATE,
+            team_agent_template: &PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
+            names: &VALUES,
+            values,
+            team_agent,
+            command_timeout_seconds: environment.command_timeout_seconds,
+            label: "Task Playbook fix",
+        },
+    )
+}
+
+/// Whether the prompt can list these patterns, one per line of a block.
+pub(super) fn may_be_listed(protected_paths: &[String]) -> bool {
+    !protected_paths
+        .iter()
+        .any(|pattern| pattern.contains(char::is_control) || pattern.contains("```"))
+}
+
+/// What the agents that change code are told: an asset with its values, and
+/// the Team agent they run as.
+pub(super) struct ChangePrompt<'a> {
+    pub(super) template: &'a PromptTemplate,
+    pub(super) team_agent_template: &'a PromptTemplate,
+    /// The asset's values, in the order it uses them.
+    pub(super) names: &'a [&'static str],
+    pub(super) values: Vec<(&'static str, String)>,
+    pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
+    pub(super) command_timeout_seconds: u32,
+    pub(super) label: &'static str,
+}
+
+/// Launches such an agent: once, unattended, with its two tools only.
+pub(super) fn unattended_change_launch(
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    prompt: ChangePrompt<'_>,
+) -> Result<LaunchPayload, InvocationError> {
+    let ordered = prompt
+        .names
         .iter()
         .map(|name| {
-            values
+            prompt
+                .values
                 .iter()
                 .find(|(known, _)| known == name)
-                .cloned()
+                .map(|(name, value)| (*name, value.as_str()))
                 .ok_or(InvocationError::InvalidPromptBinding)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let template = &PLAYBOOK_FIXER_TEMPLATE;
+    let template = prompt.template;
     assistant::validate_template_asset(template)?;
-    let ordered = bindings
-        .iter()
-        .map(|(name, value)| (*name, value.as_str()))
-        .collect::<Vec<_>>();
     let mut delivered = bind_ordered(template.body(), &ordered)?
         .trim_end()
         .to_owned();
-    let mut bindings = bindings
+    let mut bindings = ordered
         .into_iter()
-        .map(|(name, value)| (name.to_owned(), value))
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect::<Vec<_>>();
     team_agent::append_team_agent(
-        &PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
-        context.task.team_agent.as_ref(),
+        prompt.team_agent_template,
+        Some(prompt.team_agent),
         &mut bindings,
         &mut delivered,
     )?;
@@ -177,7 +222,7 @@ pub fn playbook_fixer_headless(
         false,
         &PLAYBOOK_FIXER_MCP_TOOLS,
         Some(
-            playbook_evaluation::command_answer_seconds(environment.command_timeout_seconds)
+            playbook_evaluation::command_answer_seconds(prompt.command_timeout_seconds)
                 .max(SUBMISSION_ANSWER_SECONDS),
         ),
     )?;
@@ -185,9 +230,9 @@ pub fn playbook_fixer_headless(
         &delivered,
         format!(
             "resources/prompts/{}.md + resources/prompts/{}.md",
-            template.id, PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE.id
+            template.id, prompt.team_agent_template.id
         ),
-        "Task Playbook fix",
+        prompt.label,
     )?;
     resolved.set_bindings(bindings);
     resolved.add_binding("fixerTemplateRef", template.id);

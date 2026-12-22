@@ -2,6 +2,7 @@
 
 mod agent_fork;
 mod agent_restart;
+mod agent_work;
 mod assistant;
 mod ci_results;
 mod jira_task;
@@ -9,6 +10,7 @@ mod personal_agent;
 mod playbook_evaluation;
 mod playbook_fixer;
 mod profiles;
+pub use agent_work::{AgentWorkContext, agent_work_headless};
 pub use ci_results::{
     PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
     PLAYBOOK_EVALUATOR_CI_LOG_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOGS_TOTAL_MAX_BYTES,
@@ -322,6 +324,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
+        agent_work::AGENT_WORK_TEMPLATE,
+        agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,

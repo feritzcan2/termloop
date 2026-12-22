@@ -22,6 +22,7 @@ mod api;
 mod change_push;
 mod jwt;
 mod manifest;
+mod pull_request_open;
 mod registration;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -32,6 +33,7 @@ pub use api::{
 };
 pub use change_push::{GitHubAppBotAuthor, GitHubAppContentsAccess, LivePullRequest};
 pub use manifest::{GitHubAppManifest, GitHubAppManifestError};
+pub use pull_request_open::{NewPullRequest, OpenedPullRequest};
 pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
 
 use std::collections::HashMap;
@@ -141,6 +143,8 @@ pub(crate) enum AppAccess {
     JobLogRead,
     /// Pushing one commit to one repository.
     ContentsWrite,
+    /// Opening one pull request.
+    PullRequestOpen,
 }
 
 impl AppAccess {
@@ -149,7 +153,7 @@ impl AppAccess {
             Self::CommitStatusWrite => json!({ "statuses": "write" }),
             // A pull request's conversation comments fall under this
             // permission as well as under Issues, which the App never has.
-            Self::CommentWrite => json!({ "pull_requests": "write" }),
+            Self::CommentWrite | Self::PullRequestOpen => json!({ "pull_requests": "write" }),
             // GitHub fails the whole answer when one field may not be read.
             Self::PullRequestList => json!({
                 "pull_requests": "read",
@@ -226,6 +230,8 @@ struct Installation {
     suspended: bool,
     /// Its owner accepted that the App may push.
     contents_write: bool,
+    /// And that it may open pull requests.
+    pull_requests_write: bool,
 }
 
 struct CachedToken {
@@ -423,6 +429,7 @@ impl GitHubAppConnection {
                         .ok_or(GitHubAppFailure::Malformed)?,
                     suspended: !body["suspended_at"].is_null(),
                     contents_write: body["permissions"]["contents"] == "write",
+                    pull_requests_write: body["permissions"]["pull_requests"] == "write",
                 })
             }
             // Only GitHub's plain "Not Found" means not installed. An App
