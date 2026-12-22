@@ -51,6 +51,7 @@ function payments(now: number): ProjectSpec {
     id: "proj-payments",
     name: "Payments API",
     folder: "/srv/termloop/repos/payments-api",
+    publishResults: true,
     pipelineName: "Change to production",
     milestones: PR_PIPELINE,
     trackedBranches: ["development", "master"],

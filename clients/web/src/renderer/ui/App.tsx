@@ -15,6 +15,7 @@ import { AddProjectView } from "./AddProject.js";
 import { Glyph, type GlyphName } from "./icons.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js";
 import { TeamView } from "./Team.js";
 import type { TeamAccess } from "./TeamAgent.js";
 
@@ -38,13 +39,13 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [routeKey]);
 
-  // Escape walks back up: change → board → overview, agent → agents.
+  // Escape walks back up: change or settings → board → overview, agent → agents.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "addProject" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
-      else if (route.view === "change") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "change" || route.view === "projectSettings") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
@@ -60,7 +61,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} team={teamAccessFor(props.source, state)} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} team={teamAccessFor(props.source, state)} terminals={props.terminals ?? null} />
       </main>
     </div>
   </div>;
@@ -91,6 +92,12 @@ export function setupFor(source: ProjectionSource, state: ProjectionState): Proj
   return source.setup;
 }
 
+/** Project settings are changed on the same terms as decisions. */
+export function settingsControlsFor(source: ProjectionSource, state: ProjectionState): SettingsControls | null {
+  if (!source.settings || state.identity.kind !== "reported" || state.identity.identity.scope !== "full") return null;
+  return { port: source.settings, connected: state.phase === "live" };
+}
+
 /** What the Team pages may do: anyone reads, only a connection the server
     reported as full scope edits. */
 export function teamAccessFor(source: ProjectionSource, state: ProjectionState): TeamAccess {
@@ -101,7 +108,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; team: TeamAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; team: TeamAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -122,10 +129,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} now={now} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} canAdd={props.setup !== null} terminals={props.terminals} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} canAdd={props.setup !== null} terminals={props.terminals} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | TeamRoute>; now: number; decide: DecisionControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; canAdd: boolean; terminals: TerminalViewerPort | null }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -137,6 +144,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });

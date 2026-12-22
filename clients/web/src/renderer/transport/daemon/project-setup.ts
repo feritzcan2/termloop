@@ -10,6 +10,7 @@ import {
   type SetupResult,
 } from "../../state/project-setup.js";
 import { agentChoices, githubCheck } from "../../state/server-readiness.js";
+import { updatePublishResults } from "./project-settings.js";
 
 /** Every control method "Add project" sends, kept apart from the
     dashboard's reads and its one decision write so neither list widens
@@ -23,6 +24,7 @@ export const PROJECT_SETUP_METHODS = [
   "project.listLocalBranches",
   "taskSource.list",
   "taskSource.pullRequestCreate",
+  "taskSource.pullRequestUpdate",
   "playbook.template",
   "playbook.get",
   "playbook.update",
@@ -61,7 +63,6 @@ const SOURCE_DEFAULTS = {
   importPolicy: "autoAdd",
   autoImportActiveTaskLimit: 5,
   refreshIntervalSeconds: 300,
-  publishVerdicts: false,
 } as const;
 
 /** What a refused call means for the admin. The daemon's own message for
@@ -127,7 +128,8 @@ export function daemonProjectSetup(
   };
 }
 
-/** Creates the pull-request source (unless the Project already has one),
+/** Creates the pull-request source (one the Project already has only takes
+    the choice whether to publish results),
     applies the template as the Project's Playbook and sets the default agent,
     each through the same operations the CLI uses. Safe to run again after
     a partial failure. */
@@ -136,8 +138,11 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
   const trackedBranches = [...plan.trackedBranches];
   const sources = await client.call("taskSource.list", { projectId });
   let sourceCreated = false;
-  if (!(sources.pullRequestSources ?? []).some((source) => source.projectId === projectId)) {
-    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, expectedRevision: sources.stateRevision });
+  const existing = sources.pullRequestSources?.find((source) => source.projectId === projectId);
+  if (existing) {
+    await updatePublishResults((method, params) => client.call(method, params), existing, plan.publishResults, sources.stateRevision);
+  } else {
+    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, publishVerdicts: plan.publishResults, expectedRevision: sources.stateRevision });
     sourceCreated = true;
   }
   const template = await client.call("playbook.template", { template: plan.template, trackedBranches });

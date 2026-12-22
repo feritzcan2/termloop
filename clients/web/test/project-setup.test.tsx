@@ -76,6 +76,10 @@ async function signedIn(scope: "full" | "readOnly", identity: ConnectionIdentity
     record("taskSource.pullRequestCreate", params);
     return new ControlFailure("operationFailed", "stop here");
   });
+  server.handle("taskSource.pullRequestUpdate", (params) => {
+    record("taskSource.pullRequestUpdate", params);
+    return { source: demoSnapshot(NOW).projects[0]!.pullRequestSources[0]!, stateRevision: 8 };
+  });
   server.handle("playbook.template", (params) => {
     record("playbook.template", params);
     return { activePipelineName: "Pull request to master", milestones: [milestoneDraft("pr-review", "PR review", null), milestoneDraft("merged-to-master", "Merged to master", "master")], savedPipelines: [] };
@@ -206,7 +210,7 @@ describe("adding a Project through the daemon transport", () => {
     expect(sent["project.cloneGitHubRepository"]).toEqual([{ repository: "octo/repo" }]);
     expect(await setup.remoteBranches(PROJECT.id)).toEqual({ ok: true, value: ["development", "master"] });
 
-    const plan = { projectId: PROJECT.id, trackedBranches: ["development", "master"], template: "reviewMergesAndEnvironmentChecks" as const, agentId: "claude", model: null };
+    const plan = { projectId: PROJECT.id, trackedBranches: ["development", "master"], template: "reviewMergesAndEnvironmentChecks" as const, agentId: "claude", model: null, publishResults: true };
     // A failed step is reported, and running finish again picks up there.
     const failed = await setup.finish(plan);
     expect(failed).toEqual({ ok: false, message: "Applying the setup failed: stop here" });
@@ -214,7 +218,7 @@ describe("adding a Project through the daemon transport", () => {
     expect(await setup.finish(plan)).toEqual({ ok: true, value: { sourceCreated: true, pipelineName: "Pull request to master" } });
     expect(sent["taskSource.pullRequestCreate"]!.at(-1)).toEqual({
       projectId: PROJECT.id, name: "Pull requests", trackedBranches: ["development", "master"], importPolicy: "autoAdd",
-      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: false, expectedRevision: 7,
+      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true, expectedRevision: 7,
     });
     expect(sent["playbook.template"]!.at(-1)).toEqual({ template: "reviewMergesAndEnvironmentChecks", trackedBranches: ["development", "master"] });
     expect(sent["playbook.update"]!.at(-1)).toMatchObject({ projectId: PROJECT.id, activePipelineName: "Pull request to master", expectedPlaybookRevision: 0, expectedRevision: 8 });
@@ -229,10 +233,22 @@ describe("adding a Project through the daemon transport", () => {
     const { transport, sent, succeedWrites, existingSource, unsubscribe } = await signedIn("full", ADMIN);
     succeedWrites();
     existingSource();
-    const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: "claude-sonnet" });
+    const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: "claude-sonnet", publishResults: true });
     expect(result).toEqual({ ok: true, value: { sourceCreated: false, pipelineName: "Pull request to master" } });
     expect(sent["taskSource.pullRequestCreate"]).toBeUndefined();
+    // The source already publishes, as chosen.
+    expect(sent["taskSource.pullRequestUpdate"]).toBeUndefined();
     expect(sent["project.taskAutomationSet"]!.at(-1)).toMatchObject({ model: "claude-sonnet", baseRef: "refs/remotes/origin/main" });
+    unsubscribe();
+  });
+
+  it("applies the results choice to a source an earlier attempt created", async () => {
+    const { transport, sent, succeedWrites, existingSource, unsubscribe } = await signedIn("full", ADMIN);
+    succeedWrites();
+    existingSource();
+    const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: null, publishResults: false });
+    expect(result).toMatchObject({ ok: true, value: { sourceCreated: false } });
+    expect(sent["taskSource.pullRequestUpdate"]).toMatchObject([{ sourceId: "source-proj-payments", trackedBranches: ["development", "master"], publishVerdicts: false, expectedGeneration: 1, expectedRevision: 7 }]);
     unsubscribe();
   });
 
@@ -276,5 +292,13 @@ describe("who is offered Add project", () => {
     expect(html).toContain("Add project");
     expect(html).toContain("Checking GitHub and the agents on this server");
     expect(html).toContain("Clone and add");
+  });
+
+  it("offers to publish results in its last step, on unless unticked", () => {
+    const setup = createFixtureTransport({ scenario: "admin" }).setup!;
+    const html = renderToStaticMarkup(createElement(AddProjectView, { setup, connected: true, initialProject: PROJECT }));
+    expect(html).toMatch(/type="checkbox"[^>]*checked=""[^>]*\/><span><strong>Publish results on the pull request/);
+    expect(html).toContain("Never a review or an approval");
+    expect(html.toLowerCase()).not.toContain("evaluator");
   });
 });

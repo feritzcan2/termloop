@@ -82,7 +82,35 @@ export type ProjectSpec = Readonly<{
   trackedBranches: readonly string[];
   sourceState?: TaskSourcePullRequestDto["runtimeState"];
   sourceFailure?: TaskSourcePullRequestDto["failureReason"];
+  /** Its results are written to its pull requests. */
+  publishResults?: boolean;
 }>;
+
+/** A healthy pull-request source. */
+export function pullRequestSource(projectId: string, id: string, trackedBranches: readonly string[], publishResults: boolean, now: number): TaskSourcePullRequestDto {
+  return {
+    id,
+    projectId,
+    provider: "githubPullRequests",
+    name: "GitHub pull requests",
+    enabled: true,
+    generation: 1,
+    trackedBranches: [...trackedBranches],
+    importPolicy: "autoAdd",
+    autoImportActiveTaskLimit: 50,
+    refreshIntervalSeconds: 120,
+    runtimeState: "idle",
+    failureReason: null,
+    lastAttemptAtEpochMs: now - 90_000,
+    lastSuccessfulAtEpochMs: now - 90_000,
+    retryAfterEpochMs: null,
+    candidateCount: 0,
+    truncated: false,
+    createdAtEpochMs: now - 30 * 86_400_000,
+    updatedAtEpochMs: now - 90_000,
+    ...(publishResults ? { publishVerdicts: true, verdictPublication: { failureReason: null, failedTaskCount: 0, retryAfterEpochMs: null, lastPublishedAtEpochMs: now - 12 * 60_000 } } : {}),
+  };
+}
 
 export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
   return {
@@ -257,25 +285,11 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     return value ? [value] : [];
   });
   const source: TaskSourcePullRequestDto = {
-    id: sourceId,
-    projectId: project.id,
-    provider: "githubPullRequests",
-    name: "GitHub pull requests",
-    enabled: true,
-    generation: 1,
-    trackedBranches: [...project.trackedBranches],
-    importPolicy: "autoAdd",
-    autoImportActiveTaskLimit: 50,
-    refreshIntervalSeconds: 120,
+    ...pullRequestSource(project.id, sourceId, project.trackedBranches, project.publishResults ?? false, now),
     runtimeState: project.sourceState ?? "idle",
     failureReason: project.sourceFailure ?? null,
-    lastAttemptAtEpochMs: now - 90_000,
     lastSuccessfulAtEpochMs: project.sourceFailure ? now - 3 * 3_600_000 : now - 90_000,
-    retryAfterEpochMs: null,
     candidateCount: candidates.length,
-    truncated: false,
-    createdAtEpochMs: now - 30 * 86_400_000,
-    updatedAtEpochMs: now - 90_000,
   };
   const changeFacts = Object.fromEntries(project.changes.flatMap((change) =>
     change.headOid ? [[change.taskId, { headOid: change.headOid }]] : []));

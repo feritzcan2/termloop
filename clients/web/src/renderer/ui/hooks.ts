@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { ProjectionState } from "../state/projection-store.js";
+import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { TeamPort } from "../state/team.js";
 import { parseRoute, type Route } from "../state/route.js";
@@ -14,6 +15,8 @@ export type ProjectionSource = Readonly<{
   decide?: ((decision: PositionDecision) => Promise<DecisionOutcome>) | undefined;
   /** Adds Projects ("Add project"); absent when the source cannot. */
   setup?: ProjectSetupPort | undefined;
+  /** Changes Project settings; absent when the source cannot. */
+  settings?: ProjectSettingsPort | undefined;
   /** Reads and edits for the Team pages; absent when the source cannot. */
   team?: TeamPort | undefined;
 }>;

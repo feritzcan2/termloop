@@ -8,6 +8,7 @@ describe("routes", () => {
     { view: "board", projectId: "proj payments/ü", attentionOnly: true },
     { view: "board", projectId: "p1", attentionOnly: false, layout: "list" },
     { view: "board", projectId: "p1", attentionOnly: true, layout: "list" },
+    { view: "projectSettings", projectId: "proj payments/ü" },
     { view: "change", projectId: "proj-payments", taskId: "task/with?odd#chars" },
   ])("round-trips %j", (route) => {
     expect(parseRoute(routeHref(route))).toEqual(route);

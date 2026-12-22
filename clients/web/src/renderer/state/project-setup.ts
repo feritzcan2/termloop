@@ -32,6 +32,8 @@ export type SetupPlan = Readonly<{
   agentId: string;
   /** Null: the agent's first (default) model. */
   model: string | null;
+  /** Whether results are written to the pull requests too. */
+  publishResults: boolean;
 }>;
 
 export type SetupResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;

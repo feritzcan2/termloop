@@ -4,6 +4,8 @@ import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam } from "./fixture-team.js";
+import type { ProjectSettingsPort } from "../../state/project-settings.js";
+import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
 /** Which canned situation the fixture plays, chosen with `?fixture=` when
@@ -14,7 +16,7 @@ import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixtu
     - `stale`: data arrives, then the source drops (stale banner).
     - `loading`: never delivers a snapshot.
     - `admin`: the demo data, signed in as a full-scope device that can
-      decide by hand, add Projects and edit agents; all apply in memory.
+      decide by hand, add Projects, change settings and edit agents; all apply in memory.
     - `viewer`: the demo data, signed in as a read-only device. */
 export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
 
@@ -63,12 +65,22 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     return result.outcome;
   };
 
-  const setup = fixtureProjectSetup((project) => {
+  const putProject = (project: TeamsProjectSnapshot) => {
     if (!current) return;
     const at = now();
-    current = { ...current, projects: [...current.projects, project] };
+    const known = current.projects.some((value) => value.project.id === project.project.id);
+    current = { ...current, projects: known ? current.projects.map((value) => value.project.id === project.project.id ? project : value) : [...current.projects, project] };
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
-  }, now);
+  };
+  const setup = fixtureProjectSetup(putProject, now);
+  const settings: ProjectSettingsPort = {
+    setPublishResults: async (projectId, sourceId, publish) => {
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      if (!project?.pullRequestSources.some((source) => source.id === sourceId)) return { ok: false, message: "The server no longer has this pull-request source." };
+      putProject({ ...project, pullRequestSources: project.pullRequestSources.map((source) => source.id === sourceId ? { ...source, publishVerdicts: publish, generation: source.generation + 1 } : source) });
+      return { ok: true, value: null };
+    },
+  };
 
   const team = fixtureTeam({
     admin: scenario === "admin",
@@ -82,7 +94,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   });
 
   return {
-    ...(scenario === "admin" ? { decide, setup } : {}),
+    ...(scenario === "admin" ? { decide, setup, settings } : {}),
     ...(scenario === "admin" || scenario === "viewer" ? { team } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;

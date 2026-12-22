@@ -12,6 +12,7 @@ import {
 import type { TeamsTransport, TeamsTransportEvent, TeamsTransportListener } from "../teams-transport.js";
 import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./daemon-snapshot.js";
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
+import { daemonProjectSettings } from "./project-settings.js";
 import { daemonProjectSetup } from "./project-setup.js";
 import { daemonTeam } from "./team.js";
 
@@ -331,6 +332,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
   const newest = () => [...sessions].at(-1);
   return {
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     subscribe(listener) {
       const session = new DaemonSession(resolved, listener);

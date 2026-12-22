@@ -24,6 +24,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
   return <div className="board-view">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
+      <a className="button" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
     </PageHead>
     <div className="view-bar">
       <div className="view-title">

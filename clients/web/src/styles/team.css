@@ -53,3 +53,8 @@
   .team-agent-main { flex-basis: calc(100% - 3rem); }
   .team-runs li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 }
+
+/* ---------- A Project's settings ---------- */
+.project-settings { max-width: 56rem; }
+.project-setting + .project-setting { margin-top: 1rem; }
+.project-setting > .field-hint { margin-left: 1.9rem; }

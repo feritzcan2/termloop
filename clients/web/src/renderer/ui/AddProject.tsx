@@ -14,6 +14,7 @@ import type { SetupAgent, SetupReadiness } from "../state/server-readiness.js";
 import { engineLabel, providerLabel } from "../model/team-model.js";
 import { routeHref } from "../state/route.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
+import { PublishResultsOption } from "./ProjectSettings.js";
 import { CheckRow } from "./readiness.js";
 
 const CRUMBS = [{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }] as const;
@@ -145,6 +146,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
   const usable = (props.agents ?? []).filter((agent) => agent.usable);
   const [agentId, setAgentId] = useState<string>("");
   const [model, setModel] = useState<string>("");
+  const [publishResults, setPublishResults] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const ids = { branches: useId(), template: useId(), agent: useId(), model: useId() };
@@ -169,7 +171,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
     if (!ready || !agent) return;
     setBusy(true);
     setError(null);
-    void setup.finish({ projectId: project.id, trackedBranches: tracked, template, agentId: agent.agentId, model: model || null }).then((result) => {
+    void setup.finish({ projectId: project.id, trackedBranches: tracked, template, agentId: agent.agentId, model: model || null, publishResults }).then((result) => {
       setBusy(false);
       if (result.ok) props.onFinished(result.value);
       else setError(`${result.message} The Project was added; press Finish setup to try the rest again.`);
@@ -244,6 +246,12 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
           </select>
           <p className="field-hint setup-selects-hint">Decides the steps that name no agent of the team.</p>
         </div>}
+    </section>
+
+    <section className="detail-section setup-section" aria-labelledby={`${ids.template}-results`}>
+      <h3 id={`${ids.template}-results`} className="section-title">5. Results</h3>
+      <PublishResultsOption checked={publishResults} disabled={busy} onChange={setPublishResults} />
+      <p className="field-hint">You can change this later in the Project's settings.</p>
     </section>
 
     {error ? <p className="access-error" role="alert">{error}</p> : null}
