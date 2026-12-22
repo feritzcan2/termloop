@@ -1257,6 +1257,7 @@ fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() 
         pushed_commit: None,
         summary: None,
         reason: None,
+        commands: None,
     };
     let runtime = &mut fixture.runtime;
     runtime
@@ -1283,6 +1284,11 @@ fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() 
     run.outcome = termloop_domain::PlaybookFixerOutcome::NothingPushed;
     run.finished_at_epoch_ms = Some(NOW + 20);
     run.reason = Some("CLAUDE.md is protected".into());
+    run.commands = Some(termloop_domain::PlaybookRunCommands {
+        ran: 2,
+        failed: 1,
+        last_exit_code: Some(1),
+    });
     let runtime = &mut fixture.runtime;
     runtime
         .store
@@ -1291,7 +1297,9 @@ fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() 
     let host = FakeHost::default();
     fixture.pass(&host, NOW + 30);
     assert!(
-        body(&host).contains("Fix by `Fixer`: pushed nothing: `CLAUDE.md is protected`"),
+        body(&host).contains(
+            "Fix by `Fixer`: pushed nothing, ran 2 commands, 1 failed, last exit 1: `CLAUDE.md is protected`"
+        ),
         "{}",
         body(&host)
     );

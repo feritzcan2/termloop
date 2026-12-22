@@ -348,6 +348,7 @@ impl CoreRuntime {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
+            commands: None,
             team_agent_id: plan
                 .playbook_evaluator_context
                 .as_ref()

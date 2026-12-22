@@ -52,6 +52,7 @@ fn fix(run: &PlaybookFixerRunRecord) -> VerdictCommentFix {
             _ => run.reason.clone(),
         }
         .unwrap_or_default(),
+        commands: run.commands.map(|commands| commands.phrase()),
     }
 }
 

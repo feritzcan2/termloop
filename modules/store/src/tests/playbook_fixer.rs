@@ -18,6 +18,7 @@ fn run(id: &str, head: char, attempt: u32) -> PlaybookFixerRunRecord {
         pushed_commit: None,
         summary: None,
         reason: None,
+        commands: None,
     }
 }
 
@@ -58,8 +59,20 @@ fn attempts_are_spent_at_the_start_and_bounded_per_step_and_commit() {
         outcome: PlaybookFixerOutcome::Pushed,
         pushed_commit: Some("b".repeat(40)),
         summary: Some("Fixed it".into()),
+        commands: Some(termloop_domain::PlaybookRunCommands {
+            ran: 3,
+            failed: 1,
+            last_exit_code: Some(0),
+        }),
         ..run("a", 'a', 1)
     };
+    let mut contradictory = finished.clone();
+    contradictory.commands.as_mut().unwrap().failed = 4;
+    assert!(
+        store
+            .finish_playbook_fixer_run(&authority, contradictory)
+            .is_err()
+    );
     let mut other = finished.clone();
     other.head_commit = "c".repeat(40);
     assert!(store.finish_playbook_fixer_run(&authority, other).is_err());

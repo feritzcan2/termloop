@@ -9,6 +9,7 @@ use crate::companion_integrations::playbook_runtime::tests::{
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
+mod commands;
 mod pushed_head;
 
 const JUDGE: &str = "judge-token";

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use termloop_domain::ProjectRunEnvironment;
+use termloop_domain::{PlaybookRunCommands, ProjectRunEnvironment};
 
 use super::{
     EvaluationCommit, EvaluationWorkspacePlan, Lease, NO_FREE_WORKSPACE, PreparedEvaluation,
@@ -61,6 +61,7 @@ impl CoreRuntime {
                 run: Some(environment.clone()),
                 container: None,
                 ending: false,
+                commands: PlaybookRunCommands::default(),
             },
         );
         Ok(EvaluationWorkspacePlan {

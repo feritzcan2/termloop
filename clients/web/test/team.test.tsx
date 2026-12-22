@@ -180,7 +180,7 @@ describe("an agent's runs", () => {
     const records = fixtureRuns(SNAPSHOT.projects, FIXTURE_TEAM_AGENTS, NOW);
     const { teamAgentId: _none, ...unnamed } = records[0]!;
     const gone: PlaybookEvaluationRecordDto = { ...records.find((record) => record.teamAgentId === "pr-reviewer")!, id: "gone", taskId: "task-gone", taskTitle: "Old\u202e change", pullRequestNumber: 5 };
-    const runs = recordedRuns(SNAPSHOT, "pr-reviewer", [gone, unnamed, ...records]);
+    const runs = recordedRuns(SNAPSHOT, "pr-reviewer", [{ ...gone, commands: { ran: 2, failed: 1, lastExitCode: 1 } }, unnamed, ...records]);
     expect(runs.length).toBeGreaterThan(2);
     expect(runs.every((run) => run.stepTitle === "PR review")).toBe(true);
     expect(runs[0]).toMatchObject({ changeExists: false, changeTitle: "Old change", pullRequest: "#5" });
@@ -188,6 +188,7 @@ describe("an agent's runs", () => {
     const html = renderToStaticMarkup(createElement(RunList, { runs, now: NOW, empty: "none" }));
     expect(html).toContain(routeHref({ view: "change", projectId: "proj-payments", taskId: "task-webhook" }));
     expect(html).not.toContain("task-gone");
+    expect(html).toContain("Ran 2 commands, 1 failed, last exit 1");
   });
 
   it("derives a viewer's verdicts from the steps that name the agent now", () => {

@@ -205,6 +205,7 @@ impl CoreRuntime {
             .get(check_id)
             .map(|evaluation| evaluation.criteria.clone())
             .unwrap_or_default();
+        record.commands = self.noted_run_commands(check_id);
         Some(record)
     }
 
@@ -225,6 +226,7 @@ impl CoreRuntime {
         };
         record.outcome = outcome;
         record.evidence = evidence.into();
+        record.commands = self.noted_run_commands(check_id);
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
         self.store

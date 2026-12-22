@@ -6,6 +6,7 @@ import type {
   IntegrationStatusDto,
   Method,
   PlaybookGetResult,
+  PlaybookRunCommandsDto,
   PlaybookRuntimeResult,
   ProjectDto,
   ProjectTaskAutomationConfigurationDto,
@@ -465,6 +466,11 @@ const EVALUATION_REASONS: Record<string, string> = {
   forkUnavailable: "the Task Agent fork is unavailable",
 };
 
+function commandsLine(commands: PlaybookRunCommandsDto): string {
+  if (commands.ran === 0) return "none ran";
+  return `${commands.ran} ran, ${commands.failed} failed, ${commands.lastExitCode === undefined ? "the last timed out" : `last exit ${commands.lastExitCode}`}`;
+}
+
 const FIXER_REASONS: Record<string, string> = {
   fixerCannotWrite: "the Team agent the step names as its fixer has no permission to write code",
   workspaceFailed: "the code of the commit could not be prepared; the daemon log has the reason",
@@ -510,6 +516,7 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
       if (run) {
         const result = run.outcome === "pushed" ? `pushed ${plain(run.pushedCommit ?? "")}${run.summary ? `: ${plain(run.summary)}` : ""}` : run.outcome === "inProgress" ? "working on a fix now" : `pushed nothing: ${plain(run.reason ?? "")}`;
         lines.push(`    Fixer ${plain(run.teamAgentName)}, attempt ${run.attempt}: ${result}`);
+        if (run.commands) lines.push(`    Its commands: ${commandsLine(run.commands)}`);
       }
       const wait = runtime.fixerWaits?.find(here);
       if (wait) lines.push(`    Fixer has not started: ${wait.reason ? `${FIXER_REASONS[wait.reason] ?? EVALUATION_REASONS[wait.reason] ?? "waiting"} (${plain(wait.reason)})` : "it starts soon"}`);

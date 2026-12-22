@@ -366,6 +366,7 @@ test("a recorded result stays visible while a later attempt could not run", asyn
     "playbook.get": { playbook: { revision: 1, activePipelineName: "PR", milestones: [{ id: "a", title: "PR review" }], savedPipelines: [] }, stateRevision: 1 },
     "playbook.runtime": {
       processingTaskIds: [], activePipelineName: "PR", evaluation: null, processingTaskId: null, doneTaskIds: [], stateRevision: 1,
+      fixerRuns: [{ id: "f1", taskId: "t1", milestoneId: "a", milestoneTitle: "PR review", teamAgentId: "fixer", teamAgentName: "Mender", headCommit: "a".repeat(40), attempt: 1, startedAtEpochMs: 0, finishedAtEpochMs: 1, outcome: "nothingPushed", reason: "Too large", commands: { ran: 3, failed: 1, lastExitCode: 0 } }],
       evaluations: [{ routineId: "r", taskId: "t1", mode: "waitingForTaskAgent", sessionId: null, sourceSessionId: null, reason: "evaluatorUnavailable" }],
       steps: [{ milestoneId: "a", routineId: "r", waitingTaskIds: ["t1"], agentReports: [], nextAttemptAtEpochMs: null, progress: [{ taskId: "t1", verdict: "blocked", evaluator: "routine", deterministicFallback: null, evidence: "The pull request diff could not be read.", decidedAtEpochMs: 0, nextAttemptAtEpochMs: 0, waitingOn: { kind: "connector", reference: "github" } }] }],
     },
@@ -375,6 +376,7 @@ test("a recorded result stays visible while a later attempt could not run", asyn
   assert.match(output.human, /- Fix login \(t1\): cannot be evaluated: .*\(evaluatorUnavailable\)/);
   assert.match(output.human, /Last result: blocked by routine, waiting on connector github; next check/);
   assert.match(output.human, /Evidence: The pull request diff could not be read\./);
+  assert.match(output.human, /Fixer Mender, attempt 1: pushed nothing: Too large\n    Its commands: 3 ran, 1 failed, last exit 0/);
 });
 
 test("daemon text is printed without control, line-break, or bidi characters", async () => {

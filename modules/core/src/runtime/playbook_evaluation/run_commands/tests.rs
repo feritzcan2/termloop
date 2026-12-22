@@ -596,3 +596,42 @@ fn the_configuration_is_validated_and_revision_checked() {
         );
     }
 }
+
+#[test]
+fn the_record_of_a_check_says_what_its_commands_did() {
+    let mut run = Run::started("run");
+    let container = run.runtime.run_container_of("first-token").unwrap();
+    for _ in 0..2 {
+        let output = container.run_command("npm test", None).unwrap();
+        run.runtime.note_run_command(&container, &output);
+    }
+    run.runtime.read_playbook_evaluation("first-token").unwrap();
+    run.runtime
+        .complete_playbook_evaluation(
+            "first-token",
+            "first",
+            PlaybookStepVerdict::Waiting,
+            "The tests fail.".into(),
+            vec![],
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+    let record = run
+        .runtime
+        .store
+        .playbook_evaluations()
+        .iter()
+        .find(|record| record.id == "first")
+        .unwrap();
+    assert_eq!(
+        record.commands,
+        Some(termloop_domain::PlaybookRunCommands {
+            ran: 2,
+            failed: 0,
+            last_exit_code: Some(0),
+        })
+    );
+}

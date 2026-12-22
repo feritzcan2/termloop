@@ -55,6 +55,10 @@ pub struct PlaybookEvaluationRecord {
     /// The Team agent this check ran as, when its step named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
+    /// What its commands did, once the check ended. `None` for an evaluator
+    /// that could not run any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<crate::PlaybookRunCommands>,
 }
 
 /// Whether a finished check asked the Steward to act, and why. A requested
@@ -206,6 +210,7 @@ impl PlaybookEvaluationRecord {
             pull_request_number: finished.pull_request_number,
             rewound_to: finished.rewound_to.clone(),
             steward_wake: finished.steward_wake,
+            commands: finished.commands,
             ..self.clone()
         }
     }
@@ -242,6 +247,7 @@ impl PlaybookEvaluationRecord {
                 .as_deref()
                 .is_none_or(crate::valid_team_agent_id)
             && self.pull_request_number.is_none_or(|number| number > 0)
+            && self.commands.is_none_or(|commands| commands.is_valid())
             // Only a send-back names where it sent the Task.
             && match &self.rewound_to {
                 None => true,
@@ -255,6 +261,7 @@ impl PlaybookEvaluationRecord {
                         && self.evidence.is_empty()
                         && self.criteria.is_empty()
                         && self.pull_request_number.is_none()
+                        && self.commands.is_none()
                 }
                 _ => {
                     self.finished_at_epoch_ms
@@ -296,6 +303,7 @@ mod tests {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
+            commands: None,
             team_agent_id: None,
         }
     }

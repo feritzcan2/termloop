@@ -2,7 +2,7 @@ import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contra
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { TEAM_AGENT_PERMISSIONS } from "../state/team.js";
 import type { StatusTone } from "../ui/icons.js";
-import { fixerRunView } from "./fixer-model.js";
+import { commandsLabel, fixerRunView } from "./fixer-model.js";
 import { cleanLine, cleanText, pullRequestRef } from "./untrusted.js";
 
 const PROVIDER_LABELS: Record<string, string> = { claude: "Claude", codex: "Codex" };
@@ -47,6 +47,8 @@ export type AgentRunView = Readonly<{
   label: string;
   tone: StatusTone;
   evidence: string;
+  /** What its commands did; empty when unknown or it could run none. */
+  commands: string;
   pullRequest: string | null;
   atEpochMs: number;
 }>;
@@ -78,6 +80,7 @@ export function recordedRuns(snapshot: TeamsSnapshot, agentId: string, records: 
       label: outcome.label,
       tone: outcome.tone,
       evidence: cleanText(record.evidence, 600),
+      commands: commandsLabel(record.commands),
       pullRequest: facts.pullRequest ?? (record.pullRequestNumber ? `#${record.pullRequestNumber}` : null),
       atEpochMs: record.finishedAtEpochMs ?? record.startedAtEpochMs,
     };
@@ -100,6 +103,7 @@ export function fixerRuns(snapshot: TeamsSnapshot, agentId: string): readonly Ag
       label: view.label,
       tone: view.tone,
       evidence: view.pushedCommit ? [view.pushedCommit, view.detail].filter(Boolean).join(": ") : view.detail,
+      commands: view.commands,
       pullRequest: facts.pullRequest,
       atEpochMs: view.atEpochMs,
     };
@@ -125,6 +129,7 @@ export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): re
         label: outcome.label,
         tone: outcome.tone,
         evidence: cleanText(progress.evidence, 600),
+        commands: "",
         pullRequest: facts.pullRequest,
         atEpochMs: progress.decidedAtEpochMs,
       };

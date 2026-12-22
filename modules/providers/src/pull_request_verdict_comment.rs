@@ -26,6 +26,7 @@ const EVIDENCE_MAX_CHARS: usize = 1_000;
 const ZERO_WIDTH_SPACE: char = '\u{200B}';
 const AGENT_NAME_MAX_CHARS: usize = 80;
 const FIX_TEXT_MAX_CHARS: usize = 300;
+const FIX_COMMANDS_MAX_CHARS: usize = 80;
 const FOOTER_RESERVE_BYTES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +86,8 @@ pub struct VerdictCommentFix {
     pub pushed_commit: Option<String>,
     /// What the agent says it changed, or why nothing was pushed.
     pub text: String,
+    /// What the run's commands did, in a few words, when it is known.
+    pub commands: Option<String>,
 }
 
 /// Renders the comment body for `steps`, in Playbook order.
@@ -157,10 +160,14 @@ fn render_fix(fix: &VerdictCommentFix) -> String {
         AGENT_NAME_MAX_CHARS,
         false,
     ));
-    let result = match fix.pushed_commit.as_deref().filter(|oid| full_oid(oid)) {
+    let mut result = match fix.pushed_commit.as_deref().filter(|oid| full_oid(oid)) {
         Some(oid) => format!("pushed commit `{}`", &oid[..7]),
         None => "pushed nothing".to_owned(),
     };
+    if let Some(commands) = &fix.commands {
+        result.push_str(", ");
+        result.push_str(&neutralized_text(commands, FIX_COMMANDS_MAX_CHARS, false));
+    }
     let text = neutralized_text(&fix.text, FIX_TEXT_MAX_CHARS, false);
     if text.trim().is_empty() {
         return format!("Fix by {name}: {result}\n");
@@ -371,6 +378,7 @@ mod tests {
                 agent_name: hostile.clone(),
                 pushed_commit,
                 text: hostile.clone(),
+                commands: None,
             });
             let body = render_verdict_comment(std::slice::from_ref(&judged));
             let outside = outside_code(&body);
@@ -385,10 +393,11 @@ mod tests {
             agent_name: "Mender".into(),
             pushed_commit: Some(OID.into()),
             text: "Check the bound".into(),
+            commands: Some("ran 3 commands, last exit 0".into()),
         });
         let body = render_verdict_comment(&[judged]);
         assert!(body.contains("Passed by `Reviewer`, for commit `0123456`"));
-        assert!(body.contains("Fix by `Mender`: pushed commit `0123456`: `Check the bound`\n"));
+        assert!(body.contains("Fix by `Mender`: pushed commit `0123456`, ran 3 commands, last exit 0: `Check the bound`\n"));
     }
 
     #[test]

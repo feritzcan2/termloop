@@ -20,8 +20,9 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use termloop_domain::{
     IssueLinkProvider, PlaybookCriterionCheck, PlaybookCriterionStatus, PlaybookFixerOutcome,
-    PlaybookFixerRunRecord, PlaybookMilestone, PlaybookStepVerdict, ProjectRunEnvironment,
-    TaskStatus, TeamAgent, TeamAgentPermission, fold_case, github_pull_request_repository,
+    PlaybookFixerRunRecord, PlaybookMilestone, PlaybookRunCommands, PlaybookStepVerdict,
+    ProjectRunEnvironment, TaskStatus, TeamAgent, TeamAgentPermission, fold_case,
+    github_pull_request_repository,
 };
 use termloop_invocation::PlaybookFixerFinding;
 use termloop_providers::{GitHubAppContentsAccess, GitHubRepository};
@@ -99,6 +100,8 @@ pub(crate) struct FixerRun {
     submissions: u32,
     submitting: bool,
     last_refusal: Option<String>,
+    /// What its commands had done when it last submitted.
+    submitted_commands: Option<PlaybookRunCommands>,
 }
 
 impl PlaybookFixerRuntime {
@@ -596,6 +599,7 @@ impl CoreRuntime {
             pushed_commit: None,
             summary: None,
             reason: None,
+            commands: None,
         };
         let plan = self
             .plan_playbook_fixer(
@@ -634,6 +638,7 @@ impl CoreRuntime {
                 submissions: 0,
                 submitting: false,
                 last_refusal: None,
+                submitted_commands: None,
             },
         );
         Ok(Box::new(plan))
@@ -726,8 +731,10 @@ impl CoreRuntime {
             team_agent_name: run.record.team_agent_name.clone(),
             milestone_title: run.record.milestone_title.clone(),
         };
+        let commands = self.noted_run_commands(&submission.run_id);
         if let Some(run) = self.playbook_fixer.runs.get_mut(&submission.run_id) {
             run.submitting = true;
+            run.submitted_commands = commands;
             run.submissions += 1;
         }
         Ok(submission)
@@ -846,6 +853,7 @@ impl CoreRuntime {
             finished_at_epoch_ms: Some(
                 termloop_platform::current_epoch_ms().max(run.record.started_at_epoch_ms),
             ),
+            commands: self.noted_run_commands(run_id),
             ..run.record
         };
         match outcome {
@@ -853,6 +861,7 @@ impl CoreRuntime {
                 record.outcome = PlaybookFixerOutcome::Pushed;
                 record.pushed_commit = Some(commit);
                 record.summary = Some(summary.to_owned());
+                record.commands = run.submitted_commands;
             }
             Err(reason) => {
                 record.outcome = PlaybookFixerOutcome::NothingPushed;

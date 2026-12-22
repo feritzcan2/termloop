@@ -112,7 +112,7 @@ export function RunList(props: { runs: readonly AgentRunView[]; now: number; emp
         <p>{run.changeExists
           ? <a href={routeHref({ view: "change", projectId: run.projectId, taskId: run.taskId })} title="Open the change and its terminals">{run.changeTitle}</a>
           : run.changeTitle}{run.pullRequest ? <span className="quiet"> {run.pullRequest}</span> : null}</p>
-        <p className="field-hint">{run.projectName} · {run.stepTitle}</p>
+        <p className="field-hint">{run.projectName} · {run.stepTitle}{run.commands ? ` · ${run.commands}` : null}</p>
         {run.evidence ? <p className="team-run-evidence">{run.evidence}</p> : null}
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />

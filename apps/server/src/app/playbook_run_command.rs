@@ -60,13 +60,19 @@ pub(super) async fn run(
     }
     let container = state.core.lock().await.run_container_of(token)?;
     let timeout_seconds = params.timeout_seconds;
+    let running = container.clone();
     let output =
-        tokio::task::spawn_blocking(move || container.run_command(&command, timeout_seconds))
+        tokio::task::spawn_blocking(move || running.run_command(&command, timeout_seconds))
             .await
             .map_err(|_| {
                 CoreError::RunCommandRefused(termloop_core::RunCommandRefusal::ContainerGone)
             })?
             .map_err(CoreError::RunCommandRefused)?;
+    state
+        .core
+        .lock()
+        .await
+        .note_run_command(&container, &output);
     Ok(json!({
         "exitCode": output.exit_code,
         "timedOut": output.timed_out,

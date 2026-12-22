@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:2a3d94dab6a8fb18cf30a29e2e026b062fd2670d9fe2128b6d376aff2cef3ba9";
+    "sha256:48c4bec339292a40db36b2d5b5fc594c613603b938281c4fac135170da8644b0";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -8365,6 +8365,8 @@ pub struct PlaybookEvaluationRecordDto {
     pub rewound_to: Option<PlaybookEvaluationStepRefDto>,
     #[serde(rename = "stewardWake", skip_serializing_if = "Option::is_none")]
     pub steward_wake: Option<PlaybookStewardWakeDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PlaybookRunCommandsDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -8667,6 +8669,15 @@ pub enum PlaybookFixerOutcome {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct PlaybookRunCommandsDto {
+    pub ran: u32,
+    pub failed: u32,
+    #[serde(rename = "lastExitCode", skip_serializing_if = "Option::is_none")]
+    pub last_exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PlaybookFixerRunDto {
     pub id: String,
     #[serde(rename = "taskId")]
@@ -8693,6 +8704,8 @@ pub struct PlaybookFixerRunDto {
     pub summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PlaybookRunCommandsDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -32383,6 +32396,9 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
             && object
                 .get("stewardWake")
                 .is_none_or(|field| validate_playbook_steward_wake_dto(field))
+            && object
+                .get("commands")
+                .is_none_or(|field| validate_playbook_run_commands_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -32407,6 +32423,7 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
                     "pullRequestNumber",
                     "rewoundTo",
                     "stewardWake",
+                    "commands",
                 ]
                 .contains(&key.as_str())
             })
@@ -33179,6 +33196,37 @@ fn validate_playbook_fixer_outcome(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_run_commands_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("ran").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("failed").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("lastExitCode").is_none_or(|field| {
+            field
+                .as_number()
+                .is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()))
+        }) && object
+            .keys()
+            .all(|key| ["ran", "failed", "lastExitCode"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_fixer_run_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("id").is_some_and(|field| {
@@ -33242,6 +33290,9 @@ fn validate_playbook_fixer_run_dto(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
             })
+            && object
+                .get("commands")
+                .is_none_or(|field| validate_playbook_run_commands_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -33258,6 +33309,7 @@ fn validate_playbook_fixer_run_dto(value: &Value) -> bool {
                     "pushedCommit",
                     "summary",
                     "reason",
+                    "commands",
                 ]
                 .contains(&key.as_str())
             })

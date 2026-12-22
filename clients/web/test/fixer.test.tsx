@@ -44,6 +44,20 @@ describe("a step's fixer on the change page", () => {
     for (const text of ["<strong>Mender</strong>", "Pushed nothing", ".github/ci.yml is protected", "attempt 2", "Pushed a commit", "bbbbbbb", "Check the bound"]) expect(html).toContain(text);
   });
 
+  it("shows what the server recorded about each run's commands", () => {
+    const pushed = { outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" } as const;
+    for (const [commands, text] of [
+      [{ ran: 3, failed: 0, lastExitCode: 0 }, "Ran 3 commands, last exit 0"],
+      [{ ran: 1, failed: 1 }, "Ran 1 command, 1 failed, last timed out"],
+      [{ ran: 0, failed: 0 }, "Ran no commands"],
+    ] as const) {
+      const value = snapshot([run({ ...pushed, commands })]);
+      expect(page(value)).toContain(text);
+      expect(fixerRuns(value, FIXER.id)[0]?.commands).toBe(text);
+    }
+    expect(page(snapshot([run(pushed)]))).not.toMatch(/Ran (no|\d)/);
+  });
+
   it("says what to change while the fixer cannot start", () => {
     expect(page(snapshot([], "githubAppContentsRead"))).toContain("Raise Contents to &quot;Read and write&quot;");
   });

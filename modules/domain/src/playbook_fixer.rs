@@ -49,6 +49,11 @@ pub struct PlaybookFixerRunRecord {
     /// Why nothing was pushed. It may name paths, which are untrusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// What its commands did before the submission that was pushed, or in the
+    /// whole run when nothing was. `None` while it runs, when the daemon
+    /// stopped first, and for a run from before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<crate::PlaybookRunCommands>,
 }
 
 impl PlaybookFixerRunRecord {
@@ -88,6 +93,9 @@ impl PlaybookFixerRunRecord {
                 .reason
                 .as_deref()
                 .is_none_or(|reason| text(reason, FIXER_REASON_MAX_BYTES))
+            && self
+                .commands
+                .is_none_or(|commands| finished && commands.is_valid())
     }
 
     /// Whether `next` only adds this run's result.
@@ -100,6 +108,7 @@ impl PlaybookFixerRunRecord {
                 pushed_commit: next.pushed_commit.clone(),
                 summary: next.summary.clone(),
                 reason: next.reason.clone(),
+                commands: next.commands,
                 ..self.clone()
             } == *next
     }

@@ -18212,7 +18212,8 @@
         "criteria": { "description": "The evaluator's per-criterion findings behind its verdict.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/playbookCriterionCheckDto" } },
         "pullRequestNumber": { "description": "The pull request the step passed with, when it follows one.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "rewoundTo": { "$ref": "#/$defs/playbookEvaluationStepRefDto" },
-        "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" }
+        "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" },
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
       }
     },
     "playbookWaitingOnKind": {
@@ -18608,6 +18609,19 @@
       "type": "string",
       "enum": ["inProgress", "pushed", "nothingPushed"]
     },
+    "playbookRunCommandsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookRunCommandsDto",
+      "description": "What the commands of one agent run did, as the server that ran them recorded it once the run ended. For a fixer that pushed, up to that submission. Setup and refused commands do not count. Absent for a run that could not run any or from before this was recorded.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ran", "failed"],
+      "properties": {
+        "ran": { "type": "integer", "minimum": 0, "x-rust-type": "u32" },
+        "failed": { "description": "Those that exited with another code than zero, or were timed out.", "type": "integer", "minimum": 0, "x-rust-type": "u32" },
+        "lastExitCode": { "description": "How the last command ended. Absent when it was timed out or none ran.", "type": "integer", "x-rust-type": "i32" }
+      }
+    },
     "playbookFixerRunDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookFixerRunDto",
@@ -18629,7 +18643,8 @@
         "outcome": { "$ref": "#/$defs/playbookFixerOutcome" },
         "pushedCommit": { "type": "string", "minLength": 40, "maxLength": 64 },
         "summary": { "description": "The agent's own untrusted words about its change.", "type": "string", "minLength": 1, "maxLength": 300 },
-        "reason": { "description": "Why nothing was pushed. It may name untrusted paths.", "type": "string", "minLength": 1, "maxLength": 1000 }
+        "reason": { "description": "Why nothing was pushed. It may name untrusted paths.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
       }
     },
     "playbookFixerWaitReason": {

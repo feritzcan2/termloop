@@ -180,6 +180,7 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 run: None,
                 container: None,
                 ending: false,
+                commands: PlaybookRunCommands::default(),
             },
         );
     }
@@ -203,6 +204,7 @@ pub(crate) fn occupy_with_containers(
                 run: Some(environment.clone()),
                 container: None,
                 ending: false,
+                commands: PlaybookRunCommands::default(),
             },
         );
     }

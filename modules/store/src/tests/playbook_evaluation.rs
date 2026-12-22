@@ -24,6 +24,7 @@ pub(super) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
         pull_request_number: None,
         rewound_to: None,
         steward_wake: None,
+        commands: None,
         team_agent_id: None,
     }
 }

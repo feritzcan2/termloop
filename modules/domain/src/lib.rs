@@ -69,6 +69,8 @@ pub use playbook_fixer::{
     FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES,
     PLAYBOOK_FIXER_RUNS_PER_PROJECT_MAX, PlaybookFixerOutcome, PlaybookFixerRunRecord,
 };
+mod playbook_run_commands;
+pub use playbook_run_commands::PlaybookRunCommands;
 mod run_environment;
 pub use run_environment::{
     ProjectRunEnvironment, RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,

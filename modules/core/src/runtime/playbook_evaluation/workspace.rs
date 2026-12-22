@@ -18,12 +18,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+mod command_record;
 pub(crate) mod fixer_lease;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookStepVerdict,
-    PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
+    IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookRunCommands,
+    PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
     github_pull_request_repository,
 };
 
@@ -190,6 +191,8 @@ pub(super) struct Lease {
     pub(super) container: Option<Arc<RunContainer>>,
     /// Its container is being removed.
     ending: bool,
+    /// What the commands of its agent did so far.
+    commands: PlaybookRunCommands,
 }
 
 #[derive(Default)]
@@ -385,6 +388,7 @@ impl CoreRuntime {
                 run: run.as_ref().map(|(_, environment)| environment.clone()),
                 container: None,
                 ending: false,
+                commands: PlaybookRunCommands::default(),
             },
         );
         if let Some((_, environment)) = &run {
