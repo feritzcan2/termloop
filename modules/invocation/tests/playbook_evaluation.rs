@@ -142,6 +142,11 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
         pull_request_reference: Some("acme/widgets#7".into()),
         pull_request_url: Some("https://github.com/acme/widgets/pull/7".into()),
         pull_request_head_commit: Some("0123456789abcdef0123456789abcdef01234567".into()),
+        checkout: termloop_invocation::PlaybookEvaluatorCheckout {
+            commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            base_commit: Some("89abcdef0123456789abcdef0123456789abcdef".into()),
+            reason: termloop_invocation::PlaybookEvaluatorCheckoutReason::PullRequestHead,
+        },
     }
 }
 
@@ -454,6 +459,62 @@ fn an_unattended_evaluator_is_told_the_pull_request_form_its_rules_allow() {
     ] {
         assert!(!permitted(command), "{command}");
     }
+}
+
+#[test]
+fn an_unattended_evaluator_is_told_which_commit_it_stands_at_and_why() {
+    use termloop_invocation::PlaybookEvaluatorCheckoutReason as Reason;
+    let prompt = |context: &termloop_invocation::PlaybookEvaluatorTaskContext| {
+        termloop_invocation::playbook_evaluator_headless(
+            "codex",
+            "/tmp/pool/1",
+            &AgentLaunchSelection {
+                permission: "plan".into(),
+                ..Default::default()
+            },
+            AgentConversationLaunch::Fresh { resume_ref: None },
+            None,
+            AgentMcpLaunch {
+                endpoint: "http://127.0.0.1:4567/mcp",
+                token: "private-test-token",
+                claude_config_path: "/tmp/agent-mcp.json",
+                profile: AgentMcpProfile::PlaybookEvaluator,
+            },
+            false,
+            context,
+        )
+        .map(|launch| launch.delivered_prompt().unwrap().to_owned())
+    };
+    let mut context = task_context();
+    let head = prompt(&context).unwrap();
+    assert!(
+        head.contains(
+            "- Checked-out commit: \"0123456789abcdef0123456789abcdef01234567\"\n- Why this commit: `pullRequestHead`\n- Tracked branch: null\n- Commit before the change: \"89abcdef0123456789abcdef0123456789abcdef\"\n"
+        )
+    );
+    // The change is read from the checkout; `gh` only fills in the rest.
+    assert!(head.contains("`git diff <before> <checked-out>`"));
+    assert!(head.contains("only for what the checkout does not hold"));
+
+    context.checkout.reason = Reason::LandedOnBranch {
+        branch: "development".into(),
+    };
+    context.checkout.base_commit = None;
+    let landed = prompt(&context).unwrap();
+    assert!(landed.contains(
+        "- Why this commit: `landedOnBranch`\n- Tracked branch: \"development\"\n- Commit before the change: null\n"
+    ));
+    context.checkout.reason = Reason::TrackedBranchTip {
+        branch: "development".into(),
+    };
+    assert!(
+        prompt(&context)
+            .unwrap()
+            .contains("- Why this commit: `trackedBranchTip`\n")
+    );
+    // Never a revision expression or option in place of a full commit id.
+    context.checkout.commit = "HEAD".into();
+    assert!(prompt(&context).is_err());
 }
 
 #[test]

@@ -1,0 +1,286 @@
+use super::*;
+use termloop_gitio::test_support;
+
+pub(crate) struct Fixture {
+    pub(crate) root: PathBuf,
+    pub(crate) runner: GitRunner,
+    pub(crate) upstream: PathBuf,
+    project: PathBuf,
+}
+
+impl Fixture {
+    /// A Project repository that knows nothing of its upstream's history yet.
+    pub(crate) fn new() -> Self {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-evaluation-worktrees-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = termloop_platform::canonical_existing_directory_path(&root).unwrap();
+        let runner = GitRunner::discover().unwrap();
+        let (upstream, project) = (root.join("upstream"), root.join("project"));
+        for repository in [&upstream, &project] {
+            std::fs::create_dir_all(repository).unwrap();
+            test_support::initialize_repository(&runner, repository).unwrap();
+        }
+        test_support::set_remote_url(&runner, &project, "origin", &upstream).unwrap();
+        std::fs::write(project.join("stale.txt"), "the Project's own checkout\n").unwrap();
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        Self {
+            root,
+            runner,
+            upstream,
+            project,
+        }
+    }
+
+    pub(crate) fn commit(&self, file: &str, content: &str) -> String {
+        std::fs::write(self.upstream.join(file), content).unwrap();
+        test_support::commit_all(&self.runner, &self.upstream, file).unwrap();
+        match self.runner.inspect_repository(&self.upstream).unwrap().head {
+            termloop_gitio::HeadState::Attached { oid, .. }
+            | termloop_gitio::HeadState::Detached { oid } => oid.as_hex().to_owned(),
+            other => panic!("unexpected head: {other:?}"),
+        }
+    }
+
+    /// Commits on a branch of its own and publishes it as pull request 7.
+    pub(crate) fn pull_request(&self, branch: &str, content: &str) -> String {
+        test_support::checkout_new_branch(&self.runner, &self.upstream, branch).unwrap();
+        let head = self.commit("change.txt", content);
+        test_support::update_ref(&self.runner, &self.upstream, "refs/pull/7/head", &head).unwrap();
+        test_support::checkout(&self.runner, &self.upstream, "main").unwrap();
+        head
+    }
+
+    pub(crate) fn pool(&self) -> EvaluationWorktrees {
+        EvaluationWorktrees::new(&self.root.join("state"))
+    }
+
+    fn slot(&self, slot: usize) -> PathBuf {
+        self.root
+            .join("state")
+            .join(EVALUATION_WORKTREES_DIRECTORY)
+            .join("project-1")
+            .join(format!("termloop-evaluation-{}", slot + 1))
+    }
+
+    fn request(&self, commit: EvaluationCommit) -> EvaluationWorkspaceRequest {
+        EvaluationWorkspaceRequest {
+            run_id: "run".into(),
+            project_id: "project-1".into(),
+            slot: 0,
+            project_folder: self.project.clone(),
+            repository: Some("acme/widgets".into()),
+            pull_request_number: Some(7),
+            commit,
+            tracked_branches: vec!["main".into()],
+            merged_as: None,
+        }
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn at_head(head: &str) -> EvaluationCommit {
+    EvaluationCommit::PullRequestHead {
+        head: Some(head.to_owned()),
+    }
+}
+
+fn landed(commit: Option<&str>) -> EvaluationCommit {
+    EvaluationCommit::Landed {
+        branch: "main".into(),
+        commit: commit.map(str::to_owned),
+    }
+}
+
+fn read(directory: &str, file: &str) -> Option<String> {
+    std::fs::read_to_string(Path::new(directory).join(file)).ok()
+}
+
+#[test]
+fn a_lease_stands_at_the_pull_request_head_with_its_base() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("app.txt", "one\n");
+    let head = fixture.pull_request("feature", "change\n");
+    fixture.commit("app.txt", "main moved on\n");
+    let workspace = fixture
+        .pool()
+        .prepare(&fixture.request(at_head(&head)))
+        .unwrap();
+    assert_eq!(workspace.directory, fixture.slot(0).to_str().unwrap());
+    assert_eq!(workspace.commit, head);
+    assert_eq!(workspace.base_commit, Some(base));
+    assert_eq!(
+        read(&workspace.directory, "change.txt").as_deref(),
+        Some("change\n")
+    );
+    assert_eq!(
+        read(&workspace.directory, "app.txt").as_deref(),
+        Some("one\n")
+    );
+    assert!(read(&workspace.directory, "stale.txt").is_none());
+    // An unknown head is whatever the pull request points at now.
+    let unknown = fixture
+        .pool()
+        .prepare(&fixture.request(EvaluationCommit::PullRequestHead { head: None }))
+        .unwrap();
+    assert_eq!(unknown.commit, head);
+}
+
+#[test]
+fn a_lease_after_the_merge_stands_at_the_landed_commit_or_the_branch_tip() {
+    let fixture = Fixture::new();
+    let before = fixture.commit("app.txt", "one\n");
+    let landing = fixture.commit("change.txt", "landed\n");
+    let tip = fixture.commit("later.txt", "later\n");
+    let workspace = fixture
+        .pool()
+        .prepare(&fixture.request(landed(Some(&landing))))
+        .unwrap();
+    assert_eq!(workspace.commit, landing);
+    assert_eq!(workspace.base_commit, Some(before));
+    assert!(read(&workspace.directory, "later.txt").is_none());
+    let workspace = fixture
+        .pool()
+        .prepare(&fixture.request(landed(None)))
+        .unwrap();
+    assert_eq!(workspace.commit, tip);
+    assert_eq!(workspace.base_commit, None);
+    assert!(read(&workspace.directory, "later.txt").is_some());
+}
+
+#[test]
+fn a_reused_workspace_keeps_nothing_of_the_previous_lease_even_after_a_restart() {
+    let fixture = Fixture::new();
+    fixture.commit("app.txt", "one\n");
+    let head = fixture.pull_request("feature", "first\n");
+    let first = fixture
+        .pool()
+        .prepare(&fixture.request(at_head(&head)))
+        .unwrap();
+    let directory = Path::new(&first.directory);
+    std::fs::write(directory.join("app.txt"), "edited\n").unwrap();
+    std::fs::write(directory.join("leftover.log"), "left\n").unwrap();
+    std::fs::create_dir_all(directory.join("target")).unwrap();
+    std::fs::write(directory.join("target/out"), "left\n").unwrap();
+    let landing = fixture.commit("other.txt", "other\n");
+    // A new pool, as after a daemon restart, reuses the same directory.
+    let second = fixture
+        .pool()
+        .prepare(&fixture.request(landed(Some(&landing))))
+        .unwrap();
+    assert_eq!(second.directory, first.directory);
+    let mut names = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    names.sort();
+    assert_eq!(names, [".git", "app.txt", "other.txt"]);
+    assert_eq!(read(&second.directory, "app.txt").as_deref(), Some("one\n"));
+    assert_eq!(
+        std::fs::read_dir(fixture.slot(0).parent().unwrap())
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_damaged_workspace_is_made_again_without_touching_the_project() {
+    let fixture = Fixture::new();
+    fixture.commit("app.txt", "one\n");
+    let head = fixture.pull_request("feature", "change\n");
+    let request = fixture.request(at_head(&head));
+    fixture.pool().prepare(&request).unwrap();
+    std::fs::remove_file(fixture.slot(0).join(".git")).unwrap();
+    std::fs::write(fixture.slot(0).join("junk"), "left\n").unwrap();
+    let workspace = fixture.pool().prepare(&request).unwrap();
+    assert!(read(&workspace.directory, "junk").is_none());
+    assert_eq!(
+        read(fixture.project.to_str().unwrap(), "stale.txt").as_deref(),
+        Some("the Project's own checkout\n")
+    );
+}
+
+#[test]
+fn preparation_failures_are_typed_and_never_leave_the_pool() {
+    let fixture = Fixture::new();
+    fixture.commit("app.txt", "one\n");
+    let head = fixture.pull_request("feature", "change\n");
+    let missing = "a".repeat(40);
+    assert_eq!(
+        fixture.pool().prepare(&fixture.request(at_head(&missing))),
+        Err(Failure::CommitMissing)
+    );
+    assert_eq!(
+        fixture.pool().prepare(&EvaluationWorkspaceRequest {
+            pull_request_number: Some(8),
+            ..fixture.request(EvaluationCommit::PullRequestHead { head: None })
+        }),
+        Err(Failure::CommitMissing)
+    );
+    assert_eq!(
+        fixture.pool().prepare(&EvaluationWorkspaceRequest {
+            project_folder: fixture.root.join("state"),
+            ..fixture.request(at_head(&head))
+        }),
+        Err(Failure::RepositoryUnavailable)
+    );
+    for project_id in ["", "..", ".", "a/b", "/tmp"] {
+        assert_eq!(
+            fixture.pool().prepare(&EvaluationWorkspaceRequest {
+                project_id: project_id.into(),
+                ..fixture.request(at_head(&head))
+            }),
+            Err(Failure::StorageFailed),
+            "{project_id:?}"
+        );
+    }
+    // A file in the slot's place is not a directory of ours to remove.
+    std::fs::write(fixture.slot(0), "not a worktree").unwrap();
+    assert_eq!(
+        fixture.pool().prepare(&fixture.request(at_head(&head))),
+        Err(Failure::StorageFailed)
+    );
+    assert!(fixture.slot(0).is_file());
+    test_support::set_remote_url(
+        &fixture.runner,
+        &fixture.project,
+        "origin",
+        &fixture.root.join("gone"),
+    )
+    .unwrap();
+    std::fs::remove_file(fixture.slot(0)).unwrap();
+    let elsewhere = Fixture::new();
+    elsewhere.commit("app.txt", "two\n");
+    let unfetched = elsewhere.pull_request("feature", "another\n");
+    assert_eq!(
+        fixture
+            .pool()
+            .prepare(&fixture.request(at_head(&unfetched))),
+        Err(Failure::RemoteUnavailable)
+    );
+}
+
+#[test]
+fn a_linked_slot_is_refused_and_its_target_kept() {
+    let fixture = Fixture::new();
+    fixture.commit("app.txt", "one\n");
+    let head = fixture.pull_request("feature", "change\n");
+    let precious = fixture.root.join("precious");
+    std::fs::create_dir_all(&precious).unwrap();
+    std::fs::write(precious.join("keep"), "keep").unwrap();
+    std::fs::create_dir_all(fixture.slot(0).parent().unwrap()).unwrap();
+    termloop_platform::test_support::create_directory_symlink(&precious, &fixture.slot(0)).unwrap();
+    assert_eq!(
+        fixture.pool().prepare(&fixture.request(at_head(&head))),
+        Err(Failure::StorageFailed)
+    );
+    assert!(precious.join("keep").exists());
+}

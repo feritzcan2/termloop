@@ -178,19 +178,37 @@ impl GitRunner {
         refspec.extend_from_slice(reference.as_bytes());
         let remote = process_value(remote, GitOperation::FetchRemoteBranch)?;
         let refspec = process_value(&refspec, GitOperation::FetchRemoteBranch)?;
+        self.fetch_exact_refspecs(repository_path, &[], remote, vec![refspec])
+    }
+
+    /// Fetches exactly `refspecs` from `remote`, with the OS user's own Git
+    /// credential helpers and nothing else: no tags, submodules, pruning,
+    /// `FETCH_HEAD`, or maintenance. Callers build both values from validated
+    /// parts, so neither can be read as an option. `options` are fixed flags.
+    pub(crate) fn fetch_exact_refspecs(
+        &self,
+        repository_path: &Path,
+        options: &[&str],
+        remote: OsString,
+        refspecs: Vec<OsString>,
+    ) -> Result<(), GitError> {
+        let mut args = [
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--no-auto-maintenance",
+        ]
+        .map(OsString::from)
+        .to_vec();
+        args.extend(options.iter().map(OsString::from));
+        args.push(remote);
+        args.extend(refspecs);
         let outcome = self.execute_with_limits(
             GitOperation::FetchRemoteBranch,
             repository_path,
-            [
-                OsString::from("fetch"),
-                OsString::from("--quiet"),
-                OsString::from("--no-tags"),
-                OsString::from("--no-recurse-submodules"),
-                OsString::from("--no-write-fetch-head"),
-                OsString::from("--no-auto-maintenance"),
-                remote,
-                refspec,
-            ],
+            args,
             FETCH_GIT_DEADLINE,
             self.output_limit(),
         )?;
@@ -199,6 +217,11 @@ impl GitRunner {
         }
         if contains(&outcome.stderr, b"couldn't find remote ref")
             || contains(&outcome.stderr, b"no such ref was fetched")
+            || contains(&outcome.stderr, b"not our ref")
+            || contains(
+                &outcome.stderr,
+                b"does not allow request for unadvertised object",
+            )
         {
             return Err(GitError::RemoteRefMissing);
         }

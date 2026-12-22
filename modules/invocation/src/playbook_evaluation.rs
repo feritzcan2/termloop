@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 3,
+    version: 4,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -24,7 +24,7 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
 
 pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-headless",
-    version: 2,
+    version: 3,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
     ),
@@ -117,6 +117,44 @@ pub struct PlaybookEvaluatorTaskContext {
     pub pull_request_url: Option<String>,
     /// The pull request head commit the evaluator checks, when known.
     pub pull_request_head_commit: Option<String>,
+    /// The commit the evaluator's own checkout stands at.
+    pub checkout: PlaybookEvaluatorCheckout,
+}
+
+/// The checkout prepared for one unattended evaluation. The commits are
+/// TermLoop's own observations; the branch name is Project configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaybookEvaluatorCheckout {
+    pub commit: String,
+    /// The commit the change is compared with, when it could be determined.
+    pub base_commit: Option<String>,
+    pub reason: PlaybookEvaluatorCheckoutReason,
+}
+
+/// Why the checkout stands at its commit. The Task context asset explains
+/// each wire name to the evaluator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlaybookEvaluatorCheckoutReason {
+    PullRequestHead,
+    LandedOnBranch { branch: String },
+    TrackedBranchTip { branch: String },
+}
+
+impl PlaybookEvaluatorCheckoutReason {
+    fn wire(&self) -> &'static str {
+        match self {
+            Self::PullRequestHead => "pullRequestHead",
+            Self::LandedOnBranch { .. } => "landedOnBranch",
+            Self::TrackedBranchTip { .. } => "trackedBranchTip",
+        }
+    }
+
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Self::PullRequestHead => None,
+            Self::LandedOnBranch { branch } | Self::TrackedBranchTip { branch } => Some(branch),
+        }
+    }
 }
 
 /// The one visible reminder sent to an evaluator whose turn ended while its
@@ -346,6 +384,12 @@ fn bind_task_context(
         || complete_when
             .chars()
             .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
+        || !termloop_domain::valid_commit_oid(&context.checkout.commit)
+        || !context
+            .checkout
+            .base_commit
+            .as_deref()
+            .is_none_or(termloop_domain::valid_commit_oid)
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
@@ -408,6 +452,31 @@ fn bind_task_context(
             "pull_request_head_commit",
             untrusted(
                 context.pull_request_head_commit.as_deref(),
+                PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
+            ),
+        ),
+        (
+            "checkout_commit",
+            untrusted(
+                Some(&context.checkout.commit),
+                PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
+            ),
+        ),
+        (
+            "checkout_reason",
+            format!("`{}`", context.checkout.reason.wire()),
+        ),
+        (
+            "checkout_branch",
+            untrusted(
+                context.checkout.reason.branch(),
+                PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
+            ),
+        ),
+        (
+            "checkout_base_commit",
+            untrusted(
+                context.checkout.base_commit.as_deref(),
                 PLAYBOOK_EVALUATOR_TASK_VALUE_MAX_BYTES,
             ),
         ),

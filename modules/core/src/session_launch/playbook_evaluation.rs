@@ -74,10 +74,9 @@ impl CoreRuntime {
             },
             None if self.task_is_pull_request_import(&task_id) => {
                 match self.plan_unattended_playbook_evaluator(
-                    &capability.project_id,
+                    capability,
                     &task_id,
                     &claim.result,
-                    self.claimed_step_head_oid(capability),
                 )? {
                     Ok(plan) => (plan, None),
                     Err(reason) => {
@@ -138,6 +137,7 @@ impl CoreRuntime {
         if unattended {
             self.mark_unattended_playbook_evaluation(
                 &capability.check_id,
+                &plan.session_id,
                 plan.runs_headless_playbook_evaluator(),
             );
         }
@@ -255,6 +255,18 @@ impl CoreRuntime {
                 .folder_path
                 .clone(),
         };
+        self.plan_evaluator_launch_in(project_id, cwd, guard, agent_id, selection)
+    }
+
+    /// A fresh evaluator launch in exactly `cwd`.
+    pub(super) fn plan_evaluator_launch_in(
+        &self,
+        project_id: &str,
+        cwd: String,
+        guard: Option<TaskLaunchGuard>,
+        agent_id: &str,
+        selection: termloop_domain::AgentLaunchSelection,
+    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
         if self
             .ensure_launch_not_reserved(std::path::Path::new(&cwd))
             .is_err()

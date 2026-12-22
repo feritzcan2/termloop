@@ -10,7 +10,8 @@ mod profiles;
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
-    PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES, PlaybookEvaluatorTaskContext,
+    PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES, PlaybookEvaluatorCheckout,
+    PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorTaskContext,
     playbook_evaluator_for_conversation, playbook_evaluator_headless,
     playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
 };

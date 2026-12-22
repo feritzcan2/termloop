@@ -43,6 +43,7 @@ pub(crate) struct PlaybookEvaluationRuntime {
     /// Blocked verdicts Core recorded for stuck unattended evaluators, with
     /// their Project, until the server delivers their Steward wakes.
     unattended_verdicts: Vec<(String, Value)>,
+    workspaces: workspace::EvaluationWorkspacePool,
 }
 
 pub(crate) struct PlaybookEvaluationWait {
@@ -78,6 +79,9 @@ pub(crate) struct PlaybookEvaluation {
     /// An unattended evaluator that runs once, non-interactively: it exits
     /// when its turn ends and takes no further input.
     pub(crate) headless: bool,
+    /// When an unattended evaluator could first start: once its workspace
+    /// was ready. Its start bound counts from here.
+    could_start_at_epoch_ms: u64,
     /// How the evaluator process ended, once it did.
     pub(crate) exit_code: Option<u32>,
     /// The per-criterion findings of the report being applied, read when its
@@ -459,6 +463,7 @@ impl CoreRuntime {
         self.playbook_evaluation.evaluations.insert(
             capability.check_id.clone(),
             PlaybookEvaluation {
+                could_start_at_epoch_ms: capability.claimed_at_epoch_ms,
                 capability,
                 task_id,
                 source_session_id: source,
@@ -1032,6 +1037,8 @@ impl CoreRuntime {
 }
 
 pub(crate) mod unattended;
+pub mod workspace;
+pub mod workspace_worktree;
 
 #[cfg(test)]
 pub(crate) mod tests;

@@ -8,7 +8,10 @@ use termloop_core::companion_integrations::playbook_watch::WATCH_COMMAND_TIMEOUT
 use termloop_core::companion_integrations::playbook_watch_admission::PlaybookWatchDryRun;
 use termloop_core::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use termloop_core::session_launch::PlaybookEvaluationLaunch;
-use termloop_core::{CoreError, PlaybookCriterionCheck, PlaybookCriterionStatus};
+use termloop_core::{
+    CoreError, EvaluationWorkspaceFailure, EvaluationWorkspaceStep, PlaybookCriterionCheck,
+    PlaybookCriterionStatus,
+};
 
 use super::AppState;
 
@@ -55,7 +58,7 @@ pub(super) async fn route_assignment(
     state: &AppState,
     claim: &mut StewardRoutineClaim,
 ) -> Result<bool, CoreError> {
-    let outcome = state.core.lock().await.plan_playbook_evaluation(claim)?;
+    let outcome = plan_in_workspace(state, claim).await?;
     let delegated = match outcome {
         PlaybookEvaluationLaunch::Steward(result) => {
             claim.result = result;
@@ -95,6 +98,41 @@ pub(super) async fn route_assignment(
         .await;
     }
     Ok(delegated)
+}
+
+/// Plans the claimed step's evaluator. An unattended one first gets a
+/// workspace at the commit it judges; preparing that runs Git and the network,
+/// so it happens between two holds of the core lock.
+async fn plan_in_workspace(
+    state: &AppState,
+    claim: &StewardRoutineClaim,
+) -> Result<PlaybookEvaluationLaunch, CoreError> {
+    let preparation = {
+        let mut core = state.core.lock().await;
+        match core.lease_evaluation_workspace(claim)? {
+            EvaluationWorkspaceStep::NotNeeded => return core.plan_playbook_evaluation(claim),
+            EvaluationWorkspaceStep::Answered(result) => {
+                return Ok(PlaybookEvaluationLaunch::Skipped(result));
+            }
+            EvaluationWorkspaceStep::Prepare(preparation) => preparation,
+        }
+    };
+    let prepared = tokio::task::spawn_blocking(move || preparation.prepare())
+        .await
+        .unwrap_or(Err(EvaluationWorkspaceFailure::Failed));
+    if let Err(failure) = &prepared {
+        tracing::warn!(?failure, "Playbook evaluation workspace not prepared");
+    }
+    let mut core = state.core.lock().await;
+    match core.settle_evaluation_workspace(claim, prepared)? {
+        Some(result) => Ok(PlaybookEvaluationLaunch::Skipped(result)),
+        None => {
+            let planned = core.plan_playbook_evaluation(claim);
+            // Nothing started in it when the plan failed or took another way.
+            core.release_ended_evaluation_workspaces();
+            planned
+        }
+    }
 }
 
 async fn settle_evaluator_launch(
@@ -352,6 +390,16 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
                 tracing::warn!(%error, "Playbook evaluator descriptor retirement deferred");
             }
         }
+    }
+    // An evaluator that ended or was just stopped leaves its workspace to
+    // whoever waits for one.
+    if state
+        .core
+        .lock()
+        .await
+        .release_ended_evaluation_workspaces()
+    {
+        state.tracker_runtime_wake.notify_one();
     }
 }
 

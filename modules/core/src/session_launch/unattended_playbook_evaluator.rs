@@ -1,12 +1,13 @@
 //! The evaluator of a Task imported from a pull request. Such a Task never
 //! gets an Agent of its own, so no evaluator can fork one: it starts fresh in
-//! the Task's checkout, with an agent the Project already names, and with the
-//! Task context such an Agent would have known.
+//! a workspace leased at the commit to judge, with an agent the Project already
+//! names, and with the Task context such an Agent would have known.
 
 use serde_json::Value;
 use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
 
 use super::AgentLaunchPlan;
+use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::{CoreError, CoreRuntime};
 
 /// The typed wait reason when no configured agent can run the evaluator.
@@ -71,24 +72,58 @@ impl CoreRuntime {
             .find(|(agent_id, _)| self.can_run_playbook_evaluator(agent_id))
     }
 
-    /// Plans the fresh evaluator of a pull-request Task, or names the typed
-    /// reason it cannot start. The caller applies the evaluator's own model
-    /// and permission settings and binds its role, exactly as for a fork.
-    pub(super) fn plan_unattended_playbook_evaluator(
+    /// Whether checking this Task now starts an unattended evaluator, which
+    /// needs a workspace first. A Task with an Agent of its own is evaluated
+    /// through that Agent, and without an evaluator agent nothing starts.
+    pub(crate) fn starts_unattended_evaluator(
         &self,
         project_id: &str,
         task_id: &str,
+        now: u64,
+    ) -> Result<bool, CoreError> {
+        Ok(self.task_is_pull_request_import(task_id)
+            && self.unattended_evaluator_agent(project_id).is_some()
+            && self
+                .select_playbook_source(project_id, task_id, now)?
+                .is_none())
+    }
+
+    /// Plans the fresh evaluator of a pull-request Task in the workspace
+    /// leased for its check, or names the typed reason it cannot start. It
+    /// never runs in the Project's own checkout, which does not hold the
+    /// commit to judge. The caller applies the evaluator's own model
+    /// and permission settings and binds its role, exactly as for a fork.
+    pub(super) fn plan_unattended_playbook_evaluator(
+        &self,
+        capability: &TrackerCheckCapability,
+        task_id: &str,
         assignment: &Value,
-        head_oid: Option<String>,
     ) -> Result<Result<AgentLaunchPlan, &'static str>, CoreError> {
+        let project_id = &capability.project_id;
         let Some((agent_id, selection)) = self.unattended_evaluator_agent(project_id) else {
             return Ok(Err(NO_EVALUATOR_AGENT));
         };
-        let Some(context) = self.unattended_evaluator_context(task_id, assignment, head_oid) else {
+        let Some((workspace, reason)) = self.evaluation_workspace(&capability.check_id) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
-        let Some(mut plan) =
-            self.plan_fresh_evaluator_launch(project_id, task_id, &agent_id, selection)?
+        let checkout = termloop_invocation::PlaybookEvaluatorCheckout {
+            commit: workspace.commit.clone(),
+            base_commit: workspace.base_commit.clone(),
+            reason,
+        };
+        let head_oid = self.claimed_step_head_oid(capability);
+        let Some(context) =
+            self.unattended_evaluator_context(task_id, assignment, head_oid, checkout)
+        else {
+            return Ok(Err(EVALUATOR_UNAVAILABLE));
+        };
+        let Some(mut plan) = self.plan_evaluator_launch_in(
+            project_id,
+            workspace.directory.clone(),
+            None,
+            &agent_id,
+            selection,
+        )?
         else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
@@ -104,6 +139,7 @@ impl CoreRuntime {
         task_id: &str,
         assignment: &Value,
         head_oid: Option<String>,
+        checkout: termloop_invocation::PlaybookEvaluatorCheckout,
     ) -> Option<termloop_invocation::PlaybookEvaluatorTaskContext> {
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let step = &assignment["step"];
@@ -119,6 +155,7 @@ impl CoreRuntime {
             pull_request_reference: link.map(|link| link.external_ref.clone()),
             pull_request_url: link.and_then(|link| link.url.clone()),
             pull_request_head_commit: head_oid,
+            checkout,
         })
     }
 }
@@ -219,6 +256,7 @@ mod tests {
         runtime: &mut CoreRuntime,
         claim: &crate::companion_integrations::tracker_runtime::StewardRoutineClaim,
     ) -> (Box<AgentLaunchPlan>, String, Value) {
+        crate::runtime::playbook_evaluation::workspace::tests::lease_for_test(runtime, claim);
         let PlaybookEvaluationLaunch::Fresh {
             plan,
             check_id,
@@ -253,15 +291,10 @@ mod tests {
         // the evaluator's own permission rather than the Steward's.
         assert_eq!(plan.agent_id, "codex");
         assert!(plan.fork_source_ref.is_none());
-        // No worktree: it runs in the Project's checkout.
-        let folder = &runtime
-            .store
-            .projects()
-            .iter()
-            .find(|candidate| candidate.id == project)
-            .unwrap()
-            .folder_path;
-        assert_eq!(&plan.cwd, folder);
+        // It runs in the workspace leased for it, not in the Project's checkout.
+        let (workspace, _) = runtime.evaluation_workspace(&check_id).unwrap();
+        assert_eq!(plan.cwd, workspace.directory);
+        assert!(plan.task_guard.is_none());
         assert!(matches!(
             plan.mcp_role,
             AgentMcpRole::PlaybookEvaluator { check_id: ref id } if *id == check_id
@@ -582,6 +615,28 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_stays_leased_until_its_evaluator_process_is_gone() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        let claim = claim_at(
+            &mut runtime,
+            &project,
+            termloop_platform::current_epoch_ms(),
+        );
+        let (plan, check_id, _) = fresh_plan(&mut runtime, &claim);
+        insert_evaluator_session(&mut runtime, &plan);
+        // Answered, but the process still runs in the directory.
+        runtime.playbook_evaluation.evaluations.remove(&check_id);
+        assert!(!runtime.release_ended_evaluation_workspaces());
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &plan.session_id)
+            .unwrap();
+        assert!(runtime.release_ended_evaluation_workspaces());
+        assert!(runtime.evaluation_workspace(&check_id).is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn an_unattended_evaluator_that_exits_early_is_reaped_and_blocks_the_step() {
         let (mut runtime, root, project) = pull_request_runtime();
         let claim = claim_at(
@@ -592,6 +647,7 @@ mod tests {
         let (plan, ..) = fresh_plan(&mut runtime, &claim);
         insert_evaluator_session(&mut runtime, &plan);
         // Still running and inside its deadline: nothing happens.
+        assert!(!runtime.release_ended_evaluation_workspaces());
         assert!(
             runtime
                 .obsolete_playbook_evaluator_sessions()
@@ -607,6 +663,7 @@ mod tests {
             runtime.obsolete_playbook_evaluator_sessions().unwrap(),
             vec![plan.session_id.clone()]
         );
+        assert!(runtime.release_ended_evaluation_workspaces());
         let answer = step_answer(&runtime);
         assert_eq!(answer.verdict, PlaybookStepVerdict::Blocked);
         assert!(
@@ -1118,5 +1175,85 @@ mod tests {
                 .is_none()
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn both_agents_launch_in_the_leased_worktree_and_are_told_its_commit() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        use crate::runtime::playbook_evaluation::workspace::{EvaluationWorkspaceStep, tests};
+        use crate::runtime::playbook_evaluation::workspace_worktree::EVALUATION_WORKTREES_DIRECTORY;
+        use std::path::PathBuf;
+        use termloop_gitio::test_support;
+        for agent_id in ["claude", "codex"] {
+            let fixture =
+                crate::runtime::playbook_evaluation::workspace_worktree::tests::Fixture::new();
+            fixture.commit("app.txt", "one\n");
+            let head = fixture.pull_request("feature", "change\n");
+            let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+            let folder = PathBuf::from(
+                &runtime
+                    .store
+                    .projects()
+                    .iter()
+                    .find(|candidate| candidate.id == project)
+                    .unwrap()
+                    .folder_path,
+            );
+            test_support::initialize_repository(&fixture.runner, &folder).unwrap();
+            test_support::set_remote_url(&fixture.runner, &folder, "origin", &fixture.upstream)
+                .unwrap();
+            runtime.configure_agent_observations(crate::test_agent_observation_transport(
+                root.clone(),
+            ));
+            import_pull_request_task(&mut runtime, &root, &project, Some(&head));
+            tests::name_evaluator_agent(&mut runtime, &project, agent_id);
+            runtime.configure_evaluation_workspaces(std::sync::Arc::new(fixture.pool()));
+            let claim = runtime
+                .claim_next_playbook_step_or_idle(
+                    &project,
+                    "evaluation-check".into(),
+                    termloop_platform::current_epoch_ms(),
+                )
+                .unwrap();
+            let EvaluationWorkspaceStep::Prepare(plan) =
+                runtime.lease_evaluation_workspace(&claim).unwrap()
+            else {
+                panic!("the evaluator needs a workspace");
+            };
+            let prepared = plan.prepare();
+            assert!(
+                runtime
+                    .settle_evaluation_workspace(&claim, prepared)
+                    .unwrap()
+                    .is_none()
+            );
+            let PlaybookEvaluationLaunch::Fresh { plan, .. } =
+                runtime.plan_playbook_evaluation(&claim).unwrap()
+            else {
+                panic!("a fresh evaluator starts");
+            };
+            assert_eq!(plan.agent_id, agent_id);
+            let cwd = fixture
+                .root
+                .join("state")
+                .join(EVALUATION_WORKTREES_DIRECTORY)
+                .join(&project)
+                .join("termloop-evaluation-1");
+            assert_eq!(plan.cwd, cwd.to_str().unwrap());
+            assert_eq!(
+                std::fs::read_to_string(cwd.join("change.txt")).unwrap(),
+                "change\n"
+            );
+            assert!(plan.runs_headless_playbook_evaluator());
+            let checkout = &plan.playbook_evaluator_context.as_ref().unwrap().checkout;
+            assert_eq!(checkout.commit, head);
+            assert_eq!(
+                checkout.reason,
+                termloop_invocation::PlaybookEvaluatorCheckoutReason::PullRequestHead
+            );
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 }

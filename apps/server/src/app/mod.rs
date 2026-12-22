@@ -468,6 +468,9 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_endpoint,
         claude_mcp_config_path: claude_mcp_config_path.display().to_string(),
     });
+    core.configure_evaluation_workspaces(Arc::new(termloop_core::EvaluationWorktrees::new(
+        &state_directory,
+    )));
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()

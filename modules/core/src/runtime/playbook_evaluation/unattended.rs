@@ -22,7 +22,7 @@ const EVALUATOR_NEVER_STARTED: &str = "The Playbook evaluator agent did not star
 const HEADLESS_EVALUATOR_NEVER_STARTED: &str = "The Playbook evaluator agent did not start working and was stopped, so nobody checked this step. Its agent account is probably not signed in or has no usable subscription. An admin should run termloopctl agent status on the server; TermLoop checks it again later.";
 const HEADLESS_EVALUATOR_FAILED: &str = "The Playbook evaluator agent stopped with an error before reporting a verdict, so nobody checked this step. This is usually a sign-in or subscription problem with the agent account the server uses. An admin should run termloopctl agent status on the server; TermLoop checks it again later.";
 
-/// How long an unattended evaluator may take from its claim to its first
+/// How long an unattended evaluator may take from its workspace to its first
 /// sign of work: a turn observed running, or its read of the step. Startup
 /// and the initial prompt take seconds; a provider stopped at a first-run,
 /// sign-in, or approval prompt never gets there.
@@ -58,18 +58,26 @@ impl CoreRuntime {
             .filter(|evaluation| evaluation.unattended && !evaluation.has_started())
             .map(|evaluation| {
                 evaluation
-                    .capability
-                    .claimed_at_epoch_ms
+                    .could_start_at_epoch_ms
                     .saturating_add(EVALUATOR_START_BOUND_MS)
             })
             .filter(|bound| *bound > now)
             .min()
     }
 
-    pub(crate) fn mark_unattended_playbook_evaluation(&mut self, check_id: &str, headless: bool) {
+    pub(crate) fn mark_unattended_playbook_evaluation(
+        &mut self,
+        check_id: &str,
+        session_id: &str,
+        headless: bool,
+    ) {
+        let ready_at = self.occupy_evaluation_workspace(check_id, session_id);
         if let Some(evaluation) = self.playbook_evaluation.evaluations.get_mut(check_id) {
             evaluation.unattended = true;
             evaluation.headless = headless;
+            if let Some(ready_at) = ready_at {
+                evaluation.could_start_at_epoch_ms = ready_at;
+            }
         }
     }
 
@@ -112,8 +120,7 @@ impl CoreRuntime {
                             || session.runtime_epoch != evaluation.runtime_epoch)
                 });
                 let start_bound = evaluation
-                    .capability
-                    .claimed_at_epoch_ms
+                    .could_start_at_epoch_ms
                     .saturating_add(EVALUATOR_START_BOUND_MS);
                 if exited {
                     let failed =

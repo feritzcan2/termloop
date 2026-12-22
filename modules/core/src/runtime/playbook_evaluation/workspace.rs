@@ -1,0 +1,582 @@
+//! Workspaces for unattended evaluators. An unattended evaluator judges one
+//! exact commit, which the Project's own checkout does not hold, so before it
+//! starts it leases a workspace standing at that commit and runs there.
+//!
+//! Each Project has a small, fixed number of workspaces, which is therefore
+//! also how many unattended evaluators it runs at once. A lease is planned
+//! under the core lock, prepared outside it (Git, network, disk), and settled
+//! under it again. It ends when its run is over: the evaluation is answered or
+//! abandoned and its evaluator process is gone. That is derived from what Core
+//! already knows rather than signalled by each way a run can end, so no end
+//! path can forget it. Leases live in memory: after a daemon restart no
+//! earlier run exists, every slot is free, and its leftover content is reused.
+//!
+//! What a workspace is stays behind [`EvaluationWorkspaceProvider`]. Today it
+//! is a Git worktree on disk (`workspace_worktree.rs`).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use termloop_domain::{
+    IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookStepVerdict,
+    PlaybookWaitingOn, PlaybookWaitingOnKind, github_pull_request_repository,
+};
+
+use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
+use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::{CoreError, CoreRuntime};
+
+/// Workspaces per Project, and so its concurrent unattended evaluators.
+pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 2;
+/// The wait reason of a step whose Project has no free workspace.
+const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
+
+/// Which commit one run judges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EvaluationCommit {
+    /// The pull request's head commit, as the step's claim recorded it, or
+    /// its current head while that is unknown.
+    PullRequestHead { head: Option<String> },
+    /// The commit the change landed as on a tracked branch, or that branch's
+    /// newest commit while the landing is unknown.
+    Landed {
+        branch: String,
+        commit: Option<String>,
+    },
+}
+
+/// "Give me a workspace at this commit for this run."
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationWorkspaceRequest {
+    pub run_id: String,
+    pub project_id: String,
+    /// The Project's workspace to use, from zero. No other run holds it.
+    pub slot: usize,
+    pub project_folder: PathBuf,
+    /// `owner/name` of the pull request's repository, when known.
+    pub repository: Option<String>,
+    pub pull_request_number: Option<u64>,
+    pub commit: EvaluationCommit,
+    /// The branches the pull request's source tracks: where the change
+    /// started from.
+    pub tracked_branches: Vec<String>,
+    /// The commit the pull request itself already merged as, when it has.
+    pub merged_as: Option<String>,
+}
+
+/// A workspace that stands at exactly `commit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvaluationWorkspace {
+    /// Where the evaluator runs.
+    pub directory: String,
+    pub commit: String,
+    /// The commit the change is compared with, when it could be determined.
+    pub base_commit: Option<String>,
+}
+
+/// Why no workspace could be prepared. It becomes the step's evidence, which
+/// may be published on a public pull request, so it names no path or account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvaluationWorkspaceFailure {
+    RepositoryUnavailable,
+    RemoteUnavailable,
+    CommitMissing,
+    StorageFailed,
+    TimedOut,
+    GitUnavailable,
+    Failed,
+}
+
+impl EvaluationWorkspaceFailure {
+    fn evidence(self) -> String {
+        let (problem, action) = match self {
+            Self::RepositoryUnavailable => (
+                "the Project folder on the server is not a readable Git repository",
+                "An admin should check the Project folder",
+            ),
+            Self::RemoteUnavailable => (
+                "the server could not fetch from the repository's remote",
+                "An admin should check the server's network and its Git sign-in (gh auth status, gh auth setup-git)",
+            ),
+            Self::CommitMissing => (
+                "the commit to check could not be found on the repository's remote",
+                "If the pull request was force-pushed or its branch deleted, push again; otherwise an admin should check the Project's remote",
+            ),
+            Self::StorageFailed => (
+                "the server could not write the evaluation checkout",
+                "An admin should check free disk space and the permissions of the daemon's state directory",
+            ),
+            Self::TimedOut => (
+                "preparing the evaluation checkout took too long and was stopped",
+                "An admin should check the server's network and disk",
+            ),
+            Self::GitUnavailable => (
+                "Git is missing or too old on the server",
+                "An admin should install a current Git",
+            ),
+            Self::Failed => (
+                "Git could not prepare the evaluation checkout",
+                "An admin should look at the server log",
+            ),
+        };
+        format!(
+            "Nobody checked this step yet: {problem}. {action}. TermLoop tries again by itself."
+        )
+    }
+}
+
+/// Supplies workspaces. A directory on disk today; a container or sandbox can
+/// take its place without the pool or the evaluator launch changing.
+pub trait EvaluationWorkspaceProvider: Send + Sync {
+    /// Blocking: Git, network, and disk. Never called under the core lock.
+    /// Must return the slot's workspace at exactly the requested commit with
+    /// nothing left from an earlier run, or fail.
+    fn prepare(
+        &self,
+        request: &EvaluationWorkspaceRequest,
+    ) -> Result<EvaluationWorkspace, EvaluationWorkspaceFailure>;
+
+    /// The run is over and its process gone. Called under the core lock, so
+    /// it must not block. A plain directory has nothing to do here: its next
+    /// lease resets it.
+    fn release(&self, _run_id: &str) {}
+}
+
+struct Lease {
+    project_id: String,
+    slot: usize,
+    commit: EvaluationCommit,
+    prepared: Option<(EvaluationWorkspace, u64)>,
+    /// The evaluator Session started in this workspace.
+    session_id: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct EvaluationWorkspacePool {
+    provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
+    /// By run: the step check an evaluator answers.
+    leases: HashMap<String, Lease>,
+}
+
+impl EvaluationWorkspacePool {
+    fn free_slot(&self, project_id: &str) -> Option<usize> {
+        (0..EVALUATION_WORKSPACES_PER_PROJECT).find(|slot| {
+            !self
+                .leases
+                .values()
+                .any(|lease| lease.project_id == project_id && lease.slot == *slot)
+        })
+    }
+}
+
+/// What a claimed step needs before its evaluator can be planned.
+pub enum EvaluationWorkspaceStep {
+    /// Not an unattended evaluation: plan it as it is.
+    NotNeeded,
+    /// Prepare this outside the core lock, then settle it.
+    Prepare(EvaluationWorkspacePlan),
+    /// The claim is answered; there is nothing to start.
+    Answered(Value),
+}
+
+pub struct EvaluationWorkspacePlan {
+    provider: Arc<dyn EvaluationWorkspaceProvider>,
+    request: EvaluationWorkspaceRequest,
+}
+
+impl EvaluationWorkspacePlan {
+    /// Blocking: runs Git and the network. Never call under the core lock.
+    pub fn prepare(self) -> Result<EvaluationWorkspace, EvaluationWorkspaceFailure> {
+        self.provider.prepare(&self.request)
+    }
+
+    pub fn request(&self) -> &EvaluationWorkspaceRequest {
+        &self.request
+    }
+}
+
+impl CoreRuntime {
+    /// Composes where unattended evaluators run. Without it none starts.
+    pub fn configure_evaluation_workspaces(
+        &mut self,
+        provider: Arc<dyn EvaluationWorkspaceProvider>,
+    ) {
+        self.playbook_evaluation.workspaces.provider = Some(provider);
+    }
+
+    /// Leases a workspace for a claimed step that an unattended evaluator is
+    /// about to check. With none free the step waits, and starts once one is
+    /// released.
+    pub fn lease_evaluation_workspace(
+        &mut self,
+        claim: &StewardRoutineClaim,
+    ) -> Result<EvaluationWorkspaceStep, CoreError> {
+        let Some(capability) = claim.capability.as_ref() else {
+            return Ok(EvaluationWorkspaceStep::NotNeeded);
+        };
+        let Some(task_id) = self.tracker_check_task_id(capability)? else {
+            return Ok(EvaluationWorkspaceStep::NotNeeded);
+        };
+        let now = termloop_platform::current_epoch_ms();
+        self.validate_current_check(capability, now)?;
+        let run_id = &capability.check_id;
+        if self.playbook_evaluation.evaluations.contains_key(run_id)
+            || !self.starts_unattended_evaluator(&capability.project_id, &task_id, now)?
+        {
+            return Ok(EvaluationWorkspaceStep::NotNeeded);
+        }
+        let pool = &self.playbook_evaluation.workspaces;
+        if pool.leases.contains_key(run_id) {
+            // This very claim is already being prepared.
+            return Ok(EvaluationWorkspaceStep::Answered(json!({"status": "idle"})));
+        }
+        let Some(slot) = pool.free_slot(&capability.project_id) else {
+            return self
+                .defer_playbook_evaluation(claim, NO_FREE_WORKSPACE)
+                .map(EvaluationWorkspaceStep::Answered);
+        };
+        self.playbook_evaluation
+            .waiting
+            .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        let Some(provider) = self.playbook_evaluation.workspaces.provider.clone() else {
+            return Ok(EvaluationWorkspaceStep::Answered(
+                self.record_evaluation_workspace_failure(
+                    capability,
+                    &task_id,
+                    EvaluationWorkspaceFailure::StorageFailed,
+                ),
+            ));
+        };
+        let request = self.evaluation_workspace_request(capability, &task_id, slot)?;
+        self.playbook_evaluation.workspaces.leases.insert(
+            run_id.clone(),
+            Lease {
+                project_id: capability.project_id.clone(),
+                slot,
+                commit: request.commit.clone(),
+                prepared: None,
+                session_id: None,
+            },
+        );
+        Ok(EvaluationWorkspaceStep::Prepare(EvaluationWorkspacePlan {
+            provider,
+            request,
+        }))
+    }
+
+    /// Takes the outcome of preparing a leased workspace. `None` when the
+    /// evaluator can now be planned in it; the caller plans it before letting
+    /// go of the core lock. Otherwise the claim is answered and the lease
+    /// over: the preparation failed, or what the step judges changed while it
+    /// ran and the step is claimed again for the new commit.
+    pub fn settle_evaluation_workspace(
+        &mut self,
+        claim: &StewardRoutineClaim,
+        prepared: Result<EvaluationWorkspace, EvaluationWorkspaceFailure>,
+    ) -> Result<Option<Value>, CoreError> {
+        let capability = claim
+            .capability
+            .as_ref()
+            .ok_or(CoreError::TrackerReportStale)?;
+        let run_id = &capability.check_id;
+        let now = termloop_platform::current_epoch_ms();
+        let task_id = self
+            .validate_current_check(capability, now)
+            .and_then(|_| self.tracker_check_task_id(capability))
+            .ok()
+            .flatten();
+        let current = task_id.as_deref().is_some_and(|task_id| {
+            let claimed_head = self.claimed_step_head_oid(capability);
+            (claimed_head.is_none()
+                || claimed_head.as_deref() == self.pull_request_task_head_oid(task_id))
+                && self
+                    .playbook_evaluation
+                    .workspaces
+                    .leases
+                    .get(run_id)
+                    .is_some_and(|lease| {
+                        lease.commit == self.evaluation_commit(capability, task_id)
+                    })
+        });
+        match (prepared, task_id) {
+            (Ok(workspace), Some(_)) if current => {
+                if let Some(lease) = self.playbook_evaluation.workspaces.leases.get_mut(run_id) {
+                    lease.prepared = Some((workspace, now));
+                }
+                Ok(None)
+            }
+            (Err(failure), Some(task_id)) if current => {
+                let answered =
+                    self.record_evaluation_workspace_failure(capability, &task_id, failure);
+                self.end_evaluation_workspace_lease(run_id);
+                Ok(Some(answered))
+            }
+            _ => {
+                self.release_steward_routine_claim(capability);
+                self.end_evaluation_workspace_lease(run_id);
+                Ok(Some(json!({"status": "idle"})))
+            }
+        }
+    }
+
+    /// The prepared workspace of this run, and why it stands where it does.
+    pub(crate) fn evaluation_workspace(
+        &self,
+        run_id: &str,
+    ) -> Option<(
+        &EvaluationWorkspace,
+        termloop_invocation::PlaybookEvaluatorCheckoutReason,
+    )> {
+        use termloop_invocation::PlaybookEvaluatorCheckoutReason as Reason;
+        let lease = self.playbook_evaluation.workspaces.leases.get(run_id)?;
+        let (workspace, _) = lease.prepared.as_ref()?;
+        let reason = match &lease.commit {
+            EvaluationCommit::PullRequestHead { .. } => Reason::PullRequestHead,
+            EvaluationCommit::Landed {
+                branch,
+                commit: Some(_),
+            } => Reason::LandedOnBranch {
+                branch: branch.clone(),
+            },
+            EvaluationCommit::Landed {
+                branch,
+                commit: None,
+            } => Reason::TrackedBranchTip {
+                branch: branch.clone(),
+            },
+        };
+        Some((workspace, reason))
+    }
+
+    /// Binds the evaluator Session to the workspace it starts in, and returns
+    /// when that workspace was ready: the evaluator could not begin earlier.
+    pub(crate) fn occupy_evaluation_workspace(
+        &mut self,
+        run_id: &str,
+        session_id: &str,
+    ) -> Option<u64> {
+        let lease = self.playbook_evaluation.workspaces.leases.get_mut(run_id)?;
+        lease.session_id = Some(session_id.to_owned());
+        lease.prepared.as_ref().map(|(_, ready_at)| *ready_at)
+    }
+
+    /// Releases every workspace whose run is over and brings waiting steps
+    /// forward. Returns whether any was released, so the caller wakes the
+    /// step scheduler.
+    pub fn release_ended_evaluation_workspaces(&mut self) -> bool {
+        let ended = self
+            .playbook_evaluation
+            .workspaces
+            .leases
+            .iter()
+            .filter(|(run_id, lease)| {
+                // One still being prepared is settled by whoever prepares it.
+                lease.prepared.is_some()
+                    && !self
+                        .playbook_evaluation
+                        .evaluations
+                        .contains_key(run_id.as_str())
+                    && !lease
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|session_id| self.evaluator_process_may_run(session_id))
+            })
+            .map(|(run_id, _)| run_id.clone())
+            .collect::<Vec<_>>();
+        for run_id in &ended {
+            self.end_evaluation_workspace_lease(run_id);
+        }
+        !ended.is_empty()
+    }
+
+    fn evaluator_process_may_run(&self, session_id: &str) -> bool {
+        self.store.sessions().iter().any(|session| {
+            session.id == session_id
+                && session.runtime_epoch == self.runtime_epoch
+                && session.lifecycle_state == "running"
+        }) || self.terminal.contains_session(session_id).unwrap_or(true)
+    }
+
+    fn end_evaluation_workspace_lease(&mut self, run_id: &str) {
+        let pool = &mut self.playbook_evaluation.workspaces;
+        let Some(lease) = pool.leases.remove(run_id) else {
+            return;
+        };
+        if let Some(provider) = &pool.provider {
+            provider.release(run_id);
+        }
+        // Whoever waits for a workspace of this Project is asked again now;
+        // those that find none free simply wait for the next release.
+        let waiting = self
+            .playbook_evaluation
+            .waiting
+            .iter()
+            .filter(|((_, task_id), wait)| {
+                wait.reason == NO_FREE_WORKSPACE
+                    && self
+                        .store
+                        .tasks()
+                        .iter()
+                        .any(|task| task.id == *task_id && task.project_id == lease.project_id)
+            })
+            .map(|(key, _)| key.clone())
+            .collect::<Vec<_>>();
+        let now = termloop_platform::current_epoch_ms();
+        for (routine_id, task_id) in waiting {
+            self.release_step_retry_floor(&routine_id, &task_id);
+            self.nudge_playbook_steps_after(&[task_id], now, 0);
+        }
+    }
+
+    /// Leaves the step waiting with a reason a person can act on, through the
+    /// path a reported verdict takes. It is retried on the step's own cadence.
+    fn record_evaluation_workspace_failure(
+        &mut self,
+        capability: &TrackerCheckCapability,
+        task_id: &str,
+        failure: EvaluationWorkspaceFailure,
+    ) -> Value {
+        let now = termloop_platform::current_epoch_ms();
+        let retry_delay_ms = self
+            .claimed_step_milestone(capability)
+            .map_or(0, |step| step.retry_delay_seconds.saturating_mul(1_000));
+        let recorded = self.apply_playbook_step_verdicts(
+            capability,
+            vec![StewardStepVerdict {
+                task_id: task_id.to_owned(),
+                verdict: PlaybookStepVerdict::Waiting,
+                evidence: failure.evidence(),
+                due_in_seconds: None,
+                waiting_on: Some(PlaybookWaitingOn {
+                    kind: PlaybookWaitingOnKind::Other,
+                    reference: None,
+                    watch_id: None,
+                }),
+            }],
+            termloop_platform::generate_opaque_id(),
+            now,
+        );
+        match recorded {
+            Ok(result) => self
+                .playbook_evaluation
+                .unattended_verdicts
+                .push((capability.project_id.clone(), result)),
+            // Nothing could be recorded; the step still waits its delay.
+            Err(_) => self.postpone_playbook_step(capability, now.saturating_add(retry_delay_ms)),
+        }
+        json!({"status": "idle"})
+    }
+
+    fn evaluation_workspace_request(
+        &self,
+        capability: &TrackerCheckCapability,
+        task_id: &str,
+        slot: usize,
+    ) -> Result<EvaluationWorkspaceRequest, CoreError> {
+        let project_folder = self
+            .store
+            .projects()
+            .iter()
+            .find(|project| project.id == capability.project_id)
+            .map(|project| PathBuf::from(&project.folder_path))
+            .ok_or(CoreError::NotFound)?;
+        let link = self.store.issue_links().iter().find(|link| {
+            link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
+        });
+        let pull_request_number =
+            link.and_then(|link| link.external_id.as_deref()?.parse::<u64>().ok());
+        Ok(EvaluationWorkspaceRequest {
+            run_id: capability.check_id.clone(),
+            project_id: capability.project_id.clone(),
+            slot,
+            project_folder,
+            repository: link
+                .and_then(|link| github_pull_request_repository(link.url.as_deref()?))
+                .map(str::to_owned),
+            pull_request_number,
+            commit: self.evaluation_commit(capability, task_id),
+            tracked_branches: link
+                .and_then(|link| link.source_id.as_deref())
+                .and_then(|source_id| {
+                    self.store
+                        .task_source_configurations()
+                        .iter()
+                        .find(|source| source.id == source_id)
+                })
+                .map(|source| source.tracked_branches.clone())
+                .unwrap_or_default(),
+            merged_as: self
+                .store
+                .task_landings()
+                .iter()
+                .find(|landing| {
+                    landing.task_id == task_id
+                        && Some(landing.pull_request_number) == pull_request_number
+                })
+                .map(|landing| landing.commit_oid.clone()),
+        })
+    }
+
+    /// What the claimed step judges. A step after one that waited for the
+    /// change to reach a branch is about the change as it landed there; every
+    /// earlier step is about the pull request's head, merged or not.
+    fn evaluation_commit(
+        &self,
+        capability: &TrackerCheckCapability,
+        task_id: &str,
+    ) -> EvaluationCommit {
+        let head = self.claimed_step_head_oid(capability);
+        match (
+            self.store.playbook_for_project(&capability.project_id),
+            self.claimed_step_milestone_id(capability),
+        ) {
+            (Some(playbook), Some(step_id)) => Self::evaluation_commit_at(
+                playbook,
+                &step_id,
+                |branch| {
+                    self.store
+                        .task_landings()
+                        .iter()
+                        .find(|landing| landing.task_id == task_id && landing.branch == branch)
+                        .map(|landing| landing.commit_oid.clone())
+                },
+                head,
+            ),
+            _ => EvaluationCommit::PullRequestHead { head },
+        }
+    }
+
+    fn evaluation_commit_at(
+        playbook: &PlaybookConfiguration,
+        step_id: &str,
+        landed_as: impl Fn(&str) -> Option<String>,
+        head: Option<String>,
+    ) -> EvaluationCommit {
+        let reached = playbook
+            .milestones
+            .iter()
+            .take_while(|step| step.id != step_id)
+            .filter_map(|step| step.deterministic_check.as_ref())
+            .filter(|check| {
+                matches!(
+                    check.kind,
+                    PlaybookDeterministicCheckKind::ChangeReachedBranch
+                        | PlaybookDeterministicCheckKind::PullRequestMerged
+                )
+            })
+            .filter_map(|check| check.base_branch.clone())
+            .last();
+        match reached {
+            Some(branch) => EvaluationCommit::Landed {
+                commit: landed_as(&branch),
+                branch,
+            },
+            None => EvaluationCommit::PullRequestHead { head },
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

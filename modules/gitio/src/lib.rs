@@ -5,6 +5,7 @@ mod changes;
 mod clone;
 mod command;
 mod commit_changes;
+mod detached_worktree;
 mod error;
 mod health;
 mod mutation;
@@ -38,6 +39,7 @@ pub use commit_changes::{
     BRANCH_COMMIT_LIST_MAX_ENTRIES, BranchCommit, BranchCommitListObservation,
     COMMIT_CHANGE_LIST_MAX_ENTRIES, CommitChangeEntry, CommitChangesObservation,
 };
+pub use detached_worktree::PrivateFetch;
 pub use error::{GitError, GitFailureKind, GitOperation, SourceControlRejection};
 pub use health::{
     ChangeState, ContentState, LockState, SubmoduleFacts, SubmoduleState, UpstreamState,
