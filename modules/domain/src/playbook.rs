@@ -111,6 +111,12 @@ pub struct PlaybookMilestone {
     /// this step for a while. `None` for every step that only observes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_enter: Option<crate::PlaybookStepOnEnter>,
+    /// Where a yes and a no lead. The defaults walk the steps in order, and
+    /// a document with only those is stored exactly as before exits existed.
+    #[serde(default, skip_serializing_if = "crate::PlaybookYesExit::is_default")]
+    pub on_yes: crate::PlaybookYesExit,
+    #[serde(default, skip_serializing_if = "crate::PlaybookNoExit::is_default")]
+    pub on_no: crate::PlaybookNoExit,
 }
 
 /// When a step's unpassed verdict is handed to the Steward.
@@ -399,6 +405,10 @@ pub struct PlaybookConfiguration {
     /// The Project's own read-only watches a waiting step may name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watches: Vec<crate::PlaybookWatch>,
+    /// How often exits may bring one Task into the same step. `None` is
+    /// `PLAYBOOK_STEP_ENTRIES_DEFAULT`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_step_entries: Option<u32>,
     pub updated_at_epoch_ms: u64,
 }
 
@@ -541,6 +551,9 @@ pub enum PlaybookPosition {
     At(usize),
     /// Every stage has a `passed` verdict.
     Done,
+    /// An exit ended the walk before done; a person decides how to continue.
+    /// Only a Task with a route can stand here.
+    Stopped,
 }
 
 /// What a document written before pipelines had names calls its only pipeline.
@@ -664,6 +677,16 @@ impl PlaybookMilestone {
                 .on_enter
                 .as_ref()
                 .is_none_or(crate::PlaybookStepOnEnter::is_valid)
+            // Whether an exit's step exists is a rule about the whole
+            // pipeline, checked when it is saved.
+            && match &self.on_yes {
+                crate::PlaybookYesExit::GoTo { milestone_id } => valid_entry_id(milestone_id),
+                _ => true,
+            }
+            && match &self.on_no {
+                crate::PlaybookNoExit::GoTo { milestone_id } => valid_entry_id(milestone_id),
+                _ => true,
+            }
     }
 }
 
@@ -732,6 +755,15 @@ impl PlaybookConfiguration {
                 .as_ref()
                 .is_none_or(PlaybookActiveHours::is_valid)
             && crate::playbook_watches_are_valid(&self.watches)
+            && self
+                .max_step_entries
+                .is_none_or(|max| (1..=crate::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
+    }
+
+    /// How often exits may bring one Task into the same step.
+    pub fn step_entries_max(&self) -> u32 {
+        self.max_step_entries
+            .unwrap_or(crate::PLAYBOOK_STEP_ENTRIES_DEFAULT)
     }
 
     /// The window `milestone` is checked in: its own, else the Playbook's.
@@ -824,6 +856,8 @@ mod tests {
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
             on_enter: None,
+            on_yes: Default::default(),
+            on_no: Default::default(),
         }
     }
 
@@ -837,6 +871,7 @@ mod tests {
             active_hours: None,
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
+            max_step_entries: None,
         }
     }
 

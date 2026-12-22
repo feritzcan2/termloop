@@ -8,7 +8,7 @@ use crate::CoreRuntime;
 /// How long after a push GitHub's answers may still be from before it. Once
 /// it is over, the replaced commit is the head again if GitHub says so: a
 /// person can put it back.
-const EARLIER_ANSWERS_MS: u64 = 2 * 60 * 1_000;
+pub(super) const EARLIER_ANSWERS_MS: u64 = 2 * 60 * 1_000;
 
 impl CoreRuntime {
     /// Moves the run's Task to the commit it pushed. The step it was blocked

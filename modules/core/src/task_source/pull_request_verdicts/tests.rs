@@ -1308,3 +1308,127 @@ fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() 
     assert!(shown(Some(HEAD_A)).is_some());
     assert!(shown(Some(HEAD_B)).is_none(), "it is about another commit");
 }
+
+impl Fixture {
+    /// Gives the two steps no exits: the first leads to `first`, the second to
+    /// `second`.
+    fn no_exits(
+        &mut self,
+        first: termloop_domain::PlaybookNoExit,
+        second: termloop_domain::PlaybookNoExit,
+    ) {
+        let runtime = &mut self.runtime;
+        let mut playbook = runtime
+            .store
+            .playbook_for_project(&self.project_id)
+            .unwrap()
+            .clone();
+        playbook.revision += 1;
+        playbook.milestones[0].on_no = first;
+        playbook.milestones[1].on_no = second;
+        let revision = runtime.state_revision();
+        runtime
+            .store
+            .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+            .unwrap();
+    }
+
+    fn last_comment(host: &FakeHost) -> String {
+        host.calls()
+            .into_iter()
+            .rev()
+            .find_map(|call| match call {
+                Call::Create { body, .. } | Call::Update { body, .. } => Some(body),
+                Call::Status { .. } => None,
+            })
+            .expect("a comment was written")
+    }
+}
+
+/// What each status context shows after `calls`, the newest write last.
+fn shown(host: &FakeHost) -> std::collections::BTreeMap<String, (CommitStatusState, String)> {
+    host.calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Status {
+                context,
+                state,
+                description,
+                ..
+            } => Some((context, (state, description))),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_jump_back_says_where_the_task_went_and_the_entered_step_is_pending() {
+    use termloop_domain::PlaybookNoExit;
+    let mut fixture = Fixture::new(true);
+    fixture.no_exits(
+        PlaybookNoExit::Stay,
+        PlaybookNoExit::GoTo {
+            milestone_id: "pr-open".into(),
+        },
+    );
+    let host = FakeHost::default();
+    fixture.agent_verdict(PlaybookStepVerdict::Passed, "Looks right.", NOW);
+    fixture.pass(&host, NOW + 10);
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "It broke dev.", NOW + 20);
+    assert_eq!(fixture.position(), termloop_domain::PlaybookPosition::At(0));
+    fixture.pass(&host, NOW + 30);
+    let statuses = shown(&host);
+    assert_eq!(statuses["termloop/pr-open"].0, CommitStatusState::Pending);
+    let (state, description) = &statuses["termloop/deployed"];
+    assert_eq!(*state, CommitStatusState::Failure);
+    assert_eq!(description, "Answered no: sent to pr-open completed");
+    let comment = Fixture::last_comment(&host);
+    assert!(comment.contains("It broke dev."));
+    assert!(
+        comment.contains("Moved to “pr-open completed”"),
+        "{comment}"
+    );
+    // Nothing is written twice.
+    assert_eq!(fixture.pass(&host, NOW + 40), 0);
+}
+
+#[test]
+fn a_stop_leaves_no_status_pending() {
+    use termloop_domain::PlaybookNoExit;
+    let mut fixture = Fixture::new(true);
+    fixture.no_exits(
+        PlaybookNoExit::Stop,
+        PlaybookNoExit::GoTo {
+            milestone_id: "pr-open".into(),
+        },
+    );
+    let host = FakeHost::default();
+    fixture.agent_verdict(PlaybookStepVerdict::Passed, "Looks right.", NOW);
+    fixture.pass(&host, NOW + 10);
+    fixture.agent_verdict(PlaybookStepVerdict::Waiting, "Not there yet.", NOW + 20);
+    fixture.pass(&host, NOW + 30);
+    assert_eq!(
+        shown(&host)["termloop/deployed"].0,
+        CommitStatusState::Pending
+    );
+    let later = NOW + 86_400_000;
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "It broke dev.", later);
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "Wrong approach.", later + 20);
+    assert_eq!(
+        fixture.position(),
+        termloop_domain::PlaybookPosition::Stopped
+    );
+    fixture.pass(&host, later + 30);
+    let statuses = shown(&host);
+    assert!(
+        statuses
+            .values()
+            .all(|(state, _)| *state == CommitStatusState::Failure),
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses["termloop/pr-open"].1,
+        "Answered no. Stopped: needs a person"
+    );
+    assert!(Fixture::last_comment(&host).contains("needs a person"));
+}

@@ -331,6 +331,9 @@ pub(crate) fn record_playbook_version(
     if !configuration.watches.is_empty() {
         snapshot["watches"] = json!(configuration.watches);
     }
+    if let Some(max) = configuration.max_step_entries {
+        snapshot["maxStepEntries"] = json!(max);
+    }
     let content =
         serde_json::to_string(&snapshot).expect("Playbook configuration snapshot serializes");
     record_version(
@@ -407,6 +410,12 @@ fn playbook_milestone_snapshot(
     }
     if let Some(on_enter) = &milestone.on_enter {
         snapshot["onEnter"] = json!(on_enter);
+    }
+    if !milestone.on_yes.is_default() {
+        snapshot["onYes"] = json!(milestone.on_yes);
+    }
+    if !milestone.on_no.is_default() {
+        snapshot["onNo"] = json!(milestone.on_no);
     }
     snapshot
 }

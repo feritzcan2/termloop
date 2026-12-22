@@ -166,6 +166,9 @@ impl Store {
             .playbook_manual_moves
             .retain(|manual_move| !task_ids.contains(&manual_move.task_id));
         self.state
+            .playbook_task_routes
+            .retain(|route| !task_ids.contains(&route.task_id));
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         self.state

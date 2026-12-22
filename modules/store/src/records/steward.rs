@@ -203,6 +203,8 @@ impl Store {
             .retain(|progress| !task_ids.contains(&progress.task_id));
         next.playbook_manual_moves
             .retain(|manual_move| !task_ids.contains(&manual_move.task_id));
+        next.playbook_task_routes
+            .retain(|route| !task_ids.contains(&route.task_id));
         next.companion_messages
             .retain(|message| message.project_id != project_id);
         for task in next

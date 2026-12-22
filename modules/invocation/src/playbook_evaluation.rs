@@ -30,6 +30,20 @@ pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTe
     ),
 };
 
+pub(super) const PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-evaluator-no-exit",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-no-exit.md"
+    ),
+};
+
+/// What an evaluator reads with a step whose no leads somewhere. Everywhere
+/// else a block only says that the step could not be proven.
+pub fn playbook_evaluator_no_exit_instructions() -> &'static str {
+    PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE.body().trim()
+}
+
 /// The evaluator's own TermLoop MCP tools, the only MCP tools an unattended
 /// run may call. Both act only on this evaluator's own check.
 pub const PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS: [&str; 2] =

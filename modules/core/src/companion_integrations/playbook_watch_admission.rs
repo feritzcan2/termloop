@@ -331,6 +331,8 @@ impl CoreRuntime {
                     delete_routine_ids: Vec::new(),
                     progress_updates: Vec::new(),
                     progress_inserts: Vec::new(),
+                    route_updates: Vec::new(),
+                    progress_removals: Vec::new(),
                 },
                 expected_revision,
             )

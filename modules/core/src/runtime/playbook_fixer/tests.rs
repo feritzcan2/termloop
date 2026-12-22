@@ -10,6 +10,7 @@ use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
 mod commands;
+mod exits;
 mod pushed_head;
 
 const JUDGE: &str = "judge-token";

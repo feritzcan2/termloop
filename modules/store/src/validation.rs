@@ -113,6 +113,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::playbook_manual_move::manual_moves_are_invalid,
     ),
     (
+        "playbook task routes",
+        super::records::playbook_route::routes_are_invalid,
+    ),
+    (
         "pull request verdict publications",
         super::records::verdict_publication::publications_are_invalid,
     ),

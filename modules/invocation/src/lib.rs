@@ -23,7 +23,8 @@ pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS, PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES,
     PlaybookEvaluatorCheckout, PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorTaskContext,
     playbook_evaluator_for_conversation, playbook_evaluator_headless,
-    playbook_evaluator_retry_prompt, playbook_evaluator_with_task_context,
+    playbook_evaluator_no_exit_instructions, playbook_evaluator_retry_prompt,
+    playbook_evaluator_with_task_context,
 };
 pub use playbook_fixer::{
     PLAYBOOK_FIXER_MCP_TOOLS, PlaybookFixerContext, PlaybookFixerFinding, playbook_fixer_headless,
@@ -320,6 +321,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
+        playbook_evaluation::PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,

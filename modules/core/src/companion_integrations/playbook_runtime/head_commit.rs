@@ -12,7 +12,9 @@
 //! An unknown current head, from old state or a provider that omitted it,
 //! releases nothing.
 
-use termloop_domain::{PlaybookPosition, PlaybookStepProgress, PlaybookStepVerdict};
+use termloop_domain::{
+    PlaybookConfiguration, PlaybookPosition, PlaybookStepProgress, PlaybookStepVerdict,
+};
 
 use crate::runtime::pull_request_task::short_commit_oid;
 use crate::{CoreError, CoreRuntime};
@@ -52,6 +54,64 @@ impl CoreRuntime {
         let Some((previous_position, answers)) = self.task_playbook_position(task_id) else {
             return Ok(());
         };
+        // A person decides about a stopped Task, whatever is pushed meanwhile.
+        if previous_position == PlaybookPosition::Stopped {
+            return Ok(());
+        }
+        // An answer the Task left a step with, yes or no, held for its commit
+        // only. One of a step its path no longer goes through is dropped.
+        let route = self.store.playbook_task_route(task_id).cloned();
+        let left = |milestone_id: &str| {
+            route.as_ref().is_some_and(|route| {
+                route
+                    .path
+                    .iter()
+                    .any(|step| step.milestone_id == milestone_id && step.left_on.is_some())
+            })
+        };
+        let superseded = |answer: &PlaybookStepProgress| {
+            answer
+                .reviewed_head_oid
+                .as_deref()
+                .is_some_and(|reviewed| reviewed != current)
+        };
+        let off_path = |answer: &PlaybookStepProgress| {
+            route.as_ref().is_some_and(|route| {
+                !route
+                    .path
+                    .iter()
+                    .any(|step| step.milestone_id == answer.milestone_id)
+            })
+        };
+        if answers
+            .iter()
+            .any(|answer| superseded(answer) && off_path(answer))
+        {
+            let kept = answers
+                .iter()
+                .filter(|answer| !(superseded(answer) && off_path(answer)))
+                .map(|answer| {
+                    if superseded(answer) {
+                        let left = left(&answer.milestone_id);
+                        released_answer(answer.clone(), &current, left, now_epoch_ms)
+                    } else {
+                        answer.clone()
+                    }
+                })
+                .collect::<Vec<_>>();
+            let revision = self.store.revision();
+            self.store
+                .replace_task_playbook_progress(
+                    &self.write_authority,
+                    &project_id,
+                    task_id,
+                    kept,
+                    revision,
+                )
+                .map_err(crate::store_error)?;
+            self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+            return Ok(());
+        }
         let released = answers
             .into_iter()
             .filter(|answer| {
@@ -64,7 +124,10 @@ impl CoreRuntime {
                             && milestone.routine_id == answer.routine_id
                     })
             })
-            .map(|answer| released_answer(answer, &current, now_epoch_ms))
+            .map(|answer| {
+                let left = left(&answer.milestone_id);
+                released_answer(answer, &current, left, now_epoch_ms)
+            })
             .collect::<Vec<_>>();
         if released.is_empty() {
             return Ok(());
@@ -73,6 +136,19 @@ impl CoreRuntime {
         self.store
             .record_playbook_step_progress(&self.write_authority, &project_id, released, revision)
             .map_err(crate::store_error)?;
+        self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+        Ok(())
+    }
+
+    /// Asks the step the released answers left the Task at, and gives up a
+    /// check of the one it stood at before.
+    fn follow_released_position(
+        &mut self,
+        playbook: &PlaybookConfiguration,
+        task_id: &str,
+        previous_position: PlaybookPosition,
+        now_epoch_ms: u64,
+    ) {
         let position = self
             .task_playbook_position(task_id)
             .map(|(position, _)| position);
@@ -86,21 +162,28 @@ impl CoreRuntime {
             self.tracker_runtime
                 .schedule_tracker_now(&playbook.milestones[index].routine_id, now_epoch_ms);
         }
-        Ok(())
     }
 }
 
+/// `left` marks an answer the Task left its step with: like a pass, a no then
+/// has to be given again for the new commit.
 fn released_answer(
     mut answer: PlaybookStepProgress,
     current: &str,
+    left: bool,
     now_epoch_ms: u64,
 ) -> PlaybookStepProgress {
     let reviewed = answer.reviewed_head_oid.take().unwrap_or_default();
     answer.backoff_delay_ms = None;
-    if answer.verdict == PlaybookStepVerdict::Passed {
+    if left || answer.verdict == PlaybookStepVerdict::Passed {
+        let said = if answer.verdict == PlaybookStepVerdict::Passed {
+            "Passed"
+        } else {
+            "Answered no"
+        };
         answer.verdict = PlaybookStepVerdict::Waiting;
         answer.evidence = format!(
-            "Passed at {}; the pull request head is now {}, so this step is checked again.",
+            "{said} at {}; the pull request head is now {}, so this step is checked again.",
             short_commit_oid(&reviewed),
             short_commit_oid(current),
         );

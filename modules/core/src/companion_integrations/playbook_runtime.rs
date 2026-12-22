@@ -15,6 +15,8 @@ use crate::{CoreError, CoreRuntime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use termloop_domain::PlaybookStepVerdict;
+mod exits;
+pub(crate) use exits::exit_line;
 mod hand_decision;
 mod head_commit;
 pub(crate) use hand_decision::project as project_hand_decision;
@@ -25,9 +27,9 @@ pub(crate) use rewind::RestartWatch;
 use termloop_domain::{
     PendingRoutineFinding, PlaybookConfiguration, PlaybookGateKind, PlaybookMilestone,
     PlaybookPosition, PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStewardWake,
-    PlaybookStewardWakeReason, ROUTINE_PENDING_FINDINGS_MAX, ROUTINE_RECENT_SOURCE_KEYS_MAX,
-    ROUTINE_RELATED_TASKS_MAX, RoutineActionHandling, TaskRecord, TaskStatus, TrackerConfiguration,
-    TrackerReport, TrackerReportKind, pipeline_position,
+    PlaybookStewardWakeReason, PlaybookTaskRoute, ROUTINE_PENDING_FINDINGS_MAX,
+    ROUTINE_RECENT_SOURCE_KEYS_MAX, ROUTINE_RELATED_TASKS_MAX, RoutineActionHandling, TaskRecord,
+    TaskStatus, TrackerConfiguration, TrackerReport, TrackerReportKind, playbook_task_position,
 };
 
 /// One Task standing at a question, and when it may be asked about again.
@@ -101,6 +103,8 @@ struct PipelineStanding<'a> {
     task: &'a TaskRecord,
     position: PlaybookPosition,
     answers: Vec<&'a PlaybookStepProgress>,
+    /// The Task's path, when it walks a Playbook with exits.
+    route: Option<&'a PlaybookTaskRoute>,
 }
 
 impl<'a> PipelineStanding<'a> {
@@ -119,15 +123,22 @@ impl<'a> PipelineStanding<'a> {
             .unwrap_or(0)
     }
 
-    /// The passed answers for every step before `index`, in pipeline order.
+    /// The passed answers for every step before `index`, in the order the
+    /// Task walked them.
     fn passed_earlier_steps(
         &self,
         milestones: &[PlaybookMilestone],
         index: usize,
     ) -> Vec<PlaybookPassedStep> {
-        milestones
-            .iter()
-            .take(index)
+        let earlier: Vec<&PlaybookMilestone> = match self.route {
+            Some(route) => route
+                .steps_before(&milestones[index].id)
+                .filter_map(|id| milestones.iter().find(|milestone| milestone.id == id))
+                .collect(),
+            None => milestones.iter().take(index).collect(),
+        };
+        earlier
+            .into_iter()
             .filter_map(|milestone| {
                 let answer = self.answer_for(&milestone.id)?;
                 (answer.routine_id == milestone.routine_id
@@ -172,6 +183,8 @@ impl CoreRuntime {
     /// questions are passed and every later answer is absent. Each step this
     /// decision newly passes records who passed it and why; on a Task
     /// imported from a pull request it holds for the current head commit only.
+    /// The move takes no exit, so it spends no step entry and forgets none,
+    /// except that a stopped Task starts counting again.
     #[allow(clippy::too_many_arguments)]
     pub fn set_task_playbook_position_by(
         &mut self,
@@ -229,7 +242,33 @@ impl CoreRuntime {
             .cloned()
             .collect::<Vec<_>>();
         let current_answer_refs = current_answers.iter().collect::<Vec<_>>();
-        let previous_position = pipeline_position(&playbook.milestones, &current_answer_refs);
+        let known_route = self.store.playbook_task_route(task_id);
+        let previous_position =
+            playbook_task_position(&playbook.milestones, &current_answer_refs, known_route);
+        let was_stopped = previous_position == PlaybookPosition::Stopped;
+        let from_passed = match previous_position {
+            PlaybookPosition::At(index) => index,
+            PlaybookPosition::Done => playbook.milestones.len(),
+            PlaybookPosition::Stopped => known_route
+                .and_then(|route| route.last_exit.as_ref())
+                .and_then(|exit| {
+                    playbook
+                        .milestones
+                        .iter()
+                        .position(|milestone| milestone.id == exit.milestone_id)
+                })
+                .unwrap_or(0),
+        };
+        let route = self
+            .walking_route(&playbook, task_id, previous_position)
+            .map(|known| PlaybookTaskRoute {
+                entries: if was_stopped {
+                    Vec::new()
+                } else {
+                    known.entries
+                },
+                ..PlaybookTaskRoute::in_order(task_id, &playbook.milestones, passed_milestone_count)
+            });
         // A person passing a pull request's step vouches for the commit they
         // looked at, exactly like an agent's verdict.
         let reviewed_head_oid = self
@@ -247,6 +286,11 @@ impl CoreRuntime {
                         answer.milestone_id == milestone.id
                             && answer.routine_id == milestone.routine_id
                             && answer.verdict == PlaybookStepVerdict::Passed
+                            // Commits pushed while the Task was stopped took no
+                            // pass back; the person now vouches for the head.
+                            && (!was_stopped
+                                || answer.reviewed_head_oid.is_none()
+                                || answer.reviewed_head_oid == reviewed_head_oid)
                     })
                     .cloned()
                     .unwrap_or_else(|| {
@@ -283,7 +327,7 @@ impl CoreRuntime {
         let manual_move = hand_decision::manual_move(
             task_id,
             decision,
-            previous_position,
+            from_passed,
             passed_milestone_count,
             &playbook,
             decided_at_epoch_ms,
@@ -296,6 +340,7 @@ impl CoreRuntime {
                 task_id,
                 answers,
                 manual_move,
+                route,
                 expected_revision,
             )
             .map_err(crate::store_error)?;
@@ -323,11 +368,15 @@ impl CoreRuntime {
                 .schedule_tracker_now(&milestone.routine_id, decided_at_epoch_ms);
         }
 
-        Ok(json!({
+        let mut result = json!({
             "taskId": task_id,
             "passedMilestoneCount": passed_milestone_count,
             "stateRevision": self.store.revision(),
-        }))
+        });
+        if was_stopped {
+            result["stepEntriesReset"] = json!(true);
+        }
+        Ok(result)
     }
 
     /// Where every open Task of this Project stands, from one pass over the
@@ -354,10 +403,12 @@ impl CoreRuntime {
             })
             .map(|task| {
                 let answers = by_task.remove(task.id.as_str()).unwrap_or_default();
+                let route = self.store.playbook_task_route(&task.id);
                 PipelineStanding {
                     task,
-                    position: pipeline_position(&playbook.milestones, &answers),
+                    position: playbook_task_position(&playbook.milestones, &answers, route),
                     answers,
+                    route,
                 }
             })
             .collect()
@@ -605,7 +656,7 @@ impl CoreRuntime {
                         ) && answer.evidence == finding.evidence,
                     )
                 }
-                PlaybookPosition::Done => None,
+                PlaybookPosition::Done | PlaybookPosition::Stopped => None,
             })
             .unwrap_or(false)
     }
@@ -684,6 +735,35 @@ impl CoreRuntime {
         verdicts: Vec<StewardStepVerdict>,
         report_id: String,
         completed_at_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        self.record_step_verdicts(capability, verdicts, report_id, completed_at_epoch_ms, true)
+    }
+
+    /// Records a block that nobody gave as an answer, such as an evaluator
+    /// that never reported. It never takes the step's no exit.
+    pub(crate) fn block_unanswered_playbook_step(
+        &mut self,
+        capability: &super::tracker_runtime::TrackerCheckCapability,
+        verdict: StewardStepVerdict,
+        report_id: String,
+        completed_at_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        self.record_step_verdicts(
+            capability,
+            vec![verdict],
+            report_id,
+            completed_at_epoch_ms,
+            false,
+        )
+    }
+
+    fn record_step_verdicts(
+        &mut self,
+        capability: &super::tracker_runtime::TrackerCheckCapability,
+        verdicts: Vec<StewardStepVerdict>,
+        report_id: String,
+        completed_at_epoch_ms: u64,
+        answered: bool,
     ) -> Result<Value, CoreError> {
         let mut configuration = self.validate_current_check(capability, completed_at_epoch_ms)?;
         if configuration.trigger_mode.is_scheduled() {
@@ -850,6 +930,33 @@ impl CoreRuntime {
             });
             previous_waits.push(previous_wait.cloned());
         }
+        // Only a step's own evaluator asks its fixer.
+        let for_fixer = self
+            .playbook_evaluation
+            .evaluations
+            .contains_key(&capability.check_id);
+        // A run answers for exactly one Task.
+        let route_move = answers.first().filter(|_| answered).and_then(|answer| {
+            self.planned_exit(
+                &assignment.project_id,
+                answer,
+                for_fixer,
+                completed_at_epoch_ms,
+            )
+        });
+        let exit_taken = route_move.as_ref().map(|moved| moved.taken.clone());
+        let step_answers = answers
+            .iter()
+            .map(|answer| {
+                (
+                    (answer.task_id.clone(), answer.milestone_id.clone()),
+                    answered
+                        && for_fixer
+                        && exit_taken.is_none()
+                        && answer.verdict == PlaybookStepVerdict::Blocked,
+                )
+            })
+            .collect::<Vec<_>>();
         let mut new_pending_findings = Vec::new();
         let mut steward_review_required = false;
         let every_check = assignment.milestone.steward_delivery
@@ -864,6 +971,14 @@ impl CoreRuntime {
                     .pending_routine_findings
                     .retain(|finding| !finding.related_task_ids.contains(&answer.task_id));
                 wakes.push(steward_wake(true, PlaybookStewardWakeReason::StepPassed));
+                continue;
+            }
+            // The Task left the step on its no: there is no wait to review.
+            if exit_taken.is_some() {
+                configuration
+                    .pending_routine_findings
+                    .retain(|finding| !finding.related_task_ids.contains(&answer.task_id));
+                wakes.push(steward_wake(true, PlaybookStewardWakeReason::ExitTaken));
                 continue;
             }
             // A finding is the wait's state, never its prose: the verdict,
@@ -1020,6 +1135,7 @@ impl CoreRuntime {
                 wake.reason.describe(),
             )
         }))
+        .chain(exit_taken.iter().map(exit_line))
         .collect::<Vec<_>>()
         .join("\n");
         let report = TrackerReport {
@@ -1031,9 +1147,12 @@ impl CoreRuntime {
             kind: TrackerReportKind::Success,
             message,
             source_references: Vec::new(),
-            // Only a passed focused Task moved forward, so only it is named.
-            related_task_ids: passed
+            // Only a Task that moved is named.
+            related_task_ids: answers
                 .iter()
+                .filter(|answer| {
+                    answer.verdict == PlaybookStepVerdict::Passed || exit_taken.is_some()
+                })
                 .take(ROUTINE_RELATED_TASKS_MAX)
                 .map(|answer| answer.task_id.clone())
                 .collect(),
@@ -1055,8 +1174,10 @@ impl CoreRuntime {
                 self.completed_evaluation_record(&capability.check_id, &answers[0])
                     .map(|mut record| {
                         record.steward_wake = Some(wakes[0]);
+                        record.exit_taken = exit_taken.clone();
                         record
                     }),
+                route_move,
                 self.store.revision(),
             )
             .map_err(verdict_not_recorded)?;
@@ -1068,9 +1189,24 @@ impl CoreRuntime {
                 &answer.task_id,
                 &answer.milestone_id,
                 capability.claimed_at_epoch_ms,
-                answer.verdict,
+                // A Task that left the step has nothing more to be checked there.
+                if exit_taken.is_some() {
+                    PlaybookStepVerdict::Passed
+                } else {
+                    answer.verdict
+                },
                 completed_at_epoch_ms,
             );
+        }
+        for (step, is_no) in step_answers {
+            if is_no {
+                self.playbook_evaluation.noes_for_fixer.insert(step);
+            } else {
+                self.playbook_evaluation.noes_for_fixer.remove(&step);
+            }
+        }
+        if exit_taken.is_some() {
+            self.ask_step_after_exit(&task_id, completed_at_epoch_ms);
         }
         self.push_runtime_report(report);
         // The pull request may have moved on while this answer was being
@@ -1083,7 +1219,7 @@ impl CoreRuntime {
             .iter()
             .filter(|answer| answer.verdict == PlaybookStepVerdict::Blocked)
             .count();
-        Ok(json!({
+        let mut result = json!({
             "status": "verdictsRecorded",
             "milestoneId": assignment.milestone.id,
             "passedCount": passed.len(),
@@ -1097,7 +1233,11 @@ impl CoreRuntime {
                 "reason": wake.reason,
             })).collect::<Vec<_>>(),
             "stateRevision": self.store.revision(),
-        }))
+        });
+        if let Some(exit) = exit_taken {
+            result["exitTaken"] = json!(exit);
+        }
+        Ok(result)
     }
 
     /// The board's current runtime state: who is standing where, and when each
@@ -1125,6 +1265,8 @@ impl CoreRuntime {
             match standing.position {
                 PlaybookPosition::At(index) => waiting_at[index].push(standing.task.id.clone()),
                 PlaybookPosition::Done => done_task_ids.push(standing.task.id.clone()),
+                // Named with its reason in `stoppedTasks`.
+                PlaybookPosition::Stopped => {}
             }
         }
         let project_task_ids = self
@@ -1227,6 +1369,7 @@ impl CoreRuntime {
         if !last_manual_moves.is_empty() {
             view["lastManualMoves"] = json!(last_manual_moves);
         }
+        self.project_routes(playbook, &mut view);
         self.project_playbook_fixers(&project_id, &mut view);
         Ok(view)
     }
@@ -1508,6 +1651,8 @@ pub(crate) mod tests {
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,
+            on_yes: Default::default(),
+            on_no: Default::default(),
         }
     }
 
@@ -1680,6 +1825,7 @@ pub(crate) mod tests {
                     active_hours: None,
                     updated_at_epoch_ms: 100,
                     watches: Vec::new(),
+                    max_step_entries: None,
                 },
                 revision,
             )

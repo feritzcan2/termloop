@@ -121,6 +121,9 @@ pub(crate) enum WatchDecision {
 pub(crate) enum DeterministicDecision {
     Passed(String),
     Waiting(String),
+    /// The host reports a result that waiting does not change. A no at a step
+    /// whose no exit leads somewhere, and a wait everywhere else.
+    No(String),
     Fallback(Fallback),
 }
 
@@ -254,6 +257,14 @@ impl CoreRuntime {
         } else {
             decide_step(&check, &observation.read, focus)
         };
+        let decision = match decision {
+            DeterministicDecision::No(evidence)
+                if current_step.is_none_or(|step| step.on_no.is_default()) =>
+            {
+                DeterministicDecision::Waiting(evidence)
+            }
+            decision => decision,
+        };
         let (verdict, evidence) = match decision {
             DeterministicDecision::Fallback(reason) => {
                 self.mark_step_evaluation(
@@ -272,6 +283,7 @@ impl CoreRuntime {
             }
             DeterministicDecision::Waiting(evidence) => (PlaybookStepVerdict::Waiting, evidence),
             DeterministicDecision::Passed(evidence) => (PlaybookStepVerdict::Passed, evidence),
+            DeterministicDecision::No(evidence) => (PlaybookStepVerdict::Blocked, evidence),
         };
         self.mark_step_evaluation(&capability, PlaybookStepEvaluator::Deterministic, None);
         let recorded = self.apply_playbook_step_verdicts(
@@ -924,9 +936,9 @@ pub(crate) fn decide_focused(
             CheckState::Passing => DeterministicDecision::Passed(bounded_evidence(format!(
                 "{described}, checks passing."
             ))),
-            CheckState::Failing => DeterministicDecision::Waiting(bounded_evidence(format!(
-                "{described}, checks failing."
-            ))),
+            CheckState::Failing => {
+                DeterministicDecision::No(bounded_evidence(format!("{described}, checks failing.")))
+            }
             CheckState::Pending => DeterministicDecision::Waiting(bounded_evidence(format!(
                 "{described}, checks pending."
             ))),

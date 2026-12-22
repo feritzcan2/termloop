@@ -656,6 +656,8 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,
+        on_yes: Default::default(),
+        on_no: Default::default(),
     };
     store
         .state
@@ -669,6 +671,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             active_hours: None,
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
+            max_step_entries: None,
         });
     store
         .state

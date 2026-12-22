@@ -1034,3 +1034,15 @@ fn an_interactive_evaluator_never_claims_a_container() {
     );
     assert!(launch.is_err());
 }
+
+#[test]
+fn the_no_exit_section_tells_a_no_from_a_missing_source() {
+    let section = termloop_invocation::playbook_evaluator_no_exit_instructions();
+    assert!(section.contains("Report `blocked`"));
+    assert!(section.contains("`waitingOn` kind `connector`: that is not a no"));
+    // The evaluator's own prompt does not change for steps without one.
+    assert!(
+        !include_str!("../../../resources/prompts/builtin.agent.playbook-evaluator.md")
+            .contains("onNo")
+    );
+}

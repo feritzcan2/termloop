@@ -52,6 +52,9 @@ pub struct PlaybookEvaluationRecord {
     /// Whether this check's verdict asked the Steward to act, and why.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub steward_wake: Option<PlaybookStewardWake>,
+    /// The exit this check's verdict took, in a Playbook with exits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_taken: Option<crate::PlaybookExitTaken>,
     /// The Team agent this check ran as, when its step named one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
@@ -101,6 +104,8 @@ pub enum PlaybookStewardWakeReason {
     Stalled,
     /// The same wait continues; the check is recorded without waking.
     Unchanged,
+    /// The step was answered no and its exit moved or stopped the Task.
+    ExitTaken,
 }
 
 impl PlaybookStewardWakeReason {
@@ -121,6 +126,7 @@ impl PlaybookStewardWakeReason {
             Self::VerdictChanged => "the step's verdict changed",
             Self::Stalled => "the Task has waited at this step for a long time",
             Self::Unchanged => "the same wait continues",
+            Self::ExitTaken => "the step was answered no and the Task left it",
         }
     }
 }
@@ -210,6 +216,7 @@ impl PlaybookEvaluationRecord {
             pull_request_number: finished.pull_request_number,
             rewound_to: finished.rewound_to.clone(),
             steward_wake: finished.steward_wake,
+            exit_taken: finished.exit_taken.clone(),
             commands: finished.commands,
             ..self.clone()
         }
@@ -248,6 +255,15 @@ impl PlaybookEvaluationRecord {
                 .is_none_or(crate::valid_team_agent_id)
             && self.pull_request_number.is_none_or(|number| number > 0)
             && self.commands.is_none_or(|commands| commands.is_valid())
+            // Only an answer takes an exit.
+            && self.exit_taken.as_ref().is_none_or(|exit| {
+                exit.is_valid()
+                    && self.outcome
+                        == match exit.answer {
+                            crate::PlaybookStepAnswer::Yes => PlaybookEvaluationOutcome::Passed,
+                            crate::PlaybookStepAnswer::No => PlaybookEvaluationOutcome::Blocked,
+                        }
+            })
             // Only a send-back names where it sent the Task.
             && match &self.rewound_to {
                 None => true,
@@ -303,6 +319,7 @@ mod tests {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
+            exit_taken: None,
             commands: None,
             team_agent_id: None,
         }

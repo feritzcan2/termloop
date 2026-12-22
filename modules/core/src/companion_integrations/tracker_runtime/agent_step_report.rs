@@ -159,8 +159,9 @@ impl CoreRuntime {
         let standing = self.task_agent_standing(token)?;
         let current_index = match standing.position {
             PlaybookPosition::At(index) => Some(index),
-            PlaybookPosition::Done => None,
+            PlaybookPosition::Done | PlaybookPosition::Stopped => None,
         };
+        let route = self.store.playbook_task_route(&standing.task_id);
         let steps = standing
             .playbook
             .milestones
@@ -168,6 +169,12 @@ impl CoreRuntime {
             .enumerate()
             .map(|(index, milestone)| {
                 let state = match current_index {
+                    // Order says nothing about a path through exits.
+                    _ if route.is_some() && current_index != Some(index) => match route {
+                        Some(route) if route.passed(&milestone.id) => "passed",
+                        _ if current_index.is_some() => "ahead",
+                        _ => "skipped",
+                    },
                     Some(current) if index == current => "current",
                     Some(current) if index > current => "ahead",
                     _ => "passed",
@@ -200,7 +207,7 @@ impl CoreRuntime {
             })
             .collect::<Vec<_>>();
         let current = current_index.map(|index| &standing.playbook.milestones[index]);
-        Ok(json!({
+        let mut view = json!({
             "taskId": standing.task_id,
             "taskTitle": standing.task_title,
             "playbookRevision": standing.playbook.revision,
@@ -213,7 +220,13 @@ impl CoreRuntime {
                 .and_then(|milestone| self.current_agent_step_report(&standing.task_id, milestone))
                 .map(|report| report.projection(&standing.task_id)),
             "reportWith": "playbook_step_report",
-        }))
+        });
+        if let Some(exit) = route.and_then(|route| route.last_exit.as_ref())
+            && let Some(reason) = exit.stop_reason
+        {
+            view["stopped"] = json!({"milestoneId": exit.milestone_id, "reason": reason});
+        }
+        Ok(view)
     }
 
     /// Accepts one Task Agent report for the exact step its Task stands at.
@@ -282,7 +295,7 @@ impl CoreRuntime {
                 .into_iter()
                 .filter(|answer| answer.milestone_id != milestone.id)
                 .collect::<Vec<_>>();
-            answers.push(PlaybookStepProgress {
+            let answer = PlaybookStepProgress {
                 reviewed_head_oid: None,
                 hand_decision: None,
                 task_id: task_id.clone(),
@@ -303,16 +316,35 @@ impl CoreRuntime {
                 backoff_delay_ms: None,
                 waiting_on: None,
                 waiting_since_epoch_ms: None,
-            });
-            self.store
-                .replace_task_playbook_progress(
-                    &self.write_authority,
-                    &project_id,
-                    &task_id,
-                    answers,
-                    self.store.revision(),
-                )
-                .map_err(store_error)?;
+            };
+            let route_move = self.planned_exit(&project_id, &answer, false, now_epoch_ms);
+            let takes_exit = route_move.is_some();
+            answers.push(answer);
+            let revision = self.store.revision();
+            match route_move {
+                Some(route_move) => self
+                    .store
+                    .take_playbook_exit(
+                        &self.write_authority,
+                        &project_id,
+                        &task_id,
+                        answers,
+                        route_move,
+                        revision,
+                    )
+                    .map_err(store_error)?,
+                None => {
+                    self.store
+                        .replace_task_playbook_progress(
+                            &self.write_authority,
+                            &project_id,
+                            &task_id,
+                            answers,
+                            revision,
+                        )
+                        .map_err(store_error)?;
+                }
+            }
             self.pending_playbook_steward_requests
                 .release(&task_id, &milestone.id);
             // A check claimed before this verdict must not land afterwards
@@ -320,7 +352,9 @@ impl CoreRuntime {
             self.tracker_runtime
                 .cancel_step_task_check(&milestone.routine_id, &task_id);
             self.tracker_runtime.agent_step_reports.remove(&task_id);
-            if let Some(next) = playbook.milestones.get(index + 1) {
+            if takes_exit {
+                self.ask_step_after_exit(&task_id, now_epoch_ms);
+            } else if let Some(next) = playbook.milestones.get(index + 1) {
                 self.tracker_runtime
                     .schedule_tracker_now(&next.routine_id, now_epoch_ms);
             }

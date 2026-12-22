@@ -92,15 +92,15 @@ impl CoreRuntime {
                 "Send-back limit reached ({count}/{}); a person decides how to continue. {observed}",
                 rule.max_times,
             ));
-            return self.apply_playbook_step_verdicts(
+            return self.block_unanswered_playbook_step(
                 capability,
-                vec![StewardStepVerdict {
+                StewardStepVerdict {
                     task_id,
                     verdict: PlaybookStepVerdict::Blocked,
                     evidence,
                     due_in_seconds: None,
                     waiting_on: None,
-                }],
+                },
                 report_id,
                 completed_at_epoch_ms,
             );
@@ -211,17 +211,29 @@ impl CoreRuntime {
         completed_at_epoch_ms: u64,
     ) -> Result<(), CoreError> {
         let target = &playbook.milestones[send.target_index];
+        let position = self
+            .task_playbook_position(send.task_id)
+            .map(|(position, _)| position)
+            .ok_or(CoreError::TrackerReportStale)?;
+        let route = self
+            .walking_route(playbook, send.task_id, position)
+            .map(|route| route.sent_back(send.answering_milestone_id, &target.id));
         let mut answers = self
             .store
             .playbook_step_progress()
             .iter()
             .filter(|answer| {
                 answer.task_id == send.task_id
-                    && playbook
-                        .milestones
-                        .iter()
-                        .position(|milestone| milestone.id == answer.milestone_id)
-                        .is_some_and(|index| index < send.target_index)
+                    && match &route {
+                        Some(route) => route
+                            .steps_before(&target.id)
+                            .any(|id| id == answer.milestone_id),
+                        None => playbook
+                            .milestones
+                            .iter()
+                            .position(|milestone| milestone.id == answer.milestone_id)
+                            .is_some_and(|index| index < send.target_index),
+                    }
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -258,6 +270,7 @@ impl CoreRuntime {
                 answers,
                 configuration.clone(),
                 send.record,
+                route,
                 self.store.revision(),
             )
             .map_err(crate::store_error)?;
@@ -304,8 +317,16 @@ impl CoreRuntime {
             .milestones
             .iter()
             .position(|milestone| milestone.id == step_id)?;
-        let watched = playbook.milestones[..index]
-            .iter()
+        let earlier: Vec<&termloop_domain::PlaybookMilestone> =
+            match self.store.playbook_task_route(&task_id) {
+                Some(route) => route
+                    .steps_before(&step_id)
+                    .filter_map(|id| playbook.milestones.iter().find(|step| step.id == id))
+                    .collect(),
+                None => playbook.milestones[..index].iter().collect(),
+            };
+        let watched = earlier
+            .into_iter()
             .rev()
             .find(|milestone| milestone.restart_on_new_pull_request)?;
         let passed = self.store.playbook_step_progress().iter().find(|answer| {
@@ -383,8 +404,10 @@ impl CoreRuntime {
                 .position(|milestone| milestone.id == id)
         };
         let step_index = index_of(&step_id).ok_or(CoreError::TrackerReportStale)?;
+        // On a path through exits an earlier step may come later in order.
+        let has_route = self.store.playbook_task_route(task_id).is_some();
         let target_index = index_of(watched_milestone_id)
-            .filter(|index| *index < step_index)
+            .filter(|index| has_route || *index < step_index)
             .ok_or(CoreError::TrackerReportStale)?;
         let task_title = self
             .store

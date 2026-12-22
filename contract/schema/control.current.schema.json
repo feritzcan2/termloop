@@ -11075,6 +11075,10 @@
         },
         "details": {
           "$ref": "#/$defs/protocolErrorDetails"
+        },
+        "playbookExit": {
+          "description": "With invalidMessage from playbook.update: the step whose exits cannot be walked. A field of its own because older peers read details as a closed set.",
+          "$ref": "#/$defs/playbookExitProblemDto"
         }
       }
     },
@@ -18312,7 +18316,9 @@
         },
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
-        }
+        },
+        "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
+        "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
       }
     },
     "playbookMilestoneDraftDto": {
@@ -18438,7 +18444,9 @@
         },
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
-        }
+        },
+        "onYes": { "$ref": "#/$defs/playbookYesExitDto" },
+        "onNo": { "$ref": "#/$defs/playbookNoExitDto" }
       }
     },
     "playbookPipelineDraftDto": {
@@ -18463,6 +18471,144 @@
           },
           "maxItems": 24
         }
+      }
+    },
+    "playbookYesExitDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookYesExitDto",
+      "description": "Where a Task goes once this step passed. Absent is next. kind goTo needs milestoneId, the ID of another step of the same pipeline; that step is judged again even if it was answered before.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/playbookYesExitKind" },
+        "milestoneId": { "description": "Present exactly for goTo.", "type": "string", "minLength": 1, "maxLength": 64, "x-utf8-max-bytes": 64, "pattern": "^[A-Za-z0-9_-]{1,64}$" }
+      }
+    },
+    "playbookYesExitKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookYesExitKind",
+      "description": "next: the next step in order, done after the last one. goTo: the named step. done: the Task has finished the Playbook.",
+      "type": "string",
+      "enum": ["next", "goTo", "done"]
+    },
+    "playbookNoExitDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookNoExitDto",
+      "description": "Where a Task goes once this step was answered no (blocked). Absent is stay. When the step names a fixer, the fixer acts first and the exit is taken only once it has no turn left at this commit. An evaluator that never answered or could not inspect its source is not a no. kind goTo needs milestoneId, the ID of another step of the same pipeline; that step is judged again even if it was answered before.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/playbookNoExitKind" },
+        "milestoneId": { "description": "Present exactly for goTo.", "type": "string", "minLength": 1, "maxLength": 64, "x-utf8-max-bytes": 64, "pattern": "^[A-Za-z0-9_-]{1,64}$" }
+      }
+    },
+    "playbookNoExitKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookNoExitKind",
+      "description": "stay: the Task keeps standing at the step, which is asked again. goTo: the named step. stop: the Task stops and needs a person.",
+      "type": "string",
+      "enum": ["stay", "goTo", "stop"]
+    },
+    "playbookStepAnswer": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepAnswer",
+      "type": "string",
+      "enum": ["yes", "no"]
+    },
+    "playbookStopReason": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStopReason",
+      "description": "stepAnsweredNo: the step's no exit is stop. stepEntryLimitReached: an exit led to a step the Task had already entered maxStepEntries times.",
+      "type": "string",
+      "enum": ["stepAnsweredNo", "stepEntryLimitReached"]
+    },
+    "playbookExitEnd": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookExitEnd",
+      "type": "string",
+      "enum": ["step", "done", "stopped"]
+    },
+    "playbookExitProblem": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookExitProblem",
+      "description": "unknownStep: the exit names a step the pipeline does not have. sameStep: the exit leads to its own step. unreachable: no path from the first step leads to the step. neverDone: no path from the step reaches done.",
+      "type": "string",
+      "enum": ["unknownStep", "sameStep", "unreachable", "neverDone"]
+    },
+    "playbookExitProblemDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookExitProblemDto",
+      "description": "Why a pipeline cannot be walked, and at which step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["problem", "milestoneId"],
+      "properties": {
+        "problem": { "$ref": "#/$defs/playbookExitProblem" },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "answer": { "description": "The exit at fault, for unknownStep and sameStep.", "$ref": "#/$defs/playbookStepAnswer" }
+      }
+    },
+    "playbookExitTakenDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookExitTakenDto",
+      "description": "One exit a Task took: the step that was answered, how, and where that led. Titles are as they were then.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["milestoneId", "milestoneTitle", "answer", "to", "takenAtEpochMs"],
+      "properties": {
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "to": { "$ref": "#/$defs/playbookExitEnd" },
+        "toMilestoneId": { "description": "The step it led to. With stopReason stepEntryLimitReached, the step the Task could not enter again.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "toMilestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "stopReason": { "$ref": "#/$defs/playbookStopReason" },
+        "takenAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookStoppedTaskDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStoppedTaskDto",
+      "description": "A Task that stopped before done. Nothing is checked for it and no agent starts until a person moves it with playbook.taskPositionSet.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "milestoneId", "milestoneTitle", "reason", "evidence", "stoppedAtEpochMs"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "description": "The step whose answer stopped the Task.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "reason": { "$ref": "#/$defs/playbookStopReason" },
+        "limitedMilestoneId": { "description": "With stepEntryLimitReached, the step the Task could not enter again.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "limitedMilestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "evidence": { "description": "What the step found. Untrusted display text.", "type": "string", "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "stoppedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookStepEntriesDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepEntriesDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["milestoneId", "count"],
+      "properties": {
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 10, "x-rust-type": "u32" }
+      }
+    },
+    "playbookTaskRouteDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskRouteDto",
+      "description": "One Task's current path through a Playbook with exits. path holds the steps that led to where it is now, in the order walked, each once; going back to a step drops what came after it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "path", "stepEntries"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "path": { "type": "array", "maxItems": 24, "items": { "type": "string", "minLength": 1, "maxLength": 128 } },
+        "stepEntries": { "description": "How often exits brought the Task into each step, compared with maxStepEntries.", "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/playbookStepEntriesDto" } },
+        "lastExit": { "$ref": "#/$defs/playbookExitTakenDto" }
       }
     },
     "playbookPipelineDto": {
@@ -18549,6 +18695,13 @@
           "items": {
             "$ref": "#/$defs/playbookWatchDto"
           }
+        },
+        "maxStepEntries": {
+          "description": "How often exits may bring one Task into the same step before the Task stops and needs a person. Absent is the default, 3.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "x-rust-type": "u32"
         },
         "updatedAtEpochMs": {
           "type": "integer",
@@ -18701,6 +18854,7 @@
         "pullRequestNumber": { "description": "The pull request the step passed with, when it follows one.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "rewoundTo": { "$ref": "#/$defs/playbookEvaluationStepRefDto" },
         "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" },
+        "exitTaken": { "description": "The exit this check's verdict took, in a Playbook with exits.", "$ref": "#/$defs/playbookExitTakenDto" },
         "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
       }
     },
@@ -18775,7 +18929,7 @@
       "x-codegen": true,
       "x-codegen-name": "PlaybookStewardWakeReason",
       "type": "string",
-      "enum": ["stepPassed", "newFinding", "evidenceChanged", "stillPending", "dueReached", "everyCheck", "alreadyHandled", "proposalPending", "actionHandlingOff", "findingQueueFull", "waitingOnChanged", "verdictChanged", "stalled", "unchanged"]
+      "enum": ["stepPassed", "newFinding", "evidenceChanged", "stillPending", "dueReached", "everyCheck", "alreadyHandled", "proposalPending", "actionHandlingOff", "findingQueueFull", "waitingOnChanged", "verdictChanged", "stalled", "unchanged", "exitTaken"]
     },
     "playbookStewardWakeDto": {
       "x-codegen": true,
@@ -18848,7 +19002,7 @@
       "x-codegen": true,
       "x-codegen-name": "PlaybookTaskTimelineEntryKind",
       "type": "string",
-      "enum": ["evaluation", "decision", "agentReport", "steward"]
+      "enum": ["evaluation", "decision", "agentReport", "steward", "exit"]
     },
     "playbookTaskTimelineDecisionDto": {
       "x-codegen": true,
@@ -18929,7 +19083,8 @@
         "evaluation": { "$ref": "#/$defs/playbookEvaluationRecordDto" },
         "decision": { "$ref": "#/$defs/playbookTaskTimelineDecisionDto" },
         "agentReport": { "$ref": "#/$defs/playbookTaskTimelineAgentReportDto" },
-        "steward": { "$ref": "#/$defs/playbookTaskTimelineStewardDto" }
+        "steward": { "$ref": "#/$defs/playbookTaskTimelineStewardDto" },
+        "exit": { "description": "The Task's last exit, when no evaluation entry carries it as exitTaken.", "$ref": "#/$defs/playbookExitTakenDto" }
       }
     },
     "playbookTaskTimelineResult": {
@@ -19251,6 +19406,18 @@
             "maxLength": 256
           }
         },
+        "stoppedTasks": {
+          "description": "Tasks an exit stopped before done, each needing a person. They are in no step's waitingTaskIds and not in doneTaskIds. Omitted when there is none.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/playbookStoppedTaskDto" }
+        },
+        "taskRoutes": {
+          "description": "The path of each Task that walks through exits. Omitted when there is none.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/playbookTaskRouteDto" }
+        },
         "lastManualMoves": {
           "description": "The last time a person set each of this Project's Tasks' position by hand, one entry per Task that has one. Omitted when no Task was moved by hand.",
           "type": "array",
@@ -19382,6 +19549,13 @@
           "items": {
             "$ref": "#/$defs/playbookWatchDto"
           }
+        },
+        "maxStepEntries": {
+          "description": "How often exits (onYes, onNo) may bring one Task into the same step. Every arrival by an exit counts, the first one included; where the Task started, manual moves, and send-backs do not. One more arrival stops the Task: it needs a person. Absent keeps the current limit; null returns to the default, 3.",
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 10,
+          "x-rust-type": "u32"
         },
         "expectedPlaybookRevision": {
           "type": "integer",
@@ -19547,6 +19721,10 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 24
+        },
+        "stepEntriesReset": {
+          "description": "True when the Task had stopped: how often it entered each step is counted from zero again.",
+          "type": "boolean"
         },
         "stateRevision": {
           "type": "integer",

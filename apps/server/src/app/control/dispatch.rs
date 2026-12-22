@@ -19,7 +19,8 @@ use super::super::invalidation::{
 };
 use super::super::{AppState, current_epoch_ms};
 use super::errors::{
-    git_observation_error_response, response_conflict, response_error, source_control_refusal,
+    git_observation_error_response, playbook_exit_error_response, response_conflict,
+    response_error, source_control_refusal,
 };
 use super::handlers::{
     bind_task_branch, cleanup_task_worktree, close_session, close_task, create_skill_definition,
@@ -2075,6 +2076,9 @@ async fn dispatch_inner(
             }
             Err(termloop_core::CoreError::InvalidParams(message)) => {
                 response_error(request.id, ErrorCode::InvalidMessage, &message)
+            }
+            Err(termloop_core::CoreError::PlaybookExitInvalid(problem)) => {
+                playbook_exit_error_response(request.id, &problem)
             }
             Err(termloop_core::CoreError::NotFound) => {
                 response_error(request.id, ErrorCode::NotFound, "record not found")

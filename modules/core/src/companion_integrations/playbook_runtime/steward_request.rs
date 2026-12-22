@@ -4,7 +4,7 @@
 
 use termloop_domain::{
     PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PlaybookPosition, PlaybookStewardRequest,
-    PlaybookStewardRequestKind, pipeline_position,
+    PlaybookStewardRequestKind, playbook_task_position,
 };
 
 use std::collections::HashMap;
@@ -144,7 +144,10 @@ impl CoreRuntime {
             .iter()
             .filter(|answer| answer.task_id == task_id)
             .collect::<Vec<_>>();
-        let PlaybookPosition::At(index) = pipeline_position(&playbook.milestones, &answers) else {
+        let route = self.store.playbook_task_route(task_id);
+        let PlaybookPosition::At(index) =
+            playbook_task_position(&playbook.milestones, &answers, route)
+        else {
             return Ok(false);
         };
         let milestone = &playbook.milestones[index];

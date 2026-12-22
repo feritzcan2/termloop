@@ -178,6 +178,10 @@ struct CurrentState {
     /// state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     playbook_manual_moves: Vec<termloop_domain::PlaybookManualMove>,
+    /// Each Task's path through a Playbook with exits. Omitted when empty, so
+    /// state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_task_routes: Vec<termloop_domain::PlaybookTaskRoute>,
     /// The server's Team agents: added ones and edited built-ins. Omitted
     /// until one is saved, so state without any serializes exactly as before.
     #[serde(
@@ -261,6 +265,7 @@ impl Default for CurrentState {
             playbook_step_progress: vec![],
             playbook_evaluations: vec![],
             playbook_manual_moves: vec![],
+            playbook_task_routes: vec![],
             team_agents: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],

@@ -32,6 +32,9 @@ struct PlaybookUpdateDraft {
     /// never clears them.
     #[serde(default)]
     watches: Option<Vec<termloop_domain::PlaybookWatch>>,
+    /// Absent keeps the current limit; `null` returns to the default.
+    #[serde(default, deserialize_with = "present_value")]
+    max_step_entries: Option<Option<u32>>,
     expected_playbook_revision: u64,
     expected_revision: u64,
 }
@@ -119,6 +122,17 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent for every step that sends its Task Agent nothing on arrival.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) on_enter: Option<termloop_domain::PlaybookStepOnEnter>,
+    /// Both absent for every step that leaves in order and stays on a no.
+    #[serde(
+        default,
+        skip_serializing_if = "termloop_domain::PlaybookYesExit::is_default"
+    )]
+    pub(crate) on_yes: termloop_domain::PlaybookYesExit,
+    #[serde(
+        default,
+        skip_serializing_if = "termloop_domain::PlaybookNoExit::is_default"
+    )]
+    pub(crate) on_no: termloop_domain::PlaybookNoExit,
 }
 
 fn steward_delivery_is_default(value: &termloop_domain::PlaybookStewardDelivery) -> bool {
@@ -305,6 +319,18 @@ impl CoreRuntime {
                 .as_ref()
                 .and_then(|value| value.active_hours.clone()),
         };
+        let max_step_entries = match draft.max_step_entries {
+            Some(max) => max,
+            None => current.as_ref().and_then(|value| value.max_step_entries),
+        };
+        if max_step_entries
+            .is_some_and(|max| !(1..=termloop_domain::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
+        {
+            return Err(CoreError::InvalidParams(format!(
+                "maxStepEntries must be from 1 to {}",
+                termloop_domain::PLAYBOOK_STEP_ENTRIES_MAX
+            )));
+        }
         let current_watches = current
             .as_ref()
             .map(|value| value.watches.clone())
@@ -327,6 +353,7 @@ impl CoreRuntime {
         let document_changed = current.as_ref().is_none_or(|value| {
             value.active_hours != active_hours
                 || value.watches != watches
+                || value.max_step_entries != max_step_entries
                 || value.active_pipeline_name != draft.active_pipeline_name
                 || value.milestones != milestones
                 || value.saved_pipelines != saved_pipelines
@@ -357,7 +384,17 @@ impl CoreRuntime {
             active_hours,
             updated_at_epoch_ms,
             watches,
+            max_step_entries,
         };
+        // Named before the document's own bounds, which could only say that
+        // something about it is wrong. Kept pipelines are checked too: one
+        // that cannot be walked would only break once it is switched to.
+        if let Some(problem) = std::iter::once(&configuration.milestones)
+            .chain(configuration.saved_pipelines.iter().map(|p| &p.milestones))
+            .find_map(|milestones| termloop_domain::playbook_exit_problem(milestones))
+        {
+            return Err(CoreError::PlaybookExitInvalid(problem));
+        }
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
         }
@@ -397,6 +434,18 @@ impl CoreRuntime {
                 )
             })
             .unwrap_or_default();
+        let (route_updates, progress_removals) = current
+            .as_ref()
+            .map(|current| self.routes_after_update(current, &configuration.milestones))
+            .unwrap_or_default();
+        let progress_updates = progress_updates
+            .into_iter()
+            .filter(|update| {
+                !progress_removals.iter().any(|(task_id, milestone_id)| {
+                    *task_id == update.task_id && *milestone_id == update.milestone_id
+                })
+            })
+            .collect();
         let changed_routine_ids = upsert_routines
             .iter()
             .filter(|routine| current_routines.get(&routine.id) != Some(routine))
@@ -413,6 +462,8 @@ impl CoreRuntime {
                     delete_routine_ids: delete_routine_ids.clone(),
                     progress_updates,
                     progress_inserts,
+                    route_updates,
+                    progress_removals,
                 },
                 draft.expected_revision,
             )
@@ -466,6 +517,8 @@ impl CoreRuntime {
             task.project_id == current.project_id
                 && task.status == termloop_domain::TaskStatus::Open
                 && task.archived_at_epoch_ms.is_none()
+                // A Task with a path of its own never walks by order.
+                && self.store.playbook_task_route(&task.id).is_none()
         }) {
             let answers = answers_by_task
                 .get(task.id.as_str())
@@ -475,7 +528,8 @@ impl CoreRuntime {
             // step it has not passed. A finished Task stands past every step.
             let standing_at = match termloop_domain::pipeline_position(&current.milestones, answers)
             {
-                termloop_domain::PlaybookPosition::Done => next_milestones.len(),
+                termloop_domain::PlaybookPosition::Done
+                | termloop_domain::PlaybookPosition::Stopped => next_milestones.len(),
                 termloop_domain::PlaybookPosition::At(0) => continue,
                 termloop_domain::PlaybookPosition::At(index) => {
                     let Some(at) = current.milestones[index..].iter().find_map(|old| {
@@ -557,6 +611,7 @@ impl CoreRuntime {
                 || previous.approver != next.approver
                 || previous.deterministic_check != next.deterministic_check
                 || previous.rewind != next.rewind
+                || previous.on_no != next.on_no
                 || previous_prompt != next_prompt;
             if !ask_again && previous.retry_delay_seconds == next.retry_delay_seconds {
                 continue;
@@ -633,6 +688,11 @@ impl CoreRuntime {
             .any(|id| !known.contains(id.as_str()))
         {
             return Err(CoreError::InvalidParams("milestoneIds".into()));
+        }
+        // Each Task's path and entry counts would grow this bounded result; why
+        // one stopped is what a decision needs.
+        if let Some(runtime) = runtime.as_object_mut() {
+            runtime.remove("taskRoutes");
         }
         let mut detailed = detail_milestone_ids.iter().cloned().collect::<HashSet<_>>();
         for step in runtime["steps"].as_array_mut().into_iter().flatten() {
@@ -770,6 +830,7 @@ fn materialize_pipeline(
                 && milestone.approver == draft.approver
                 && milestone.deterministic_check == draft.deterministic_check
                 && milestone.rewind == draft.rewind
+                && milestone.on_no == draft.on_no
                 && milestone.restart_on_new_pull_request == draft.restart_on_new_pull_request
                 && current.name == name
                 && current.prompt == prompt
@@ -845,6 +906,8 @@ fn materialize_pipeline(
             active_hours: draft.active_hours.clone(),
             steward_delivery: draft.steward_delivery,
             on_enter: draft.on_enter.clone(),
+            on_yes: draft.on_yes.clone(),
+            on_no: draft.on_no.clone(),
         });
     }
     Ok((milestones, changed))
@@ -973,6 +1036,12 @@ fn playbook_projection(
         if let Some(on_enter) = &value.on_enter {
             projected["onEnter"] = json!(on_enter);
         }
+        if !value.on_yes.is_default() {
+            projected["onYes"] = json!(value.on_yes);
+        }
+        if !value.on_no.is_default() {
+            projected["onNo"] = json!(value.on_no);
+        }
         Ok(projected)
     };
     let milestones = configuration
@@ -994,7 +1063,7 @@ fn playbook_projection(
             }))
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
-    Ok(json!({
+    let mut projected = json!({
         "projectId": configuration.project_id,
         "revision": configuration.revision,
         "activePipelineName": configuration.active_pipeline_name,
@@ -1003,7 +1072,11 @@ fn playbook_projection(
         "activeHours": configuration.active_hours,
         "watches": configuration.watches,
         "updatedAtEpochMs": configuration.updated_at_epoch_ms,
-    }))
+    });
+    if let Some(max) = configuration.max_step_entries {
+        projected["maxStepEntries"] = json!(max);
+    }
+    Ok(projected)
 }
 
 #[cfg(test)]

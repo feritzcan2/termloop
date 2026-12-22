@@ -198,13 +198,14 @@ ${events.map((event) => `    case ${JSON.stringify(event)}: return ${constraint(
 }
 
 // The multiplexed request/response client over one WebSocket. The schema must
-// define ControlRequest, ControlResponse, ErrorCode, ProtocolErrorDetails, and
+// define ControlRequest, ControlResponse, ErrorCode, ProtocolErrorDetails,
+// PlaybookExitProblemDto, and
 // the cancel method; `timeoutFunction` names the target's per-method timeout.
 function typeScriptClient({ clientName, errorName, timeoutFunction, cancelMethod, conveniences }) {
   return `export interface SocketLike { addEventListener(type: "open" | "message" | "error" | "close", listener: (event: any) => void, options?: { once?: boolean }): void; send(data: string): void; close(): void; }
 export type SocketFactory = (url: string) => SocketLike;
 export class ${errorName} extends Error {
-  constructor(message: string, readonly code: ErrorCode | undefined, readonly details: ProtocolErrorDetails | undefined) {
+  constructor(message: string, readonly code: ErrorCode | undefined, readonly details: ProtocolErrorDetails | undefined, readonly playbookExit?: PlaybookExitProblemDto) {
     super(message);
     this.name = ${JSON.stringify(errorName)};
   }
@@ -323,7 +324,7 @@ export class ${clientName} {
     if (!pending) return;
     this.#pending.delete(response.id);
     clearTimeout(pending.timeout);
-    if (!response.ok) pending.reject(new ${errorName}(response.error?.message ?? "request failed", response.error?.code, response.error?.details));
+    if (!response.ok) pending.reject(new ${errorName}(response.error?.message ?? "request failed", response.error?.code, response.error?.details, response.error?.playbookExit));
     else if (!validateMethodResult(pending.method, response.result)) pending.reject(new Error("invalid response"));
     else pending.resolve(response.result);
   }

@@ -401,6 +401,14 @@ pub(super) fn assigned_routine_result(
                 "reportStatus": "rewind",
             });
         }
+        // Where the Task then goes stays out of it: the evaluator answers the
+        // step, it does not choose the route.
+        if !step.milestone.on_no.is_default() {
+            result["step"]["onNo"] = json!({
+                "reportStatus": "blocked",
+                "when": termloop_invocation::playbook_evaluator_no_exit_instructions(),
+            });
+        }
     }
     result
 }

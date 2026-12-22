@@ -94,9 +94,12 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,
+            on_yes: Default::default(),
+            on_no: Default::default(),
         }],
         updated_at_epoch_ms: 1,
         watches: Vec::new(),
+        max_step_entries: None,
     }
 }
 
@@ -126,6 +129,8 @@ fn atomic_playbook_apply_creates_capacity_checks_and_document_in_one_revision() 
                 delete_routine_ids: Vec::new(),
                 progress_updates: Vec::new(),
                 progress_inserts: Vec::new(),
+                route_updates: Vec::new(),
+                progress_removals: Vec::new(),
             },
             before,
         )
@@ -172,6 +177,8 @@ fn atomic_playbook_apply_rolls_back_the_entire_invalid_replacement() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: Vec::new(),
                 progress_inserts: Vec::new(),
+                route_updates: Vec::new(),
+                progress_removals: Vec::new(),
             },
             before,
         ),
@@ -585,6 +592,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
             vec![answer.clone()],
             routine.clone(),
             Some(receipt.clone()),
+            None,
             revision,
         )
         .unwrap();
@@ -610,6 +618,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
                 ..answer
             }],
             mismatched,
+            None,
             None,
             before_revision,
         ),
@@ -1040,6 +1049,7 @@ fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
             "task-1",
             vec![passed.clone()],
             manual_move("task-1", 0, 1, 10),
+            None,
             revision,
         )
         .unwrap();
@@ -1062,6 +1072,7 @@ fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
             "task-1",
             vec![passed.clone()],
             manual_move("task-1", 1, 1, 20),
+            None,
             revision,
         )
         .unwrap();
@@ -1080,6 +1091,7 @@ fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
             "task-1",
             Vec::new(),
             manual_move("task-1", 1, 0, 30),
+            None,
             stale,
         ),
         Err(StoreError::RevisionConflict)
@@ -1092,6 +1104,7 @@ fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
             "task-1",
             Vec::new(),
             manual_move("task-2", 1, 0, 30),
+            None,
             revision,
         ),
         Err(StoreError::ConstraintViolation)
@@ -1108,6 +1121,7 @@ fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
             "task-2",
             Vec::new(),
             manual_move("task-2", 1, 0, 40),
+            None,
             revision,
         )
         .unwrap();
@@ -1318,6 +1332,8 @@ fn playbook_apply_replaces_existing_answers_and_refuses_unknown_ones() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: vec![rescheduled.clone()],
                 progress_inserts: Vec::new(),
+                route_updates: Vec::new(),
+                progress_removals: Vec::new(),
             },
             before,
         )
@@ -1340,6 +1356,8 @@ fn playbook_apply_replaces_existing_answers_and_refuses_unknown_ones() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: vec![unknown],
                 progress_inserts: Vec::new(),
+                route_updates: Vec::new(),
+                progress_removals: Vec::new(),
             },
             before,
         ),
@@ -1409,6 +1427,8 @@ fn a_save_inserts_only_new_passes_for_steps_it_asks() {
         delete_routine_ids: Vec::new(),
         progress_updates: Vec::new(),
         progress_inserts: inserts,
+        route_updates: Vec::new(),
+        progress_removals: Vec::new(),
     };
 
     // Only a pass may be inserted.
@@ -1484,6 +1504,7 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             vec![answer("task-2", PlaybookStepVerdict::Waiting)],
             routine.clone(),
             None,
+            None,
             revision,
         ),
         Err(StoreError::ConstraintViolation)
@@ -1495,6 +1516,7 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             "task-1",
             vec![sent_back.clone()],
             routine.clone(),
+            None,
             None,
             revision.saturating_sub(1),
         ),
@@ -1510,6 +1532,7 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             "task-1",
             vec![sent_back.clone()],
             routine,
+            None,
             None,
             revision,
         )
@@ -1613,4 +1636,75 @@ fn a_steward_request_is_the_latest_one_on_the_current_answer_never_a_log() {
         30
     );
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
+    let (path, mut store, authority) = project_with_pipeline("exit");
+    let mut milestones = store
+        .playbook_for_project("project-a")
+        .unwrap()
+        .milestones
+        .clone();
+    milestones[0].on_no = termloop_domain::PlaybookNoExit::Stop;
+    let route_move = termloop_domain::PlaybookTaskRoute::in_order("task-1", &milestones, 0)
+        .leave(
+            &milestones,
+            0,
+            termloop_domain::PlaybookStepAnswer::No,
+            "Broken.",
+            3,
+            20,
+        )
+        .unwrap();
+    let blocked = answer("task-1", PlaybookStepVerdict::Blocked);
+    let revision = store.revision();
+    assert!(matches!(
+        store.take_playbook_exit(
+            &authority,
+            "project-a",
+            "task-1",
+            vec![blocked.clone()],
+            route_move.clone(),
+            revision - 1,
+        ),
+        Err(StoreError::RevisionConflict)
+    ));
+    // Another Task's move is refused as a whole.
+    assert!(
+        store
+            .take_playbook_exit(
+                &authority,
+                "project-a",
+                "task-2",
+                vec![answer("task-2", PlaybookStepVerdict::Blocked)],
+                route_move.clone(),
+                revision,
+            )
+            .is_err()
+    );
+    assert_eq!(store.revision(), revision);
+    assert!(store.playbook_task_routes().is_empty());
+    store
+        .take_playbook_exit(
+            &authority,
+            "project-a",
+            "task-1",
+            vec![blocked.clone()],
+            route_move.clone(),
+            revision,
+        )
+        .unwrap();
+    assert_eq!(store.revision(), revision + 1);
+
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_task_route("task-1"), Some(&route_move.route));
+    assert!(store.playbook_step_progress().contains(&blocked));
+    // The route goes with its Project.
+    store
+        .delete_project_and_related_records(&authority, "project-a")
+        .unwrap();
+    assert!(store.playbook_task_routes().is_empty());
+    let _ = std::fs::remove_file(path);
 }

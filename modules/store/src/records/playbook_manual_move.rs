@@ -1,4 +1,4 @@
-use termloop_domain::{PlaybookManualMove, PlaybookStepProgress};
+use termloop_domain::{PlaybookManualMove, PlaybookStepProgress, PlaybookTaskRoute};
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
 
@@ -18,7 +18,9 @@ impl Store {
     /// A person setting one Task's pipeline position by hand: its complete
     /// answer set and its last manual move, which replaces any earlier one,
     /// land in one commit. A re-set of the same position still records who
-    /// did it and why, even when no answer changes.
+    /// did it and why, even when no answer changes. `route` replaces the
+    /// Task's path; without one the Task has none.
+    #[allow(clippy::too_many_arguments)]
     pub fn set_task_playbook_position_by_hand(
         &mut self,
         _authority: &CoreWriteAuthority,
@@ -26,6 +28,7 @@ impl Store {
         task_id: &str,
         answers: Vec<PlaybookStepProgress>,
         manual_move: PlaybookManualMove,
+        route: Option<PlaybookTaskRoute>,
         expected_revision: u64,
     ) -> Result<Vec<PlaybookStepProgress>, StoreError> {
         if expected_revision != self.state.revision {
@@ -44,6 +47,7 @@ impl Store {
             Some(known) => *known = manual_move,
             None => next.playbook_manual_moves.push(manual_move),
         }
+        super::playbook_route::set_route(&mut next, task_id, route);
         if crate::validation::validate_current_state(&next).is_err() {
             return Err(StoreError::ConstraintViolation);
         }

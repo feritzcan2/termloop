@@ -645,3 +645,57 @@ fn a_task_agent_reports_its_step_through_two_interactive_tools() {
         }, "stateRevision": 9})
     ));
 }
+
+#[test]
+fn a_step_takes_two_optional_exits_and_the_playbook_an_entry_limit() {
+    let params = |on_yes: serde_json::Value, on_no: serde_json::Value, limit: serde_json::Value| {
+        let mut draft = milestone_draft();
+        draft["onYes"] = on_yes;
+        draft["onNo"] = on_no;
+        json!({
+            "projectId": "project-1",
+            "activePipelineName": "Ship to production",
+            "savedPipelines": [],
+            "milestones": [draft],
+            "maxStepEntries": limit,
+            "expectedPlaybookRevision": 0,
+            "expectedRevision": 4
+        })
+    };
+    let go_to = json!({"kind": "goTo", "milestoneId": "fix"});
+    for (on_yes, on_no, limit, valid) in [
+        (
+            json!({"kind": "next"}),
+            json!({"kind": "stay"}),
+            json!(1),
+            true,
+        ),
+        (
+            json!({"kind": "done"}),
+            json!({"kind": "stop"}),
+            json!(10),
+            true,
+        ),
+        (go_to.clone(), go_to.clone(), json!(null), true),
+        (
+            json!({"kind": "stop"}),
+            json!({"kind": "stay"}),
+            json!(3),
+            false,
+        ),
+        (
+            json!({"kind": "next"}),
+            json!({"kind": "done"}),
+            json!(3),
+            false,
+        ),
+        (go_to.clone(), json!("fix"), json!(3), false),
+        (go_to.clone(), go_to.clone(), json!(0), false),
+        (go_to.clone(), go_to.clone(), json!(11), false),
+    ] {
+        assert_eq!(
+            validate_method_params("playbook.update", &params(on_yes, on_no, limit)),
+            valid
+        );
+    }
+}

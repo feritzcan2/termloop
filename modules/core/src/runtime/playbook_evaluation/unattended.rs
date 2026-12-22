@@ -173,9 +173,9 @@ impl CoreRuntime {
         let now = termloop_platform::current_epoch_ms();
         self.validate_playbook_evaluation(&evaluation, now).ok()?;
         let result = self
-            .apply_playbook_step_verdicts(
+            .block_unanswered_playbook_step(
                 &evaluation.capability,
-                vec![StewardStepVerdict {
+                StewardStepVerdict {
                     task_id: evaluation.task_id.clone(),
                     verdict: PlaybookStepVerdict::Blocked,
                     evidence: evidence.to_owned(),
@@ -185,7 +185,7 @@ impl CoreRuntime {
                         reference: None,
                         watch_id: None,
                     }),
-                }],
+                },
                 termloop_platform::generate_opaque_id(),
                 now,
             )

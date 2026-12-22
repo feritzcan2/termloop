@@ -116,6 +116,7 @@ pub use playbook_hand_decision::{
     PlaybookDecisionActor, PlaybookHandDecision, PlaybookManualMove, valid_decision_reason,
 };
 mod playbook_evaluation;
+mod playbook_exits;
 mod playbook_waiting;
 pub use playbook_evaluation::{
     PLAYBOOK_CRITERIA_MAX, PLAYBOOK_CRITERION_MAX_BYTES, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
@@ -123,6 +124,13 @@ pub use playbook_evaluation::{
     PlaybookEvaluationAgentReport, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
     PlaybookEvaluationStepRef, PlaybookStewardWake, PlaybookStewardWakeReason,
     playbook_criteria_are_valid,
+};
+pub use playbook_exits::{
+    PLAYBOOK_STEP_ENTRIES_DEFAULT, PLAYBOOK_STEP_ENTRIES_MAX, PlaybookExitEnd, PlaybookExitProblem,
+    PlaybookExitProblemKind, PlaybookExitTaken, PlaybookNoExit, PlaybookRouteMove,
+    PlaybookRouteStep, PlaybookStepAnswer, PlaybookStepEntries, PlaybookStopReason,
+    PlaybookTaskRoute, PlaybookYesExit, playbook_exit_problem, playbook_has_exits,
+    playbook_task_position,
 };
 pub use playbook_waiting::{
     PLAYBOOK_ON_ENTER_DELAY_MAX_SECONDS, PLAYBOOK_ON_ENTER_INSTRUCTION_MAX_BYTES,

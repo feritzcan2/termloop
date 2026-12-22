@@ -21,7 +21,8 @@
 //! - every other verdict: the Task's current known head;
 //! - the step the Task stands at, not yet answered: `pending` on the head;
 //! - a step whose status was published on the current head and that has no
-//!   verdict any more (the Task was sent back): `pending` on the head.
+//!   verdict any more (the Task was sent back): `pending` on the head;
+//! - a Task that walks through a step's exits shows them as `exits.rs` says.
 //!
 //! No known full commit id means no status for that step.
 //!
@@ -33,6 +34,7 @@
 //! so switching back edits the old comment instead of adding a third.
 
 mod attribution;
+mod exits;
 
 use std::collections::HashMap;
 
@@ -794,6 +796,14 @@ impl CoreRuntime {
             };
             steps.push(step);
         }
+        self.show_exits(
+            task_id,
+            playbook,
+            position,
+            current_head.as_deref(),
+            record,
+            &mut steps,
+        );
         Some(steps)
     }
 

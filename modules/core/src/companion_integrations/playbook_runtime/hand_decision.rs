@@ -12,7 +12,7 @@
 use serde_json::{Value, json};
 use termloop_domain::{
     PlaybookConfiguration, PlaybookDecisionActor, PlaybookHandDecision, PlaybookManualMove,
-    PlaybookPosition, PlaybookStepProgress,
+    PlaybookStepProgress,
 };
 
 use crate::CoreError;
@@ -49,19 +49,15 @@ pub(crate) fn project(answer: &PlaybookStepProgress, row: &mut Value) {
     }
 }
 
-/// The record of one hand-given move from `from` to `to_passed` steps.
+/// The record of one hand-given move from `from_passed` to `to_passed` steps.
 pub(super) fn manual_move(
     task_id: &str,
     decision: PlaybookHandDecision,
-    from: PlaybookPosition,
+    from_passed: usize,
     to_passed: usize,
     playbook: &PlaybookConfiguration,
     moved_at_epoch_ms: u64,
 ) -> PlaybookManualMove {
-    let from_passed = match from {
-        PlaybookPosition::At(index) => index,
-        PlaybookPosition::Done => playbook.milestones.len(),
-    };
     PlaybookManualMove {
         task_id: task_id.to_owned(),
         decision,

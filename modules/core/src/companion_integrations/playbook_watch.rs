@@ -406,9 +406,13 @@ impl CoreRuntime {
                     .iter()
                     .filter(|answer| answer.task_id == task.id)
                     .collect::<Vec<_>>();
-                match termloop_domain::pipeline_position(&playbook.milestones, &answers) {
+                match termloop_domain::playbook_task_position(
+                    &playbook.milestones,
+                    &answers,
+                    self.store.playbook_task_route(&task.id),
+                ) {
                     PlaybookPosition::At(index) => Some((task, &playbook.milestones[index])),
-                    PlaybookPosition::Done => None,
+                    PlaybookPosition::Done | PlaybookPosition::Stopped => None,
                 }
             })
             .collect()

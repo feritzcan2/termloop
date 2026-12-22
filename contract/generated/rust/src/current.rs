@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:ec139c003d1edc40417e333bee43c304fbe87e7327d363ecc9742ef97a3007da";
+    "sha256:f0aed6cb3aaa34b0f719c8b5649afab8e010e4ff7ebf64d36adbdaef5c2da6a3";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -5105,6 +5105,8 @@ pub struct ProtocolError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<ProtocolErrorDetails>,
+    #[serde(rename = "playbookExit", skip_serializing_if = "Option::is_none")]
+    pub playbook_exit: Option<PlaybookExitProblemDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -8573,6 +8575,10 @@ pub struct PlaybookMilestoneDto {
     pub on_enter: Option<PlaybookStepOnEnterDto>,
     #[serde(rename = "stewardDelivery", skip_serializing_if = "Option::is_none")]
     pub steward_delivery: Option<PlaybookStewardDelivery>,
+    #[serde(rename = "onYes", skip_serializing_if = "Option::is_none")]
+    pub on_yes: Option<PlaybookYesExitDto>,
+    #[serde(rename = "onNo", skip_serializing_if = "Option::is_none")]
+    pub on_no: Option<PlaybookNoExitDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8615,6 +8621,10 @@ pub struct PlaybookMilestoneDraftDto {
     pub on_enter: Option<PlaybookStepOnEnterDto>,
     #[serde(rename = "stewardDelivery", skip_serializing_if = "Option::is_none")]
     pub steward_delivery: Option<PlaybookStewardDelivery>,
+    #[serde(rename = "onYes", skip_serializing_if = "Option::is_none")]
+    pub on_yes: Option<PlaybookYesExitDto>,
+    #[serde(rename = "onNo", skip_serializing_if = "Option::is_none")]
+    pub on_no: Option<PlaybookNoExitDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8622,6 +8632,151 @@ pub struct PlaybookMilestoneDraftDto {
 pub struct PlaybookPipelineDraftDto {
     pub name: String,
     pub milestones: Vec<PlaybookMilestoneDraftDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookYesExitDto {
+    pub kind: PlaybookYesExitKind,
+    #[serde(rename = "milestoneId", skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookYesExitKind {
+    #[serde(rename = "next")]
+    Next,
+    #[serde(rename = "goTo")]
+    GoTo,
+    #[serde(rename = "done")]
+    Done,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookNoExitDto {
+    pub kind: PlaybookNoExitKind,
+    #[serde(rename = "milestoneId", skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookNoExitKind {
+    #[serde(rename = "stay")]
+    Stay,
+    #[serde(rename = "goTo")]
+    GoTo,
+    #[serde(rename = "stop")]
+    Stop,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookStepAnswer {
+    #[serde(rename = "yes")]
+    Yes,
+    #[serde(rename = "no")]
+    No,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookStopReason {
+    #[serde(rename = "stepAnsweredNo")]
+    StepAnsweredNo,
+    #[serde(rename = "stepEntryLimitReached")]
+    StepEntryLimitReached,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookExitEnd {
+    #[serde(rename = "step")]
+    Step,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookExitProblem {
+    #[serde(rename = "unknownStep")]
+    UnknownStep,
+    #[serde(rename = "sameStep")]
+    SameStep,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "neverDone")]
+    NeverDone,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookExitProblemDto {
+    pub problem: PlaybookExitProblem,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PlaybookStepAnswer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookExitTakenDto {
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "milestoneTitle")]
+    pub milestone_title: String,
+    pub answer: PlaybookStepAnswer,
+    pub to: PlaybookExitEnd,
+    #[serde(rename = "toMilestoneId", skip_serializing_if = "Option::is_none")]
+    pub to_milestone_id: Option<String>,
+    #[serde(rename = "toMilestoneTitle", skip_serializing_if = "Option::is_none")]
+    pub to_milestone_title: Option<String>,
+    #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<PlaybookStopReason>,
+    #[serde(rename = "takenAtEpochMs")]
+    pub taken_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookStoppedTaskDto {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "milestoneTitle")]
+    pub milestone_title: String,
+    pub reason: PlaybookStopReason,
+    #[serde(rename = "limitedMilestoneId", skip_serializing_if = "Option::is_none")]
+    pub limited_milestone_id: Option<String>,
+    #[serde(
+        rename = "limitedMilestoneTitle",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub limited_milestone_title: Option<String>,
+    pub evidence: String,
+    #[serde(rename = "stoppedAtEpochMs")]
+    pub stopped_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookStepEntriesDto {
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTaskRouteDto {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    pub path: Vec<String>,
+    #[serde(rename = "stepEntries")]
+    pub step_entries: Vec<PlaybookStepEntriesDto>,
+    #[serde(rename = "lastExit", skip_serializing_if = "Option::is_none")]
+    pub last_exit: Option<PlaybookExitTakenDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8646,6 +8801,8 @@ pub struct PlaybookDto {
     pub active_hours: Option<PlaybookActiveHoursDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watches: Option<Vec<PlaybookWatchDto>>,
+    #[serde(rename = "maxStepEntries", skip_serializing_if = "Option::is_none")]
+    pub max_step_entries: Option<u32>,
     #[serde(rename = "updatedAtEpochMs")]
     pub updated_at_epoch_ms: u64,
 }
@@ -8750,6 +8907,8 @@ pub struct PlaybookEvaluationRecordDto {
     pub rewound_to: Option<PlaybookEvaluationStepRefDto>,
     #[serde(rename = "stewardWake", skip_serializing_if = "Option::is_none")]
     pub steward_wake: Option<PlaybookStewardWakeDto>,
+    #[serde(rename = "exitTaken", skip_serializing_if = "Option::is_none")]
+    pub exit_taken: Option<PlaybookExitTakenDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commands: Option<PlaybookRunCommandsDto>,
 }
@@ -8836,6 +8995,8 @@ pub enum PlaybookStewardWakeReason {
     Stalled,
     #[serde(rename = "unchanged")]
     Unchanged,
+    #[serde(rename = "exitTaken")]
+    ExitTaken,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8899,6 +9060,8 @@ pub enum PlaybookTaskTimelineEntryKind {
     AgentReport,
     #[serde(rename = "steward")]
     Steward,
+    #[serde(rename = "exit")]
+    Exit,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8971,6 +9134,8 @@ pub struct PlaybookTaskTimelineEntryDto {
     pub agent_report: Option<PlaybookTaskTimelineAgentReportDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steward: Option<PlaybookTaskTimelineStewardDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<PlaybookExitTakenDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9172,6 +9337,10 @@ pub struct PlaybookRuntimeResult {
     pub steps: Vec<PlaybookRuntimeStepDto>,
     #[serde(rename = "doneTaskIds")]
     pub done_task_ids: Vec<String>,
+    #[serde(rename = "stoppedTasks", skip_serializing_if = "Option::is_none")]
+    pub stopped_tasks: Option<Vec<PlaybookStoppedTaskDto>>,
+    #[serde(rename = "taskRoutes", skip_serializing_if = "Option::is_none")]
+    pub task_routes: Option<Vec<PlaybookTaskRouteDto>>,
     #[serde(rename = "lastManualMoves", skip_serializing_if = "Option::is_none")]
     pub last_manual_moves: Option<Vec<PlaybookManualMoveDto>>,
     #[serde(rename = "stateRevision")]
@@ -9227,6 +9396,8 @@ pub struct PlaybookUpdateParams {
     pub active_hours: Option<PlaybookActiveHoursDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub watches: Option<Vec<PlaybookWatchDto>>,
+    #[serde(rename = "maxStepEntries", skip_serializing_if = "Option::is_none")]
+    pub max_step_entries: Option<u32>,
     #[serde(rename = "expectedPlaybookRevision")]
     pub expected_playbook_revision: u64,
     #[serde(rename = "expectedRevision")]
@@ -9291,6 +9462,8 @@ pub struct PlaybookTaskPositionSetResult {
     pub task_id: String,
     #[serde(rename = "passedMilestoneCount")]
     pub passed_milestone_count: u64,
+    #[serde(rename = "stepEntriesReset", skip_serializing_if = "Option::is_none")]
+    pub step_entries_reset: Option<bool>,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
 }
@@ -23493,8 +23666,11 @@ fn validate_protocol_error(value: &Value) -> bool {
                 .get("details")
                 .is_none_or(|field| validate_protocol_error_details(field))
             && object
+                .get("playbookExit")
+                .is_none_or(|field| validate_playbook_exit_problem_dto(field))
+            && object
                 .keys()
-                .all(|key| ["code", "message", "details"].contains(&key.as_str()))
+                .all(|key| ["code", "message", "details", "playbookExit"].contains(&key.as_str()))
     })
 }
 
@@ -33123,6 +33299,12 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
             && object
                 .get("stewardDelivery")
                 .is_none_or(|field| validate_playbook_steward_delivery(field))
+            && object
+                .get("onYes")
+                .is_none_or(|field| validate_playbook_yes_exit_dto(field))
+            && object
+                .get("onNo")
+                .is_none_or(|field| validate_playbook_no_exit_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -33143,6 +33325,8 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
                     "activeHours",
                     "onEnter",
                     "stewardDelivery",
+                    "onYes",
+                    "onNo",
                 ]
                 .contains(&key.as_str())
             })
@@ -33232,6 +33416,12 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
             && object
                 .get("stewardDelivery")
                 .is_none_or(|field| validate_playbook_steward_delivery(field))
+            && object
+                .get("onYes")
+                .is_none_or(|field| validate_playbook_yes_exit_dto(field))
+            && object
+                .get("onNo")
+                .is_none_or(|field| validate_playbook_no_exit_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -33251,6 +33441,8 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
                     "activeHours",
                     "onEnter",
                     "stewardDelivery",
+                    "onYes",
+                    "onNo",
                 ]
                 .contains(&key.as_str())
             })
@@ -33282,6 +33474,370 @@ fn validate_playbook_pipeline_draft_dto(value: &Value) -> bool {
         }) && object
             .keys()
             .all(|key| ["name", "milestones"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_yes_exit_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_playbook_yes_exit_kind(field))
+            && object.get("milestoneId").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && text.len() <= 64
+                        && contract_pattern_matches("^[A-Za-z0-9_-]{1,64}$", text)
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "milestoneId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_yes_exit_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["next", "goTo", "done"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_no_exit_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_playbook_no_exit_kind(field))
+            && object.get("milestoneId").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1
+                        && text.chars().count() <= 64
+                        && text.len() <= 64
+                        && contract_pattern_matches("^[A-Za-z0-9_-]{1,64}$", text)
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "milestoneId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_no_exit_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["stay", "goTo", "stop"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_step_answer(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["yes", "no"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_stop_reason(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["stepAnsweredNo", "stepEntryLimitReached"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_exit_end(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["step", "done", "stopped"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_exit_problem(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["unknownStep", "sameStep", "unreachable", "neverDone"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_exit_problem_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("problem")
+            .is_some_and(|field| validate_playbook_exit_problem(field))
+            && object.get("milestoneId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object
+                .get("answer")
+                .is_none_or(|field| validate_playbook_step_answer(field))
+            && object
+                .keys()
+                .all(|key| ["problem", "milestoneId", "answer"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_exit_taken_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("milestoneTitle").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object
+            .get("answer")
+            .is_some_and(|field| validate_playbook_step_answer(field))
+            && object
+                .get("to")
+                .is_some_and(|field| validate_playbook_exit_end(field))
+            && object.get("toMilestoneId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("toMilestoneTitle").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+            })
+            && object
+                .get("stopReason")
+                .is_none_or(|field| validate_playbook_stop_reason(field))
+            && object.get("takenAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "milestoneId",
+                    "milestoneTitle",
+                    "answer",
+                    "to",
+                    "toMilestoneId",
+                    "toMilestoneTitle",
+                    "stopReason",
+                    "takenAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_stopped_task_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("milestoneTitle").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object
+            .get("reason")
+            .is_some_and(|field| validate_playbook_stop_reason(field))
+            && object.get("limitedMilestoneId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("limitedMilestoneTitle").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+            })
+            && object.get("evidence").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 600 && text.len() <= 600)
+            })
+            && object.get("stoppedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "taskId",
+                    "milestoneId",
+                    "milestoneTitle",
+                    "reason",
+                    "limitedMilestoneId",
+                    "limitedMilestoneTitle",
+                    "evidence",
+                    "stoppedAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_step_entries_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("count").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                    && (number.as_u64().is_some_and(|number| number <= 10_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["milestoneId", "count"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_task_route_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("path").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 24
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 128
+                        })
+                    })
+            })
+        }) && object.get("stepEntries").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 24
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_step_entries_dto(item))
+            })
+        }) && object
+            .get("lastExit")
+            .is_none_or(|field| validate_playbook_exit_taken_dto(field))
+            && object
+                .keys()
+                .all(|key| ["taskId", "path", "stepEntries", "lastExit"].contains(&key.as_str()))
     })
 }
 
@@ -33362,6 +33918,13 @@ fn validate_playbook_dto(value: &Value) -> bool {
                     items.len() <= 16 && items.iter().all(|item| validate_playbook_watch_dto(item))
                 })
             })
+            && object.get("maxStepEntries").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 10_u64))
+                })
+            })
             && object.get("updatedAtEpochMs").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -33377,6 +33940,7 @@ fn validate_playbook_dto(value: &Value) -> bool {
                     "savedPipelines",
                     "activeHours",
                     "watches",
+                    "maxStepEntries",
                     "updatedAtEpochMs",
                 ]
                 .contains(&key.as_str())
@@ -33620,6 +34184,9 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
                 .get("stewardWake")
                 .is_none_or(|field| validate_playbook_steward_wake_dto(field))
             && object
+                .get("exitTaken")
+                .is_none_or(|field| validate_playbook_exit_taken_dto(field))
+            && object
                 .get("commands")
                 .is_none_or(|field| validate_playbook_run_commands_dto(field))
             && object.keys().all(|key| {
@@ -33646,6 +34213,7 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
                     "pullRequestNumber",
                     "rewoundTo",
                     "stewardWake",
+                    "exitTaken",
                     "commands",
                 ]
                 .contains(&key.as_str())
@@ -33808,6 +34376,7 @@ fn validate_playbook_steward_wake_reason(value: &Value) -> bool {
             "verdictChanged",
             "stalled",
             "unchanged",
+            "exitTaken",
         ]
         .contains(&text)
     })
@@ -33971,9 +34540,9 @@ fn validate_playbook_task_timeline_params(value: &Value) -> bool {
     clippy::redundant_closure
 )]
 fn validate_playbook_task_timeline_entry_kind(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| ["evaluation", "decision", "agentReport", "steward"].contains(&text))
+    value.as_str().is_some_and(|text| {
+        ["evaluation", "decision", "agentReport", "steward", "exit"].contains(&text)
+    })
 }
 
 #[allow(
@@ -34157,6 +34726,9 @@ fn validate_playbook_task_timeline_entry_dto(value: &Value) -> bool {
             && object
                 .get("steward")
                 .is_none_or(|field| validate_playbook_task_timeline_steward_dto(field))
+            && object
+                .get("exit")
+                .is_none_or(|field| validate_playbook_exit_taken_dto(field))
             && object.keys().all(|key| {
                 [
                     "kind",
@@ -34167,6 +34739,7 @@ fn validate_playbook_task_timeline_entry_dto(value: &Value) -> bool {
                     "decision",
                     "agentReport",
                     "steward",
+                    "exit",
                 ]
                 .contains(&key.as_str())
             })
@@ -34686,6 +35259,22 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("stoppedTasks").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_stopped_task_dto(item))
+                })
+            })
+            && object.get("taskRoutes").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_task_route_dto(item))
+                })
+            })
             && object.get("lastManualMoves").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 512
@@ -34711,6 +35300,8 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                     "processingTaskId",
                     "steps",
                     "doneTaskIds",
+                    "stoppedTasks",
+                    "taskRoutes",
                     "lastManualMoves",
                     "stateRevision",
                 ]
@@ -34872,6 +35463,13 @@ fn validate_playbook_update_params(value: &Value) -> bool {
                     items.len() <= 16 && items.iter().all(|item| validate_playbook_watch_dto(item))
                 })
             })
+            && object.get("maxStepEntries").is_none_or(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 10_u64))
+                }) || field.is_null())
+            })
             && object.get("expectedPlaybookRevision").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -34892,6 +35490,7 @@ fn validate_playbook_update_params(value: &Value) -> bool {
                     "savedPipelines",
                     "activeHours",
                     "watches",
+                    "maxStepEntries",
                     "expectedPlaybookRevision",
                     "expectedRevision",
                 ]
@@ -35088,14 +35687,24 @@ fn validate_playbook_task_position_set_result(value: &Value) -> bool {
                     && (number.as_u64().is_some_and(|number| number >= 0_u64))
                     && (number.as_u64().is_some_and(|number| number <= 24_u64))
             })
-        }) && object.get("stateRevision").is_some_and(|field| {
-            field.as_number().is_some_and(|number| {
-                (number.as_i64().is_some() || number.as_u64().is_some())
-                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
-            })
         }) && object
-            .keys()
-            .all(|key| ["taskId", "passedMilestoneCount", "stateRevision"].contains(&key.as_str()))
+            .get("stepEntriesReset")
+            .is_none_or(|field| field.is_boolean())
+            && object.get("stateRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "taskId",
+                    "passedMilestoneCount",
+                    "stepEntriesReset",
+                    "stateRevision",
+                ]
+                .contains(&key.as_str())
+            })
     })
 }
 

@@ -41,6 +41,7 @@ mod pushed_head;
 pub(crate) mod submission;
 #[cfg(test)]
 mod tests;
+mod turn;
 
 pub use collection::{CHANGE_FILE_MAX_BYTES, CHANGE_FILES_MAX, CHANGE_TOTAL_MAX_BYTES};
 use submission::{ChangeDestination, ChangeHost, clean_summary, one_line};
@@ -877,6 +878,12 @@ impl CoreRuntime {
             commands: self.noted_run_commands(run_id),
             ..run.record
         };
+        let nothing_pushed = outcome.is_err();
+        let (project_id, task_id, milestone_id) = (
+            record.project_id.clone(),
+            record.task_id.clone(),
+            record.milestone_id.clone(),
+        );
         match outcome {
             Ok((commit, summary)) => {
                 record.outcome = PlaybookFixerOutcome::Pushed;
@@ -896,6 +903,15 @@ impl CoreRuntime {
             .map_err(store_error);
         self.mcp_authorizer.remove(&run.session_id);
         self.pending_agent_forks.remove(&run.session_id);
+        if nothing_pushed {
+            // A refused write leaves the exit to the step's next answer.
+            let _ = self.take_no_exit_after_fixer(
+                &project_id,
+                &task_id,
+                &milestone_id,
+                termloop_platform::current_epoch_ms(),
+            );
+        }
     }
 
     /// The Project's fixer runs and waiting requests, for clients.

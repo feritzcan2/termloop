@@ -2028,7 +2028,10 @@ fn routine_completion_status(result: &Value) -> &'static str {
 pub(super) fn step_verdict_wake(result: &Value) -> Option<protocol::CompanionWakeReason> {
     match (
         // A send-back moves the Task too, only backward.
-        result["passedCount"].as_u64().unwrap_or(0) > 0 || result["status"] == "rewound",
+        // So does a no that took its step's exit.
+        result["passedCount"].as_u64().unwrap_or(0) > 0
+            || result["status"] == "rewound"
+            || result["exitTaken"].is_object(),
         result["stewardReviewRequired"].as_bool().unwrap_or(false),
     ) {
         (true, true) => Some(protocol::CompanionWakeReason::PipelineMovedAndRoutineFinding),

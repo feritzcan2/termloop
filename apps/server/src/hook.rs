@@ -146,6 +146,7 @@ mod tests {
                     code: ErrorCode::UnsupportedVersion,
                     message: "unsupported contract identity".into(),
                     details: None,
+                    playbook_exit: None,
                 }),
             ),
         );
@@ -164,6 +165,7 @@ mod tests {
                     code: ErrorCode::Unauthenticated,
                     message: "invalid hook credential".into(),
                     details: None,
+                    playbook_exit: None,
                 }),
             ),
         )

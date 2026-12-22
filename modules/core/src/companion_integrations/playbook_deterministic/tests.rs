@@ -168,7 +168,7 @@ fn checks_passing_reads_the_one_open_pull_requests_check_rollup() {
     );
     assert_eq!(
         decide(&green, &one(Failing)),
-        DeterministicDecision::Waiting(
+        DeterministicDecision::No(
             "PR #42 open on github.com/acme/widgets targeting develop, checks failing.".into()
         )
     );

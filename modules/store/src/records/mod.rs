@@ -14,6 +14,7 @@ pub(crate) mod playbook;
 pub(crate) mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 pub(crate) mod playbook_manual_move;
+pub(crate) mod playbook_route;
 mod project;
 pub(crate) mod project_run_cache;
 pub(crate) mod project_run_environment;

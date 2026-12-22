@@ -58,6 +58,9 @@ struct PlaybookSnapshot {
     /// none; an absent value keeps the current watches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     watches: Option<Vec<termloop_domain::PlaybookWatch>>,
+    /// Absent in versions that follow the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_step_entries: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -220,6 +223,8 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
             on_enter: None,
+            on_yes: Default::default(),
+            on_no: Default::default(),
         })
     }
 }
@@ -262,6 +267,7 @@ impl TryFrom<LegacyPlaybookSnapshot> for PlaybookSnapshot {
                 .collect::<Result<_, CoreError>>()?,
             active_hours: None,
             watches: None,
+            max_step_entries: None,
         })
     }
 }
@@ -635,6 +641,7 @@ impl CoreRuntime {
                         "savedPipelines": snapshot.saved_pipelines,
                         "activeHours": snapshot.active_hours,
                         "watches": snapshot.watches,
+                        "maxStepEntries": snapshot.max_step_entries,
                         "expectedPlaybookRevision": current.map_or(0, |value| value.revision),
                         "expectedRevision": self.store.revision(),
                     }),

@@ -37,6 +37,7 @@ const FULL_STEP: Required<PlaybookMilestoneDto> = {
   teamAgentId: "pr-reviewer", fixerTeamAgentId: FIXER, evaluatorModels: { codexModel: null, claudeModel: "opus" },
   activeHours: { startMinute: 540, endMinute: 1_080, timeZone: "Europe/Istanbul", weekdays: ["monday"] },
   onEnter: { delaySeconds: 30, instruction: "Say hello." }, stewardDelivery: "everyCheck",
+  onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "pr-review" },
 };
 const CHECK_STEP: PlaybookMilestoneDto = { ...FULL_STEP, id: "merged", title: "Merged", routineId: "routine-merged", rewind: null, activeHours: null, evaluatorModels: null, deterministicCheck: { kind: "pullRequestMerged", baseBranch: "main" } };
 const FULL: Required<PlaybookDto> = {
@@ -45,6 +46,7 @@ const FULL: Required<PlaybookDto> = {
   savedPipelines: [{ name: "Old", milestones: [FULL_STEP] }],
   activeHours: { startMinute: 0, endMinute: 60, timeZone: "UTC", weekdays: null },
   watches: [{ id: "w", title: "Build", command: "make status" }],
+  maxStepEntries: 5,
 };
 
 /** A settings port over a connection that answers from `answer`. */
@@ -76,7 +78,7 @@ describe("saving the steps' agents", () => {
     const { fixerTeamAgentId: _fixer, ...verify } = draft(FULL_STEP);
     expect(sent.map((entry) => entry.method)).toEqual(["playbook.get", "playbook.update"]);
     expect(sent[1]!.params).toStrictEqual({
-      projectId: "p", activePipelineName: "Ship", activeHours: FULL.activeHours, watches: FULL.watches,
+      projectId: "p", activePipelineName: "Ship", activeHours: FULL.activeHours, watches: FULL.watches, maxStepEntries: 5,
       milestones: [draft(FULL.milestones[0]!), draft(CHECK_STEP), { ...verify, teamAgentId: "environment-verifier" }],
       savedPipelines: [{ name: "Old", milestones: [draft(FULL_STEP)] }],
       expectedPlaybookRevision: 6, expectedRevision: 40,

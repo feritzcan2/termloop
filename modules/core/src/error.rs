@@ -323,6 +323,10 @@ pub enum CoreError {
     /// The caller cannot submit a change now; fixed copy the agent reads.
     #[error("{0}")]
     ChangeSubmissionRefused(crate::ChangeSubmissionRefusal),
+    /// The Playbook to save has an exit that cannot be walked; the message
+    /// and the details name the step.
+    #[error("{0}")]
+    PlaybookExitInvalid(termloop_domain::PlaybookExitProblem),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {
