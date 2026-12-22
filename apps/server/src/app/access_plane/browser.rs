@@ -48,8 +48,10 @@ pub(super) const DASHBOARD_FILES: [(&str, &str); 3] = [
 
 /// The policy for every dashboard response. Scripts, styles and images come
 /// only from this origin, network access only to it (the access-plane
-/// WebSockets), nothing inline, no plugins, forms, base rewrites or framing.
-pub(super) const DASHBOARD_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/// WebSockets), nothing inline, no plugins, base rewrites or framing. The one
+/// form target is GitHub: creating the server's GitHub App posts its manifest
+/// there, and that form carries no secret.
+pub(super) const DASHBOARD_CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action https://github.com; frame-ancestors 'none'";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
