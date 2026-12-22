@@ -53,6 +53,7 @@ export type StepView = Readonly<{
   milestoneId: string;
   title: string;
   gate: GateKind;
+  kind: StepKind;
   approver: string | null;
   checkLabel: string | null;
   state: StepState;
@@ -235,6 +236,22 @@ export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
   return milestone.gate === "human" ? "human" : "automatic";
 }
 
+/** The branch an automatic step waits for a change to reach, when its check
+    names one. */
+export function awaitedBranch(milestone: PlaybookMilestoneDto): string | null {
+  const check = milestone.deterministicCheck;
+  if (!check?.baseBranch) return null;
+  return check.kind === "changeReachedBranch" || check.kind === "pullRequestMerged" || check.kind === "branchCommitted"
+    ? cleanLine(check.baseBranch, 300) || null : null;
+}
+
+/** How a step is shown: automatic steps about a branch have a look of their own. */
+export type StepKind = GateKind | "branch";
+
+export function stepKind(milestone: PlaybookMilestoneDto): StepKind {
+  return awaitedBranch(milestone) === null ? gateKind(milestone) : "branch";
+}
+
 export function checkLabel(milestone: PlaybookMilestoneDto): string | null {
   return milestone.deterministicCheck ? deterministicCheckLabel(milestone.deterministicCheck) : null;
 }
@@ -399,6 +416,7 @@ export function changeView(
       milestoneId: milestone.id,
       title: cleanLine(milestone.title, 120),
       gate: gateKind(milestone),
+      kind: stepKind(milestone),
       approver: milestone.approver ? cleanLine(milestone.approver, 80) : null,
       checkLabel: checkLabel(milestone),
       state,

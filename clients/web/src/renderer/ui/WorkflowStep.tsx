@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef } from "react";
 import type { PlaybookCheckDto, PlaybookDto, PlaybookMilestoneDto, PlaybookStepAnswer, TeamAgentDto } from "@termloop/contract/current";
-import { checkLabel, deterministicCheckLabel, gateKind } from "../model/change-model.js";
+import { checkLabel, deterministicCheckLabel, stepKind } from "../model/change-model.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import {
   applyCheck, askOwnQuestion, branchApplies, changeStep, chooseExit, exitChoice, moveStep, removeStep, stepCheck, writeBaseBranch, writeQuestion,
@@ -57,7 +57,7 @@ function Panel(props: StepProps & Readonly<{ children: React.ReactNode }>) {
   useEffect(() => heading.current?.focus(), [props.step.id]);
   return <section className="step-panel" aria-label="Selected step">
     <header>
-      <KindBadge kind={gateKind(props.step)} />
+      <KindBadge kind={stepKind(props.step)} />
       <h3 ref={heading} tabIndex={-1}>{stepLabel(props.playbook.milestones, props.index)}</h3>
       <button type="button" className="link-button" onClick={props.onClose}>Close</button>
     </header>

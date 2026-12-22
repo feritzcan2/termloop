@@ -176,7 +176,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; work
       <header className="path-head">
         <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
         <StepStateBadge state={step.state} />
-        <KindBadge kind={step.gate} working={props.working} />
+        <KindBadge kind={step.kind} working={props.working} />
         {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       <dl className="path-facts">

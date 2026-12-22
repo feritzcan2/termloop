@@ -1,5 +1,5 @@
 import type { PlaybookMilestoneDto, PlaybookRuntimeResult, PlaybookStepAnswer } from "@termloop/contract/current";
-import { gateKind } from "./change-model.js";
+import { stepKind, type StepKind } from "./change-model.js";
 import { stepComment } from "./workflow-actions.js";
 import { noTarget, yesTarget, type ExitTarget } from "./workflow-exits.js";
 
@@ -55,9 +55,9 @@ const START_WIDTH = 100;
 const START_HEIGHT = 60;
 const END_WIDTH = 84;
 const END_HEIGHT = 44;
-/** A step somebody answers, and one TermLoop reads itself: a checkpoint. */
-const STEP_HEIGHT = 86;
-const CHECKPOINT_HEIGHT = 60;
+/** A step somebody answers, and one TermLoop reads itself: a
+    checkpoint, with one more line where that is about a branch. */
+const HEIGHTS: Record<StepKind, number> = { automatic: 86, human: 86, branch: 79, deterministic: 60 };
 /** Smallest and largest; in between they take the room there is. */
 const STEP_WIDTH = [141, 208] as const;
 const ACTING_WIDTH = [150, 208] as const;
@@ -109,11 +109,11 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   const exits = steps.map((step, index) => {
     const fixes = step.deterministicCheck === null && Boolean(step.fixerTeamAgentId);
     const comments = { yes: stepComment(step, "yes") !== null, no: stepComment(step, "no") !== null };
-    const checkpoint = gateKind(step) === "deterministic";
+    const checkpoint = step.deterministicCheck !== null;
     return {
       yes: yesTarget(steps, index), no: noTarget(steps, index), fixes, commentsYes: comments.yes, acts: fixes || comments.no,
       actionHeight: (fixes ? FIX_HEIGHT : 0) + (comments.no ? COMMENT_HEIGHT : 0),
-      height: checkpoint ? CHECKPOINT_HEIGHT : STEP_HEIGHT,
+      height: HEIGHTS[stepKind(step)],
       range: fixes || comments.yes || comments.no ? ACTING_WIDTH : checkpoint ? CHECKPOINT_WIDTH : STEP_WIDTH,
     };
   });

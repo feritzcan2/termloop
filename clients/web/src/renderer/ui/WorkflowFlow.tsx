@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookMilestoneDto, TeamAgentDto } from "@termloop/contract/current";
-import { checkLabel, gateKind, type GateKind } from "../model/change-model.js";
+import { awaitedBranch, checkLabel, stepKind, type StepKind } from "../model/change-model.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import { stepLabel, stepName, targetLabel } from "../model/workflow-exits.js";
 import { stepComment } from "../model/workflow-actions.js";
@@ -66,7 +66,7 @@ export function WorkflowFlow(props: {
         {layout.stopped ? <EndNode box={layout.stopped} tone="stopped" label="Stopped" hint="needs a person" count={counts?.stopped ?? null} href={list(true)} /> : null}
       </div>
     </div>
-    <Legend layout={layout} kinds={KIND_ORDER.filter((kind) => steps.some((step) => gateKind(step) === kind))} />
+    <Legend layout={layout} kinds={KIND_ORDER.filter((kind) => steps.some((step) => stepKind(step) === kind))} />
   </>;
 }
 
@@ -171,9 +171,10 @@ function StepNode(props: {
 }) {
   const { step, steps, index, at, agents, counts } = props;
   const id = useId();
-  const kind = gateKind(step);
+  const kind = stepKind(step);
+  const branch = awaitedBranch(step);
   const count = counts?.steps.get(step.id) ?? null;
-  const working = kind !== "deterministic" && Boolean(counts?.answering.has(step.id));
+  const working = step.deterministicCheck === null && Boolean(counts?.answering.has(step.id));
   const fixer = agentDecides(step) && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
   const comments = { yes: stepComment(step, "yes"), no: stepComment(step, "no") };
   const answered = answeredBy(step, agents);
@@ -185,10 +186,11 @@ function StepNode(props: {
         {props.problems.length ? <span className="flow-wrong" title={props.problems.map((problem) => problem.text).join("\n")}><Glyph name="attention" /></span> : null}
         {count === null ? null : <Count count={count} href={props.countHref} short />}
       </header>
-      <h3><button type="button" className="flow-open stretched" aria-pressed={props.selected} aria-describedby={id} title={stepName(step)} onClick={props.onSelect}>
-        <span className="path-index">{index + 1} · </span>{stepName(step)}
+      <h3><button type="button" className="flow-open stretched" aria-pressed={props.selected} aria-describedby={id} title={branch === null ? stepName(step) : `${stepName(step)}\nWaits for the change to reach ${branch}`} onClick={props.onSelect}>
+        <span className="path-index">{index + 1} · </span>{stepName(step)}{branch === null ? null : <span className="visually-hidden">. Branch step, waits for the change to reach {branch}</span>}
       </button></h3>
-      {kind === "deterministic" ? null : <p className="flow-by" title={answered} aria-hidden="true">{answererName(step, agents)}</p>}
+      {branch === null ? null : <p className="flow-branch flow-awaited" aria-hidden="true">{branch}</p>}
+      {step.deterministicCheck ? null : <p className="flow-by" title={answered} aria-hidden="true">{answererName(step, agents)}</p>}
       <p id={id} className="visually-hidden">
         {props.problems.map((problem) => `Problem: ${problem.text} `)}{answered} If yes: {comments.yes === null ? "" : "posts a comment on the pull request, then "}{targetLabel(steps, at.yes)}. If no: {onNo}{targetLabel(steps, at.no)}.
       </p>
@@ -221,10 +223,10 @@ function EndNode(props: { box: FlowBox; tone: "done" | "stopped"; label: string;
   </div>;
 }
 
-const KIND_ORDER: readonly GateKind[] = ["automatic", "deterministic", "human"];
+const KIND_ORDER: readonly StepKind[] = ["automatic", "branch", "deterministic", "human"];
 
 /** Explains only what this flow has. */
-function Legend(props: { layout: FlowLayout; kinds: readonly GateKind[] }) {
+function Legend(props: { layout: FlowLayout; kinds: readonly StepKind[] }) {
   const { steps, lines } = props.layout;
   const has = (kind: FlowLine["kind"]) => lines.some((line) => line.kind === kind);
   const sample = (kind: FlowLine["kind"]) => {

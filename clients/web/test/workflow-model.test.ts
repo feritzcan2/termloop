@@ -114,6 +114,7 @@ describe("the flow", () => {
   });
 
   const CHECK = { kind: "pullRequestMerged", baseBranch: "main" } as const;
+  const CI = { kind: "pullRequestChecksPassing", baseBranch: null } as const;
   const COMMENT = [{ kind: "comment" as const, text: "Hi." }];
 
   it("draws a step TermLoop reads itself smaller, on the same rail, and fits the usual five", () => {
@@ -125,6 +126,20 @@ describe("the flow", () => {
     expect(automatic!.width).toBeLessThan(flow.steps[2]!.width);
     expect(person!.height).toBe(agent!.height);
     expect(new Set([flow.start, ...flow.steps, flow.done].map((box) => box.y + box.height / 2)).size).toBe(1);
+  });
+
+  it("gives a step about a branch a line for its name, still smaller than an agent's, whatever the name", () => {
+    const five = (branch: string) => flowLayout(steps({ id: "a", fixerTeamAgentId: "fixer" }, { id: "b", check: { kind: "pullRequestMerged", baseBranch: branch } }, { id: "c" }, { id: "d", check: { kind: "changeReachedBranch", baseBranch: "master" } }, { id: "e" }), 1110);
+    const flow = five("development");
+    expectClean(flow);
+    expect(flow.width).toBeLessThanOrEqual(1110.5);
+    expect(five("release/2026-12-very-long-name")).toEqual(flow);
+    const mixed = flowLayout(steps({ id: "a" }, { id: "b", check: CI }, { id: "c", check: CHECK }), 1110);
+    expectClean(mixed);
+    const [agent, ci, branch] = mixed.steps;
+    expect(ci!.height).toBeLessThan(branch!.height);
+    expect(branch!.height).toBeLessThan(agent!.height);
+    expect(branch!.width).toBe(ci!.width);
   });
 
   it("puts a comment on a yes above its step, and one on a no between the step and its exit", () => {
@@ -181,7 +196,7 @@ describe("the flow", () => {
         const other = () => goTo(`s${pick(count)}`);
         const [yes, no] = [pick(4), pick(4)];
         return {
-          id: `s${index}`, ...(pick(3) === 0 ? { check: CHECK } : pick(3) === 0 ? { fixerTeamAgentId: "fixer" } : {}),
+          id: `s${index}`, ...(pick(3) === 0 ? { check: pick(2) ? CHECK : CI } : pick(3) === 0 ? { fixerTeamAgentId: "fixer" } : {}),
           ...(pick(3) === 0 ? { onYesActions: COMMENT } : {}), ...(pick(3) === 0 ? { onNoActions: COMMENT } : {}),
           ...(yes === 0 ? { onYes: { kind: "done" as const } } : yes === 1 ? { onYes: other() } : {}),
           ...(no === 0 ? { onNo: { kind: "stop" as const } } : no === 1 ? { onNo: other() } : {}),

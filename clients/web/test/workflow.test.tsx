@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlaybookDto } from "@termloop/contract/current";
+import type { PlaybookDeterministicCheckDto, PlaybookDto } from "@termloop/contract/current";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref } from "../src/renderer/state/route.js";
 import { PLAYBOOK_CHANGED } from "../src/renderer/state/step-agents.js";
@@ -81,18 +81,32 @@ describe("the flow", () => {
 
   it("tells who answers a step apart by more than colour, and names the kinds it has", async () => {
     await show();
-    expect(cards().map((card) => card.querySelector(".kind-badge")!.textContent)).toEqual(["Agent, Working", "Automatic", "Agent", "Automatic", "Approval"]);
+    expect(cards().map((card) => card.querySelector(".kind-badge")!.textContent)).toEqual(["Agent, Working", "Branch", "Agent", "Branch", "Approval"]);
     expect(cards().map((card) => card.querySelector(".flow-by")?.textContent ?? null)).toEqual(["PR Reviewer", null, "Environment Verifier", null, "release captain"]);
     expect(cards().map((card) => card.querySelector(".kind-mark.working") !== null)).toEqual([true, false, false, false, false]);
     const legend = host.querySelector(".flow-legend")!.textContent!;
-    for (const kind of ["An agent answers", "TermLoop reads it itself, no agent", "Needs a person's approval"]) expect(legend).toContain(kind);
+    for (const kind of ["An agent answers", "Waits for the change to reach a branch", "Needs a person's approval"]) expect(legend).toContain(kind);
   });
 
   it("names no kind the flow does not have", async () => {
     await show({ project: MOBILE });
     expect(host.querySelector(".flow-legend")!.textContent).not.toContain("approval");
     await open(1);
-    expect(host.querySelector(".step-panel .kind-badge")!.textContent).toBe("Automatic");
+    expect(host.querySelector(".step-panel .kind-badge")!.textContent).toBe("Branch");
+  });
+
+  it("names the branch an automatic step waits for, and only of a step that waits for one", async () => {
+    const long = "release/2026-12-very-long-name";
+    const [first, second, ...rest] = PAYMENTS.playbook!.milestones;
+    const checked = (id: string, kind: PlaybookDeterministicCheckDto["kind"], baseBranch: string | null) => ({ ...second!, id, title: id, deterministicCheck: { kind, baseBranch } });
+    await show({ playbook: { ...PAYMENTS.playbook!, milestones: [first!, checked("ci", "pullRequestChecksPassing", null), checked("merged", "pullRequestMerged", null), checked("released", "changeReachedBranch", long), ...rest] } });
+    expect(cards().slice(0, 4).map((card) => card.querySelector(".kind-badge")!.textContent)).toEqual(["Agent, Working", "Automatic", "Automatic", "Branch"]);
+    expect(cards().slice(0, 4).map((card) => card.querySelector(".flow-awaited")?.textContent ?? null)).toEqual([null, null, null, long]);
+    const released = cards()[3]!.querySelector("button")!;
+    expect(released.textContent).toBe(`4 · released. Branch step, waits for the change to reach ${long}`);
+    expect(released.title).toContain(long);
+    const legend = host.querySelector(".flow-legend")!.textContent!;
+    for (const kind of ["TermLoop reads it itself, no agent", "Waits for the change to reach a branch"]) expect(legend).toContain(kind);
   });
 
   it("marks the selected step's own lines, and draws no end nothing leads to", async () => {
@@ -261,7 +275,7 @@ describe("in the dashboard", () => {
     expect(note.querySelector("b")).toBeNull();
     expect(host.querySelector(".route-note")!.textContent).toContain("Its path: PR review");
     expect(host.querySelector(".path-step.current")!.textContent).toContain("Stopped here");
-    expect([...host.querySelectorAll(".path-step .kind-badge")].map((badge) => badge.textContent)).toEqual(["Agent", "Automatic", "Agent"]);
+    expect([...host.querySelectorAll(".path-step .kind-badge")].map((badge) => badge.textContent)).toEqual(["Agent", "Branch", "Agent"]);
     // What its step did about the answer, and why another could not.
     const did = host.querySelector('[aria-label="Comments of this step"]')!;
     expect(did.textContent).toContain("PostedComment on no");
