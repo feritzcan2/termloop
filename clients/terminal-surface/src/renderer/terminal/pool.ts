@@ -1,7 +1,7 @@
 import type { TerminalPresentation, TerminalPresentationPort } from "./presentation.js";
 import { TerminalWriteBatcher } from "./output-batcher.js";
 import { TerminalOutputTail, continueReplay } from "./replay-continuity.js";
-import { TerminalReplayBuffer } from "./replay-buffer.js";
+import { TerminalReplayBuffer, type TerminalGrid } from "./replay-buffer.js";
 import {
   KIND_ACK,
   KIND_EOF,
@@ -9,6 +9,8 @@ import {
   KIND_GAP,
   KIND_OUTPUT,
   KIND_REPLAY_OUTPUT,
+  KIND_RESIZE,
+  decodeGrid,
   replayMouseModesSequence,
 } from "@termloop/terminal-wire";
 import type { AttachmentEvent } from "./attachment.js";
@@ -49,6 +51,10 @@ type Entry<S> = {
   covered: boolean;
   mountToken: object | undefined;
   resizeOwner: boolean | undefined;
+  /** The PTY grid the daemon last reported, in order with the output written so far. */
+  grid: TerminalGrid | undefined;
+  /** The grid the surface was last told to pin, undefined while it fits its pane. */
+  pinnedGrid: TerminalGrid | undefined;
   measurement: { started: number; resolve(value: number): void; reject(error: Error): void; timeout: ReturnType<typeof setTimeout> } | undefined;
 };
 
@@ -181,6 +187,8 @@ export class TerminalPool<S extends TerminalSession> {
           covered: false,
           mountToken: undefined,
           resizeOwner: undefined,
+          grid: undefined,
+          pinnedGrid: undefined,
           measurement: undefined,
         });
       }
@@ -204,9 +212,10 @@ export class TerminalPool<S extends TerminalSession> {
       const surface = entry.surface;
       entry.batcher = new TerminalWriteBatcher((bytes, done) => surface.write(bytes, done));
       entry.removeErrorListener = surface.onError?.(() => { entry.rendererFailed = true; this.#present(entry, { phase: "failed" }); });
-      entry.replay = new TerminalReplayBuffer((bytes, complete, mouseModes) => {
+      entry.replay = new TerminalReplayBuffer((bytes, complete, mouseModes, grids) => {
         const previous = entry.tail.snapshot();
         const continuation = continueReplay(previous, bytes);
+        const skipped = bytes.length - continuation.bytes.length;
         if (!complete) this.#present(entry, { notice: "Recent output is incomplete. Waiting for live output." });
         if (previous.length && !bytes.length) this.#present(entry, { notice: "Connection restored. Output produced while disconnected may be unavailable." });
         if (!continuation.continuous && bytes.length) {
@@ -225,11 +234,21 @@ export class TerminalPool<S extends TerminalSession> {
             this.#present(entry, { phase: "live", progress: undefined });
           }
         };
-        if (continuation.bytes.length) this.#write(entry, continuation.bytes, mouseModes === undefined ? ready : () => {});
+        // Grid changes take effect between the bytes around them; those within the
+        // overlap already on screen collapse to the newest one before the rest.
+        let written = 0;
+        for (const { offset, grid } of grids) {
+          const at = Math.max(0, offset - skipped);
+          if (at > written) this.#write(entry, continuation.bytes.subarray(written, at), () => {});
+          written = Math.max(written, at);
+          this.#reportGrid(entry, grid);
+        }
+        const rest = continuation.bytes.subarray(written);
+        if (rest.length) this.#write(entry, rest, mouseModes === undefined ? ready : () => {});
         // Restore the program's wheel protocol even when startup modes fell out of
         // the replay ring. These synthetic bytes must never enter the overlap tail.
         if (mouseModes !== undefined) entry.batcher?.push(replayMouseModesSequence(mouseModes), ready);
-        else if (!continuation.bytes.length) ready();
+        else if (!rest.length) ready();
       }, (progress) => this.#present(entry, { phase: "replaying", progress }));
     }
     const mountToken = {};
@@ -435,6 +454,7 @@ export class TerminalPool<S extends TerminalSession> {
     if (event.type === "resizeOwnership") {
       if (entry.resizeOwner !== event.active) {
         entry.resizeOwner = event.active;
+        if (entry.attachment === attachment) this.#applyGrid(entry);
         this.#resizeOwnershipRevision += 1;
         for (const listener of this.#resizeOwnershipListeners) listener();
       }
@@ -466,6 +486,13 @@ export class TerminalPool<S extends TerminalSession> {
     }
     const bytes = new Uint8Array(event.data);
     if (event.kind === KIND_ACK) { entry.replay?.begin(bytes); return; }
+    if (event.kind === KIND_RESIZE) {
+      // Grid frames hold renderer credit like output but are never startup replay bytes.
+      attachment.acknowledge(bytes.length, false);
+      const grid = decodeGrid(bytes);
+      if (grid && !entry.replay?.acceptGrid(grid)) this.#reportGrid(entry, grid);
+      return;
+    }
     if (event.kind === KIND_REPLAY_OUTPUT && entry.replay?.accept(bytes)) {
       // Staging is separately bounded to 1 MiB. Release transport credit now so
       // a replay larger than the renderer credit window can finish atomically.
@@ -487,6 +514,24 @@ export class TerminalPool<S extends TerminalSession> {
     } else if (event.kind === KIND_ERROR) {
       this.#present(entry, { phase: "failed", notice: decoder.decode(event.data) });
     }
+  }
+
+  #reportGrid(entry: Entry<S>, grid: TerminalGrid): void {
+    entry.grid = grid;
+    this.#applyGrid(entry);
+  }
+
+  /// Only a client that does not size the PTY renders at the daemon's grid: Claude
+  /// and other inline TUIs redraw with relative cursor moves laid out for that grid,
+  /// so any other size stacks every frame below the last. The change goes through
+  /// the batcher so it lands between the bytes laid out before and after it.
+  #applyGrid(entry: Entry<S>): void {
+    const surface = entry.surface;
+    if (!surface?.pinGrid || !entry.batcher) return;
+    const grid = entry.resizeOwner === false ? entry.grid : undefined;
+    if (grid?.rows === entry.pinnedGrid?.rows && grid?.cols === entry.pinnedGrid?.cols) return;
+    entry.pinnedGrid = grid;
+    entry.batcher.barrier(() => { if (entry.surface === surface) surface.pinGrid?.(grid); });
   }
 
   #write(entry: Entry<S>, bytes: Uint8Array, done: () => void): void {
@@ -517,6 +562,7 @@ export class TerminalPool<S extends TerminalSession> {
     entry.rendererFailed = false;
     entry.readRevision++;
     entry.dimensions = undefined;
+    entry.pinnedGrid = undefined;
     entry.mountToken = undefined;
     entry.mounted = false;
   }
@@ -527,6 +573,7 @@ export class TerminalPool<S extends TerminalSession> {
     entry.attachment?.dispose();
     entry.attachment = undefined;
     entry.attaching = undefined;
+    entry.grid = undefined;
     if (entry.resizeOwner !== undefined) {
       entry.resizeOwner = undefined;
       this.#resizeOwnershipRevision += 1;

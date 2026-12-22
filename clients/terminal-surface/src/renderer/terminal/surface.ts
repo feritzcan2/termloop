@@ -25,6 +25,12 @@ export type TerminalSurface = {
   diagnosticText?(): Promise<string | undefined>;
   setVisible?(visible: boolean): void;
   setAppearanceTheme?(theme: AppearanceTheme): void;
+  /**
+   * Renders at the PTY grid another client controls instead of fitting the pane, and
+   * stops reporting the pane's size meanwhile. `undefined` resumes fitting and reports
+   * the pane's grid again.
+   */
+  pinGrid?(grid: { rows: number; cols: number } | undefined): void;
   dispose(): void;
 };
 

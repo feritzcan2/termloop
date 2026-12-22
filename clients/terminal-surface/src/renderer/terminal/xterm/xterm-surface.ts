@@ -82,6 +82,8 @@ export class XtermSurface implements TerminalSurface {
   #opened = false;
   #resizeObserver: ResizeObserver | undefined;
   #wheelRemainder = 0;
+  #pinnedGrid: { rows: number; cols: number } | undefined;
+  readonly #onResize: (rows: number, cols: number) => void;
 
   constructor(
     onInput: (data: string) => void,
@@ -191,7 +193,9 @@ export class XtermSurface implements TerminalSurface {
       return true;
     });
     this.#terminal.onData(onInput);
-    this.#terminal.onResize(({ rows, cols }) => onResize(rows, cols));
+    this.#onResize = onResize;
+    // A pinned grid is the PTY's own, so echoing it back would claim it as the pane's.
+    this.#terminal.onResize(({ rows, cols }) => { if (!this.#pinnedGrid) onResize(rows, cols); });
     this.#terminal.attachCustomWheelEventHandler((event) => {
       // Only the alternate screen needs help: xterm's own wheel forwarding
       // quantises to roughly one step per ~100px and drops sub-line trackpad
@@ -294,6 +298,25 @@ export class XtermSurface implements TerminalSurface {
   scrollToBottom(): void { this.#terminal.scrollToBottom(); }
   paste(text: string): void { this.#terminal.paste(text); }
 
+  pinGrid(grid: { rows: number; cols: number } | undefined): void {
+    if (grid) {
+      this.#pinnedGrid = grid;
+      if (this.#terminal.rows !== grid.rows || this.#terminal.cols !== grid.cols) {
+        this.#terminal.resize(grid.cols, grid.rows);
+      }
+      return;
+    }
+    if (!this.#pinnedGrid) return;
+    const pinned = this.#pinnedGrid;
+    this.#pinnedGrid = undefined;
+    this.#fitIfVisible();
+    // Fitting to the pinned size changes nothing and fires no resize event, yet the
+    // pool still holds the pane grid from before the pin.
+    if (this.#terminal.rows === pinned.rows && this.#terminal.cols === pinned.cols) {
+      this.#onResize(this.#terminal.rows, this.#terminal.cols);
+    }
+  }
+
   write(data: Uint8Array, callback: () => void): void {
     this.#terminal.write(data, callback);
   }
@@ -329,7 +352,7 @@ export class XtermSurface implements TerminalSurface {
   }
 
   #fitIfVisible(): void {
-    if (this.#host.isConnected && this.#host.clientWidth > 0 && this.#host.clientHeight > 0) {
+    if (!this.#pinnedGrid && this.#host.isConnected && this.#host.clientWidth > 0 && this.#host.clientHeight > 0) {
       this.#fit.fit();
     }
   }

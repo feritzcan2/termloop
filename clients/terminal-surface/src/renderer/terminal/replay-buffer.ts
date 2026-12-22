@@ -1,14 +1,19 @@
 import { decodeReplayAck } from "@termloop/terminal-wire";
 
+export type TerminalGrid = { rows: number; cols: number };
+/** A PTY grid change and the replay byte offset it took effect at. */
+export type ReplayGrid = { offset: number; grid: TerminalGrid };
+
 export class TerminalReplayBuffer {
   private chunks: Uint8Array[] = [];
+  private grids: ReplayGrid[] = [];
   private received = 0;
   private remaining: number | undefined;
   private total = 0;
   private mouseModes: number | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private active = false;
-  constructor(private readonly complete: (bytes: Uint8Array, complete: boolean, mouseModes?: number) => void, private readonly progress: (percent: number | undefined) => void) {}
+  constructor(private readonly complete: (bytes: Uint8Array, complete: boolean, mouseModes: number | undefined, grids: ReplayGrid[]) => void, private readonly progress: (percent: number | undefined) => void) {}
   begin(payload: Uint8Array): void {
     this.cancel();
     const metadata = decodeReplayAck(payload);
@@ -32,6 +37,12 @@ export class TerminalReplayBuffer {
     if (this.remaining === 0) this.flush();
     return true;
   }
+  /** Stages a grid change between the replay bytes around it. */
+  acceptGrid(grid: TerminalGrid): boolean {
+    if (!this.active) return false;
+    this.grids.push({ offset: this.received, grid });
+    return this.accept();
+  }
   flush(): void {
     if (!this.active) return;
     const bytes = new Uint8Array(this.received);
@@ -39,14 +50,16 @@ export class TerminalReplayBuffer {
     for (const chunk of this.chunks) { bytes.set(chunk, offset); offset += chunk.length; }
     const complete = this.remaining === undefined || (this.remaining === 0 && this.received === this.total);
     const mouseModes = this.mouseModes;
+    const grids = this.grids;
     this.cancel();
-    this.complete(bytes, complete, mouseModes);
+    this.complete(bytes, complete, mouseModes, grids);
   }
   cancel(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
     this.active = false;
     this.chunks = [];
+    this.grids = [];
     this.received = 0;
     this.remaining = undefined;
     this.mouseModes = undefined;

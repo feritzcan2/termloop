@@ -9,7 +9,7 @@ import type {
   TerminalBufferProbe,
   TerminalSurface,
 } from "@termloop/terminal-surface/surface";
-import { KIND_EOF, KIND_OUTPUT, KIND_REPLAY_OUTPUT } from "../src/utility/terminal-frame.js";
+import { KIND_EOF, KIND_OUTPUT, KIND_REPLAY_OUTPUT, KIND_RESIZE } from "../src/utility/terminal-frame.js";
 
 class FakeSurface implements TerminalSurface {
   mounted = false;
@@ -803,6 +803,57 @@ describe("TerminalPool stream presentation", () => {
       expect(surface.probeValue.text).toBe(new TextDecoder().decode(bytes) + restored + "\x1b[?9;1000;1002;1003;1006l");
       expect(surface.probeValue.text).not.toContain("\x1bc");
       expect(pool.presentationPort.snapshot("mouse")?.phase).toBe("live");
+    } finally { pool.dispose(); vi.useRealTimers(); }
+  });
+  const grid = (rows: number, cols: number) => {
+    const data = new Uint8Array(4); const view = new DataView(data.buffer);
+    view.setUint16(0, rows); view.setUint16(2, cols);
+    return { type: "frame" as const, kind: KIND_RESIZE, data: data.buffer };
+  };
+  const output = (text: string) => ({ type: "frame" as const, kind: KIND_OUTPUT, data: new TextEncoder().encode(text).buffer });
+  const pinnable = () => {
+    const log: string[] = [];
+    const surface = Object.assign(new FakeSurface(), {
+      pinGrid(value: { rows: number; cols: number } | undefined) { log.push(value ? `pin ${value.rows}x${value.cols}` : "fit"); },
+    });
+    const write = surface.write.bind(surface);
+    surface.write = (data, done) => { if (data.length) log.push(new TextDecoder().decode(data)); write(data, done); };
+    return { surface, log };
+  };
+  it("renders at the daemon's grid, in order with output, only while another client sizes the PTY", async () => {
+    vi.useFakeTimers();
+    const { surface, log } = pinnable(), attachment = new FakeAttachment();
+    const pool = new TerminalPool(() => surface, async () => attachment);
+    try {
+      pool.reconcile([session("viewer")]); await pool.mount("viewer", {} as HTMLElement);
+      attachment.emit(grid(30, 100));
+      attachment.emit({ type: "resizeOwnership", active: false });
+      attachment.emit(output("before"));
+      attachment.emit(grid(40, 120));
+      attachment.emit(output("after"));
+      attachment.emit({ type: "resizeOwnership", active: true });
+      attachment.emit(grid(50, 90));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(log).toEqual(["pin 30x100", "before", "pin 40x120", "after", "fit"]);
+      expect(attachment.acknowledged).toBe(4 * 3 + "beforeafter".length);
+      expect(attachment.replayAcknowledged).toBe(0);
+    } finally { pool.dispose(); vi.useRealTimers(); }
+  });
+  it("places replayed grid changes between the replay bytes laid out around them", async () => {
+    vi.useFakeTimers();
+    const { surface, log } = pinnable(), attachment = new FakeAttachment();
+    const pool = new TerminalPool(() => surface, async () => attachment);
+    try {
+      pool.reconcile([session("replayed-grid")]); await pool.mount("replayed-grid", {} as HTMLElement);
+      attachment.emit({ type: "resizeOwnership", active: false });
+      attachment.emit(ack(4, 6));
+      attachment.emit(grid(24, 80));
+      attachment.emit({ type: "frame", kind: KIND_REPLAY_OUTPUT, data: new TextEncoder().encode("old").buffer });
+      attachment.emit(grid(40, 120));
+      attachment.emit({ type: "frame", kind: KIND_REPLAY_OUTPUT, data: new TextEncoder().encode("new").buffer });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(log).toEqual(["pin 24x80", "old", "pin 40x120", "new"]);
+      expect(pool.presentationPort.snapshot("replayed-grid")?.phase).toBe("live");
     } finally { pool.dispose(); vi.useRealTimers(); }
   });
   it("does not revive an exited terminal when a replay write completes later", async () => {
