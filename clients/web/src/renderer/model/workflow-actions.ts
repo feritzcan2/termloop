@@ -3,26 +3,22 @@ import type { PlaybookMilestoneDraftDto, PlaybookStepActionDto, PlaybookStepAnsw
 
 type Acting = Pick<PlaybookMilestoneDraftDto, "onYesActions" | "onNoActions">;
 
+/** Everything a step does on an answer; at most one of each kind. */
+export function stepActions(step: Acting, answer: PlaybookStepAnswer): readonly PlaybookStepActionDto[] {
+  return (answer === "yes" ? step.onYesActions : step.onNoActions) ?? [];
+}
+
 /** The comment the step posts on an answer, or null for none. */
 export function stepComment(step: Acting, answer: PlaybookStepAnswer): string | null {
-  const action = (answer === "yes" ? step.onYesActions : step.onNoActions)?.find((value) => value.kind === "comment");
+  const action = stepActions(step, answer).find((value) => value.kind === "comment");
   return action ? action.text ?? "" : null;
 }
 
 /** What an agent does outside TermLoop on an answer, or null for nothing. */
 export function stepAgentAction(step: Acting, answer: PlaybookStepAnswer): PlaybookStepActionDto | null {
-  return (answer === "yes" ? step.onYesActions : step.onNoActions)?.find((value) => value.kind === "agent") ?? null;
+  return stepActions(step, answer).find((value) => value.kind === "agent") ?? null;
 }
 
 export function actionName(action: Pick<PlaybookStepActionDto, "name">): string {
   return cleanLine(action.name, 80) || "Unnamed action";
-}
-
-/** Tells such a line from the others of a card. */
-export const ACTS = /^(?:Yes|No): an agent does "/;
-
-/** The line the flow draws as an agent's chip. */
-export function actsLine(step: Acting, answer: PlaybookStepAnswer): string | null {
-  const action = stepAgentAction(step, answer);
-  return action ? `${answer === "yes" ? "Yes" : "No"}: an agent does "${actionName(action)}"` : null;
 }

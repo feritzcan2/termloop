@@ -584,10 +584,42 @@ function billing(now: number): ProjectSpec {
   };
 }
 
+const CHECKOUT_WORK = [
+  "Keep the basket after signing in", "Show delivery dates per item", "Accept vouchers with a space in them", "Charge the deposit only once", "Explain a declined card",
+  "Validate house numbers", "Load saved addresses faster", "Round tax per line", "Remember the chosen currency", "Send the receipt again on request",
+] as const;
+
+/** Most changes wait for a person at the first of three steps, and someone is
+    told once a change is merged. */
+function checkout(now: number): ProjectSpec {
+  return {
+    id: "proj-checkout",
+    name: "Checkout API",
+    folder: "/srv/termloop/repos/checkout-api",
+    pipelineName: "Change to production",
+    trackedBranches: ["development", "master"],
+    changePath: "pullRequestPerChange",
+    milestones: [
+      { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", completeWhen: "The diff was reviewed and has no blocking problems." },
+      {
+        id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" },
+        onYesActions: [{ kind: "agent", jobId: "tell-dana", name: "Tell Dana in Chat", instructions: "Find Dana Kaya in Chat and send one direct message: the change reached development. Name its ticket and add the link of the pull request. Write to nobody else.", tools: [FIXTURE_FIND, FIXTURE_SEND] }],
+      },
+      { id: "merged-master", title: "Merged to master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
+    ],
+    changes: Array.from({ length: 30 }, (_, index) => ({
+      taskId: `task-checkout-${index}`, title: `${CHECKOUT_WORK[index % CHECKOUT_WORK.length]!}${index < CHECKOUT_WORK.length ? "" : `, part ${Math.floor(index / CHECKOUT_WORK.length) + 1}`}`,
+      createdAtEpochMs: index ? now - 14 * D - index * 3 * H : now - 2 * H, at: "pr-review",
+      pullRequest: { owner: "acme", repository: "checkout-api", number: 540 - index, headBranch: `feat/PAY-${140 - index}-checkout`, baseBranch: "development", author: ["mira-k", "devon", "lea"][index % 3]! },
+      ...(index ? { answers: { "pr-review": { verdict: "blocked" as const, evidence: "A blocking problem is left in the diff.", decidedAtEpochMs: now - 12 * D - index * H, nextAttemptAtEpochMs: null, pullRequestNumber: 540 - index } } } : { evaluating: true, answers: {} }),
+    })),
+  };
+}
+
 /** The demo dataset, with every time relative to `now` so durations stay
     realistic whenever the fixture is opened. */
 export function demoSnapshot(now: number): TeamsSnapshot {
-  const projects = [payments(now), storefront(now), mobile(now), infrastructure(), billing(now)].map((spec) => projectSnapshot(spec, now));
+  const projects = [payments(now), storefront(now), mobile(now), infrastructure(), billing(now), checkout(now)].map((spec) => projectSnapshot(spec, now));
   return { observedAtEpochMs: now, projects, teamAgents: fixtureTeamAgents(projects) };
 }
 

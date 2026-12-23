@@ -1,11 +1,14 @@
-import type { PlaybookJobDto, PlaybookMilestoneDto } from "@termloop/contract/current";
+import type { PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer } from "@termloop/contract/current";
 import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
+import type { FlowRelease } from "./flow-changes.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
+import { toolParts } from "./outside-tools.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { actionName, actsLine, stepAgentAction, stepComment } from "./workflow-actions.js";
+import { actionName, stepActions, stepAgentAction, stepComment } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
 import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
+import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
 type Steps = readonly PlaybookMilestoneDto[];
 
@@ -28,79 +31,71 @@ export function yesGoesOn(steps: Steps, index: number): boolean {
   return target.kind === "done" ? index === steps.length - 1 : target.kind === "step" && target.index === index + 1;
 }
 
-function yesNote(steps: Steps, index: number): string[] {
-  const comments = stepComment(steps[index]!, "yes") !== null;
-  const jumps = yesGoesOn(steps, index) ? null : `goes to ${targetLabel(steps, yesTarget(steps, index))}`;
-  return [...comments || jumps ? [`Yes: ${[comments ? "posts a comment" : null, jumps].filter(Boolean).join(", ")}`] : [], ...acts(steps[index]!, "yes")];
+/** Where a yes leads that does not simply go on. */
+export function jumpWords(steps: Steps, index: number): string | null {
+  return yesGoesOn(steps, index) ? null : `Goes to ${targetLabel(steps, yesTarget(steps, index))}`;
 }
 
-function acts(step: PlaybookMilestoneDto, answer: "yes" | "no"): string[] {
-  const line = actsLine(step, answer);
-  return line === null ? [] : [line];
+/** What a step does beside the way after one answer, as a thing of its own. */
+export type SideAction = Readonly<{
+  kind: PlaybookStepActionDto["kind"];
+  answer: PlaybookStepAnswer;
+  title: string;
+  /** Who does it, and where. */
+  detail: string;
+  mark: ChangeMark | null;
+}>;
+
+/** Where an agent acts, by the services of its tools. */
+function places(action: PlaybookStepActionDto): string {
+  const services = [...new Set((action.tools ?? []).map((tool) => toolParts(tool).service).filter(Boolean))];
+  return services.length ? `in ${services.length > 2 ? `${services[0]} and ${services.length - 1} more` : services.join(" and ")}` : "outside TermLoop";
 }
 
-/** The lower half of a card. */
-export function cardNotes(steps: Steps, index: number, lane: FlowLane | undefined): string[] {
-  const step = steps[index]!;
+export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents: NamedAgents, changed: ProposedFlow["actions"] | null): SideAction[] {
+  const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => action.kind === "comment"
+    ? { kind: action.kind, answer, mark, title: "Post a comment", detail: "TermLoop, on the pull request" }
+    : { kind: action.kind, answer, mark, title: actionName(action), detail: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Agent"}, ${places(action)}` };
+  const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [
-    ...yesNote(steps, index),
-    ...step.keepWatching ? ["Keeps watching until the merge"] : [],
-    // Where a no only waits, the box below says this.
-    ...lane?.kind === "branch" && agentDecides(step) && step.gate !== "human" && noTarget(steps, index).kind !== "stay" ? [`Not there yet: waits ${duration(step.retryDelaySeconds, true)}`] : [],
+    ...stepActions(step, answer).map((action) => side(action, known.find((value) => value.kind === action.kind)?.mark ?? null)),
+    ...known.flatMap((value) => value.removed ? [side(value.removed, "removed")] : []),
   ];
 }
 
-export type NoWords = Readonly<{ lines: readonly string[]; /** The question is asked again after it. */ back: boolean; /** It ends with a person. */ stops: boolean }>;
+export type NoWords = Readonly<{ label: string; /** The question is asked again after it. */ back: boolean }>;
 
-/** What happens on a no, in the box below a card. */
-export function noWords(steps: Steps, index: number, agents: NamedAgents): NoWords {
+/** What follows a no, in a few words; null where a merge is only waited
+    for. The step's panel says the rest. */
+export function noWords(steps: Steps, index: number, agents: NamedAgents, stop: Pick<FlowStop, "kind" | "via">): NoWords | null {
   const step = steps[index]!;
   const target = noTarget(steps, index);
-  const fixer = fixerOf(step, agents);
-  const comment = stepComment(step, "no") === null ? [] : [fixer ? "Not fixed: posts a comment" : "Posts a comment"];
-  const goes = target.kind === "stopped" ? "stops and waits for you" : target.kind === "stay" ? `waits ${duration(step.retryDelaySeconds, true)}` : `goes to ${targetLabel(steps, target)}`;
-  const capital = goes.charAt(0).toUpperCase() + goes.slice(1);
-  if (!fixer) return { lines: [...comment, capital, ...acts(step, "no")], back: target.kind === "stay", stops: target.kind === "stopped" };
-  const job = cleanLine(step.fixerJob?.name, 80);
-  return {
-    lines: [job ? `${fixer}: ${job}` : `${fixer} fixes the problem`, ...comment, ...target.kind === "stay" ? [] : [comment.length ? `Then ${goes}` : `Not fixed: ${goes}`], ...acts(step, "no")],
-    back: true, stops: false,
-  };
+  const fixer = stop.kind === "card" ? fixerOf(step, agents) : null;
+  if (fixer) return { label: `${fixer} tries`, back: true };
+  if (target.kind === "stopped") return { label: "Stops for you", back: false };
+  if (target.kind !== "stay") return { label: `Goes to ${targetLabel(steps, target)}`, back: false };
+  // Work a later pull request misses is for a person.
+  if (stop.via !== null) return { label: "Waits for you", back: false };
+  if (stop.kind === "merge") return stepActions(step, "no").length ? { label: "Waits, asked again", back: false } : null;
+  return { label: "Waits, asked again", back: true };
 }
 
-/** What a later pull request has to be, where a merge passes one. It is a
-    part of that step, never one of its own. */
-export function checkWords(steps: Steps, index: number, path: ChangePath): Readonly<{ title: string; notes: readonly string[] }> {
-  const target = noTarget(steps, index);
-  const comments = stepComment(steps[index]!, "no") === null ? "" : "posts a comment, then ";
-  return {
-    title: `Same change as on ${path.tracked[0]}?`,
-    notes: [
-      "Identical code: TermLoop decides",
-      "Otherwise: an agent compares",
-      ...target.kind === "stay" && !comments ? ["Work missing or unclear: waits for you"] : [
-        `Work missing: ${comments}${target.kind === "step" || target.kind === "done" ? `goes to ${targetLabel(steps, target)}` : "waits for you"}`,
-        "Unclear: waits for you",
-      ],
-      ...acts(steps[index]!, "no"),
-    ],
-  };
+/** Whether a later pull request is the same change. A part of the merge it
+    stands before, never a step of its own. */
+export const CHECK_WORDS = { title: "Same change?", detail: "Built-in check" } as const;
+
+/** How many changes stand at a step. */
+export function countWords(here: number, needs: number, word: "here" | "waiting"): Readonly<{ here: string; needs: string | null }> {
+  return { here: `${here} ${word}`, needs: needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : null };
 }
 
-/** What a merge waits for, beside its curve. */
-export function mergeWords(steps: Steps, index: number, stop: FlowStop, lanes: readonly FlowLane[], path: ChangePath): Readonly<{ title: string; notes: readonly string[] }> {
-  const step = steps[index]!;
-  const onward = lanes[stop.from]?.kind === "branch" && stop.via === null;
-  const target = noTarget(steps, index);
-  const comments = stepComment(step, "no") !== null;
+/** What a release pull request carries, in one line. */
+export function releaseWords(release: FlowRelease): Readonly<{ title: string; detail: string }> {
+  const count = release.carries.length + release.unlisted;
+  const ready = release.carries.filter((change) => change.ready).length;
   return {
-    title: !onward ? `Waits for the merge to ${stop.branch}` : path.kind === "releasePullRequest" ? `Waits for the release to ${stop.branch}` : `Waits for the change to reach ${stop.branch}`,
-    notes: [
-      `Looks every ${duration(step.retryDelaySeconds, true)}`,
-      ...yesNote(steps, index),
-      ...stop.via !== null || (target.kind === "stay" && !comments) ? [] : [`No: ${[comments ? "posts a comment" : null, target.kind === "stay" ? null : target.kind === "stopped" ? "stops and waits for you" : `goes to ${targetLabel(steps, target)}`].filter(Boolean).join(", ")}`],
-      ...stop.via === null ? acts(step, "no") : [],
-    ],
+    title: `Release PR #${release.number}${release.draft ? ", draft" : ""}`,
+    detail: `${release.complete ? "" : "At least "}${count} ${count === 1 ? "change" : "changes"}, ${ready} ready`,
   };
 }
 
@@ -109,15 +104,13 @@ export function saidOf(steps: Steps, index: number, agents: NamedAgents): string
   const step = steps[index]!;
   const fixer = fixerOf(step, agents);
   const comment = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "posts a comment on the pull request, then ";
-  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}. If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, agents)}`;
+  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}.${outside(step, "yes", agents)} If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, "no", agents)}`;
 }
 
-/** What agents do outside TermLoop beside it, as sentences. */
-function outside(step: PlaybookMilestoneDto, agents: NamedAgents): string {
-  return (["yes", "no"] as const).flatMap((answer) => {
-    const action = stepAgentAction(step, answer);
-    return action ? [` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.`] : [];
-  }).join("");
+/** What an agent does outside TermLoop after one answer, as a sentence. */
+function outside(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents: NamedAgents): string {
+  const action = stepAgentAction(step, answer);
+  return action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.` : "";
 }
 
 function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
@@ -143,17 +136,17 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
 
   const yes = yesTarget(steps, index);
   const says = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "a comment is posted on the pull request, then ";
-  const onYes = `Yes: ${says("yes")}${yes.kind === "done" ? "the change is done" : `it ${yesGoesOn(steps, index) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.`;
+  const onYes = `Yes: ${says("yes")}${yes.kind === "done" ? "the change is done" : `it ${yesGoesOn(steps, index) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.${outside(step, "yes", agents)}`;
 
   const target = noTarget(steps, index);
-  const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? "it waits and is asked again" : `it goes to ${targetLabel(steps, target)}`}`;
-  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.${outside(step, agents)}`);
+  const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? `it waits and is asked again${branch === null ? ` after ${every}` : ""}` : `it goes to ${targetLabel(steps, target)}`}`;
+  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.${outside(step, "no", agents)}`);
   const fixer = fixerOf(step, agents);
   const job = cleanLine(step.fixerJob?.name, 80);
   const onNo = !fixer ? `No: ${ends}.`
     : attempts === 0 ? `No: ${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
     : `No: ${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
-  return ended(`${who} ${onYes} ${onNo}${outside(step, agents)}`);
+  return ended(`${who} ${onYes} ${onNo}${outside(step, "no", agents)}`);
 }
 
 /** A name may end a sentence with a sign of its own. */

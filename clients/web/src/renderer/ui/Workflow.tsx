@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
 import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
-import { readsOnlyHere } from "../model/change-model.js";
+import { awaitedBranch, readsOnlyHere } from "../model/change-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
@@ -153,7 +153,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const readingOnly = shownStep !== undefined && readsOnlyHere(props.project, shownStep)
     && playbook?.milestones.find((step) => step.id === shownStep.id)?.teamAgentId === shownStep.teamAgentId;
 
-  const stepPanel = panel ? <StepPanel key={panel.id} {...panel} id={PANEL_ID} agents={names} attempts={attempts} readingOnly={readingOnly} path={shown ? { ...path, kind: shown.playbook.changePath ?? null } : path} onAsk={asksOf(panel.id)} /> : null;
+  const stepPanel = panel ? <StepPanel key={panel.id} {...panel} id={PANEL_ID} agents={names} attempts={attempts} readingOnly={readingOnly} projectId={project.id} releases={changes?.releases.get(awaitedBranch(panel.steps[panel.index]!) ?? "") ?? []} path={shown ? { ...path, kind: shown.playbook.changePath ?? null } : path} onAsk={asksOf(panel.id)} /> : null;
   return <>
     <PageHead crumbs={[
       { label: "Overview", href: routeHref({ view: "overview" }) },
