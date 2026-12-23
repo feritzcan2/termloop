@@ -13,7 +13,9 @@ import {
   type GitHubAppStatus,
   type PendingGitHubReturn,
 } from "../state/github-app.js";
+import type { GitHubTokenListing } from "../state/github-token.js";
 import { ConnectGitHub, StoredTokens, TokenForm, TokenGuide } from "./GitHubToken.js";
+import { TokenListing } from "./GitHubTokenListing.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 
@@ -45,6 +47,7 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
   const [status, setStatus] = useState<Loaded<GitHubAppStatus>>({ kind: "loading" });
   const [finishing, setFinishing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [listing, setListing] = useState<GitHubTokenListing | null>(null);
 
   const check = useCallback(async () => {
     if (!port || !connected) return;
@@ -72,6 +75,15 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
     await check();
   };
 
+  const open = useRef(true);
+  useEffect(() => { open.current = true; return () => { open.current = false; }; }, []);
+  const listed = (value: GitHubTokenListing) => {
+    // Nobody is left to choose: the server need not keep the token.
+    if (!open.current && value.choice) void port?.cancelTokenChoice(value.choice.id);
+    setListing(value);
+    if (value.tokens) void check();
+  };
+
   return <>
     <PageHead crumbs={[{ label: "Server" }, { label: "GitHub" }]}>
       {port ? <button type="button" className="button" disabled={!connected || finishing || status.kind === "loading"} onClick={() => void check()}><Glyph name="again" />Check again</button> : null}
@@ -80,15 +92,16 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
       <h2 className="visually-hidden">GitHub</h2>
       {error ? <p className="access-error" role="alert">{error}</p> : null}
       {connected && !admin && returned?.waiting ? <p className="access-notice" role="status">GitHub sent this browser back to finish a new App, but this device can only view. Start again from an admin device.</p> : null}
+      {port && admin && listing ? <TokenListing listing={listing} port={port} connected={connected} onStored={listed} onClose={() => setListing(null)} /> : null}
       {!port ? <StatePanel title="The GitHub connection is not available"><p>This dashboard has no server to ask.</p></StatePanel>
         : finishing ? <p className="quiet" aria-busy="true">Finishing the GitHub App…</p>
-        : <GitHubAppState status={status} admin={admin} connected={connected} port={port} onRemove={remove} onChanged={() => void check()} />}
+        : <GitHubAppState status={status} admin={admin} connected={connected} port={port} onRemove={remove} onChanged={() => void check()} onListing={listed} />}
     </div>
   </>;
 }
 
 /** The page's content for one known state. */
-export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: boolean; connected: boolean; port: GitHubAppPort; onRemove: () => Promise<void>; onChanged: () => void }) {
+export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: boolean; connected: boolean; port: GitHubAppPort; onRemove: () => Promise<void>; onChanged: () => void; onListing: (listing: GitHubTokenListing) => void }) {
   const { status, admin, connected, port } = props;
   if (status.kind === "loading") return <p className="quiet" aria-busy="true">Asking the server about GitHub…</p>;
   if (status.kind === "failed") return <p className="access-error" role="alert">{status.message}</p>;
@@ -105,16 +118,17 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
   const canAdd = admin && !status.value.tokensUnreadable;
   // Without an App, "Connect GitHub" below offers it beside the App.
   const addToken = canAdd && state === "connected";
+  const form = <TokenForm connected={connected} send={(secret) => port.discoverToken(secret)} onSent={props.onListing} />;
   const stored = <>
     {status.value.tokensUnreadable ? <TokensUnreadable port={port} admin={admin} connected={connected} onChanged={props.onChanged} /> : null}
     {tokens.length || addToken ? <section className="detail-section">
       <h3 className="section-title">Access tokens</h3>
-      {tokens.length ? <StoredTokens tokens={tokens} port={port} admin={admin} connected={connected} onChanged={props.onChanged} /> : null}
+      {tokens.length ? <StoredTokens tokens={tokens} port={port} admin={admin} connected={connected} onChanged={props.onChanged} onListing={props.onListing} /> : null}
       {addToken ? <details className="github-token-add">
         <summary>Add an access token</summary>
         <p>For repositories where the App cannot be installed.</p>
         <TokenGuide />
-        <TokenForm port={port} connected={connected} onStored={props.onChanged} />
+        {form}
       </details> : null}
     </section> : null}
   </>;
@@ -132,7 +146,7 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
       </section>
       {canAdd ? <section className="detail-section">
         <h3 className="section-title">Connect GitHub</h3>
-        <ConnectGitHub port={port} connected={connected} app={<CreateApp port={port} connected={connected} />} onStored={props.onChanged} />
+        <ConnectGitHub app={<CreateApp port={port} connected={connected} />} token={form} />
       </section> : null}
     </>;
   }

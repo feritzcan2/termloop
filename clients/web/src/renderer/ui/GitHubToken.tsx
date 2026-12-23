@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
-import type { GitHubAppPort } from "../state/github-app.js";
+import type { GitHubAppPort, GitHubAppResult } from "../state/github-app.js";
 import {
   GITHUB_TOKEN_LIMIT,
   GITHUB_TOKEN_PAGES,
@@ -12,6 +12,7 @@ import {
   tokenProblem,
   type GitHubToken,
   type GitHubTokenCheck,
+  type GitHubTokenListing,
 } from "../state/github-token.js";
 import { routeHref } from "../state/route.js";
 
@@ -25,11 +26,10 @@ function TokenPage(props: { kind: GitHubToken["kind"]; children: string }) {
   return <a href={GITHUB_TOKEN_PAGES[props.kind]} target="_blank" rel="noopener noreferrer">{props.children}</a>;
 }
 
-/** Sends a token to the server. The field is uncontrolled and emptied the
-    moment it is read, so the token stays in no state, address or storage of
-    this page. */
-export function TokenForm(props: { port: GitHubAppPort; connected: boolean; repository?: string; fixedOwner?: boolean; onStored: (token: GitHubToken) => void }) {
-  const [repository, setRepository] = useState(props.repository ?? "");
+/** Sends a token to the server with `send`, or nothing when that is null.
+    The field is uncontrolled and emptied the moment it is read, so the token
+    stays in no state, address or storage of this page. */
+export function TokenForm<T>(props: { connected: boolean; send: (token: string) => Promise<GitHubAppResult<T>> | null; onSent: (value: T) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -37,23 +37,19 @@ export function TokenForm(props: { port: GitHubAppPort; connected: boolean; repo
   const submit = async () => {
     const input = field.current;
     if (busy || !input) return;
-    const problem = tokenProblem(repository, input.value);
+    const problem = tokenProblem(input.value);
     setError(problem);
     if (problem) return;
-    setBusy(true);
-    const sent = props.port.setToken(repository, input.value);
+    const sent = props.send(input.value);
+    if (!sent) return;
     input.value = "";
+    setBusy(true);
     const result = await sent;
     setBusy(false);
-    if (result.ok) props.onStored(result.value);
+    if (result.ok) props.onSent(result.value);
     else setError(result.message);
   };
   return <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
-    {props.fixedOwner ? null : <>
-      <label htmlFor={`${id}-repository`}>Repository or owner</label>
-      <input id={`${id}-repository`} value={repository} placeholder="owner/name" maxLength={256} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} aria-describedby={`${id}-repository-hint`} onChange={(event) => setRepository(event.target.value)} />
-      <p id={`${id}-repository-hint`} className="field-hint">One token serves all repositories of one owner. With a repository, the server also checks what the token may do there.</p>
-    </>}
     <label htmlFor={`${id}-token`}>Access token</label>
     <input ref={field} id={`${id}-token`} type="password" maxLength={GITHUB_TOKEN_LIMIT + 1} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} aria-invalid={error ? true : undefined} aria-describedby={`${id}-token-hint${error ? ` ${id}-error` : ""}`} />
     <p id={`${id}-token-hint`} className="field-hint">Stored only on this server and never shown again.</p>
@@ -76,8 +72,8 @@ export function TokenGuide() {
   </>;
 }
 
-/** The two ways to connect GitHub. `app` is what the App choice shows. */
-export function ConnectGitHub(props: { port: GitHubAppPort; connected: boolean; repository?: string; app: ReactNode; onStored: (token: GitHubToken) => void }) {
+/** The two ways to connect GitHub, with what each choice shows. */
+export function ConnectGitHub(props: { app: ReactNode; token: ReactNode }) {
   const [choice, setChoice] = useState<"app" | "token">("app");
   const name = useId();
   return <>
@@ -96,7 +92,7 @@ export function ConnectGitHub(props: { port: GitHubAppPort; connected: boolean; 
     </fieldset>
     {choice === "app" ? props.app : <>
       <TokenGuide />
-      <TokenForm port={props.port} connected={props.connected} {...(props.repository ? { repository: props.repository } : {})} onStored={props.onStored} />
+      {props.token}
     </>}
   </>;
 }
@@ -134,7 +130,7 @@ export function TokenFacts(props: { token: GitHubToken }) {
 }
 
 /** One stored token, with what an admin can do about it. */
-function StoredToken(props: { token: GitHubToken; port: GitHubAppPort; admin: boolean; connected: boolean; onChanged: () => void }) {
+function StoredToken(props: { token: GitHubToken; port: GitHubAppPort; admin: boolean; connected: boolean; onChanged: () => void; onListing: (listing: GitHubTokenListing) => void }) {
   const { token, port, connected } = props;
   const [open, setOpen] = useState<"replace" | "remove" | null>(null);
   const [busy, setBusy] = useState(false);
@@ -162,21 +158,22 @@ function StoredToken(props: { token: GitHubToken; port: GitHubAppPort; admin: bo
           <button type="button" className="button setup-small" disabled={!connected || busy} aria-label={`Remove the token for ${owner}`} onClick={() => setOpen("remove")}>Remove</button>
         </>}
       </div>
-      {open === "replace" ? <TokenForm port={port} connected={connected} repository={token.repositories[0]?.repository ?? token.owner} fixedOwner onStored={() => { setOpen(null); setError(null); props.onChanged(); }} /> : null}
+      {open === "replace" ? <TokenForm connected={connected} send={(secret) => port.discoverToken(secret, token.owner)} onSent={(listing) => { setOpen(null); setError(null); props.onListing(listing); }} /> : null}
     </> : null}
   </li>;
 }
 
-export function StoredTokens(props: { tokens: readonly GitHubToken[]; port: GitHubAppPort; admin: boolean; connected: boolean; onChanged: () => void }) {
+export function StoredTokens(props: { tokens: readonly GitHubToken[]; port: GitHubAppPort; admin: boolean; connected: boolean; onChanged: () => void; onListing: (listing: GitHubTokenListing) => void }) {
   return <ul className="github-tokens">
     {props.tokens.map((token) => <StoredToken key={token.owner} {...props} token={token} />)}
   </ul>;
 }
 
 /** What Add project shows once its form stored a token. */
-export function TokenStored(props: { token: GitHubToken }) {
+export function TokenStored(props: { token: GitHubToken; next: string | null }) {
   return <section className="detail-section" role="status">
     <h3 className="section-title">Access token stored</h3>
+    {props.next ? <p>{props.next}</p> : null}
     <TokenFacts token={props.token} />
     <p className="field-hint">You can check it again, replace or remove it on the <a href={routeHref({ view: "github" })}>GitHub page</a>.</p>
   </section>;

@@ -40,6 +40,26 @@ pub enum GitHubTokenCheckFailure {
     Unexpected,
 }
 
+/// What GitHub says of a token whatever it is used on.
+#[derive(Debug, Clone)]
+pub(super) struct TokenIdentity {
+    pub login: String,
+    pub id: u64,
+    pub expires_at_epoch_ms: Option<u64>,
+    /// Only a classic token has scopes; it may have none.
+    pub scopes: Option<Vec<String>>,
+}
+
+impl TokenIdentity {
+    pub fn kind(&self) -> GitHubTokenKind {
+        if self.scopes.is_some() {
+            GitHubTokenKind::Classic
+        } else {
+            GitHubTokenKind::FineGrained
+        }
+    }
+}
+
 impl AppAccess {
     /// What a call of this kind needs of a stored token.
     pub(super) fn token_permissions(
@@ -147,28 +167,16 @@ impl GitHubAppConnection {
     ) -> Result<GitHubStoredToken, GitHubTokenCheckFailure> {
         use GitHubTokenCheckFailure as Failure;
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| Failure::Unreachable)?;
-        let now = self.api.now_epoch_ms();
-        let user = self.ask(&secret, "/user".into(), deadline)?;
-        let account = match user.status {
-            200 => body(&user)?,
-            403 => return Err(Failure::Refused),
-            _ => return Err(Failure::Unexpected),
-        };
-        let expires_at_epoch_ms = user.token_expiration.as_deref().and_then(expiration);
-        if expires_at_epoch_ms.is_some_and(|expires| expires <= now) {
-            return Err(Failure::Expired);
-        }
-        // Only a classic token has scopes; it may have none.
-        let scopes = user.oauth_scopes.as_ref().map(|scopes| {
-            scopes
-                .split(',')
-                .map(|scope| scope.trim().to_owned())
-                .collect::<Vec<_>>()
-        });
+        let identity = self.identify(&secret, deadline)?;
         let checked = match repository {
             Some(repository) => Some((
                 format!("{}/{}", repository.owner, repository.name),
-                self.repository_permissions(&secret, repository, scopes.as_deref(), deadline)?,
+                self.repository_permissions(
+                    &secret,
+                    repository,
+                    identity.scopes.as_deref(),
+                    deadline,
+                )?,
             )),
             None => {
                 if !valid_owner_login(owner) {
@@ -184,26 +192,65 @@ impl GitHubAppConnection {
                 }
             }
         };
+        self.checked_token(owner, &identity, secret, checked, added_at_epoch_ms)
+    }
+
+    /// Whose token `secret` is, without anything about a repository.
+    pub(super) fn identify(
+        &self,
+        secret: &SecureSecret,
+        deadline: MonotonicDeadline,
+    ) -> Result<TokenIdentity, GitHubTokenCheckFailure> {
+        use GitHubTokenCheckFailure as Failure;
+        let user = self.ask(secret, "/user".into(), deadline)?;
+        let account = match user.status {
+            200 => body(&user)?,
+            403 => return Err(Failure::Refused),
+            _ => return Err(Failure::Unexpected),
+        };
+        let expires_at_epoch_ms = user.token_expiration.as_deref().and_then(expiration);
+        if expires_at_epoch_ms.is_some_and(|expires| expires <= self.api.now_epoch_ms()) {
+            return Err(Failure::Expired);
+        }
+        // Only a classic token has scopes; it may have none.
+        let scopes = user.oauth_scopes.as_ref().map(|scopes| {
+            scopes
+                .split(',')
+                .map(|scope| scope.trim().to_owned())
+                .collect::<Vec<_>>()
+        });
+        Ok(TokenIdentity {
+            login: account["login"].as_str().unwrap_or_default().to_owned(),
+            id: account["id"].as_u64().unwrap_or_default(),
+            expires_at_epoch_ms,
+            scopes,
+        })
+    }
+
+    pub(super) fn checked_token(
+        &self,
+        owner: &str,
+        identity: &TokenIdentity,
+        secret: Arc<SecureSecret>,
+        checked: Option<(String, Vec<GitHubTokenPermissionCheck>)>,
+        added_at_epoch_ms: Option<u64>,
+    ) -> Result<GitHubStoredToken, GitHubTokenCheckFailure> {
         GitHubStoredToken::new(
             GitHubTokenAccount {
                 owner: owner.to_owned(),
-                login: account["login"].as_str().unwrap_or_default().to_owned(),
-                id: account["id"].as_u64().unwrap_or_default(),
-                kind: if scopes.is_some() {
-                    GitHubTokenKind::Classic
-                } else {
-                    GitHubTokenKind::FineGrained
-                },
-                added_at_epoch_ms: added_at_epoch_ms.unwrap_or(now),
-                expires_at_epoch_ms,
+                login: identity.login.clone(),
+                id: identity.id,
+                kind: identity.kind(),
+                added_at_epoch_ms: added_at_epoch_ms.unwrap_or_else(|| self.api.now_epoch_ms()),
+                expires_at_epoch_ms: identity.expires_at_epoch_ms,
             },
             secret,
             checked,
         )
-        .ok_or(Failure::Unexpected)
+        .ok_or(GitHubTokenCheckFailure::Unexpected)
     }
 
-    fn repository_permissions(
+    pub(super) fn repository_permissions(
         &self,
         secret: &SecureSecret,
         repository: &GitHubRepository,
@@ -256,16 +303,11 @@ impl GitHubAppConnection {
             None => (Unknown, Unknown),
         };
 
-        // The account's own rights come first: no permission exceeds them.
-        let may_push = facts["permissions"]["push"] != false && facts["archived"] != true;
+        let may_push = account_may_push(&facts);
         let scope = |names: &[&str]| {
             scopes.map(|scopes| scopes.iter().any(|scope| names.contains(&scope.as_str())))
         };
-        let whole = if facts["private"] == false {
-            &["repo", "public_repo"][..]
-        } else {
-            &["repo"][..]
-        };
+        let whole = writing_scopes(&facts);
         let write = |allowed: bool, scope: Option<bool>, read: GitHubPermissionState| match scope {
             _ if !allowed => Missing,
             Some(true) => Works,
@@ -297,7 +339,7 @@ impl GitHubAppConnection {
     }
 
     /// One read with the token itself.
-    fn ask(
+    pub(super) fn ask(
         &self,
         secret: &SecureSecret,
         path: String,
@@ -398,7 +440,21 @@ impl GitHubAppConnection {
     }
 }
 
-fn body(answer: &GitHubAppApiResponse) -> Result<Value, GitHubTokenCheckFailure> {
+/// The account's own rights on a repository: no permission exceeds them.
+pub(super) fn account_may_push(facts: &Value) -> bool {
+    facts["permissions"]["push"] != false && facts["archived"] != true
+}
+
+/// The scopes of a classic token that let it write to a repository.
+pub(super) fn writing_scopes(facts: &Value) -> &'static [&'static str] {
+    if facts["private"] == false {
+        &["repo", "public_repo"]
+    } else {
+        &["repo"]
+    }
+}
+
+pub(super) fn body(answer: &GitHubAppApiResponse) -> Result<Value, GitHubTokenCheckFailure> {
     serde_json::from_slice(&answer.body).map_err(|_| GitHubTokenCheckFailure::Unexpected)
 }
 

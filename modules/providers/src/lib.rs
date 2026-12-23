@@ -33,11 +33,12 @@ pub use github_app::{
     GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
     GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection,
     GitHubAppContentsAccess, GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation,
-    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, GitHubPermissionAccess,
-    GitHubPermissionState, GitHubStoredToken, GitHubTokenAccount, GitHubTokenCheckFailure,
-    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck, GitHubTokenState,
-    GitHubTokenStatus, LivePullRequest, NewPullRequest, OpenedPullRequest,
-    stored_tokens_from_private_document, stored_tokens_to_private_document,
+    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, GitHubDiscoveredRepository,
+    GitHubDiscoveredToken, GitHubPermissionAccess, GitHubPermissionState, GitHubStoredToken,
+    GitHubTokenAccount, GitHubTokenCheckFailure, GitHubTokenKind, GitHubTokenPermission,
+    GitHubTokenPermissionCheck, GitHubTokenState, GitHubTokenStatus, LivePullRequest,
+    NewPullRequest, OpenedPullRequest, stored_tokens_from_private_document,
+    stored_tokens_to_private_document,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 

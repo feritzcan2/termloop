@@ -1,3 +1,4 @@
+import type { ResultFor } from "@termloop/contract/current";
 import type { GitHubAppStatus } from "./github-app.js";
 
 /** The access tokens an admin stored on the server, one per repository owner.
@@ -7,6 +8,9 @@ import type { GitHubAppStatus } from "./github-app.js";
 export type GitHubToken = NonNullable<GitHubAppStatus["tokens"]>[number];
 export type GitHubTokenCheck = GitHubToken["repositories"][number]["permissions"][number];
 type Permission = GitHubTokenCheck["permission"];
+/** What GitHub shows to a token, only ever answered to the admin who sent it. */
+export type GitHubTokenListing = ResultFor<"githubToken.discover">;
+export type GitHubVisibleRepository = GitHubTokenListing["owners"][number]["repositories"][number];
 
 export const GITHUB_TOKEN_LIMIT = 1024;
 
@@ -84,10 +88,15 @@ export function ownerOf(value: string): string | null {
 }
 
 /** What keeps the form from being sent, or null. Never repeats the token. */
-export function tokenProblem(repository: string, token: string): string | null {
-  if (!ownerOf(repository)) return "Enter a repository as owner/name, or only its owner.";
+export function tokenProblem(token: string): string | null {
   if (!token.trim()) return "Paste the access token.";
   return token.length > GITHUB_TOKEN_LIMIT || /\s/.test(token.trim()) ? "This does not look like one access token. Copy it again from GitHub." : null;
+}
+
+/** What a token may do on a repository it sees. Seeing one is not access. */
+export function visibleRepositoryAccess(entry: GitHubVisibleRepository): string {
+  const write = entry.write === "works" ? "read and write" : entry.write === "missing" ? "no write access" : "write access unknown until first used";
+  return entry.private ? `Private, ${write}` : `Public, visible to any token, ${write}`;
 }
 
 /** The stored token the server uses for an owner's repositories. */

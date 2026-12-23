@@ -1,7 +1,8 @@
 use serde_json::json;
 use termloop_contract::current::{
-    COMPANION_METHODS, CONTRACT_IDENTITY, ControlRequest, GitHubTokenSetParams, METHODS,
-    READ_ONLY_METHODS, validate_method_params, validate_method_result,
+    COMPANION_METHODS, CONTRACT_IDENTITY, ControlRequest, GitHubTokenDiscoverParams,
+    GitHubTokenListing, GitHubTokenSetParams, METHODS, READ_ONLY_METHODS, validate_method_params,
+    validate_method_result,
 };
 
 fn github_status() -> serde_json::Value {
@@ -74,7 +75,14 @@ fn integration_status_is_full_control_only_and_strict() {
 
 #[test]
 fn a_github_token_is_write_only_admin_only_and_never_printed() {
-    for method in ["githubToken.set", "githubToken.check", "githubToken.remove"] {
+    for method in [
+        "githubToken.set",
+        "githubToken.discover",
+        "githubToken.choose",
+        "githubToken.choiceCancel",
+        "githubToken.check",
+        "githubToken.remove",
+    ] {
         assert!(METHODS.contains(&method));
         assert!(!READ_ONLY_METHODS.contains(&method));
         assert!(!COMPANION_METHODS.contains(&method));
@@ -86,12 +94,14 @@ fn a_github_token_is_write_only_admin_only_and_never_printed() {
         &json!({ "repository": "acme/widgets" })
     ));
     let typed: GitHubTokenSetParams = serde_json::from_value(params.clone()).unwrap();
+    let discover: GitHubTokenDiscoverParams =
+        serde_json::from_value(json!({ "token": "invented-token-value" })).unwrap();
     let request: ControlRequest = serde_json::from_value(json!({
         "id": "1", "protocolVersion": CONTRACT_IDENTITY, "token": "c".repeat(64),
         "method": "githubToken.set", "params": params,
     }))
     .unwrap();
-    let printed = format!("{typed:?} {request:?} {request:#?}");
+    let printed = format!("{typed:?} {discover:?} {request:?} {request:#?}");
     assert!(printed.contains("acme/widgets") && printed.contains("githubToken.set"));
     assert!(
         !printed.contains("invented") && !printed.contains("cccc"),
@@ -113,6 +123,15 @@ fn a_github_token_is_write_only_admin_only_and_never_printed() {
         "githubApp.status",
         &json!({ "state": "notConfigured", "projects": [], "tokens": [stored] })
     ));
+    let listing = json!({
+        "accountLogin": "ada", "kind": "classic", "more": true, "tokens": [stored],
+        "owners": [{ "owner": "acme", "repositories": [
+            { "repository": "acme/widgets", "private": true, "write": "works", "projectId": "p1" }
+        ]}],
+        "choice": { "id": "one-time", "expiresInSeconds": 300 },
+    });
+    serde_json::from_value::<GitHubTokenListing>(listing.clone()).unwrap();
+    assert!(validate_method_result("githubToken.choose", &listing));
     let mut leaking = stored;
     leaking["token"] = "invented-token-value".into();
     assert!(!validate_method_result(

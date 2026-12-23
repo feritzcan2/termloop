@@ -20,6 +20,7 @@ async fn blocking(
 pub(in crate::app::control) async fn github_app(
     method: &str,
     params: Value,
+    full: bool,
     state: &AppState,
 ) -> Result<Value, CoreError> {
     match method {
@@ -42,7 +43,14 @@ pub(in crate::app::control) async fn github_app(
         }
         _ => {
             let status = state.core.lock().await.plan_github_app_status();
-            blocking(move || Ok(status.observe())).await
+            blocking(move || {
+                Ok(if full {
+                    status.observe()
+                } else {
+                    status.observe_for_viewer()
+                })
+            })
+            .await
         }
     }
 }
@@ -53,6 +61,7 @@ pub(in crate::app::control) async fn github_token(
     state: &AppState,
 ) -> Result<Value, CoreError> {
     let core = state.core.lock().await;
+    let choices = core.github_token_choices();
     let work: Box<dyn FnOnce() -> Result<Value, CoreError> + Send> = match method {
         "githubToken.set" => {
             let addition = core.plan_github_token_addition(params)?;
@@ -62,13 +71,36 @@ pub(in crate::app::control) async fn github_token(
             let recheck = core.plan_github_token_recheck(&params)?;
             Box::new(move || recheck.execute())
         }
+        "githubToken.discover" => {
+            let discovery = core.plan_github_token_discovery(params)?;
+            Box::new(move || discovery.execute())
+        }
+        "githubToken.choose" => {
+            let choice = core.plan_github_token_choice(&params)?;
+            Box::new(move || choice.execute())
+        }
+        "githubToken.choiceCancel" => {
+            let cancellation = core.plan_github_token_choice_cancellation(&params)?;
+            Box::new(move || Ok(cancellation.execute()))
+        }
         _ => {
             let removal = core.plan_github_token_removal(&params)?;
             Box::new(move || removal.execute())
         }
     };
     drop(core);
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|_| CoreError::GitHubTokenRefused(GitHubTokenRefusal::Unavailable))?
+    // The wipe is due even when the connection that waits here is gone.
+    let wipe = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let result = work()?;
+        if result.get("choice").is_some() {
+            wipe.spawn(async move {
+                tokio::time::sleep(choices.lifetime()).await;
+                choices.drop_expired();
+            });
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|_| CoreError::GitHubTokenRefused(GitHubTokenRefusal::Unavailable))?
 }

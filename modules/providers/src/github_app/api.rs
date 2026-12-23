@@ -15,7 +15,8 @@ use zeroize::Zeroizing;
 
 const API_BASE: &str = "https://api.github.com";
 const API_VERSION: &str = "2022-11-28";
-const RESPONSE_MAX_BYTES: u64 = 256 * 1024;
+/// A page of repositories is by far the largest answer.
+const RESPONSE_MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitHubAppApiMethod {

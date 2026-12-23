@@ -48,6 +48,9 @@
 .github-projects .status-chip { align-self: start; }
 
 /* The access tokens stored for repository owners. */
+.github-choice > * + * { margin-top: .5714rem; }
+.github-owner { margin-top: .8571rem; }
+.github-owner > .github-projects { margin-left: 1.5rem; }
 .github-ticks { margin: .2857rem 0; padding-left: 1.2rem; }
 .github-choice { margin-bottom: 1.1429rem; }
 .github-tokens { list-style: none; margin: 0; padding: 0; }

@@ -1,5 +1,5 @@
 import type { ResultFor } from "@termloop/contract/current";
-import type { GitHubToken } from "./github-token.js";
+import type { GitHubToken, GitHubTokenListing } from "./github-token.js";
 
 /** The server's own GitHub App and its stored access tokens. Everyone reads
     their state; every change needs a full-scope connection, and the daemon
@@ -26,6 +26,12 @@ export interface GitHubAppPort {
   /** Has the server check a token with GitHub and store it for the owner of
       `repository`, in place of any earlier one. */
   setToken(repository: string, token: string): Promise<GitHubAppResult<GitHubToken>>;
+  /** Has the server ask GitHub what a token sees. It is stored at once for
+      `owner`, or for the only owner it sees; else the answer holds a choice. */
+  discoverToken(token: string, owner?: string): Promise<GitHubAppResult<GitHubTokenListing>>;
+  chooseTokenOwners(choice: string, owners: readonly string[]): Promise<GitHubAppResult<GitHubTokenListing>>;
+  /** Has the server forget a token that waits for a choice. */
+  cancelTokenChoice(choice: string): Promise<GitHubAppResult<null>>;
   checkToken(owner: string): Promise<GitHubAppResult<GitHubToken>>;
   removeToken(owner: string): Promise<GitHubAppResult<null>>;
 }
