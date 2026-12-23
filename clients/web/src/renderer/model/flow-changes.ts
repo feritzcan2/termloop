@@ -13,9 +13,6 @@ export type FlowChange = Readonly<{
   text: string;
   /** `needs`: nothing moves until a person does something. */
   tone: "busy" | "idle" | "needs";
-  /** Its later pull request is proven to be the change and only has to be
-      merged. */
-  proven?: boolean;
 }>;
 
 export type FlowRelease = Readonly<{
@@ -90,7 +87,7 @@ function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: str
   if (later !== null) {
     const closed = change.later.find((pull) => pull.branch === later);
     if (!deciding) return { text: closed ? `#${closed.number} was closed, no other yet` : `No pull request to ${later} found yet`, tone: "idle" };
-    if (deciding.proven) return { text: deciding.state === "merged" ? "Its first pull request is not merged" : `#${deciding.number} is not merged yet`, tone: "idle", proven: deciding.state === "open" };
+    if (deciding.proven) return { text: deciding.state === "merged" ? "Its first pull request is not merged" : `#${deciding.number} is not merged yet`, tone: "idle" };
     return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
   }
   if (change.verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };

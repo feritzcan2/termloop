@@ -109,7 +109,12 @@ describe("an agent action", () => {
     expect(facts).toContainEqual({ label: "Acts outside TermLoop on yes", text: "Claude: Tell Dana" });
     expect(facts).toContainEqual({ label: "May use on yes", text: "Chat: send_message" });
     expect(facts).toContainEqual({ label: "Told to on yes", text: "Write Dana.\nNobody else.", quoted: true });
-    expect(proposedFlow(value, BASE)!.newExits.has(`${REVIEW!.id}:yes`)).toBe(true);
+    // Marked where it is drawn; where the answer leads did not change.
+    const flow = proposedFlow(value, BASE)!;
+    expect([flow.actions, [...flow.newExits], [...flow.onlyActs]]).toEqual([[{ stepId: REVIEW!.id, answer: "yes", kind: "agent", mark: "added", removed: null }], [], [REVIEW!.id]]);
+    const before: ProposalBase = { ...BASE, playbook: flow.playbook };
+    expect(proposedFlow(workflow(DRAFTS), before)!.actions).toMatchObject([{ mark: "removed", removed: { name: "Tell Dana" } }]);
+    expect(proposedFlow(workflow([{ ...REVIEW!, title: "Other", onYesActions: [{ ...action, name: "Tell Lee" }] }, ...DRAFTS.slice(1)]), before)).toMatchObject({ actions: [{ mark: "changed" }], onlyActs: new Set() });
     const attention = { kind: "outsideAction" as const, milestoneTitle: "PR review", answer: "yes" as const, actionName: "Tell Dana", instructions: action.instructions, tools: [SEND] };
     expect(attentionLabel(attention)).toBe('Acts outside TermLoop when "PR review" is answered yes: Claude does "Tell Dana" with Chat: send_message.');
   });

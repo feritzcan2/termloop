@@ -1,10 +1,10 @@
-import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
+import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
 import { toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
-import { stepAgentAction, stepComment } from "./workflow-actions.js";
+import { stepActions } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
 export type ChangeMark = "added" | "changed" | "removed";
@@ -29,9 +29,18 @@ export type ProposedFlow = Readonly<{
       depend on the order names its step. */
   drawn: readonly PlaybookMilestoneDto[];
   marks: ReadonlyMap<string, ChangeMark>;
-  /** `<step>:yes` and `<step>:no` for answers that lead somewhere new, or do
-      something new on the way. */
+  /** `<step>:yes` and `<step>:no` for answers that lead somewhere new. */
   newExits: ReadonlySet<string>;
+  /** What a step that stays does otherwise beside the way. */
+  actions: readonly ChangedAction[];
+  /** Steps that differ in nothing but that. */
+  onlyActs: ReadonlySet<string>;
+}>;
+
+export type ChangedAction = Readonly<{
+  stepId: string; answer: PlaybookStepAnswer; kind: PlaybookStepActionDto["kind"]; mark: ChangeMark;
+  /** What it did, where the proposal has it no longer. */
+  removed: PlaybookStepActionDto | null;
 }>;
 
 /** What the proposal is compared with. */
@@ -68,6 +77,8 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   });
   const marks = new Map<string, ChangeMark>();
   const newExits = new Set<string>();
+  const actions: ChangedAction[] = [];
+  const onlyActs = new Set<string>();
   before.forEach((old, index) => {
     if (steps.some((step) => step.id === old.id)) return;
     marks.set(old.id, "removed");
@@ -77,14 +88,26 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   steps.forEach((step, index) => {
     const at = before.findIndex((old) => old.id === step.id);
     if (at < 0) { marks.set(step.id, "added"); newExits.add(`${step.id}:yes`).add(`${step.id}:no`); return; }
-    if (stepChanges(before, at, steps, index, base.agents, agents).length) marks.set(step.id, "changed");
+    if (stepChanges(before, at, steps, index, base.agents, agents).length) {
+      marks.set(step.id, "changed");
+      const still = (list: readonly PlaybookMilestoneDto[]) => list.map(({ onYesActions: _yes, onNoActions: _no, ...rest }): PlaybookMilestoneDto => rest);
+      if (before[at]!.title === step.title && !stepChanges(still(before), at, still(steps), index, base.agents, agents).length) onlyActs.add(step.id);
+    }
     if (leadsTo(before, at) !== leadsTo(steps, index)) newExits.add(`${step.id}:yes`);
     const old = before[at]!;
-    const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null, stepComment(value, "no"), stepAgentAction(value, "no")]);
+    const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null]);
     if (did(old) !== did(step)) newExits.add(`${step.id}:no`);
-    if (stepComment(old, "yes") !== stepComment(step, "yes") || JSON.stringify(stepAgentAction(old, "yes")) !== JSON.stringify(stepAgentAction(step, "yes"))) newExits.add(`${step.id}:yes`);
+    actions.push(...changedActions(old, step));
   });
-  return { playbook, drawn, marks, newExits };
+  return { playbook, drawn, marks, newExits, actions, onlyActs };
+}
+
+function changedActions(old: PlaybookMilestoneDto, step: PlaybookMilestoneDto): ChangedAction[] {
+  return (["yes", "no"] as const).flatMap((answer) => (["comment", "agent"] as const).flatMap((kind): ChangedAction[] => {
+    const [was, is] = [old, step].map((value) => stepActions(value, answer).find((action) => action.kind === kind));
+    if (JSON.stringify(was) === JSON.stringify(is)) return [];
+    return [{ stepId: step.id, answer, kind, mark: !was ? "added" : is ? "changed" : "removed", removed: is ? null : was ?? null }];
+  }));
 }
 
 /** The playbook without what a proposal says anew: absent there means not
