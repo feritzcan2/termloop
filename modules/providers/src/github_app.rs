@@ -7,16 +7,21 @@
 //! and to the permissions one kind of call needs. The token then reaches `gh`
 //! like any other: through the child's `GH_TOKEN`, never argv.
 //!
+//! An admin can also store an access token for a repository owner
+//! (`stored_token`), which acts where the App does not.
+//!
 //! Which identity acts is decided per repository and never mixed:
 //!
-//! - no App, or GitHub says the App is not installed there: the personal
-//!   `gh` login, exactly as without this module;
 //! - the App is installed, or whether it is could not be established (GitHub
 //!   unreachable, the key refused, the stored App unreadable): the App or a
-//!   typed failure, never a person's login.
+//!   typed failure;
+//! - else, a token is stored for the owner: that token or a typed failure,
+//!   also when GitHub rejects it;
+//! - else: the personal `gh` login, exactly as without this module.
 //!
-//! Tokens, their expiry, and installation answers live in memory only and are
-//! dropped with the App. Durable storage of the App belongs to core.
+//! The App's tokens, their expiry, and installation answers live in memory
+//! only and are dropped with the App. Durable storage of the App and of
+//! stored tokens belongs to core.
 
 mod api;
 mod change_push;
@@ -24,8 +29,10 @@ mod jwt;
 mod manifest;
 mod pull_request_open;
 mod registration;
+mod stored_token;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+mod token_check;
 
 pub use api::{
     GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
@@ -35,6 +42,12 @@ pub use change_push::{GitHubAppBotAuthor, GitHubAppContentsAccess, LivePullReque
 pub use manifest::{GitHubAppManifest, GitHubAppManifestError};
 pub use pull_request_open::{NewPullRequest, OpenedPullRequest};
 pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
+pub use stored_token::{
+    GitHubPermissionAccess, GitHubPermissionState, GitHubStoredToken, GitHubTokenAccount,
+    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck, GitHubTokenState,
+    GitHubTokenStatus, stored_tokens_from_private_document, stored_tokens_to_private_document,
+};
+pub use token_check::GitHubTokenCheckFailure;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -50,6 +63,7 @@ use crate::{
 };
 use api::HttpsGitHubAppApi;
 use jwt::AppSigner;
+use stored_token::{ReadyToken, TokenSlot};
 
 /// One request to GitHub's App API; a call may need two before its own.
 pub const GITHUB_APP_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -78,7 +92,15 @@ pub enum GitHubAppFailure {
     /// The App is installed but suspended, or lacks a permission.
     #[error("GitHub refused the App access to this repository")]
     Refused,
-    #[error("GitHub rate-limited the App")]
+    /// GitHub does not accept the owner's stored access token, it expired, or
+    /// the server cannot read its stored tokens.
+    #[error("GitHub does not accept the access token stored for this owner")]
+    TokenRejected,
+    /// The stored access token lacks a permission, or its account may not do
+    /// this.
+    #[error("the access token stored for this owner may not do this on the repository")]
+    TokenRefused,
+    #[error("GitHub rate-limited this server")]
     RateLimited,
     #[error("GitHub did not answer in time")]
     Timeout,
@@ -93,12 +115,14 @@ pub enum GitHubAppFailure {
 impl From<GitHubAppFailure> for ProviderFailure {
     fn from(failure: GitHubAppFailure) -> Self {
         match failure {
-            GitHubAppFailure::Unauthorized => Self::Unauthorized,
+            GitHubAppFailure::Unauthorized | GitHubAppFailure::TokenRejected => Self::Unauthorized,
             GitHubAppFailure::RateLimited => Self::RateLimited,
             GitHubAppFailure::Timeout => Self::Timeout,
             GitHubAppFailure::Offline => Self::Offline,
             GitHubAppFailure::Malformed => Self::MalformedResponse,
-            GitHubAppFailure::Refused | GitHubAppFailure::Failed => Self::ProviderFailure,
+            GitHubAppFailure::Refused
+            | GitHubAppFailure::TokenRefused
+            | GitHubAppFailure::Failed => Self::ProviderFailure,
         }
     }
 }
@@ -106,7 +130,7 @@ impl From<GitHubAppFailure> for ProviderFailure {
 impl From<GitHubAppFailure> for GitHubWriteFailure {
     fn from(failure: GitHubAppFailure) -> Self {
         match failure {
-            GitHubAppFailure::Refused => Self::PermissionDenied,
+            GitHubAppFailure::Refused | GitHubAppFailure::TokenRefused => Self::PermissionDenied,
             other => Self::Provider(other.into()),
         }
     }
@@ -119,6 +143,9 @@ pub enum GitHubActor {
     Personal,
     /// The server's GitHub App, by its App id.
     App(u64),
+    /// The access token stored for the repository's owner, by the id of the
+    /// GitHub account it belongs to.
+    Token(u64),
 }
 
 /// Whether the App can act on one repository.
@@ -181,11 +208,12 @@ impl AppAccess {
     }
 }
 
-/// The App behind one [`GitHubClient`] and all its clones. Without an App it
-/// is inert.
+/// The App and the stored tokens behind one [`GitHubClient`] and all its
+/// clones. Without either it is inert.
 #[derive(Clone)]
 pub struct GitHubAppConnection {
     slot: Arc<Mutex<AppSlot>>,
+    tokens: Arc<Mutex<TokenSlot>>,
     api: Arc<dyn GitHubAppApi>,
 }
 
@@ -239,12 +267,28 @@ struct CachedToken {
     until_epoch_ms: u64,
 }
 
-/// A token for one repository, held by the client clone that acts as the App.
+/// Who acts on one repository besides the personal login.
+enum Acting {
+    App(Arc<ReadyApp>, Installation),
+    Token(Arc<ReadyToken>),
+    Nobody,
+}
+
+/// Whose token a [`RepositoryToken`] is.
+#[derive(Clone)]
+enum TokenHolder {
+    App(Arc<ReadyApp>),
+    Stored(Arc<ReadyToken>),
+}
+
+/// A token for one repository, held by the client clone that acts with it.
 #[derive(Clone)]
 pub(crate) struct RepositoryToken {
     token: Arc<SecureSecret>,
-    app: Arc<ReadyApp>,
+    holder: TokenHolder,
     repository_key: String,
+    access: AppAccess,
+    taken_at_epoch_ms: u64,
 }
 
 impl RepositoryToken {
@@ -252,9 +296,42 @@ impl RepositoryToken {
         &self.token
     }
 
-    /// GitHub no longer accepts it: the next call asks everything again.
+    /// GitHub no longer accepts it: the App asks everything again, a stored
+    /// token is rejected.
     pub(crate) fn forget(&self) {
-        self.app.forget(&self.repository_key);
+        match &self.holder {
+            TokenHolder::App(app) => app.forget(&self.repository_key),
+            TokenHolder::Stored(stored) => stored.reject(self.taken_at_epoch_ms),
+        }
+    }
+
+    /// GitHub accepted the token but refused what it was used for.
+    pub(crate) fn refused(&self) {
+        if let TokenHolder::Stored(stored) = &self.holder {
+            stored.note_refusal(&self.repository_key, self.access);
+        }
+    }
+
+    pub(crate) fn worked(&self) {
+        if let TokenHolder::Stored(stored) = &self.holder {
+            stored.note_success(&self.repository_key, self.access);
+        }
+    }
+
+    fn actor(&self) -> GitHubActor {
+        match &self.holder {
+            TokenHolder::App(app) => GitHubActor::App(app.identity.app_id),
+            TokenHolder::Stored(stored) => GitHubActor::Token(stored.account_id()),
+        }
+    }
+
+    /// `status` as the typed failure of this token's holder.
+    fn status_failure(&self, status: u16) -> GitHubAppFailure {
+        match (&self.holder, status) {
+            (TokenHolder::Stored(_), 401) => GitHubAppFailure::TokenRejected,
+            (TokenHolder::Stored(_), 403) => GitHubAppFailure::TokenRefused,
+            _ => status_failure(status),
+        }
     }
 }
 
@@ -290,6 +367,7 @@ impl std::fmt::Debug for GitHubAppConnection {
         formatter
             .debug_struct("GitHubAppConnection")
             .field("app", &self.identity())
+            .field("tokens", &self.tokens().owners())
             .finish_non_exhaustive()
     }
 }
@@ -305,12 +383,17 @@ impl GitHubAppConnection {
     pub fn with_api(api: Arc<dyn GitHubAppApi>) -> Self {
         Self {
             slot: Arc::new(Mutex::new(AppSlot::Absent)),
+            tokens: Arc::default(),
             api,
         }
     }
 
     fn slot(&self) -> MutexGuard<'_, AppSlot> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tokens(&self) -> MutexGuard<'_, TokenSlot> {
+        self.tokens.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Acts as `registration` from the next call on.
@@ -373,19 +456,37 @@ impl GitHubAppConnection {
         })
     }
 
-    /// Who acts on `repository`. A suspended installation still belongs to
-    /// the App: its call fails, it does not become a person's.
-    fn actor(
+    /// The App where it is installed, else the owner's stored token. A
+    /// suspended installation still belongs to the App.
+    fn acting(
+        &self,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Result<Acting, GitHubAppFailure> {
+        if let Some(app) = self.app()?
+            && let Some(installation) = self.installation(&app, repository, timeout)?
+        {
+            return Ok(Acting::App(app, installation));
+        }
+        let Some(token) = self.tokens().of(&repository.owner)? else {
+            return Ok(Acting::Nobody);
+        };
+        if !valid_repository(repository) {
+            return Err(GitHubAppFailure::Failed);
+        }
+        Ok(Acting::Token(token))
+    }
+
+    /// Who acts on `repository`. Blocking; never call under the core lock.
+    pub fn actor(
         &self,
         repository: &GitHubRepository,
         timeout: Duration,
     ) -> Result<GitHubActor, GitHubAppFailure> {
-        let Some(app) = self.app()? else {
-            return Ok(GitHubActor::Personal);
-        };
-        Ok(match self.installation(&app, repository, timeout)? {
-            Some(_) => GitHubActor::App(app.identity.app_id),
-            None => GitHubActor::Personal,
+        Ok(match self.acting(repository, timeout)? {
+            Acting::App(app, _) => GitHubActor::App(app.identity.app_id),
+            Acting::Token(token) => GitHubActor::Token(token.account_id()),
+            Acting::Nobody => GitHubActor::Personal,
         })
     }
 
@@ -458,25 +559,33 @@ impl GitHubAppConnection {
         Ok(found)
     }
 
-    /// A token for `repository` and one kind of call; `None` when no App
-    /// acts there.
+    /// A token for `repository` and one kind of call; `None` when the
+    /// personal login acts there.
     fn repository_token(
         &self,
         repository: &GitHubRepository,
         access: AppAccess,
         timeout: Duration,
     ) -> Result<Option<RepositoryToken>, GitHubAppFailure> {
-        let Some(app) = self.app()? else {
-            return Ok(None);
-        };
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
-        let Some(installation) = self.installation(&app, repository, timeout)? else {
-            return Ok(None);
+        let repository_key = repository_key(repository);
+        let (app, installation) = match self.acting(repository, timeout)? {
+            Acting::Nobody => return Ok(None),
+            Acting::Token(stored) => {
+                let now = self.api.now_epoch_ms();
+                return Ok(Some(RepositoryToken {
+                    token: stored.usable(now)?,
+                    holder: TokenHolder::Stored(stored),
+                    repository_key,
+                    access,
+                    taken_at_epoch_ms: now,
+                }));
+            }
+            Acting::App(app, installation) => (app, installation),
         };
         if installation.suspended {
             return Err(GitHubAppFailure::Refused);
         }
-        let repository_key = repository_key(repository);
         let cache_key = (repository_key.clone(), access);
         let now = self.api.now_epoch_ms();
         let cached = app
@@ -512,8 +621,10 @@ impl GitHubAppConnection {
         };
         Ok(Some(RepositoryToken {
             token,
-            app,
+            holder: TokenHolder::App(app),
             repository_key,
+            access,
+            taken_at_epoch_ms: now,
         }))
     }
 
@@ -623,7 +734,8 @@ fn status_failure(status: u16) -> GitHubAppFailure {
 }
 
 impl GitHubClient {
-    /// The App this client and every clone of it acts as.
+    /// The App and the stored tokens this client and every clone of it acts
+    /// with.
     pub fn app(&self) -> &GitHubAppConnection {
         &self.app
     }
@@ -635,7 +747,7 @@ impl GitHubClient {
     }
 
     /// Who writes to `repository`. Every write that follows names the answer,
-    /// so one decided to be the App's can only succeed as the App.
+    /// so it succeeds as exactly that identity or not at all.
     pub fn write_actor(
         &self,
         repository: &GitHubRepository,
@@ -644,7 +756,8 @@ impl GitHubClient {
     }
 
     /// The client a read of `repository` goes through, and the time left for
-    /// it: this one, or a clone that acts as the App.
+    /// it: this one, or a clone that acts as the App or with the owner's
+    /// stored token.
     pub(crate) fn acting_on(
         &self,
         repository: &GitHubRepository,
@@ -668,20 +781,23 @@ impl GitHubClient {
         repository: &GitHubRepository,
         access: AppAccess,
     ) -> Result<Self, GitHubWriteFailure> {
-        let GitHubActor::App(app_id) = actor else {
+        if actor == GitHubActor::Personal {
             return Ok(self.clone());
-        };
+        }
         self.app
             .repository_token(repository, access, GITHUB_APP_REQUEST_TIMEOUT * 2)?
-            .filter(|token| token.app.identity.app_id == app_id)
+            .filter(|token| token.actor() == actor)
             .map(|token| self.with_repository_token(repository, token))
-            // Removed or uninstalled since the actor was decided.
+            // Removed, replaced, or uninstalled since the actor was decided.
             .ok_or(GitHubWriteFailure::PermissionDenied)
     }
 
     fn with_repository_token(&self, repository: &GitHubRepository, token: RepositoryToken) -> Self {
         Self {
-            suppression: token.app.suppression(&repository.owner),
+            suppression: match &token.holder {
+                TokenHolder::App(app) => app.suppression(&repository.owner),
+                TokenHolder::Stored(stored) => stored.suppression(),
+            },
             repository_token: Some(token),
             ..self.clone()
         }

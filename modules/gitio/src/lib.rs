@@ -13,6 +13,7 @@ mod path_history;
 mod pre_image;
 mod prepared_commit;
 mod remote;
+mod remote_credential;
 mod repair;
 mod repository;
 mod source_control;
@@ -57,6 +58,7 @@ pub use prepared_commit::{
     PushOutcome, PushTarget, TrackedEntry,
 };
 pub use remote::{BranchRemoteFacts, RemoteBranchFact, RemoteFact};
+pub use remote_credential::GitHubReadCredential;
 pub use repair::WorktreeRepairFacts;
 pub use repository::{
     GitRefName, HeadState, LocalBranchList, ObjectId, RemoteBranchList, RepositoryFacts,

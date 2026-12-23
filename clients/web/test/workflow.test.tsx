@@ -355,7 +355,7 @@ describe("in the dashboard", () => {
     expect(did.querySelector("a")!.getAttribute("href")).toBe("https://github.com/acme/mobile-app/pull/238#issuecomment-1001");
     await go(routeHref({ view: "change", projectId: "proj-mobile", taskId: "task-push" }));
     await wait(20);
-    expect(host.querySelector('[aria-label="Comments of this step"]')!.textContent).toMatch(/Not postedComment on yes.*never posted as a person/);
+    expect(host.querySelector('[aria-label="Comments of this step"]')!.textContent).toMatch(/Not postedComment on yes.*never posted with the server's own login/);
     store.stop();
   });
 });

@@ -128,7 +128,7 @@ describe("the agents", () => {
       expect(html.includes("Ask to change this")).toBe(admin);
     }
     expect(page({ view: "teamAgent", agentId: "pr-reviewer" }, true)).toContain("/workflow?ask=teamAgent:pr-reviewer");
-    expect(page({ view: "teamAgent", agentId: "agent-code-fixer" }, true)).toContain("an App that may write contents");
+    expect(page({ view: "teamAgent", agentId: "agent-code-fixer" }, true)).toContain("an App or token that may write contents");
   });
 
   it("shows a viewer the latest verdicts", () => {

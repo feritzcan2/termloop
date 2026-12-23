@@ -1,8 +1,9 @@
 import type { ResultFor } from "@termloop/contract/current";
+import type { GitHubToken } from "./github-token.js";
 
-/** The server's own GitHub App. Everyone reads its state; creating,
-    finishing and forgetting it need a full-scope connection, and the daemon
-    refuses them for any other. No secret ever reaches this browser. */
+/** The server's own GitHub App and its stored access tokens. Everyone reads
+    their state; every change needs a full-scope connection, and the daemon
+    refuses it for any other. The server never sends a secret here. */
 
 export type GitHubAppStatus = ResultFor<"githubApp.status">;
 export type GitHubAppProject = GitHubAppStatus["projects"][number];
@@ -22,6 +23,11 @@ export interface GitHubAppPort {
   begin(returnUrl: string, draft: GitHubAppDraft): Promise<GitHubAppResult<GitHubAppCreation>>;
   complete(returned: GitHubReturn): Promise<GitHubAppResult<null>>;
   remove(): Promise<GitHubAppResult<null>>;
+  /** Has the server check a token with GitHub and store it for the owner of
+      `repository`, in place of any earlier one. */
+  setToken(repository: string, token: string): Promise<GitHubAppResult<GitHubToken>>;
+  checkToken(owner: string): Promise<GitHubAppResult<GitHubToken>>;
+  removeToken(owner: string): Promise<GitHubAppResult<null>>;
 }
 
 export const GITHUB_APP_DEFAULT_NAME = "TermLoop Teams";

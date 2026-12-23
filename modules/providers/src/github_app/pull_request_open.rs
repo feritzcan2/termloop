@@ -1,13 +1,16 @@
-//! What a new branch of the server's own needs besides its push: whether the
-//! App may open pull requests, the repository's default branch, whether a
-//! branch exists, and the pull request itself. Always as the App, never as a
-//! person.
+//! What a new branch of the server's own needs besides its push: whether pull
+//! requests may be opened, the repository's default branch, whether a branch
+//! exists, and the pull request itself. Always as the App or with the owner's
+//! stored token, never with the server's personal login.
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::{AppAccess, GitHubAppConnection, GitHubAppFailure};
+use super::{
+    Acting, AppAccess, GitHubAppConnection, GitHubAppFailure, GitHubPermissionAccess,
+    GitHubPermissionState, GitHubTokenPermission,
+};
 use crate::GitHubRepository;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,13 +35,24 @@ impl GitHubAppConnection {
         repository: &GitHubRepository,
         timeout: Duration,
     ) -> Result<bool, GitHubAppFailure> {
-        let Some(app) = self.app()? else {
-            return Ok(false);
-        };
-        self.ask_again_soon(&app, repository, |found| found.pull_requests_write);
-        Ok(self
-            .installation(&app, repository, timeout)?
-            .is_some_and(|found| found.pull_requests_write && !found.suspended))
+        if let Some(app) = self.app()? {
+            self.ask_again_soon(&app, repository, |found| found.pull_requests_write);
+        }
+        match self.acting(repository, timeout)? {
+            Acting::App(_, found) => Ok(found.pull_requests_write && !found.suspended),
+            Acting::Token(token) => {
+                token.usable(self.api.now_epoch_ms())?;
+                match token.permission(
+                    repository,
+                    GitHubTokenPermission::PullRequests,
+                    GitHubPermissionAccess::Write,
+                ) {
+                    GitHubPermissionState::Missing => Err(GitHubAppFailure::TokenRefused),
+                    GitHubPermissionState::Works | GitHubPermissionState::Unknown => Ok(true),
+                }
+            }
+            Acting::Nobody => Ok(false),
+        }
     }
 
     pub fn default_branch(

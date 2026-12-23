@@ -10,7 +10,7 @@ export const GITHUB_APP_READ_METHODS = ["githubApp.status"] as const;
 /** The GitHub page's writes, kept apart from the dashboard's other lists so
     none widens another. Only a full-scope connection sends any of them, and
     the daemon refuses every one for a read-only device. */
-export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove"] as const;
+export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove", "githubToken.set", "githubToken.check", "githubToken.remove"] as const;
 
 export type GitHubAppMethod = (typeof GITHUB_APP_READ_METHODS)[number] | (typeof GITHUB_APP_ADMIN_METHODS)[number];
 
@@ -24,7 +24,7 @@ export function githubAppAllowed(method: string, connectionScope: AccessDeviceSc
 function githubAppFailure(error: unknown, what: string): Readonly<{ ok: false; message: string }> {
   if (!(error instanceof TermLoopControlError)) return { ok: false, message: `${what} could not be sent.` };
   if (error.code === "capabilityDenied") return { ok: false, message: "The server does not allow this device to do that." };
-  if (error.code === "methodNotFound") return { ok: false, message: "This server runs an older version without a GitHub App." };
+  if (error.code === "methodNotFound") return { ok: false, message: "This server runs an older version that cannot do this." };
   if (error.code === undefined || error.code === "serviceBusy") return { ok: false, message: "The server did not answer. Check the state here before trying again." };
   const detail = cleanLine(error.message, 600);
   return { ok: false, message: detail ? `${what} failed: ${detail}` : `${what} failed.` };
@@ -42,6 +42,7 @@ export function daemonGitHubApp(current: () => Live | null): GitHubAppPort {
       return githubAppFailure(error, what);
     }
   };
+  const token = (result: GitHubAppResult<ResultFor<"githubToken.set">>) => result.ok ? { ok: true, value: result.value.token } as const : result;
   const done = (result: GitHubAppResult<unknown>): GitHubAppResult<null> => result.ok ? { ok: true, value: null } : result;
   return {
     status: () => send("Reading the GitHub connection", "githubApp.status", {}),
@@ -51,5 +52,8 @@ export function daemonGitHubApp(current: () => Live | null): GitHubAppPort {
     },
     complete: async ({ code, state }) => done(await send("Finishing the GitHub App", "githubApp.complete", { code, state })),
     remove: async () => done(await send("Removing the GitHub App", "githubApp.remove", {})),
+    setToken: async (repository, secret) => token(await send("Adding the access token", "githubToken.set", { repository: repository.trim(), token: secret.trim() })),
+    checkToken: async (owner) => token(await send("Checking the access token", "githubToken.check", { owner })),
+    removeToken: async (owner) => done(await send("Removing the access token", "githubToken.remove", { owner })),
   };
 }

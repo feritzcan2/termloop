@@ -68,6 +68,7 @@ pub struct GitRunner {
     timeout: Duration,
     output_limit: usize,
     absolute_deadline: Option<termloop_platform::MonotonicDeadline>,
+    pub(crate) read_credential: Option<crate::GitHubReadCredential>,
 }
 
 impl std::fmt::Debug for GitRunner {
@@ -83,6 +84,7 @@ impl std::fmt::Debug for GitRunner {
                 "absolute_deadline",
                 &self.absolute_deadline.map(|_| "bounded"),
             )
+            .field("read_credential", &self.read_credential)
             .finish()
     }
 }
@@ -154,6 +156,7 @@ impl GitRunner {
             timeout: DEFAULT_TIMEOUT,
             output_limit: DEFAULT_OUTPUT_LIMIT,
             absolute_deadline: Some(deadline),
+            read_credential: None,
         })
     }
 
@@ -283,7 +286,7 @@ impl GitRunner {
 
     /// Runs one network-bound command with extra environment entries (for
     /// example a protocol allowlist). The values are fixed policy, never
-    /// secrets: credentials come only from the OS user's own Git helpers.
+    /// secrets: those go through [`Self::execute_prepared`].
     pub(crate) fn execute_with_environment<I, S>(
         &self,
         operation: GitOperation,

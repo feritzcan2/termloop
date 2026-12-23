@@ -25,6 +25,7 @@ use termloop_domain::{
     TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch, fold_case,
     github_pull_request_repository, valid_agent_work_instructions, valid_agent_work_title,
 };
+use termloop_providers::GitHubAppFailure;
 
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
@@ -34,8 +35,8 @@ use crate::runtime::playbook_evaluation::workspace::{
 };
 use crate::runtime::playbook_fixer::submission::{clean_summary, one_line};
 use crate::runtime::playbook_fixer::{
-    ChangeSubmissionRefusal, FIXER_SUBMISSIONS_MAX, GITHUB_APP_MISSING, GITHUB_UNAVAILABLE,
-    may_push_to,
+    ChangeSubmissionRefusal, FIXER_SUBMISSIONS_MAX, GITHUB_APP_MISSING, GITHUB_TOKEN_REJECTED,
+    GITHUB_UNAVAILABLE, may_push_to,
 };
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::task_source::OwnPullRequest;
@@ -58,6 +59,7 @@ const PROJECT_LIMIT: &str = "projectLimit";
 const BASE_BRANCH_NOT_TRACKED: &str = "baseBranchNotTracked";
 const TEAM_AGENT_CANNOT_WRITE: &str = "teamAgentCannotWrite";
 const REPOSITORY_UNAVAILABLE: &str = "repositoryUnavailable";
+const GITHUB_TOKEN_PULL_REQUESTS_READ: &str = "githubTokenPullRequestsRead";
 const GITHUB_APP_PULL_REQUESTS_READ: &str = "githubAppPullRequestsRead";
 const TOO_MANY_OPEN: &str = "tooManyOpen";
 const ALREADY_OVER: &str = "alreadyOver";
@@ -140,7 +142,7 @@ impl AgentWorkPreparation {
     }
 
     /// Blocking: GitHub, Git, and the container. Never call it under the core
-    /// lock. Nothing is built before GitHub said that the App may push the
+    /// lock. Nothing is built before GitHub said that this server may push the
     /// branch and open its pull request.
     pub fn prepare(self) -> PreparedAgentWork {
         PreparedAgentWork {
@@ -157,6 +159,10 @@ impl AgentWorkPreparation {
         match self.host.may_open_pull_requests(&repository) {
             Ok(true) => {}
             Ok(false) => return Err(Stop::Wait(GITHUB_APP_PULL_REQUESTS_READ)),
+            Err(GitHubAppFailure::TokenRejected) => return Err(Stop::Wait(GITHUB_TOKEN_REJECTED)),
+            Err(GitHubAppFailure::TokenRefused) => {
+                return Err(Stop::Wait(GITHUB_TOKEN_PULL_REQUESTS_READ));
+            }
             Err(_) => return Err(Stop::Wait(GITHUB_UNAVAILABLE)),
         }
         let name = format!("{}/{}", repository.owner, repository.name);

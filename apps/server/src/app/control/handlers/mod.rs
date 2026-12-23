@@ -34,7 +34,7 @@ pub(in crate::app) use git_host::{
     project_list_local_branches, project_worktree_change_list, project_worktree_diff,
     project_worktree_pre_image, project_worktree_summary,
 };
-pub(super) use github_app::github_app;
+pub(super) use github_app::{github_app, github_token};
 pub(in crate::app) use integration::{
     IntegrationStatusCache, integration_azure_devops_token_set, integration_status_list,
     load_azure_devops_credential,

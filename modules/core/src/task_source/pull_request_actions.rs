@@ -1,7 +1,8 @@
 //! Carrying out what a Playbook step does once it is answered.
 //!
 //! The one kind is a comment an admin wrote, posted on the Task's own pull
-//! request by the server's GitHub App and never by a person's login. It asks
+//! request by the server's GitHub App or with the access token an admin
+//! stored for the repository's owner, never by the server's own login. It asks
 //! for the same source, repository, and pull request that publishing verdicts
 //! does. An action never touches the answer or the Task's place.
 //!
@@ -48,16 +49,16 @@ pub trait PlaybookActionHost {
     -> Result<GitHubActor, GitHubWriteFailure>;
     fn create_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure>;
-    /// The comment App `app_id` wrote with this marker, `None` only when it
+    /// The comment `actor` wrote with this marker, `None` only when it
     /// surely is not there.
     fn find_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         marker: &str,
@@ -75,23 +76,23 @@ impl PlaybookActionHost for GitHubClient {
 
     fn create_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure> {
-        self.create_pull_request_comment(GitHubActor::App(app_id), repository, number, body)
+        self.create_pull_request_comment(actor, repository, number, body)
     }
 
     fn find_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         marker: &str,
         since_epoch_ms: u64,
     ) -> Result<Option<u64>, GitHubWriteFailure> {
-        self.find_pull_request_action_comment(app_id, repository, number, marker, since_epoch_ms)
+        self.find_pull_request_action_comment(actor, repository, number, marker, since_epoch_ms)
     }
 }
 
@@ -109,7 +110,8 @@ pub struct PlaybookActionPlan {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybookActionOutcome {
     Posted(u64),
-    /// Nothing was sent, and nothing can be until the App is installed.
+    /// Nothing was sent, and nothing can be until the App is installed or an
+    /// access token is stored.
     AppMissing,
     Failed {
         reason: PlaybookActionReason,
@@ -140,14 +142,14 @@ impl PlaybookActionPlan {
             reason: action_reason(publication_failure(failure)),
             may_exist,
         };
-        let app_id = match host.write_actor(&self.repository) {
-            Ok(GitHubActor::App(app_id)) => app_id,
+        let actor = match host.write_actor(&self.repository) {
             Ok(GitHubActor::Personal) => return PlaybookActionOutcome::AppMissing,
+            Ok(actor) => actor,
             Err(failure) => return failed(failure, self.before.unconfirmed),
         };
         if self.before.unconfirmed {
             match host.find_comment(
-                app_id,
+                actor,
                 &self.repository,
                 self.number,
                 &self.marker,
@@ -158,7 +160,7 @@ impl PlaybookActionPlan {
                 Err(failure) => return failed(failure, true),
             }
         }
-        match host.create_comment(app_id, &self.repository, self.number, &self.body) {
+        match host.create_comment(actor, &self.repository, self.number, &self.body) {
             Ok(comment_id) => PlaybookActionOutcome::Posted(comment_id),
             Err(failure) => failed(failure, may_have_posted(failure)),
         }

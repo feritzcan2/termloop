@@ -19,6 +19,7 @@ mod pull_request_verdict_comment;
 mod pull_request_verdicts;
 mod pull_request_watch;
 mod repository_pull_requests;
+mod stored_token_reads;
 mod tracked_branch_pull_requests;
 
 pub use claude_usage::{
@@ -32,8 +33,11 @@ pub use github_app::{
     GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
     GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection,
     GitHubAppContentsAccess, GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation,
-    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, LivePullRequest,
-    NewPullRequest, OpenedPullRequest,
+    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, GitHubPermissionAccess,
+    GitHubPermissionState, GitHubStoredToken, GitHubTokenAccount, GitHubTokenCheckFailure,
+    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck, GitHubTokenState,
+    GitHubTokenStatus, LivePullRequest, NewPullRequest, OpenedPullRequest,
+    stored_tokens_from_private_document, stored_tokens_to_private_document,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
@@ -716,6 +720,20 @@ impl GitHubClient {
         if queries.is_empty() || queries.len() > MAX_BATCH_QUERIES {
             return Err(ProviderFailure::ProviderFailure);
         }
+        if queries
+            .iter()
+            .any(|query| self.app.may_have_stored_token(&query.repository.owner))
+        {
+            return self.query_with_stored_tokens(queries, timeout.min(Duration::from_secs(8)));
+        }
+        self.query_as_one(queries, timeout)
+    }
+
+    fn query_as_one(
+        &self,
+        queries: &[PullRequestQuery],
+        timeout: Duration,
+    ) -> Result<Vec<PullRequestQueryResult>, ProviderFailure> {
         self.check_suppression()?;
         let result = self.query_by_owner(queries, timeout.min(Duration::from_secs(8)));
         let suppression_failure = result

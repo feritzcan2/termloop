@@ -1,7 +1,8 @@
-//! What pushing a commit as the App needs: the permission its installation
-//! has, the bot account it commits as, the pull request as GitHub has it
-//! now, and the credential of one push. Nothing here ever falls back to a
-//! person's login: without the App each of them fails.
+//! What pushing a commit as the App or with the owner's stored token needs:
+//! the permission to, the name it commits under, the pull request as GitHub
+//! has it now, and the credential of one push. Nothing here ever falls back to
+//! the server's personal login: without the App and a stored token each of
+//! them fails.
 
 use std::time::Duration;
 
@@ -12,13 +13,15 @@ use termloop_platform::{MonotonicDeadline, SecureSecret};
 use zeroize::Zeroizing;
 
 use super::{
-    AppAccess, GITHUB_APP_REQUEST_TIMEOUT, GitHubAppApiMethod, GitHubAppApiRequest,
-    GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure, INSTALLATION_ABSENT_TTL_MS,
-    Installation, ReadyApp, repository_key, status_failure, transport_failure,
+    Acting, AppAccess, GITHUB_APP_REQUEST_TIMEOUT, GitHubAppApiMethod, GitHubAppApiRequest,
+    GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure, GitHubPermissionAccess,
+    GitHubPermissionState, GitHubTokenPermission, INSTALLATION_ABSENT_TTL_MS, Installation,
+    ReadyApp, RepositoryToken, repository_key, transport_failure,
 };
 use crate::GitHubRepository;
 
-/// Whether the App may push to a repository.
+/// Whether the App or a stored token may push to a repository. A stored token
+/// that surely may not is a failure of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitHubAppContentsAccess {
     NoApp,
@@ -30,7 +33,13 @@ pub enum GitHubAppContentsAccess {
     Write,
 }
 
-/// The App's bot, as GitHub writes it on commits made on github.com.
+/// Who commits with a stored token: an agent, and nobody GitHub knows, so no
+/// commit is ever shown as the token owner's own work.
+const AGENT_NAME: &str = "TermLoop agent";
+const AGENT_EMAIL: &str = "agent@termloop.invalid";
+
+/// The App's bot, as GitHub writes it on commits made on github.com, or the
+/// agent identity of a stored token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubAppBotAuthor {
     pub name: String,
@@ -58,16 +67,34 @@ impl GitHubAppConnection {
         repository: &GitHubRepository,
         timeout: Duration,
     ) -> Result<GitHubAppContentsAccess, GitHubAppFailure> {
-        let Some(app) = self.app()? else {
-            return Ok(GitHubAppContentsAccess::NoApp);
-        };
-        self.ask_again_soon(&app, repository, |found| found.contents_write);
-        Ok(match self.installation(&app, repository, timeout)? {
-            None => GitHubAppContentsAccess::NotInstalled,
-            Some(found) if found.suspended => GitHubAppContentsAccess::Suspended,
-            Some(found) if found.contents_write => GitHubAppContentsAccess::Write,
-            Some(_) => GitHubAppContentsAccess::ReadOnly,
-        })
+        let app = self.app()?;
+        if let Some(app) = &app {
+            self.ask_again_soon(app, repository, |found| found.contents_write);
+        }
+        match self.acting(repository, timeout)? {
+            Acting::App(_, found) => Ok(if found.suspended {
+                GitHubAppContentsAccess::Suspended
+            } else if found.contents_write {
+                GitHubAppContentsAccess::Write
+            } else {
+                GitHubAppContentsAccess::ReadOnly
+            }),
+            Acting::Token(token) => {
+                token.usable(self.api.now_epoch_ms())?;
+                match token.permission(
+                    repository,
+                    GitHubTokenPermission::Contents,
+                    GitHubPermissionAccess::Write,
+                ) {
+                    GitHubPermissionState::Missing => Err(GitHubAppFailure::TokenRefused),
+                    GitHubPermissionState::Works | GitHubPermissionState::Unknown => {
+                        Ok(GitHubAppContentsAccess::Write)
+                    }
+                }
+            }
+            Acting::Nobody if app.is_some() => Ok(GitHubAppContentsAccess::NotInstalled),
+            Acting::Nobody => Ok(GitHubAppContentsAccess::NoApp),
+        }
     }
 
     /// Forgets an installation that lacked something a while ago.
@@ -95,7 +122,16 @@ impl GitHubAppConnection {
         repository: &GitHubRepository,
         timeout: Duration,
     ) -> Result<GitHubAppBotAuthor, GitHubAppFailure> {
-        let app = self.app()?.ok_or(GitHubAppFailure::Refused)?;
+        let app = match self.acting(repository, timeout)? {
+            Acting::App(app, _) => app,
+            Acting::Token(_) => {
+                return Ok(GitHubAppBotAuthor {
+                    name: AGENT_NAME.into(),
+                    email: AGENT_EMAIL.into(),
+                });
+            }
+            Acting::Nobody => return Err(GitHubAppFailure::Refused),
+        };
         let login = format!("{}[bot]", app.identity.slug);
         let known = app.cache().bot_user_id;
         let id = match known {
@@ -168,20 +204,43 @@ impl GitHubAppConnection {
         })
     }
 
-    /// The `Authorization` value of a Git push to `repository` and to no
-    /// other: `basic` over a short-lived token that may only write contents.
+    /// The `Authorization` value of a Git push to `repository`: `basic` over
+    /// the App's short-lived token that may only write this repository's
+    /// contents, or over the owner's stored token.
     pub fn push_authorization(
         &self,
         repository: &GitHubRepository,
         timeout: Duration,
     ) -> Result<SecureSecret, GitHubAppFailure> {
-        let token = self
-            .repository_token(repository, AppAccess::ContentsWrite, timeout)?
-            .ok_or(GitHubAppFailure::Refused)?;
+        self.git_authorization(repository, AppAccess::ContentsWrite, timeout)?
+            .ok_or(GitHubAppFailure::Refused)
+    }
+
+    /// The `Authorization` value of a Git clone or fetch of `repository`.
+    /// `None`: nobody but the OS user's own Git credential helpers acts there.
+    /// Blocking; never call under the core lock.
+    pub fn fetch_authorization(
+        &self,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Result<Option<SecureSecret>, GitHubAppFailure> {
+        self.git_authorization(repository, AppAccess::CommitCompare, timeout)
+    }
+
+    fn git_authorization(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        timeout: Duration,
+    ) -> Result<Option<SecureSecret>, GitHubAppFailure> {
+        let Some(token) = self.repository_token(repository, access, timeout)? else {
+            return Ok(None);
+        };
         let mut plain = Zeroizing::new(b"x-access-token:".to_vec());
         plain.extend_from_slice(token.secret().expose());
         let encoded = Zeroizing::new(STANDARD.encode(plain.as_slice()));
         SecureSecret::new(format!("basic {}", encoded.as_str()).into_bytes())
+            .map(Some)
             .ok_or(GitHubAppFailure::Malformed)
     }
 
@@ -213,16 +272,34 @@ impl GitHubAppConnection {
         body: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<Value, GitHubAppFailure> {
+        let expected = if body.is_some() { 201 } else { 200 };
+        let (token, response) =
+            self.answer_as_installation(repository, access, path, body, timeout)?;
+        if response.status != expected {
+            return Err(token.status_failure(response.status));
+        }
+        serde_json::from_slice(&response.body).map_err(|_| GitHubAppFailure::Malformed)
+    }
+
+    /// The same request with whatever GitHub answered.
+    pub(super) fn answer_as_installation(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        path: String,
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<(RepositoryToken, GitHubAppApiResponse), GitHubAppFailure> {
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
-        let (method, expected) = match body {
-            None => (GitHubAppApiMethod::Get, 200),
-            Some(_) => (GitHubAppApiMethod::Post, 201),
+        let method = match body {
+            None => GitHubAppApiMethod::Get,
+            Some(_) => GitHubAppApiMethod::Post,
         };
         let token = self
             .repository_token(repository, access, timeout)?
             .ok_or(GitHubAppFailure::Refused)?;
         let remaining = deadline.remaining().ok_or(GitHubAppFailure::Timeout)?;
-        let response: GitHubAppApiResponse = self
+        let response = self
             .api
             .send(
                 &GitHubAppApiRequest {
@@ -237,13 +314,18 @@ impl GitHubAppConnection {
         if response.rate_limited {
             return Err(GitHubAppFailure::RateLimited);
         }
-        if response.status != expected {
-            if response.status == 401 {
-                token.forget();
+        match response.status {
+            401 => token.forget(),
+            403 if response
+                .message()
+                .is_some_and(|message| message.starts_with("Resource not accessible")) =>
+            {
+                token.refused();
             }
-            return Err(status_failure(response.status));
+            200 | 201 => token.worked(),
+            _ => {}
         }
-        serde_json::from_slice(&response.body).map_err(|_| GitHubAppFailure::Malformed)
+        Ok((token, response))
     }
 }
 

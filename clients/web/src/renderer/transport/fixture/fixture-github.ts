@@ -1,4 +1,5 @@
 import type { GitHubAppPort, GitHubAppResult, GitHubAppStatus } from "../../state/github-app.js";
+import { ownerOf, tokenFor, type GitHubToken } from "../../state/github-token.js";
 
 export const FIXTURE_GITHUB_APP: GitHubAppStatus = {
   state: "connected",
@@ -15,20 +16,69 @@ export const FIXTURE_GITHUB_APP: GitHubAppStatus = {
   ],
 };
 
-/** The GitHub page against nothing: an App that an admin can remove, and no
-    GitHub to create another on. */
+/** A stored token as the server would report it. One that says "missing" may
+    not write commit statuses. */
+export function fixtureToken(repository: string, secret: string, now: number): GitHubToken {
+  const owner = ownerOf(repository) ?? "acme";
+  const name = repository.trim().replace(/^https:\/\/github\.com\//i, "");
+  return {
+    owner, accountLogin: "ayse-demir", kind: secret.startsWith("ghp_") ? "classic" : "fineGrained",
+    addedAtEpochMs: now, expiresAtEpochMs: now + 90 * 86_400_000, state: "accepted",
+    repositories: name.includes("/") ? [{ repository: name, permissions: [
+      { permission: "contents", access: "read", state: "works" },
+      { permission: "contents", access: "write", state: "unknown" },
+      { permission: "pullRequests", access: "read", state: "works" },
+      { permission: "pullRequests", access: "write", state: "unknown" },
+      { permission: "commitStatuses", access: "read", state: secret.includes("missing") ? "missing" : "works" },
+      { permission: "commitStatuses", access: "write", state: secret.includes("missing") ? "missing" : "unknown" },
+      { permission: "checks", access: "read", state: "works" },
+      { permission: "actions", access: "read", state: "works" },
+      { permission: "workflows", access: "write", state: "unknown" },
+    ] }] : [],
+  };
+}
+
+/** The GitHub page against nothing: an App that an admin can remove, no
+    GitHub to create another on, and any token accepted unless it says
+    "rejected". */
 export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
   let status = FIXTURE_GITHUB_APP;
   const settle = <T>(value: GitHubAppResult<T>) => new Promise<GitHubAppResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   const refused = { ok: false, message: "This device can only view." } as const;
   const sample = { ok: false, message: "This is sample data; there is no server to create a GitHub App for." } as const;
+  const withTokens = (tokens: readonly GitHubToken[]) => {
+    const { tokens: _, ...rest } = status;
+    const projects = rest.projects.map(({ actsAs: _actsAs, ...project }) => {
+      const owner = project.repository ? ownerOf(project.repository) : null;
+      const byToken = project.installation === "notInstalled" && tokens.some((token) => token.owner === owner);
+      return byToken ? { ...project, actsAs: "token" as const } : project;
+    });
+    status = { ...rest, projects, ...(tokens.length ? { tokens: [...tokens] } : {}) };
+  };
+  const others = (owner: string) => (status.tokens ?? []).filter((token) => token.owner !== owner);
   return {
+    setToken: (repository, secret) => {
+      if (!admin) return settle(refused);
+      if (secret.includes("rejected")) return settle({ ok: false, message: "Adding the access token failed: GitHub does not accept this access token. It may be mistyped, revoked, or expired. Create a new one and add it" });
+      const token = fixtureToken(repository, secret, Date.now());
+      withTokens([...others(token.owner), token]);
+      return settle({ ok: true, value: token });
+    },
+    checkToken: (owner) => {
+      const token = tokenFor(status, owner);
+      return settle(!admin ? refused : token ? { ok: true, value: token } : { ok: false, message: "No access token is stored for this owner." });
+    },
+    removeToken: (owner) => {
+      if (!admin) return settle(refused);
+      withTokens(others(owner));
+      return settle({ ok: true, value: null });
+    },
     status: () => settle({ ok: true, value: status }),
     begin: () => settle(admin ? sample : refused),
     complete: () => settle(admin ? sample : refused),
     remove: () => {
       if (!admin) return settle(refused);
-      status = { state: "notConfigured", projects: [] };
+      status = { state: "notConfigured", projects: [], ...(status.tokens ? { tokens: status.tokens } : {}) };
       return settle({ ok: true, value: null });
     },
   };

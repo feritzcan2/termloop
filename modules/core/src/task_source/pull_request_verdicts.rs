@@ -44,7 +44,8 @@ use sha2::{Digest, Sha256};
 use termloop_domain::{
     IssueLink, IssueLinkProvider, PlaybookPosition, PlaybookStepEvaluator, PlaybookStepVerdict,
     PublishedVerdictState, PublishedVerdictStatus, PullRequestVerdictPublication,
-    TaskSourceConfiguration, TaskSourceProvider, github_pull_request_repository, valid_commit_oid,
+    TaskSourceConfiguration, TaskSourceProvider, VerdictCommentAuthor,
+    github_pull_request_repository, valid_commit_oid,
 };
 use termloop_providers::{
     CommitStatusState, CommitStatusWrite, GitHubActor, GitHubClient, GitHubRepository,
@@ -260,7 +261,7 @@ impl std::fmt::Debug for VerdictPublicationPass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WrittenComment {
     comment_id: u64,
-    app_id: Option<u64>,
+    author: VerdictCommentAuthor,
     digest: String,
 }
 
@@ -388,11 +389,12 @@ fn execute_plan(
     let Some(comment) = &plan.comment else {
         return outcome;
     };
-    let app_id = match actor {
-        GitHubActor::Personal => None,
-        GitHubActor::App(app_id) => Some(app_id),
+    let author = match actor {
+        GitHubActor::Personal => VerdictCommentAuthor::Personal,
+        GitHubActor::App(app_id) => VerdictCommentAuthor::App(app_id),
+        GitHubActor::Token(account_id) => VerdictCommentAuthor::Account(account_id),
     };
-    let own_comment = comment.record.comment_of(app_id);
+    let own_comment = comment.record.comment_of(author);
     let result = match own_comment {
         Some(comment_id) => host
             .update_pull_request_comment(actor, &plan.repository, comment_id, &comment.body)
@@ -405,7 +407,7 @@ fn execute_plan(
         Ok(comment_id) => {
             outcome.comment = Some(WrittenComment {
                 comment_id,
-                app_id,
+                author,
                 digest: comment.digest.clone(),
             });
         }
@@ -901,7 +903,7 @@ impl CoreRuntime {
             record.record_status(status.clone());
         }
         if let Some(comment) = &outcome.comment {
-            record.record_comment(comment.app_id, comment.comment_id, comment.digest.clone());
+            record.record_comment(comment.author, comment.comment_id, comment.digest.clone());
         }
         if let Some(comment_id) = outcome.comment_gone {
             record.forget_comment(comment_id);

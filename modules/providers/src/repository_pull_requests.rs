@@ -39,6 +39,9 @@ impl GitHubClient {
         filter: RepositoryPullRequestFilter,
         timeout: Duration,
     ) -> Result<RepositoryPullRequestList, ProviderFailure> {
+        if let Some((client, timeout)) = self.with_stored_token(repository, timeout)? {
+            return client.list_repository_pull_requests(repository, filter, timeout);
+        }
         self.check_suppression()?;
         let result = self.list_repository_pull_requests_unsuppressed(
             repository,

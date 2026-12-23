@@ -2,7 +2,7 @@ use super::*;
 use termloop_domain::{
     IssueLink, IssueLinkProvider, IssueLinkSyncAuthority, ProjectRecord, TaskSourceBoardSelection,
     TaskSourceBranchNaming, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
-    TaskSourceScope,
+    TaskSourceScope, VerdictCommentAuthor,
 };
 
 fn source(id: &str) -> TaskSourceConfiguration {
@@ -936,6 +936,7 @@ fn publication(task_id: &str) -> termloop_domain::PullRequestVerdictPublication 
         task_id: task_id.into(),
         comment_id: Some(4242),
         comment_app_id: None,
+        comment_account_id: None,
         earlier_comment: None,
         comment_digest: Some("c".repeat(64)),
         statuses: vec![termloop_domain::PublishedVerdictStatus {
@@ -951,8 +952,19 @@ fn a_publication_from_before_the_github_app_is_the_personal_logins_and_unchanged
     let stored = r#"{"taskId":"task-1","commentId":7}"#;
     let publication: termloop_domain::PullRequestVerdictPublication =
         serde_json::from_str(stored).unwrap();
-    assert_eq!(publication.comment_of(None), Some(7));
-    assert_eq!(publication.comment_of(Some(42)), None);
+    assert_eq!(
+        publication.comment_of(VerdictCommentAuthor::Personal),
+        Some(7)
+    );
+    assert_eq!(publication.comment_of(VerdictCommentAuthor::App(42)), None);
+    // Nor is one that a stored access token wrote mistaken for it.
+    let mut by_token = publication.clone();
+    by_token.record_comment(VerdictCommentAuthor::Account(42), 9, "a".repeat(64));
+    let written = serde_json::to_string(&by_token).unwrap();
+    assert_eq!(
+        serde_json::from_str::<termloop_domain::PullRequestVerdictPublication>(&written).unwrap(),
+        by_token
+    );
     assert_eq!(serde_json::to_string(&publication).unwrap(), stored);
 }
 

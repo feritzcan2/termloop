@@ -311,6 +311,11 @@ fn default_tracing_filter() -> String {
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tracing_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_tracing_filter()));
+    // Its trace lines hold whole control messages, and with them secrets.
+    let tracing_filter = ["tungstenite=info", "tokio_tungstenite=info"]
+        .into_iter()
+        .filter_map(|directive| directive.parse().ok())
+        .fold(tracing_filter, tracing_subscriber::EnvFilter::add_directive);
     tracing_subscriber::fmt()
         .with_env_filter(tracing_filter)
         .with_writer(std::io::stderr)
@@ -482,9 +487,13 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = core.configure_github_app(&state_directory) {
         tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
     }
-    core.configure_evaluation_workspaces(Arc::new(termloop_core::EvaluationWorktrees::new(
-        &state_directory,
-    )));
+    if let Err(error) = core.configure_github_tokens(&state_directory) {
+        tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
+    }
+    core.configure_evaluation_workspaces(Arc::new(
+        termloop_core::EvaluationWorktrees::new(&state_directory)
+            .with_github(core.github_app_connection()),
+    ));
     core.configure_evaluation_ci_results();
     let run_containers = playbook_run_command::container_runtime(&state_directory);
     core.configure_run_containers(run_containers.clone());

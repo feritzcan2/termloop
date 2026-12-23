@@ -78,6 +78,16 @@ impl ChangeHost for FakeWorkHost {
     ) -> Result<PushTarget, GitHubAppFailure> {
         self.pushes.push_target(repository, branch)
     }
+
+    fn bypasses_protection(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+        exists: bool,
+    ) -> Result<bool, GitHubAppFailure> {
+        assert!(!exists, "the branch is new");
+        self.pushes.bypasses_protection(repository, branch, exists)
+    }
 }
 
 impl WorkHost for FakeWorkHost {
@@ -273,6 +283,13 @@ fn a_change_the_project_forbids_or_a_run_that_ended_pushes_nothing() {
     assert_eq!(
         submission.execute(|| true).unwrap_err().kind,
         AgentWorkFailure::PushRefused
+    );
+    *fixture.host.access.lock().unwrap() = GitHubAppContentsAccess::Write;
+    std::fs::remove_dir_all(fixture.root.join("workspace/.github")).unwrap();
+    *fixture.host.protected.lock().unwrap() = true;
+    assert_eq!(
+        submission.execute(|| true).unwrap_err().kind,
+        AgentWorkFailure::BranchRefused
     );
     assert!(!exists(&fixture, BRANCH));
 }

@@ -6,12 +6,19 @@
 //! or a log. A stored document that cannot be used is never treated as "no
 //! App": that would quietly put a person's name on the App's writes.
 
+pub(crate) mod git_access;
 mod setup;
+mod stored_tokens;
 
 pub(crate) use setup::GitHubAppSetup;
 pub use setup::{
     GITHUB_APP_STATE_TTL_MS, GitHubAppCompletion, GitHubAppRefusal, GitHubAppRemoval,
     GitHubAppStatusPlan,
+};
+
+pub use stored_tokens::{
+    GITHUB_TOKENS_DIRECTORY, GitHubTokenAddition, GitHubTokenRecheck, GitHubTokenRefusal,
+    GitHubTokenRemoval, GitHubTokenStore, GitHubTokenStoreError,
 };
 
 use std::path::{Path, PathBuf};

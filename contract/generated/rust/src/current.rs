@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9a180d32eaae980809a257fec42837d3f52c9c339c0e8d83e01a81e7793e89ca";
+    "sha256:53b2a866d2c5459f83a327cc4998d434f2a4b35f4af79729becd7322e1aa1ce6";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -467,6 +467,9 @@ pub const METHODS: &[&str] = &[
     "githubApp.begin",
     "githubApp.complete",
     "githubApp.remove",
+    "githubToken.set",
+    "githubToken.check",
+    "githubToken.remove",
     "integration.statusList",
     "integration.azureDevOpsTokenSet",
     "gitHost.pullRequestDiff",
@@ -2174,6 +2177,12 @@ pub enum AgentWorkWaitReason {
     GithubAppContentsRead,
     #[serde(rename = "githubAppPullRequestsRead")]
     GithubAppPullRequestsRead,
+    #[serde(rename = "githubTokenRejected")]
+    GithubTokenRejected,
+    #[serde(rename = "githubTokenContentsRead")]
+    GithubTokenContentsRead,
+    #[serde(rename = "githubTokenPullRequestsRead")]
+    GithubTokenPullRequestsRead,
     #[serde(rename = "githubUnavailable")]
     GithubUnavailable,
     #[serde(rename = "repositoryUnavailable")]
@@ -5674,7 +5683,7 @@ pub enum ProtocolErrorDetails {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ControlRequest {
     pub id: String,
@@ -5683,6 +5692,19 @@ pub struct ControlRequest {
     pub token: String,
     pub method: String,
     pub params: serde_json::Value,
+}
+
+impl std::fmt::Debug for ControlRequest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ControlRequest")
+            .field("id", &self.id)
+            .field("protocol_version", &self.protocol_version)
+            .field("token", &"<redacted>")
+            .field("method", &self.method)
+            .field("params", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9778,6 +9800,10 @@ pub enum PlaybookFixerWaitReason {
     GithubAppSuspended,
     #[serde(rename = "githubAppContentsRead")]
     GithubAppContentsRead,
+    #[serde(rename = "githubTokenRejected")]
+    GithubTokenRejected,
+    #[serde(rename = "githubTokenContentsRead")]
+    GithubTokenContentsRead,
     #[serde(rename = "githubUnavailable")]
     GithubUnavailable,
     #[serde(rename = "pullRequestRefused")]
@@ -10861,6 +10887,18 @@ pub struct GitHubAppProjectDto {
     pub reason: Option<GitHubAppUnknownReason>,
     #[serde(rename = "contentsPermission", skip_serializing_if = "Option::is_none")]
     pub contents_permission: Option<GitHubAppContentsPermission>,
+    #[serde(rename = "actsAs", skip_serializing_if = "Option::is_none")]
+    pub acts_as: Option<GitHubActorKind>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubActorKind {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "token")]
+    Token,
+    #[serde(rename = "personal")]
+    Personal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -10878,6 +10916,135 @@ pub struct GitHubAppStatusResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub app: Option<GitHubAppDto>,
     pub projects: Vec<GitHubAppProjectDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<GitHubTokenDto>>,
+    #[serde(rename = "tokensUnreadable", skip_serializing_if = "Option::is_none")]
+    pub tokens_unreadable: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubTokenKind {
+    #[serde(rename = "fineGrained")]
+    FineGrained,
+    #[serde(rename = "classic")]
+    Classic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubTokenState {
+    #[serde(rename = "accepted")]
+    Accepted,
+    #[serde(rename = "rejected")]
+    Rejected,
+    #[serde(rename = "expired")]
+    Expired,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubTokenPermission {
+    #[serde(rename = "contents")]
+    Contents,
+    #[serde(rename = "pullRequests")]
+    PullRequests,
+    #[serde(rename = "commitStatuses")]
+    CommitStatuses,
+    #[serde(rename = "checks")]
+    Checks,
+    #[serde(rename = "actions")]
+    Actions,
+    #[serde(rename = "workflows")]
+    Workflows,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubPermissionAccess {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubPermissionState {
+    #[serde(rename = "works")]
+    Works,
+    #[serde(rename = "missing")]
+    Missing,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenPermissionDto {
+    pub permission: GitHubTokenPermission,
+    pub access: GitHubPermissionAccess,
+    pub state: GitHubPermissionState,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenRepositoryDto {
+    pub repository: String,
+    pub permissions: Vec<GitHubTokenPermissionDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenDto {
+    pub owner: String,
+    #[serde(rename = "accountLogin")]
+    pub account_login: String,
+    pub kind: GitHubTokenKind,
+    #[serde(rename = "addedAtEpochMs")]
+    pub added_at_epoch_ms: u64,
+    #[serde(rename = "expiresAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub expires_at_epoch_ms: Option<u64>,
+    pub state: GitHubTokenState,
+    pub repositories: Vec<GitHubTokenRepositoryDto>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenSetParams {
+    pub repository: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for GitHubTokenSetParams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GitHubTokenSetParams")
+            .field("repository", &self.repository)
+            .field("token", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenCheckParams {
+    pub owner: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenResult {
+    pub token: GitHubTokenDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenRemoveParams {
+    pub owner: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenRemoveResult {
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12235,6 +12402,12 @@ pub type GithubAppCompleteParams = GitHubAppCompleteParams;
 pub type GithubAppCompleteResult = GitHubAppCompleteResult;
 pub type GithubAppRemoveParams = EmptyParams;
 pub type GithubAppRemoveResult = GitHubAppRemoveResult;
+pub type GithubTokenSetParams = GitHubTokenSetParams;
+pub type GithubTokenSetResult = GitHubTokenResult;
+pub type GithubTokenCheckParams = GitHubTokenCheckParams;
+pub type GithubTokenCheckResult = GitHubTokenResult;
+pub type GithubTokenRemoveParams = GitHubTokenRemoveParams;
+pub type GithubTokenRemoveResult = GitHubTokenRemoveResult;
 pub type AgentLibraryGetParams = EmptyParams;
 pub type AgentLibraryGetResult = AgentLibraryResult;
 pub type AgentForkSettingsGetParams = EmptyParams;
@@ -13065,6 +13238,9 @@ fn validate_method(value: &Value) -> bool {
             "githubApp.begin",
             "githubApp.complete",
             "githubApp.remove",
+            "githubToken.set",
+            "githubToken.check",
+            "githubToken.remove",
             "integration.statusList",
             "integration.azureDevOpsTokenSet",
             "gitHost.pullRequestDiff",
@@ -16413,6 +16589,9 @@ fn validate_agent_work_wait_reason(value: &Value) -> bool {
             "githubAppSuspended",
             "githubAppContentsRead",
             "githubAppPullRequestsRead",
+            "githubTokenRejected",
+            "githubTokenContentsRead",
+            "githubTokenPullRequestsRead",
             "githubUnavailable",
             "repositoryUnavailable",
             "workspaceFailed",
@@ -36983,6 +37162,8 @@ fn validate_playbook_fixer_wait_reason(value: &Value) -> bool {
             "githubAppNotInstalled",
             "githubAppSuspended",
             "githubAppContentsRead",
+            "githubTokenRejected",
+            "githubTokenContentsRead",
             "githubUnavailable",
             "pullRequestRefused",
         ]
@@ -40304,6 +40485,9 @@ fn validate_github_app_project_dto(value: &Value) -> bool {
             && object
                 .get("contentsPermission")
                 .is_none_or(|field| validate_github_app_contents_permission(field))
+            && object
+                .get("actsAs")
+                .is_none_or(|field| validate_github_actor_kind(field))
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -40312,10 +40496,26 @@ fn validate_github_app_project_dto(value: &Value) -> bool {
                     "installation",
                     "reason",
                     "contentsPermission",
+                    "actsAs",
                 ]
                 .contains(&key.as_str())
             })
     })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_actor_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["app", "token", "personal"].contains(&text))
 }
 
 #[allow(
@@ -40357,9 +40557,318 @@ fn validate_github_app_status_result(value: &Value) -> bool {
                         .all(|item| validate_github_app_project_dto(item))
                 })
             })
+            && object.get("tokens").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 100 && items.iter().all(|item| validate_github_token_dto(item))
+                })
+            })
+            && object
+                .get("tokensUnreadable")
+                .is_none_or(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                ["state", "app", "projects", "tokens", "tokensUnreadable"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["fineGrained", "classic"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["accepted", "rejected", "expired"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_permission(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "contents",
+            "pullRequests",
+            "commitStatuses",
+            "checks",
+            "actions",
+            "workflows",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_permission_access(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["read", "write"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_permission_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["works", "missing", "unknown"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_permission_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("permission")
+            .is_some_and(|field| validate_github_token_permission(field))
+            && object
+                .get("access")
+                .is_some_and(|field| validate_github_permission_access(field))
+            && object
+                .get("state")
+                .is_some_and(|field| validate_github_permission_state(field))
             && object
                 .keys()
-                .all(|key| ["state", "app", "projects"].contains(&key.as_str()))
+                .all(|key| ["permission", "access", "state"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_repository_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("repository").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 201)
+        }) && object.get("permissions").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 20
+                    && items
+                        .iter()
+                        .all(|item| validate_github_token_permission_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["repository", "permissions"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("owner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("accountLogin").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object
+            .get("kind")
+            .is_some_and(|field| validate_github_token_kind(field))
+            && object.get("addedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("expiresAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("state")
+                .is_some_and(|field| validate_github_token_state(field))
+            && object.get("repositories").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| validate_github_token_repository_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "owner",
+                    "accountLogin",
+                    "kind",
+                    "addedAtEpochMs",
+                    "expiresAtEpochMs",
+                    "state",
+                    "repositories",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_set_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("repository").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("token").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object
+            .keys()
+            .all(|key| ["repository", "token"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_check_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("owner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 39)
+        }) && object.get("repository").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["owner", "repository"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("token")
+            .is_some_and(|field| validate_github_token_dto(field))
+            && object.keys().all(|key| ["token"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_remove_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("owner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 39)
+        }) && object.keys().all(|key| ["owner"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_remove_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("removed")
+            .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| ["removed"].contains(&key.as_str()))
     })
 }
 
@@ -44891,6 +45400,18 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GithubAppRemoveParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
         }
+        "githubToken.set" => {
+            serde_json::from_value::<GithubTokenSetParams>(params.clone()).is_ok()
+                && validate_github_token_set_params(params)
+        }
+        "githubToken.check" => {
+            serde_json::from_value::<GithubTokenCheckParams>(params.clone()).is_ok()
+                && validate_github_token_check_params(params)
+        }
+        "githubToken.remove" => {
+            serde_json::from_value::<GithubTokenRemoveParams>(params.clone()).is_ok()
+                && validate_github_token_remove_params(params)
+        }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListParams>(params.clone()).is_ok()
                 && validate_integration_status_list_params(params)
@@ -45968,6 +46489,18 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "githubApp.remove" => {
             serde_json::from_value::<GithubAppRemoveResult>(result.clone()).is_ok()
                 && validate_github_app_remove_result(result)
+        }
+        "githubToken.set" => {
+            serde_json::from_value::<GithubTokenSetResult>(result.clone()).is_ok()
+                && validate_github_token_result(result)
+        }
+        "githubToken.check" => {
+            serde_json::from_value::<GithubTokenCheckResult>(result.clone()).is_ok()
+                && validate_github_token_result(result)
+        }
+        "githubToken.remove" => {
+            serde_json::from_value::<GithubTokenRemoveResult>(result.clone()).is_ok()
+                && validate_github_token_remove_result(result)
         }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListResult>(result.clone()).is_ok()

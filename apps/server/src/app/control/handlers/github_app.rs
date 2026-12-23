@@ -1,10 +1,11 @@
-//! `githubApp.*`: the server's own GitHub App. GitHub and file work runs on
+//! `githubApp.*`: the server's own GitHub App, and `githubToken.*`: the access
+//! tokens an admin stored for repository owners. GitHub and file work runs on
 //! blocking workers, never under the core lock; a closed connection does not
-//! stop a completion between GitHub's answer and the stored key.
+//! stop one between GitHub's answer and the stored secret.
 
 use serde_json::Value;
 use termloop_core::CoreError;
-use termloop_core::github_app::GitHubAppRefusal;
+use termloop_core::github_app::{GitHubAppRefusal, GitHubTokenRefusal};
 
 use super::super::super::{AppState, current_epoch_ms};
 
@@ -44,4 +45,30 @@ pub(in crate::app::control) async fn github_app(
             blocking(move || Ok(status.observe())).await
         }
     }
+}
+
+pub(in crate::app::control) async fn github_token(
+    method: &str,
+    params: Value,
+    state: &AppState,
+) -> Result<Value, CoreError> {
+    let core = state.core.lock().await;
+    let work: Box<dyn FnOnce() -> Result<Value, CoreError> + Send> = match method {
+        "githubToken.set" => {
+            let addition = core.plan_github_token_addition(params)?;
+            Box::new(move || addition.execute())
+        }
+        "githubToken.check" => {
+            let recheck = core.plan_github_token_recheck(&params)?;
+            Box::new(move || recheck.execute())
+        }
+        _ => {
+            let removal = core.plan_github_token_removal(&params)?;
+            Box::new(move || removal.execute())
+        }
+    };
+    drop(core);
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| CoreError::GitHubTokenRefused(GitHubTokenRefusal::Unavailable))?
 }

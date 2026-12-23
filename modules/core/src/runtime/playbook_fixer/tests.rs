@@ -250,6 +250,54 @@ fn a_blocked_verdict_starts_one_run_with_the_judges_finding() {
 }
 
 #[test]
+fn a_stored_github_token_reaches_no_agent_and_no_container() {
+    use termloop_providers::github_app_test_support::{
+        FakeGitHubAppApi, TEST_ACCESS_TOKEN, answer_to_ada,
+    };
+    let mut fixing = Fixing::new();
+    let app =
+        termloop_providers::GitHubAppConnection::with_api(FakeGitHubAppApi::new(answer_to_ada));
+    let github = termloop_providers::GitHubClient::new(fixing.run.root.join("processes"));
+    fixing.run.runtime.github_client = Some(github.with_app(app));
+    let state = fixing.run.root.join("token-state");
+    std::fs::create_dir_all(&state).unwrap();
+    fixing.run.runtime.configure_github_tokens(&state).unwrap();
+    let params = json!({ "repository": "acme/widgets", "token": TEST_ACCESS_TOKEN });
+    fixing
+        .run
+        .runtime
+        .plan_github_token_addition(params)
+        .unwrap()
+        .execute()
+        .unwrap();
+
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    let (_, plan) = fixing.start();
+    let environment = plan
+        .launch
+        .environment()
+        .entries()
+        .map(|(key, value)| format!("{key:?}={value:?}"))
+        .collect::<Vec<_>>();
+    let calls = fixing.run.cli.calls.lock().unwrap().clone();
+    assert!(!calls.is_empty());
+    for given in environment
+        .iter()
+        .chain(plan.launch.args())
+        .chain(calls.iter().flatten())
+    {
+        assert!(!given.contains(TEST_ACCESS_TOKEN), "{given}");
+    }
+    assert!(
+        !plan
+            .launch
+            .delivered_prompt()
+            .unwrap()
+            .contains(TEST_ACCESS_TOKEN)
+    );
+}
+
+#[test]
 fn only_a_blocked_verdict_of_a_step_with_a_fixer_asks_for_one() {
     let mut fixing = Fixing::new();
     fixing.judge(PlaybookStepVerdict::Waiting);
@@ -288,6 +336,14 @@ fn a_fixer_that_lacks_something_waits_with_a_typed_reason_and_spends_nothing() {
             > termloop_platform::current_epoch_ms()
     );
     *fixing.host.access.lock().unwrap() = GitHubAppContentsAccess::Write;
+    for (failure, reason) in [
+        (GitHubAppFailure::TokenRejected, GITHUB_TOKEN_REJECTED),
+        (GitHubAppFailure::TokenRefused, GITHUB_TOKEN_CONTENTS_READ),
+    ] {
+        *fixing.host.token_failure.lock().unwrap() = Some(failure);
+        assert_eq!(fixing.waits_after_a_try(), reason);
+    }
+    *fixing.host.token_failure.lock().unwrap() = None;
     fixing.host.live.lock().unwrap().open = false;
     assert_eq!(fixing.waits_after_a_try(), PULL_REQUEST_REFUSED);
     fixing.host.live.lock().unwrap().open = true;

@@ -18,6 +18,7 @@ import { updatePublishResults } from "./project-settings.js";
     any of them, and the daemon refuses every one for a read-only device. */
 export const PROJECT_SETUP_METHODS = [
   "integration.statusList",
+  "githubApp.status",
   "agent.capabilityList",
   "agent.authStatusList",
   "project.cloneGitHubRepository",
@@ -105,12 +106,13 @@ export function daemonProjectSetup(
   return {
     readiness: () => attempt("Reading the server's setup", async () => {
       const client = calls();
-      const [integrations, capabilities, auth] = await Promise.all([
+      const [integrations, github, capabilities, auth] = await Promise.all([
         settled(() => client.call("integration.statusList", { refresh: true })),
+        settled(() => client.call("githubApp.status", {})),
         client.call("agent.capabilityList", {}),
         settled(() => client.call("agent.authStatusList", {})),
       ]);
-      return { github: githubCheck(integrations?.integrations ?? null), agents: agentChoices(capabilities, auth) };
+      return { github: githubCheck(integrations?.integrations ?? null, github), agents: agentChoices(capabilities, auth) };
     }),
     cloneRepository: (repository) => attempt("Adding the repository", async () => {
       const project = await calls().call("project.cloneGitHubRepository", { repository });

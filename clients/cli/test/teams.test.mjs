@@ -285,6 +285,14 @@ function statusResponses(overrides = {}) {
   };
 }
 
+test("teams status counts the access token stored for the repository's owner", async () => {
+  const token = { owner: "Acme", accountLogin: "ada", kind: "fineGrained", addedAtEpochMs: 1, state: "accepted", repositories: [] };
+  const status = async (tokens) => (await runTeams(fakeClient(statusResponses({ "githubApp.status": { state: "notConfigured", projects: [], tokens } })), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile)).human;
+  assert.match(await status([token]), /\[ok\] GitHub access token: stored for Acme, acts as ada/);
+  assert.match(await status([{ ...token, state: "expired" }]), /\[no\] GitHub access token: .*it has expired\. Next: replace it on the dashboard's GitHub page/);
+  assert.match(await status([{ ...token, owner: "other" }]), /\[no\] GitHub sign-in \(gh\)/);
+});
+
 test("teams status on a fresh daemon says no, and what to run next, for every missing piece", async () => {
   const output = await runTeams(fakeClient(statusResponses()), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
   const lines = output.human.split("\n");

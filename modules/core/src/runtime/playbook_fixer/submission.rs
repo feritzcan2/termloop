@@ -1,6 +1,7 @@
 //! Turning a run's changes into one commit on the pull request's branch.
 //!
-//! The daemon does all of it, as the server's GitHub App: it asks GitHub what
+//! The daemon does all of it, as the server's GitHub App or with the access
+//! token an admin stored for the repository's owner: it asks GitHub what
 //! the pull request is now, reads the checked change out of the container,
 //! commits it in a private repository of its own, asks GitHub again, and
 //! pushes. The agent only says when, and gives one line of text.
@@ -15,7 +16,7 @@ use termloop_gitio::{
 };
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
-    LivePullRequest,
+    GitHubTokenPermission, LivePullRequest,
 };
 
 use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
@@ -29,7 +30,8 @@ const CHECKOUTS_FOLDER: &str = "teams-fixer-commits";
 const SUBJECT_MAX_CHARS: usize = 100;
 const TRAILER_MAX_CHARS: usize = 100;
 
-/// GitHub, as a submission needs it. All of it acts as the App.
+/// GitHub, as a submission needs it. All of it acts as the App or with the
+/// owner's stored token.
 pub(crate) trait ChangeHost: Send + Sync {
     fn contents_access(
         &self,
@@ -46,7 +48,51 @@ pub(crate) trait ChangeHost: Send + Sync {
         repository: &GitHubRepository,
         branch: &str,
     ) -> Result<PushTarget, GitHubAppFailure>;
+    /// Whether a push to `branch` (there already, or new) would go around a
+    /// protection rule only because of who pushes.
+    fn bypasses_protection(
+        &self,
+        _repository: &GitHubRepository,
+        _branch: &str,
+        _exists: bool,
+    ) -> Result<bool, GitHubAppFailure> {
+        Ok(false)
+    }
+    /// GitHub refused a push made with a stored token for lack of
+    /// `permission`; `false` when the App pushed.
+    fn token_push_refused(&self, _: &GitHubRepository, _: GitHubTokenPermission) -> bool {
+        false
+    }
 }
+
+/// What a push that GitHub refused says, and what to change.
+pub(crate) fn push_refusal(
+    host: &(impl ChangeHost + ?Sized),
+    repository: &GitHubRepository,
+    outcome: PushOutcome,
+) -> &'static str {
+    let permission = match outcome {
+        PushOutcome::Unauthorized => GitHubTokenPermission::Contents,
+        PushOutcome::WorkflowsRefused => GitHubTokenPermission::Workflows,
+        _ => return "GitHub refused the push, for example because of a branch or push rule",
+    };
+    match (permission, host.token_push_refused(repository, permission)) {
+        (GitHubTokenPermission::Workflows, true) => {
+            "GitHub refused the push: the change touches a workflow file, and the stored access token lacks \"Workflows: Read and write\""
+        }
+        (GitHubTokenPermission::Workflows, false) => {
+            "GitHub refused the push: the change touches a workflow file, and the server's App may not write those"
+        }
+        (_, true) => {
+            "GitHub refused the push: the stored access token needs \"Contents: Read and write\" for this repository"
+        }
+        (_, false) => "GitHub refused the push: the server's App may not write to this repository",
+    }
+}
+
+/// Nothing is pushed where only the token's own account may.
+pub(crate) const PROTECTED_BRANCH: &str =
+    "A rule on GitHub protects this branch, and nothing is ever pushed to a protected branch";
 
 impl ChangeHost for GitHubAppConnection {
     fn contents_access(
@@ -82,6 +128,23 @@ impl ChangeHost for GitHubAppConnection {
         self.forget_push_authorization(repository);
         PushTarget::github(&repository.owner, &repository.name, branch, authorization)
             .map_err(|_| GitHubAppFailure::Malformed)
+    }
+
+    fn bypasses_protection(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+        exists: bool,
+    ) -> Result<bool, GitHubAppFailure> {
+        self.push_would_bypass_protection(repository, branch, exists, GITHUB_TIMEOUT)
+    }
+
+    fn token_push_refused(
+        &self,
+        repository: &GitHubRepository,
+        permission: GitHubTokenPermission,
+    ) -> bool {
+        self.note_refused_push(repository, permission)
     }
 }
 
@@ -138,6 +201,13 @@ impl ChangeDestination {
         if live.head_commit != self.head {
             return Err(moved());
         }
+        if self
+            .host
+            .bypasses_protection(&self.repository, &live.head_branch, true)
+            .map_err(github_failure)?
+        {
+            return Err(SubmissionFailure::last(PROTECTED_BRANCH));
+        }
         Ok(live.head_branch)
     }
 }
@@ -193,6 +263,12 @@ pub(crate) fn github_failure(failure: GitHubAppFailure) -> SubmissionFailure {
         GitHubAppFailure::Unauthorized => {
             SubmissionFailure::last("GitHub does not accept the server's App")
         }
+        GitHubAppFailure::TokenRejected => SubmissionFailure::last(
+            "GitHub does not accept the access token stored for this repository's owner",
+        ),
+        GitHubAppFailure::TokenRefused => SubmissionFailure::last(
+            "GitHub refused the stored access token: it lacks a permission for this repository",
+        ),
         _ => SubmissionFailure::again("GitHub could not be asked; submit again in a moment"),
     }
 }
@@ -272,12 +348,15 @@ impl ChangeSubmission {
         }
         match repository.push(commit, &target) {
             Ok(PushOutcome::Pushed) => Ok(pushed),
-            Ok(PushOutcome::Unauthorized) => Err(SubmissionFailure::last(
-                "GitHub refused the push: the server's App may not write to this repository",
-            )),
-            Ok(PushOutcome::Rejected) => Err(SubmissionFailure::last(
-                "GitHub refused the push, for example because of a branch or push rule",
-            )),
+            Ok(
+                refused @ (PushOutcome::Unauthorized
+                | PushOutcome::Rejected
+                | PushOutcome::WorkflowsRefused),
+            ) => Err(SubmissionFailure::last(push_refusal(
+                &*self.destination.host,
+                &self.destination.repository,
+                refused,
+            ))),
             // Whether an unanswered push arrived is only known by looking.
             Ok(PushOutcome::Moved) | Err(_) => match self.destination.host.pull_request(
                 &self.destination.repository,

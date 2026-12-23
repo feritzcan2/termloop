@@ -180,6 +180,19 @@ pub mod test_support {
         crate::process::resolved_executable_from_path(path)
     }
 
+    /// Fails unless the file and its directory are closed to every other OS
+    /// user, where the host expresses that in permission bits.
+    pub fn assert_private_file(path: &Path) {
+        assert!(path.is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(path), 0o600);
+            assert_eq!(mode(path.parent().unwrap()), 0o700);
+        }
+    }
+
     pub fn create_directory_symlink(target: &Path, link: &Path) -> Result<(), PlatformError> {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link)?;

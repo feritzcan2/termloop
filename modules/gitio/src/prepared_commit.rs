@@ -16,6 +16,7 @@ use termloop_platform::{CommandOutcome, CommandTermination, SecureSecret};
 
 use crate::error::{command_failure, contains, is_permission_denied};
 use crate::mutation::is_remote_unavailable;
+use crate::remote_credential::github_location;
 use crate::repository::parse_oid;
 use crate::{GitError, GitFailureKind, GitOperation, GitRefName, GitRunner, ObjectId};
 
@@ -126,25 +127,15 @@ impl PushTarget {
         branch: &str,
         authorization: SecureSecret,
     ) -> Result<Self, GitError> {
-        let plain = |value: &str| {
-            !value.is_empty()
-                && !value.starts_with(['.', '-'])
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-        };
+        let location = github_location(owner, repository, GitOperation::Push)?;
         let header = std::str::from_utf8(authorization.expose()).unwrap_or_default();
-        if !plain(owner)
-            || !plain(repository)
-            || header.is_empty()
-            || header.bytes().any(|byte| byte.is_ascii_control())
-        {
+        if header.is_empty() || header.bytes().any(|byte| byte.is_ascii_control()) {
             return Err(GitError::ParseFailed {
                 operation: GitOperation::Push,
             });
         }
         Ok(Self {
-            location: format!("https://github.com/{owner}/{repository}.git").into(),
+            location: location.into(),
             allowed_protocol: "https",
             branch: branch_ref(branch)?,
             authorization: Some(authorization),
@@ -178,6 +169,9 @@ pub enum PushOutcome {
     Unauthorized,
     /// The remote refused the update, for example a protected branch.
     Rejected,
+    /// The commit changes a workflow file, and the credential lacks GitHub's
+    /// own permission for those.
+    WorkflowsRefused,
 }
 
 /// The private repository. Everything it wrote lives in the caller's folder,
@@ -787,6 +781,11 @@ fn classify_push(outcome: &CommandOutcome) -> Result<PushOutcome, GitError> {
     .any(|needle| contains(stdout, needle))
     {
         return Ok(PushOutcome::Moved);
+    }
+    if contains(stdout, b"without `workflow` scope")
+        || contains(stdout, b"without `workflows` permission")
+    {
+        return Ok(PushOutcome::WorkflowsRefused);
     }
     if contains(stdout, b"[remote rejected]") || contains(stdout, b"[rejected]") {
         return Ok(PushOutcome::Rejected);
