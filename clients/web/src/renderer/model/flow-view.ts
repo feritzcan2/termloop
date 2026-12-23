@@ -2,7 +2,7 @@ import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import type { ChangePath } from "./change-path.js";
 import type { FlowChange, FlowChanges, FlowRelease } from "./flow-changes.js";
 import { flowPath, type FlowPath, type FlowStop } from "./flow-path.js";
-import { answererName, CHECK_WORDS, countWords, jumpWords, noWords, releaseWords, saidOf, sideActions, yesGoesOn, type NoWords, type SideAction } from "./flow-words.js";
+import { answererName, checkWords, countWords, jumpWords, noWords, releaseWords, saidOf, sideActions, yesGoesOn, type NoWords, type SideAction } from "./flow-words.js";
 import { stepName } from "./workflow-exits.js";
 import type { NamedAgents } from "./workflow-facts.js";
 import type { FlowItem, FlowSide } from "./workflow-flow.js";
@@ -28,8 +28,8 @@ export type StepView = Readonly<{
   yesActions: readonly SideAction[];
   noActions: readonly SideAction[];
   jump: string | null;
-  /** Whether a merge passes a later pull request, which is compared. */
-  check: boolean;
+  /** The later pull request a merge passes, which is compared. */
+  check: ReturnType<typeof checkWords> | null;
   /** Whether a yes goes on along the line. */
   onward: boolean;
   /** The changes at it, and the few that are named. */
@@ -56,7 +56,7 @@ export function flowViews(from: Readonly<{
     const here = changes?.at.get(step.id) ?? [];
     const there = index >= 0;
     const merge = stop.kind === "merge";
-    const check = stop.via !== null && there;
+    const check = stop.via !== null && stop.branch !== null && there ? checkWords(stop.branch) : null;
     return {
       step, mark, selected: step.id === from.selected,
       said: there ? saidOf(steps, index, agents) : "Removed by the proposal.",
@@ -76,10 +76,10 @@ export function flowViews(from: Readonly<{
 /** The words of a step, as the layout counts them. */
 export function flowItem(view: StepView, stop: FlowStop): FlowItem {
   const side = ({ title, detail, mark }: SideAction): FlowSide => ({ title, detail, marked: mark !== null });
-  const counts = countWords(view.here, view.needs, stop.kind === "card" || view.check ? "here" : "waiting");
+  const counts = countWords(view.here, view.needs, stop.kind === "card" ? "here" : "waiting");
   return {
     ...stop, title: view.title, counts: view.here ? [counts.here, ...counts.needs ? [counts.needs] : []] : [], rows: view.rows.length,
     no: view.no, yesActions: view.yesActions.map(side), noActions: view.noActions.map(side), jump: view.jump,
-    releases: view.releases.map(releaseWords), check: view.check ? CHECK_WORDS.title : null, marked: view.mark !== null,
+    releases: view.releases.map(releaseWords), check: view.check?.title ?? null, marked: view.mark !== null,
   };
 }

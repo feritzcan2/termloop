@@ -155,14 +155,14 @@ describe("the flow", () => {
 
   it("draws a second pull request for each change, named by its ticket", async () => {
     await show({ project: project("proj-billing") });
-    expect(lanes()).toEqual(["Pull request to development", "development", "Second pull request to master", "master"]);
+    expect(lanes()).toEqual(["Pull request to development", "development", "master"]);
     expect(host.querySelectorAll(".flow-line.dotted")).toHaveLength(1);
     expect(cards()[4]!.querySelector(".flow-change")!.textContent).toContain("PAY-70");
     // The comparison is a part of the way: it opens the merge it belongs to.
     const check = cards()[3]!.querySelector(".flow-check")!;
-    expect(check.textContent).toContain("Same change? Part of Merged to masterBuilt-in check");
+    expect(check.textContent).toContain("Pull request to master. Part of Merged to masterMust match the first");
     expect(host.querySelectorAll(".flow-check")).toHaveLength(1);
-    expect(counts(3).map(([text]) => text)).toEqual(["4 here", "3 need you"]);
+    expect(counts(3).map(([text]) => text)).toEqual(["4 waiting", "3 need you"]);
     expect(host.querySelector(".flow-top p")!.textContent).toBe("Every change goes to master in a second pull request of its own. TermLoop matches the two by commits, code or ticket.");
     expect(host.querySelector(".flow-unmatched")!.textContent).toBe("#340 matches several changes: PAY-86, PAY-85. Decide which one it belongs to. Once it is merged, pass the step of that change by hand. TermLoop follows it as a change of its own.");
   });
@@ -296,7 +296,7 @@ describe("the flow", () => {
     try {
       await show({ project: project("proj-billing") });
       expect(host.querySelector(".flow-canvas")).toBeNull();
-      expect([...host.querySelectorAll(".flow-list-lane")].map((lane) => lane.textContent)).toEqual(["Pull request to development", "Second pull request to master"]);
+      expect([...host.querySelectorAll(".flow-list-lane")].map((lane) => lane.textContent)).toEqual(["Pull request to development"]);
       expect([...host.querySelectorAll(".flow-station")].map((station) => station.textContent)).toEqual(["Merged to development", "Merged to master"]);
       expect(host.querySelectorAll(".flow-list > ol > li")).toHaveLength(5);
       expect(host.querySelectorAll(".flow-list .flow-station")).toHaveLength(2);

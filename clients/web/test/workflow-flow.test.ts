@@ -6,7 +6,7 @@ import { changePathOf, pathSentence, ticketKey, type ChangePath } from "../src/r
 import { flowChanges, ordinal } from "../src/renderer/model/flow-changes.js";
 import { flowPath } from "../src/renderer/model/flow-path.js";
 import { decidingPullRequest, personHasTo, type LaterPullRequest } from "../src/renderer/model/later-pull-request.js";
-import { CHECK_WORDS, countWords, jobsAfter, noWords, releaseWords, saidOf, sideActions, stepStory } from "../src/renderer/model/flow-words.js";
+import { checkWords, countWords, jobsAfter, noWords, releaseWords, saidOf, sideActions, stepStory } from "../src/renderer/model/flow-words.js";
 import { flowLayout, linePath, type FlowBox, type FlowHang, type FlowItem, type FlowLayout, type FlowNo, type FlowSide } from "../src/renderer/model/workflow-flow.js";
 import { milestone, projectSnapshot, type MilestoneSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
@@ -144,7 +144,7 @@ function expectAfter(flow: FlowLayout) {
   }
 }
 
-const item = (stop: Pick<FlowItem, "id" | "kind" | "lane" | "from" | "via">, content: Partial<FlowItem> = {}): FlowItem => ({ ...stop, title: "Is the code good?", counts: [], rows: 0, no: stop.kind === "card" ? { label: "Waits, asked again", back: true } : stop.via === null ? null : { label: "Waits for you", back: false }, yesActions: [], noActions: [], jump: null, releases: [], check: stop.via === null ? null : "Same change?", marked: false, ...content });
+const item = (stop: Pick<FlowItem, "id" | "kind" | "lane" | "from" | "via">, content: Partial<FlowItem> = {}): FlowItem => ({ ...stop, title: "Is the code good?", counts: [], rows: 0, no: stop.kind === "card" ? { word: "no", label: "Waits, asked again", back: true } : stop.via === null ? null : { word: null, label: "If it differs: waits for you", back: false }, yesActions: [], noActions: [], jump: null, releases: [], check: stop.via === null ? null : "Pull request to master", marked: false, ...content });
 const laid = (list: readonly PlaybookMilestoneDto[], room: number | null, path = way(), content: (index: number) => Partial<FlowItem> = () => ({})) => {
   const { lanes, stops } = flowPath(list, path, new Set());
   return flowLayout(stops.map((stop, index) => item(stop, content(index))), lanes, room);
@@ -215,7 +215,7 @@ describe("the drawing", () => {
         title: text(), counts: ["30 here", "29 need you"].slice(0, pick(3)), rows: pick(3), marked: pick(3) === 0, jump: pick(4) ? null : text(),
         yesActions: Array.from({ length: pick(3) }, side), noActions: Array.from({ length: pick(3) }, side),
         releases: stops[index]!.kind === "merge" ? Array.from({ length: pick(3) }, () => ({ title: "Release PR #7", detail: text() })) : [],
-        no: pick(4) ? { label: text(), back: stops[index]!.kind === "card" && pick(2) === 0 } : null,
+        no: pick(4) ? { word: pick(2) ? "no" : null, label: text(), back: stops[index]!.kind === "card" && pick(2) === 0 } : null,
       }));
       expectClean(flow);
       expectAfter(flow);
@@ -229,9 +229,9 @@ describe("the words on it", () => {
   it("says a no in a few words, and all of it in the panel", () => {
     const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
     const card = { kind: "card", via: null } as const;
-    expect(noWords(list, 0, agents, card)).toEqual({ label: "Fixer tries", back: true });
-    expect(noWords(list, 1, agents, card)).toEqual({ label: "Stops for you", back: false });
-    expect(noWords(steps({ id: "a" }), 0, agents, card)).toEqual({ label: "Waits, asked again", back: true });
+    expect(noWords(list, 0, agents, card)).toEqual({ word: "no", label: "Fixer tries", back: true });
+    expect(noWords(list, 1, agents, card)).toEqual({ word: "no", label: "Stops for you", back: false });
+    expect(noWords(steps({ id: "a" }), 0, agents, card)).toEqual({ word: "no", label: "Waits, asked again", back: true });
     // A merge that is only waited for has no other way.
     expect(noWords(steps(to("a", "dev")), 0, agents, { kind: "merge", via: null })).toBeNull();
     expect(stepStory(list, 0, agents, 3, way())).toContain("If it is still no after 3 tries, it goes to Two.");
@@ -244,12 +244,12 @@ describe("the words on it", () => {
     const each = way({ kind: "pullRequestPerChange" });
     const list = steps(to("a", "dev"), to("b", "master"));
     const compared = { kind: "merge", via: 2 } as const;
-    expect(CHECK_WORDS).toEqual({ title: "Same change?", detail: "Built-in check" });
-    expect(noWords(list, 1, [], compared)).toEqual({ label: "Waits for you", back: false });
+    expect(checkWords("master")).toEqual({ title: "Pull request to master", detail: "Must match the first" });
+    expect(noWords(list, 1, [], compared)).toEqual({ word: null, label: "If it differs: waits for you", back: false });
     expect(stepStory(list, 1, agents, null, each)).toContain("TermLoop decides that when the code is identical or all of it was cherry-picked; otherwise an agent compares the two. This check is built in.");
     expect(stepStory(list, 1, agents, null, each)).toContain("If work is missing: it waits for you. If the agent cannot tell: it waits for you.");
     const exits = steps({ id: "Review" }, { ...to("b", "master"), onNo: { kind: "goTo", milestoneId: "Review" } });
-    expect(noWords(exits, 1, [], compared)).toEqual({ label: "Goes to Review", back: false });
+    expect(noWords(exits, 1, [], compared)).toEqual({ word: null, label: "If it differs: goes to Review", back: false });
     // Only missing work is a no; an unclear one never takes the exit.
     expect(stepStory(exits, 1, agents, null, each)).toContain("If work is missing: it goes to Review. If the agent cannot tell: it waits for you.");
   });
@@ -291,6 +291,8 @@ describe("the words on it", () => {
     expect(Object.fromEntries(later)).toEqual({
       "PAY-77": "Needs you, compare #317", "PAY-79": "Needs you, #318 misses work", "PAY-72": "Needs you, #314 was taken back", "PAY-74": "#316 is not merged yet",
     });
+    // Beside the label there is room for little.
+    expect(flowChanges(billing, path, NOW)!.at.get("in-master")!.map((change) => change.short).sort()).toEqual(["#314 was taken back", "#316 open", "#318 differs", "compare #317"]);
     // One that matches several changes, until those are through.
     expect(flowChanges(billing, path, NOW)!.unmatched).toMatchObject([{ number: 340, ownTaskId: "task-both", changes: [{ label: "PAY-86" }, { label: "PAY-85" }] }]);
     const settled = { ...billing, tasks: billing.tasks.filter((task) => task.id !== "task-discount" && task.id !== "task-retry") };

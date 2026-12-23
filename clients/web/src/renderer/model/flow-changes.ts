@@ -11,6 +11,8 @@ export type FlowChange = Readonly<{
   label: string;
   title: string;
   text: string;
+  /** The same in the few words that fit beside the label. */
+  short?: string;
   /** `needs`: nothing moves until a person does something. */
   tone: "busy" | "idle" | "needs";
 }>;
@@ -82,13 +84,14 @@ function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: str
     const why = attention.kind === "blocked" || attention.kind === "stopped"
       ? differs ?? (tries ? `after ${tries} ${tries === 1 ? "try" : "tries"}` : attention.kind === "blocked" ? "answered no" : NEEDS.stopped)
       : attention.kind === "reverted" && deciding ? `#${deciding.number} was taken back` : NEEDS[attention.kind];
-    return { text: `Needs you, ${why}`, tone: "needs" };
+    const short = why === differs && found === "missing" ? `#${deciding!.number} differs` : why;
+    return { text: `Needs you, ${why}`, short, tone: "needs" };
   }
   if (later !== null) {
     const closed = change.later.find((pull) => pull.branch === later);
-    if (!deciding) return { text: closed ? `#${closed.number} was closed, no other yet` : `No pull request to ${later} found yet`, tone: "idle" };
-    if (deciding.proven) return { text: deciding.state === "merged" ? "Its first pull request is not merged" : `#${deciding.number} is not merged yet`, tone: "idle" };
-    return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
+    if (!deciding) return closed ? { text: `#${closed.number} was closed, no other yet`, short: `#${closed.number} closed`, tone: "idle" } : { text: `No pull request to ${later} found yet`, short: "no PR yet", tone: "idle" };
+    if (deciding.proven) return deciding.state === "merged" ? { text: "Its first pull request is not merged", short: "first PR open", tone: "idle" } : { text: `#${deciding.number} is not merged yet`, short: `#${deciding.number} open`, tone: "idle" };
+    return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, short: `checking #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, short: `#${deciding.number} unchecked`, tone: "idle" };
   }
   if (change.verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };
   if (step?.nextAttemptAtEpochMs != null) return { text: `Looks again ${until(step.nextAttemptAtEpochMs, now)}`, tone: "idle" };

@@ -63,7 +63,7 @@ export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnsw
   ];
 }
 
-export type NoWords = Readonly<{ label: string; /** The question is asked again after it. */ back: boolean }>;
+export type NoWords = Readonly<{ /** Null where the label says itself when it holds. */ word: "no" | null; label: string; /** The question is asked again after it. */ back: boolean }>;
 
 /** What follows a no, in a few words; null where a merge is only waited
     for. The step's panel says the rest. */
@@ -71,18 +71,21 @@ export function noWords(steps: Steps, index: number, agents: NamedAgents, stop: 
   const step = steps[index]!;
   const target = noTarget(steps, index);
   const fixer = stop.kind === "card" ? fixerOf(step, agents) : null;
-  if (fixer) return { label: `${fixer} tries`, back: true };
-  if (target.kind === "stopped") return { label: "Stops for you", back: false };
-  if (target.kind !== "stay") return { label: `Goes to ${targetLabel(steps, target)}`, back: false };
-  // Work a later pull request misses is for a person.
-  if (stop.via !== null) return { label: "Waits for you", back: false };
-  if (stop.kind === "merge") return stepActions(step, "no").length ? { label: "Waits, asked again", back: false } : null;
-  return { label: "Waits, asked again", back: true };
+  if (fixer) return { word: "no", label: `${fixer} tries`, back: true };
+  // Here no question was asked that a bare "no" could answer. Work a later
+  // pull request misses is for a person.
+  if (stop.via !== null) return { word: null, label: `If it differs: ${target.kind === "stopped" ? "stops for you" : target.kind === "stay" ? "waits for you" : `goes to ${targetLabel(steps, target)}`}`, back: false };
+  if (target.kind === "stopped") return { word: "no", label: "Stops for you", back: false };
+  if (target.kind !== "stay") return { word: "no", label: `Goes to ${targetLabel(steps, target)}`, back: false };
+  if (stop.kind === "merge") return stepActions(step, "no").length ? { word: "no", label: "Waits, asked again", back: false } : null;
+  return { word: "no", label: "Waits, asked again", back: true };
 }
 
-/** Whether a later pull request is the same change. A part of the merge it
-    stands before, never a step of its own. */
-export const CHECK_WORDS = { title: "Same change?", detail: "Built-in check" } as const;
+/** The later pull request of a change, which has to be the same change. A
+    part of the merge it stands before, never a step of its own. */
+export function checkWords(branch: string): Readonly<{ title: string; detail: string }> {
+  return { title: `Pull request to ${branch}`, detail: "Must match the first" };
+}
 
 /** How many changes stand at a step. */
 export function countWords(here: number, needs: number, word: "here" | "waiting"): Readonly<{ here: string; needs: string | null }> {

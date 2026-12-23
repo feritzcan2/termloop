@@ -21,7 +21,7 @@ export type FlowContent = Readonly<{
   /** How many changes stand here, in words, and the single lines below. */
   counts: readonly string[];
   rows: number;
-  no: Readonly<{ label: string; /** The question is asked again after it. */ back: boolean }> | null;
+  no: Readonly<{ word: "no" | null; label: string; /** The question is asked again after it. */ back: boolean }> | null;
   yesActions: readonly FlowSide[];
   noActions: readonly FlowSide[];
   /** Where a yes leads that does not simply go on. */
@@ -80,7 +80,7 @@ const NAMES_WIDTH = 106;
 /** What gives way, all at once, where there is little room: from the least
     to the most each takes. */
 const SIZES = {
-  lead: [10, 20], card: [144, 216], check: [144, 176], gap: [32, 40], curve: [42, 88],
+  lead: [10, 20], card: [144, 216], check: [156, 196], gap: [32, 40], curve: [42, 88],
   /** The text of what hangs from the line, a station's name, and what stands
       beside a curve. */
   side: [98, 168], label: [150, 180], wait: [110, 176],
@@ -187,17 +187,15 @@ function sizeHang(items: readonly FlowSide[], jump: string | null, most: number)
 
 type SizedNo = Readonly<{ lines: number; width: number; back: boolean; /** Down to its end, without what hangs from it. */ height: number; hang: SizedHang | null; full: number }>;
 
-/** What the label of a no is set after. */
-const NO_WORD = "no ";
-
 /** Under something `width` wide. */
 function sizeNo(no: FlowItem["no"], actions: readonly FlowSide[], width: number): SizedNo | null {
   if (!no) return null;
   const inner = no.back ? width - 2 * NO_INSET - 20 : width - NO_INSET - TURN_TEXT;
-  const lines = textLines(NO_WORD + no.label, inner, 12, 3);
+  const text = no.word === null ? no.label : `${no.word} ${no.label}`;
+  const lines = textLines(text, inner, 12, 3);
   const height = NO_TOP + lines * LINE + (no.back ? LOOP_FOOT : 0);
   const hang = sizeHang(actions, null, width - NO_INSET - (no.back ? 8 : 0) - SIDE_TEXT);
-  return { lines, width: no.back ? inner : Math.min(inner, Math.ceil(textWidth(NO_WORD + no.label, 12)) + 4), back: no.back, height, hang, full: height + (hang ? STEM + hang.height : 0) };
+  return { lines, width: no.back ? inner : Math.min(inner, Math.ceil(textWidth(text, 12)) + 4), back: no.back, height, hang, full: height + (hang ? STEM + hang.height : 0) };
 }
 
 const STEPS = 19;
@@ -250,14 +248,13 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
   const ys: number[] = [];
   let bottom = 0;
   lanes.forEach((lane, index) => {
-    ys.push(bottom + above[index]! + (lane.kind === "second" ? LINE + 6 : 0) + (index ? 12 : 10));
+    ys.push(bottom + above[index]! + (index ? 12 : 10));
     bottom = ys[index]! + below[index]! + 10;
   });
 
   // Then left to right. `used` is how far right each lane is taken, `ready`
   // where the next thing may start.
   const used = lanes.map(() => NAMES_WIDTH);
-  const starts = lanes.map(() => NAMES_WIDTH);
   const lines: FlowLine[] = [];
   const gaps: FlowPoint[] = [];
   let x = NAMES_WIDTH;
@@ -272,7 +269,6 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
     lines.push({ after, lane: dotted ? to : from, dotted, from: { x, y: ys[from]! }, to: { x: x + wide.curve, y: ys[to]! } });
     x += wide.curve;
     for (const lane of passed) claim(lane, x);
-    if (lanes[to]!.kind === "second") starts[to] = x;
     ready = x + wide.lead;
   };
 
@@ -358,7 +354,7 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
   const done = { x: x + DONE_RADIUS, y: ys[last]! };
   return {
     width: Math.max(done.x + DONE_RADIUS + 6, ...used) + 4, height: bottom, places, lines, gaps, done,
-    lanes: lanes.map((lane, index) => lane.kind === "second" ? { y: ys[index]!, x: starts[index]!, line: starts[index]! } : { y: ys[index]!, x: 0, line: NAMES_WIDTH }),
+    lanes: ys.map((y) => ({ y, x: 0, line: NAMES_WIDTH })),
   };
 }
 

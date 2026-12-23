@@ -3,7 +3,7 @@ import { stepKind } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
 import type { StepView } from "../model/flow-view.js";
 import { UNMATCHED_NEEDS } from "../model/later-pull-request.js";
-import { CHECK_WORDS, countWords, releaseWords, type NoWords, type SideAction } from "../model/flow-words.js";
+import { countWords, releaseWords, type NoWords, type SideAction } from "../model/flow-words.js";
 import { MARK_WORDS, type ChangeMark } from "../model/workflow-proposal.js";
 import { stepName } from "../model/workflow-exits.js";
 import { routeHref } from "../state/route.js";
@@ -33,15 +33,15 @@ function Counts(props: { view: StepView; projectId: string; word: "here" | "wait
   return <p className="flow-count"><a href={href(false)}>{words.here}{at}</a>{words.needs ? <a className="needs" href={href(true)}>{words.needs}{at}</a> : null}</p>;
 }
 
-function Foot(props: { view: StepView; projectId: string }) {
+function Foot(props: { view: StepView; projectId: string; word: "here" | "waiting" }) {
   const { view, projectId } = props;
   if (!view.here) return null;
   return <div className="flow-foot">
-    <Counts view={view} projectId={projectId} word="here" />
+    <Counts view={view} projectId={projectId} word={props.word} />
     {view.rows.length ? <ul className="flow-rows">{view.rows.map((change) => {
       const needs = change.tone === "needs";
       return <li key={change.taskId}><a className={`flow-change ${change.tone}`} href={routeHref({ view: "change", projectId, taskId: change.taskId })} title={`${change.title}\n${change.text}`}>
-        <span className="status-dot" /><span className="flow-change-id">{change.label}</span> <span className="visually-hidden">{change.title}. {needs ? "Needs you, " : ""}</span>{needs ? change.text.replace(/^Needs you, /, "") : change.text}
+        <span className="status-dot" /><span className="flow-change-id">{change.label}</span> <span className="visually-hidden">{change.title}. {needs ? "Needs you, " : ""}</span>{change.short ?? change.text}
       </a></li>;
     })}</ul> : null}
   </div>;
@@ -61,20 +61,21 @@ export function StepCard(props: { view: StepView; projectId: string; titleLines?
       </div>
     </div>
     <p id={id} className="visually-hidden">{view.said}</p>
-    <Foot view={view} projectId={props.projectId} />
+    <Foot view={view} projectId={props.projectId} word="here" />
   </article>;
 }
 
-/** Whether a later pull request is the same change. Built in, and no step to
-    change or remove: it opens the merge it belongs to. */
+/** The later pull request of a change. Comparing it is built in, and no step
+    to change or remove: it opens the merge it belongs to. */
 export function CheckCard(props: { view: StepView; projectId: string; titleLines?: number; working: boolean } & Picking & Placing) {
   const { view } = props;
+  if (!view.check) return null;
   return <article className={`flow-card flow-check compact${view.selected ? " belongs" : ""}`} style={props.style}>
     <div className="flow-card-head"><div>
-      <h3><button type="button" className="flow-open stretched" style={clamped(props.titleLines)} aria-controls={props.panelId} onClick={props.onSelect}>{CHECK_WORDS.title}<span className="visually-hidden"> Part of {stepName(view.step)}</span></button></h3>
-      <p className="flow-by"><KindMark kind="deterministic" working={props.working} /><span>{CHECK_WORDS.detail}</span>{props.working ? <span className="visually-hidden">, at work now</span> : null}</p>
+      <h3><button type="button" className="flow-open stretched" style={clamped(props.titleLines)} aria-controls={props.panelId} onClick={props.onSelect}>{view.check.title}<span className="visually-hidden">. Part of {stepName(view.step)}</span></button></h3>
+      <p className="flow-by"><KindMark kind="deterministic" working={props.working} /><span>{view.check.detail}</span>{props.working ? <span className="visually-hidden">, at work now</span> : null}</p>
     </div></div>
-    <Foot view={view} projectId={props.projectId} />
+    <Foot view={view} projectId={props.projectId} word="waiting" />
   </article>;
 }
 
@@ -126,7 +127,7 @@ export function ActionNode(props: { action: SideAction; view: StepView; titleLin
 
 /** What follows a no. Its step says the same to a screen reader. */
 export function NoLabel(props: { no: NoWords; fresh: boolean; lines?: number } & Placing) {
-  return <p className={`flow-no${props.fresh ? " fresh" : ""}`} style={{ ...props.style, ...clamped(props.lines) }} title={props.no.label} aria-hidden="true"><span className="no">no</span> {props.no.label}</p>;
+  return <p className={`flow-no${props.fresh ? " fresh" : ""}`} style={{ ...props.style, ...clamped(props.lines) }} title={props.no.label} aria-hidden="true">{props.no.word ? <><span className="no">{props.no.word}</span> </> : null}{props.no.label}</p>;
 }
 
 export function DoneMark(props: { count: number | null; projectId: string } & Placing) {

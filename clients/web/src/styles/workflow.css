@@ -55,9 +55,6 @@
 .flow-lane strong { font-weight: var(--weight-strong); }
 .flow-lane span { font-size: var(--text-caption); color: var(--muted-foreground); }
 .flow-lane.branch { transform: translateY(-50%); }
-/* A second pull request starts where the change leaves the branch. */
-.flow-lane.second { width: auto; transform: translateY(-3.8571rem); font-size: var(--text-caption); white-space: nowrap; }
-.flow-lane.second :is(strong, span) { display: inline; }
 
 .flow-card { position: relative; padding: .7143rem .7857rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-xl); }
 .flow-canvas :is(.flow-card, .flow-no, .flow-jump, .flow-wait, .flow-station, .flow-action, .flow-done) { position: absolute; }

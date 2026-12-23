@@ -108,7 +108,7 @@ function FlowDrawing(props: DrawingProps) {
     <div className="flow" ref={canvas} role="group" aria-label={label} onScroll={props.onScroll}>
       <div className="flow-canvas" style={{ width: rem(layout.width), height: rem(layout.height) }}>
         <Lines layout={layout} lanes={lanes} views={views} proposed={proposed} />
-        {lanes.map((lane, index) => <p key={lane.key} className={`flow-lane ${lane.kind}`} style={{ left: rem(layout.lanes[index]!.x), top: rem(layout.lanes[index]!.y) }} title={`${lane.name} ${lane.detail}`.trim()}><strong>{lane.name}</strong>{lane.detail ? <span> {lane.detail}</span> : null}</p>)}
+        {lanes.map((lane, index) => lane.kind === "second" ? null : <p key={lane.key} className={`flow-lane ${lane.kind}`} style={{ left: rem(layout.lanes[index]!.x), top: rem(layout.lanes[index]!.y) }} title={`${lane.name} ${lane.detail}`.trim()}><strong>{lane.name}</strong>{lane.detail ? <span> {lane.detail}</span> : null}</p>)}
         <ol className="flow-steps">
           {views.map((view, at) => <li key={view.step.id}>
             <Placed view={view} at={layout.places[at]!} tone={lanes[stops[at]!.lane]!.tone} flow={props} />
@@ -215,7 +215,7 @@ function FlowList(props: DrawingProps) {
         const waits = (view.here > 0 && !view.check) || view.releases.length > 0;
         return <li key={view.step.id}>
           {waits ? <Stretch lane={lanes[stop.from]!}><Waiting view={view} projectId={projectId} /></Stretch> : null}
-          {view.check ? <Stretch lane={lanes[stop.via!]!}><LaneHead lane={lanes[stop.via!]!} /><CheckCard {...shared} />{no}{actions(view.noActions)}</Stretch> : null}
+          {view.check ? <Stretch lane={lanes[stop.via!]!}><CheckCard {...shared} />{no}{actions(view.noActions)}</Stretch> : null}
           <Stretch lane={lane}>
             <Station view={view} tone={lane.tone} {...picking} />
             {view.check ? null : <>{no}{actions(view.noActions)}</>}
