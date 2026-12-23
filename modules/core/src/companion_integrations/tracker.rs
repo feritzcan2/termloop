@@ -104,8 +104,8 @@ impl CoreRuntime {
             return Err(CoreError::CapabilityDenied);
         }
         // A completed response may have moved what the step waits on.
-        let acted_task_ids = if resolution == "completed" {
-            self.step_waiting_finding_task_ids(project_id, &[finding_id.to_owned()])
+        let acted_steps = if resolution == "completed" {
+            self.step_waiting_finding_steps(project_id, &[finding_id.to_owned()])
         } else {
             Vec::new()
         };
@@ -120,7 +120,7 @@ impl CoreRuntime {
             .set_tracker_configuration(&self.write_authority, configuration, self.store.revision())
             .map_err(store_error)?;
         let step_check_requested =
-            self.nudge_steps_after_steward_disposal(&acted_task_ids, updated_at_epoch_ms);
+            self.nudge_steps_after_steward_disposal(&acted_steps, updated_at_epoch_ms);
         Ok(json!({
             "status": "resolved",
             "findingId": finding_id,

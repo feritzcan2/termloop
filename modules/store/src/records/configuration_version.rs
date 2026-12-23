@@ -421,6 +421,9 @@ pub(crate) fn record_playbook_version(
     if let Some(path) = configuration.change_path {
         snapshot["changePath"] = json!(path);
     }
+    if configuration.independent_lines.is_some() {
+        snapshot["independentLines"] = json!(true);
+    }
     let content =
         serde_json::to_string(&snapshot).expect("Playbook configuration snapshot serializes");
     record_version(

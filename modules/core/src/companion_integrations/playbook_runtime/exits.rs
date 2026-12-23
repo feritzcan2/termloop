@@ -12,32 +12,37 @@
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    PlaybookConfiguration, PlaybookExitTaken, PlaybookMilestone, PlaybookPosition,
-    PlaybookRouteMove, PlaybookStepAnswer, PlaybookStepProgress, PlaybookStepVerdict,
-    PlaybookTaskRoute, PlaybookWaitingOnKind, playbook_has_exits, watch_reasons_text,
+    PlaybookConfiguration, PlaybookExitTaken, PlaybookLine, PlaybookPosition, PlaybookRouteMove,
+    PlaybookStepAnswer, PlaybookStepProgress, PlaybookStepVerdict, PlaybookTaskRoute,
+    PlaybookWaitingOnKind, playbook_has_exits, watch_reasons_text,
 };
 
+use super::PipelineStanding;
 use crate::{CoreError, CoreRuntime};
 
 impl CoreRuntime {
-    /// The path of this Task, when its Playbook has exits or it already keeps
-    /// one. A Task that answered nothing since the Playbook got exits has
-    /// walked in order.
+    /// The path of this Task in `line`, when the line has exits or the Task
+    /// already keeps one. A Task that answered nothing since the line got
+    /// exits has walked in order.
     pub(crate) fn walking_route(
         &self,
         playbook: &PlaybookConfiguration,
+        line: &PlaybookLine,
         task_id: &str,
         position: PlaybookPosition,
     ) -> Option<PlaybookTaskRoute> {
-        if let Some(route) = self.store.playbook_task_route(task_id) {
+        if let Some(route) = self
+            .store
+            .playbook_line_route(task_id, line.key(&playbook.milestones))
+        {
             return Some(route.clone());
         }
-        playbook_has_exits(&playbook.milestones).then(|| {
+        playbook_has_exits(line.steps(&playbook.milestones)).then(|| {
             let passed = match position {
-                PlaybookPosition::At(index) => index,
-                PlaybookPosition::Done | PlaybookPosition::Stopped => playbook.milestones.len(),
+                PlaybookPosition::At(index) => index - line.start,
+                PlaybookPosition::Done | PlaybookPosition::Stopped => line.end - line.start,
             };
-            PlaybookTaskRoute::in_order(task_id, &playbook.milestones, passed)
+            line.route_in_order(task_id, &playbook.milestones, passed)
         })
     }
 
@@ -52,17 +57,21 @@ impl CoreRuntime {
         now_epoch_ms: u64,
     ) -> Option<(usize, PlaybookStepAnswer)> {
         let playbook = self.store.playbook_for_project(project_id)?;
-        let (position, _) = self.task_playbook_position(&answer.task_id)?;
-        let PlaybookPosition::At(index) = position else {
+        let standing = self.task_line_of_step(&answer.task_id, &answer.milestone_id)?;
+        let PlaybookPosition::At(index) = standing.position else {
             return None;
         };
-        if playbook.milestones[index].id != answer.milestone_id {
+        if playbook.milestones[index].id != answer.milestone_id
+            || standing.progress != super::LineProgress::Started
+        {
             return None;
         }
         let reviewed = answer.reviewed_head_oid.as_deref();
+        // What is on a branch does not change with the pull request.
         if let (Some(reviewed), Some(current)) =
             (reviewed, self.pull_request_task_head_oid(&answer.task_id))
             && reviewed != current
+            && !standing.line.starts_on_branch
         {
             return None;
         }
@@ -100,10 +109,16 @@ impl CoreRuntime {
     ) -> Option<PlaybookRouteMove> {
         let (index, reply) = self.given_answer(project_id, answer, for_fixer, now_epoch_ms)?;
         let playbook = self.store.playbook_for_project(project_id)?;
-        let route = self.walking_route(playbook, &answer.task_id, PlaybookPosition::At(index))?;
+        let line = playbook.line_of(&answer.milestone_id)?;
+        let route = self.walking_route(
+            playbook,
+            &line,
+            &answer.task_id,
+            PlaybookPosition::At(index),
+        )?;
         route.leave(
-            &playbook.milestones,
-            index,
+            line.steps(&playbook.milestones),
+            index - line.start,
             reply,
             &answer.evidence,
             playbook.step_entries_max(),
@@ -111,19 +126,30 @@ impl CoreRuntime {
         )
     }
 
-    /// The step a Task arrived at is asked at once. Requests held for the one
-    /// it left go.
-    pub(crate) fn ask_step_after_exit(&mut self, task_id: &str, now_epoch_ms: u64) {
-        self.pending_playbook_steward_requests
-            .release_task(task_id, None);
-        let routine_id = self.task_playbook_position(task_id).and_then(|(at, _)| {
-            let PlaybookPosition::At(index) = at else {
-                return None;
-            };
-            let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-            let playbook = self.store.playbook_for_project(&task.project_id)?;
-            Some(playbook.milestones[index].routine_id.clone())
-        });
+    /// The step a Task arrived at when it left `left_milestone_id` is asked at
+    /// once. Requests held for the line's steps go.
+    pub(crate) fn ask_step_after_exit(
+        &mut self,
+        task_id: &str,
+        left_milestone_id: &str,
+        now_epoch_ms: u64,
+    ) {
+        let Some(standing) = self.task_line_of_step(task_id, left_milestone_id) else {
+            return;
+        };
+        let line = standing.line;
+        let routine_id = self
+            .step_at(&standing)
+            .map(|milestone| milestone.routine_id.clone());
+        let playbook = self
+            .store
+            .playbook_for_project(&standing.task.project_id)
+            .expect("the standing's Playbook exists");
+        self.pending_playbook_steward_requests.release_steps(
+            task_id,
+            line.steps(&playbook.milestones),
+            None,
+        );
         if let Some(routine_id) = routine_id {
             self.tracker_runtime
                 .schedule_tracker_now(&routine_id, now_epoch_ms);
@@ -181,17 +207,42 @@ impl CoreRuntime {
         }
         self.tracker_runtime
             .cancel_step_task_check(&routine_id, task_id);
-        self.ask_step_after_exit(task_id, now_epoch_ms);
+        self.ask_step_after_exit(task_id, milestone_id, now_epoch_ms);
         Ok(())
     }
 
     /// The paths this save changes, and the answers of steps it moves a Task
-    /// to, which are judged again.
+    /// to, which are judged again. A path is followed in the lines both
+    /// Playbooks have; when the save makes the branches independent, or stops
+    /// that, it is cut into the new lines first or joined into the one chain.
     pub(crate) fn routes_after_update(
         &self,
         current: &PlaybookConfiguration,
-        next_milestones: &[PlaybookMilestone],
+        next: &PlaybookConfiguration,
     ) -> (Vec<PlaybookTaskRoute>, Vec<(String, String)>) {
+        let joins = current.independent_lines.is_some() && next.independent_lines.is_none();
+        let splits = current.independent_lines.is_none() && next.independent_lines.is_some();
+        let one_chain = PlaybookConfiguration {
+            independent_lines: None,
+            ..current.clone()
+        };
+        let joined = if joins {
+            self.routes_without_lines(current)
+        } else {
+            Vec::new()
+        };
+        let current = if joins { &one_chain } else { current };
+        let stored = if joins {
+            &joined
+        } else {
+            self.store.playbook_task_routes()
+        };
+        // While a chain is cut, it is followed through the save as one first.
+        let next_one_chain = PlaybookConfiguration {
+            independent_lines: None,
+            ..next.clone()
+        };
+        let next_walked = if splits { &next_one_chain } else { next };
         let mut routes = Vec::new();
         let mut reopened = Vec::new();
         for task in self
@@ -200,44 +251,59 @@ impl CoreRuntime {
             .iter()
             .filter(|task| task.project_id == current.project_id)
         {
-            let Some(route) = self.store.playbook_task_route(&task.id) else {
-                continue;
-            };
             let answers = self
                 .store
                 .playbook_step_progress()
                 .iter()
                 .filter(|answer| answer.task_id == task.id)
                 .collect::<Vec<_>>();
-            let position =
-                termloop_domain::playbook_task_position(&current.milestones, &answers, Some(route));
-            let next = route.after_update(&current.milestones, next_milestones, position);
-            if next == *route {
-                continue;
+            for line in current.lines() {
+                let key = line.key(&current.milestones);
+                let Some(route) = stored
+                    .iter()
+                    .find(|route| route.task_id == task.id && route.line_start.as_deref() == key)
+                else {
+                    continue;
+                };
+                let Some(next_line) = next_walked
+                    .lines()
+                    .into_iter()
+                    .find(|next| next.key(&next_walked.milestones) == key)
+                else {
+                    continue;
+                };
+                let before = line.steps(&current.milestones);
+                let after = next_line.steps(&next_walked.milestones);
+                let position =
+                    termloop_domain::playbook_task_position(before, &answers, Some(route));
+                let moved = route.after_update(before, after, position);
+                if moved == *route && !joins && !splits {
+                    continue;
+                }
+                if let (PlaybookPosition::At(from), PlaybookPosition::At(to)) = (
+                    position,
+                    termloop_domain::playbook_task_position(after, &answers, Some(&moved)),
+                ) && before[from].id != after[to].id
+                {
+                    reopened.push((task.id.clone(), after[to].id.clone()));
+                }
+                routes.push(moved);
             }
-            if let (PlaybookPosition::At(before), PlaybookPosition::At(after)) = (
-                position,
-                termloop_domain::playbook_task_position(next_milestones, &answers, Some(&next)),
-            ) && current.milestones[before].id != next_milestones[after].id
-            {
-                reopened.push((task.id.clone(), next_milestones[after].id.clone()));
-            }
-            routes.push(next);
+        }
+        if splits {
+            routes = self.routes_with_lines(next, routes);
         }
         (routes, reopened)
     }
 
     /// Adds `stoppedTasks` and `taskRoutes` to the runtime view, each only
     /// when it has a row, so a Playbook without exits reads as before.
-    pub(super) fn project_routes(&self, playbook: &PlaybookConfiguration, view: &mut Value) {
+    pub(super) fn project_routes(&self, standings: &[PipelineStanding<'_>], view: &mut Value) {
         let mut stopped = Vec::new();
         let mut routes = Vec::new();
-        for task in self.store.tasks().iter().filter(|task| {
-            task.project_id == playbook.project_id
-                && task.status == termloop_domain::TaskStatus::Open
-                && task.archived_at_epoch_ms.is_none()
-        }) {
-            let Some(route) = self.store.playbook_task_route(&task.id) else {
+        for standing in standings {
+            let task = standing.task;
+            let Some(route) = standing.route else {
                 continue;
             };
             if let (Some(exit), Some(evidence)) = (&route.last_exit, &route.stopped_on) {

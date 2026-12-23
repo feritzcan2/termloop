@@ -902,6 +902,47 @@ fn a_message_can_be_about_a_step_and_the_agent_reads_which() {
 }
 
 #[test]
+fn a_proposal_can_make_the_lines_independent_and_keeps_every_step() {
+    let mut talk = Talk::asked("Let each line run independently");
+    assert_eq!(talk.read()["lines"], Value::Null);
+    let steps = talk.kept_steps();
+    let mut with_branch = steps.clone();
+    with_branch.push(json!({
+        "id": "on-main", "title": "Merged to main",
+        "completeWhen": "The change has reached the main branch.",
+        "retryDelaySeconds": 300,
+        "deterministicCheck": {"kind": "changeReachedBranch", "baseBranch": "main"},
+    }));
+    let proposed = talk.propose(json!({
+        "title": "Every line by itself",
+        "workflow": {"steps": with_branch, "independentLines": true},
+    }));
+    assert_eq!(proposed["status"], "delivered", "{proposed}");
+    let content = talk.view()["proposal"]["content"]["workflow"].clone();
+    assert_eq!(content["independentLines"], true);
+    assert_eq!(content["steps"].as_array().unwrap().len(), steps.len() + 1);
+    assert!(talk.playbook().get("independentLines").is_none());
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["independentLines"], true);
+
+    // What is said about lines later, and a proposal that leaves them alone.
+    talk.send("Rename the first step");
+    talk.start();
+    let read = talk.read();
+    let lines = read["lines"].as_array().unwrap();
+    assert_eq!(lines[0]["startsWhen"], "the pull request opens");
+    assert_eq!(
+        lines[1],
+        json!({"startsWhen": "the change reaches main", "stepIds": ["on-main"]})
+    );
+    let mut renamed = talk.kept_steps();
+    renamed[0]["title"] = json!("Healthy");
+    talk.propose(json!({"title": "Rename", "workflow": {"steps": renamed}}));
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["independentLines"], true);
+}
+
+#[test]
 fn a_proposal_can_say_how_a_change_gets_to_the_next_branch() {
     let mut talk = Talk::asked("Every change gets its own pull request to master");
     let read = talk.read();

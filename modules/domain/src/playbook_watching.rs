@@ -360,13 +360,27 @@ impl PlaybookTaskRoute {
         milestones: &'a [PlaybookMilestone],
         standing: usize,
     ) -> impl Iterator<Item = usize> + 'a {
-        self.steps_before(&milestones[standing].id)
-            .filter(|id| self.passed(id))
-            .filter_map(|id| {
-                milestones
-                    .iter()
-                    .position(|step| step.id == id && step.keep_watching)
-            })
+        // A Task that finished stands at no step: the one it left last is
+        // behind it like the others.
+        let standing = self.steps_before(&milestones[standing].id).chain(
+            self.path
+                .last()
+                .filter(|last| self.finished && last.milestone_id == milestones[standing].id)
+                .map(|last| last.milestone_id.as_str()),
+        );
+        self.watched_among(milestones, standing)
+    }
+
+    fn watched_among<'a>(
+        &'a self,
+        milestones: &'a [PlaybookMilestone],
+        steps: impl Iterator<Item = &'a str> + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        steps.filter(|id| self.passed(id)).filter_map(|id| {
+            milestones
+                .iter()
+                .position(|step| step.id == id && step.keep_watching)
+        })
     }
 
     /// Whether the pull request of a Task at `standing` is read: a watched
@@ -378,6 +392,19 @@ impl PlaybookTaskRoute {
         };
         milestones[standing].keep_watching
             || self.watched_before(milestones, standing).next().is_some()
+    }
+
+    /// Where a Task counts as standing that walked all of these steps while
+    /// its pull request is still open: at the last one it took. `None` when it
+    /// passed no watched step.
+    pub fn watched_from_the_end(&self, milestones: &[PlaybookMilestone]) -> Option<usize> {
+        let last = &self.path.last()?.milestone_id;
+        self.watched_among(
+            milestones,
+            self.path.iter().map(|step| step.milestone_id.as_str()),
+        )
+        .next()?;
+        milestones.iter().position(|step| step.id == *last)
     }
 
     /// The earliest watched step whose yes was given without one of `facts`.

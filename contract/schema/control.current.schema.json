@@ -4354,6 +4354,7 @@
             }
           ]
         },
+        "independentLines": { "description": "The proposed workflow has independent lines. Absent: one chain.", "type": "boolean" },
         "steps": { "type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/playbookMilestoneDraftDto"} }
       }
     },
@@ -19700,6 +19701,38 @@
         "lastExit": { "$ref": "#/$defs/playbookExitTakenDto" }
       }
     },
+    "playbookTaskLinesDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLinesDto",
+      "description": "One Task's state in every line of its Playbook, in the order of the lines.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "lines"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "lines": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/playbookTaskLineDto" } }
+      }
+    },
+    "playbookTaskLineDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLineDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startMilestoneId", "state"],
+      "properties": {
+        "startMilestoneId": { "description": "The changeReachedBranch step that starts the line; null for the line of the pull request.", "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "state": { "$ref": "#/$defs/playbookTaskLineState" },
+        "milestoneId": { "description": "The step it stands at, or stopped on. Present exactly for at and stopped.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "startedAtEpochMs": { "description": "When the line started, where that is known.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTaskLineState": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLineState",
+      "description": "notStarted: the change has not reached the branch. notFollowed: it was there before the line was followed, so its steps are not asked and its actions do not run.",
+      "type": "string",
+      "enum": ["notStarted", "at", "done", "stopped", "notFollowed"]
+    },
     "playbookPipelineDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookPipelineDto",
@@ -19794,6 +19827,10 @@
         },
         "changePath": {
           "$ref": "#/$defs/playbookChangePath"
+        },
+        "independentLines": {
+          "description": "Each changeReachedBranch step starts a line of steps of its own, and no line waits for another. Absent or false: one chain of steps.",
+          "type": "boolean"
         },
         "updatedAtEpochMs": {
           "type": "integer",
@@ -20535,6 +20572,12 @@
           "maxItems": 512,
           "items": { "$ref": "#/$defs/playbookTaskRouteDto" }
         },
+        "taskLines": {
+          "description": "Where each open Task stands in every line. Present only when the Playbook has independent lines. The fields that give a Task one position then name the furthest started line that is not finished.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/playbookTaskLinesDto" }
+        },
         "lastManualMoves": {
           "description": "The last time a person set each of this Project's Tasks' position by hand, one entry per Task that has one. Omitted when no Task was moved by hand.",
           "type": "array",
@@ -20685,6 +20728,10 @@
             }
           ]
         },
+        "independentLines": {
+          "description": "Absent keeps the current setting.",
+          "type": "boolean"
+        },
         "expectedPlaybookRevision": {
           "type": "integer",
           "minimum": 0,
@@ -20770,6 +20817,10 @@
           "minimum": 1,
           "maximum": 10,
           "x-rust-type": "u32"
+        },
+        "independentLines": {
+          "description": "Present and true on a server that serves the dashboard, to send along. Absent elsewhere.",
+          "type": "boolean"
         },
         "neededAgents": {
           "description": "Team agents the template works best with but leaves unset, because no server has one by itself. Set field on the step to such an agent. Absent when it needs none.",

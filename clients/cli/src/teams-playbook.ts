@@ -104,6 +104,7 @@ export function playbookDocumentFrom(text: string): PlaybookDocument {
   if ("watches" in root) document.watches = root.watches as NonNullable<PlaybookDocument["watches"]>;
   if ("maxStepEntries" in root) document.maxStepEntries = root.maxStepEntries as number | null;
   if ("changePath" in root) document.changePath = root.changePath as NonNullable<PlaybookDocument["changePath"]> | null;
+  if ("independentLines" in root) document.independentLines = root.independentLines as boolean;
   return document;
 }
 
@@ -136,6 +137,8 @@ export function playbookProblems(document: PlaybookDocument): string[] {
   if (entries !== undefined && entries !== null && !(typeof entries === "number" && Number.isInteger(entries) && entries >= 1 && entries <= 10)) problems.push("maxStepEntries must be a whole number from 1 to 10");
   const path: unknown = document.changePath;
   if (path !== undefined && path !== null && !(typeof path === "string" && Object.hasOwn(CHANGE_PATHS, path))) problems.push(`changePath must be one of ${Object.keys(CHANGE_PATHS).join(", ")}`);
+  const independent: unknown = document.independentLines;
+  if (independent !== undefined && typeof independent !== "boolean") problems.push("independentLines must be true or false");
   const pipelines = [
     { label: "", milestones: document.milestones },
     ...document.savedPipelines.map((pipeline) => ({ label: `saved pipeline ${JSON.stringify(pipeline.name)}: `, milestones: pipeline.milestones })),

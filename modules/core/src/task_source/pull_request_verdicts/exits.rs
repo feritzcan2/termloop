@@ -13,7 +13,7 @@ use termloop_domain::{
 
 use super::DesiredStep;
 use crate::CoreRuntime;
-use crate::companion_integrations::playbook_runtime::exit_line;
+use crate::companion_integrations::playbook_runtime::{LineProgress, PipelineStanding, exit_line};
 
 /// Keeps the end of a status description readable next to a long title.
 const STATUS_TITLE_MAX_CHARS: usize = 60;
@@ -22,19 +22,22 @@ const SKIPPED: &str = "Skipped: finished without this step";
 
 impl CoreRuntime {
     /// Adjusts `steps`, as an ordered walk would show them, to the Task's
-    /// path. Changes nothing for a Task without one.
+    /// path in one line. Changes nothing for a Task without one.
     pub(super) fn show_exits(
         &self,
-        task_id: &str,
         playbook: &PlaybookConfiguration,
-        position: PlaybookPosition,
+        standing: &PipelineStanding<'_>,
         current_head: Option<&str>,
         record: Option<&PullRequestVerdictPublication>,
         steps: &mut Vec<DesiredStep>,
     ) {
-        let Some(route) = self.store.playbook_task_route(task_id) else {
+        let Some(route) = standing
+            .route
+            .filter(|_| standing.progress == LineProgress::Started)
+        else {
             return;
         };
+        let (line, position) = (&standing.line, standing.position);
         let last = route.last_exit.as_ref();
         if let Some(exit) = last
             && (exit.answer == PlaybookStepAnswer::No || exit.stop_reason.is_some())
@@ -70,6 +73,9 @@ impl CoreRuntime {
         };
         let on_path = |id: &str| route.path.iter().any(|step| step.milestone_id == id);
         for step in steps.iter_mut() {
+            if line.leaves_out(&playbook.milestones, &step.milestone_id) {
+                continue;
+            }
             // A pass nobody can tie to a commit stays what it is.
             if position == PlaybookPosition::Done && on_path(&step.milestone_id) {
                 continue;
@@ -86,7 +92,7 @@ impl CoreRuntime {
         let limited = last
             .filter(|exit| exit.stop_reason.is_some())
             .and_then(|exit| exit.to_milestone_id.as_deref());
-        for milestone in &playbook.milestones {
+        for milestone in line.steps(&playbook.milestones) {
             let known = steps
                 .iter()
                 .any(|step| step.milestone_id == milestone.id && step.status.is_some());

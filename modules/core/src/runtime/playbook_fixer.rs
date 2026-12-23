@@ -278,8 +278,9 @@ impl CoreRuntime {
         })?;
         if !self.task_is_pull_request_import(task_id)
             || self
-                .playbook_step_assignment_for_task(&milestone.routine_id, task_id)
+                .askable_step_assignment(&milestone.routine_id, task_id)
                 .is_none_or(|assignment| assignment.milestone.id != milestone_id)
+            || !self.fixer_may_push_for(task_id, milestone_id)
         {
             return None;
         }

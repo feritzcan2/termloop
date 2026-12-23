@@ -39,18 +39,30 @@ impl CoreRuntime {
         {
             return None;
         }
-        let (position, answers) = self.task_playbook_position(task_id)?;
-        let route = self.walking_route(playbook, task_id, position)?;
-        let PlaybookPosition::At(standing) = position else {
-            return None;
+        // Only the line of the pull request is walked while it is open.
+        let at = self
+            .task_line_standings(task_id)
+            .into_iter()
+            .find(|standing| !standing.line.starts_on_branch && standing.asks)?;
+        let route = self.walking_route(playbook, &at.line, task_id, at.position)?;
+        let steps = at.line.steps(&playbook.milestones);
+        let standing = match at.position {
+            PlaybookPosition::At(standing) => {
+                route.is_watched(steps, at.position).then_some(standing)?
+            }
+            // With independent lines this one can be through before the pull
+            // request merged; what it passed still has to hold then.
+            PlaybookPosition::Done if playbook.independent_lines.is_some() => {
+                route.watched_from_the_end(steps)?
+            }
+            PlaybookPosition::Done | PlaybookPosition::Stopped => return None,
         };
-        route
-            .is_watched(&playbook.milestones, position)
-            .then_some(WatchedStanding {
-                route,
-                standing,
-                answers,
-            })
+        Some(WatchedStanding {
+            route,
+            line: at.line,
+            standing,
+            answers: at.answers.into_iter().cloned().collect(),
+        })
     }
 
     /// Keeps what GitHub said right before run `run_id` of a watched step, as
@@ -153,7 +165,7 @@ impl CoreRuntime {
             .and_then(|task| self.store.playbook_for_project(&task.project_id))
             .and_then(|playbook| {
                 let back = standing.route.watch_return(
-                    &playbook.milestones,
+                    standing.line.steps(&playbook.milestones),
                     &standing.answers,
                     standing.standing,
                     &facts,
@@ -166,7 +178,7 @@ impl CoreRuntime {
         };
         watch.handled = PlaybookSeenFacts::of(&facts);
         let route_move = standing.route.return_to_watched(
-            &playbook.milestones,
+            standing.line.steps(&playbook.milestones),
             standing.standing,
             &back,
             playbook.step_entries_max(),
@@ -177,7 +189,7 @@ impl CoreRuntime {
         self.store_watch(watch, Some(route_move))?;
         self.tracker_runtime
             .cancel_step_task_check(&left.routine_id, task_id);
-        self.ask_step_after_exit(task_id, now_epoch_ms);
+        self.ask_step_after_exit(task_id, &left.id, now_epoch_ms);
         self.report_watch_return(task_id, &left, &line, now_epoch_ms);
         Ok(())
     }
@@ -222,6 +234,8 @@ impl CoreRuntime {
 
 struct WatchedStanding {
     route: termloop_domain::PlaybookTaskRoute,
+    /// The line of the pull request, which starts at the first step.
+    line: termloop_domain::PlaybookLine,
     standing: usize,
     answers: Vec<termloop_domain::PlaybookStepProgress>,
 }

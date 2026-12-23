@@ -138,10 +138,7 @@ impl CoreRuntime {
         // silently drop on the next pass.
         let step_has_work = task_id.map_or_else(
             || self.playbook_step_due_epoch_ms(routine_id).is_some(),
-            |task_id| {
-                self.playbook_step_assignment_for_task(routine_id, task_id)
-                    .is_some()
-            },
+            |task_id| self.askable_step_assignment(routine_id, task_id).is_some(),
         );
         if on_demand && !step_has_work {
             return Err(CoreError::PlaybookStepIdle);

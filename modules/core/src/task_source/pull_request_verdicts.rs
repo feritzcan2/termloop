@@ -54,6 +54,7 @@ use termloop_providers::{
     verdict_status_context,
 };
 
+use crate::companion_integrations::playbook_runtime::LineProgress;
 use crate::{CoreError, CoreRuntime, store_error};
 
 /// Most host writes one pass sends, across every source and Task.
@@ -681,7 +682,14 @@ impl CoreRuntime {
         if playbook.milestones.is_empty() {
             return None;
         }
-        let (position, answers) = self.task_playbook_position(task_id)?;
+        let standings = self.task_line_standings(task_id);
+        let answers = &standings.first()?.answers;
+        let stands_at = |index| {
+            standings.iter().any(|standing| {
+                standing.progress == LineProgress::Started
+                    && standing.position == PlaybookPosition::At(index)
+            })
+        };
         let current_head = link
             .head_oid
             .as_deref()
@@ -755,7 +763,7 @@ impl CoreRuntime {
                         }),
                     }
                 }
-                None if position == PlaybookPosition::At(index) => DesiredStep {
+                None if stands_at(index) => DesiredStep {
                     milestone_id: milestone.id.clone(),
                     status: current_head.clone().map(|head| {
                         (
@@ -798,14 +806,15 @@ impl CoreRuntime {
             };
             steps.push(step);
         }
-        self.show_exits(
-            task_id,
-            playbook,
-            position,
-            current_head.as_deref(),
-            record,
-            &mut steps,
-        );
+        for standing in &standings {
+            self.show_exits(
+                playbook,
+                standing,
+                current_head.as_deref(),
+                record,
+                &mut steps,
+            );
+        }
         Some(steps)
     }
 

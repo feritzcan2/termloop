@@ -10,6 +10,7 @@ import type {
   PlaybookMilestoneDto,
   PlaybookRunCommandsDto,
   PlaybookRuntimeResult,
+  PlaybookTaskLineDto,
   ProjectDto,
   ProjectTaskAutomationConfigurationDto,
   StewardConfigurationGetResult,
@@ -477,6 +478,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
     "  Then: done.",
     ...(playbook.maxStepEntries === undefined ? [] : [`  Exits bring a Task into the same step at most ${playbook.maxStepEntries} time${playbook.maxStepEntries === 1 ? "" : "s"}.`]),
     ...(playbook.changePath === undefined ? [] : [`  Between branches: ${CHANGE_PATHS[playbook.changePath] ?? plain(playbook.changePath)}.`]),
+    ...(playbook.independentLines ? ["  Lines: independent. Each step that waits for a branch starts its own line, and no line waits for another."] : []),
     ...(playbook.savedPipelines.length > 0 ? [`Saved pipelines: ${playbook.savedPipelines.map((pipeline) => JSON.stringify(plain(pipeline.name))).join(", ")}`] : []),
   ];
 }
@@ -581,8 +583,28 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
     lines.push(`Stopped, needs a person: ${task(stopped.taskId)} at ${plain(stopped.milestoneTitle)}: ${why} (${plain(stopped.reason)}), ${when(stopped.stoppedAtEpochMs)}`);
     if (stopped.evidence) lines.push(`    Evidence: ${plain(stopped.evidence)}`);
   }
+  if (runtime.taskLines?.length) lines.push("Lines: independent.");
+  for (const { taskId, lines: states } of runtime.taskLines ?? []) {
+    lines.push(`  ${task(taskId)}`);
+    for (const line of states) {
+      const start = milestones.find((milestone) => milestone.id === line.startMilestoneId)?.title ?? line.startMilestoneId;
+      const at = milestones.find((milestone) => milestone.id === line.milestoneId)?.title ?? line.milestoneId ?? "a step";
+      lines.push(`    ${start === null ? "Pull request" : plain(start)}: ${lineState(line, plain(at))}${line.startedAtEpochMs === undefined ? "" : `, started ${when(line.startedAtEpochMs)}`}`);
+    }
+  }
   if (runtime.doneTaskIds.length > 0) lines.push(`Done: ${runtime.doneTaskIds.map(task).join(", ")}`);
   return lines;
+}
+
+function lineState(line: PlaybookTaskLineDto, step: string): string {
+  switch (line.state) {
+    case "notStarted": return "not started";
+    case "at": return `at ${step}`;
+    case "done": return "done";
+    case "stopped": return `stopped at ${step}, needs a person`;
+    case "notFollowed": return "not followed, the change was there before its steps were";
+    default: return plain(line.state);
+  }
 }
 
 function refusalWithCauses(error: unknown, problems: string[]): Error {

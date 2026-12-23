@@ -10,11 +10,22 @@ impl Store {
         &self.state.playbook_task_routes
     }
 
+    /// The Task's path in the line of its pull request, which is its only one
+    /// unless the Playbook has independent lines.
     pub fn playbook_task_route(&self, task_id: &str) -> Option<&PlaybookTaskRoute> {
+        self.playbook_line_route(task_id, None)
+    }
+
+    /// The Task's path in the line that `line_start` starts.
+    pub fn playbook_line_route(
+        &self,
+        task_id: &str,
+        line_start: Option<&str>,
+    ) -> Option<&PlaybookTaskRoute> {
         self.state
             .playbook_task_routes
             .iter()
-            .find(|route| route.task_id == task_id)
+            .find(|route| route.task_id == task_id && route.line_start.as_deref() == line_start)
     }
 
     /// Records what an answer of one Task leads to in one commit: `answers` is
@@ -78,15 +89,34 @@ pub(crate) fn apply_route_move(
     Ok(())
 }
 
-/// Replaces one Task's route, or drops it.
+/// Replaces one Task's route in its line, or drops the one it has. Without a
+/// route nothing says which independent line is meant, and all stay.
 pub(crate) fn set_route(next: &mut CurrentState, task_id: &str, route: Option<PlaybookTaskRoute>) {
+    if route.is_none() && has_independent_lines(next, task_id) {
+        return;
+    }
+    let line = route.as_ref().and_then(|route| route.line_start.clone());
     next.playbook_task_routes
-        .retain(|known| known.task_id != task_id);
+        .retain(|known| known.task_id != task_id || (route.is_some() && known.line_start != line));
     next.playbook_task_routes.extend(route);
 }
 
+pub(crate) fn has_independent_lines(state: &CurrentState, task_id: &str) -> bool {
+    state
+        .tasks
+        .iter()
+        .find(|task| task.id == task_id)
+        .and_then(|task| {
+            state
+                .playbook_configurations
+                .iter()
+                .find(|playbook| playbook.project_id == task.project_id)
+        })
+        .is_some_and(|playbook| playbook.independent_lines.is_some())
+}
+
 /// Every route is valid, belongs to an existing Task, and is that Task's only
-/// one.
+/// one in its line.
 pub(crate) fn routes_are_invalid(state: &CurrentState) -> bool {
     let routes = &state.playbook_task_routes;
     routes.iter().enumerate().any(|(index, route)| {
@@ -94,6 +124,6 @@ pub(crate) fn routes_are_invalid(state: &CurrentState) -> bool {
             || !state.tasks.iter().any(|task| task.id == route.task_id)
             || routes[index + 1..]
                 .iter()
-                .any(|other| other.task_id == route.task_id)
+                .any(|other| other.task_id == route.task_id && other.line_start == route.line_start)
     })
 }

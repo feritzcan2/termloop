@@ -384,7 +384,7 @@ impl CoreRuntime {
             .and_then(|answer| answer.waiting_on.as_ref())
     }
 
-    /// Open Tasks and the step each one stands at.
+    /// Open Tasks and the steps each one is asked, one per line at most.
     fn tasks_at_steps<'a>(
         &'a self,
         playbook: &'a termloop_domain::PlaybookConfiguration,
@@ -392,29 +392,12 @@ impl CoreRuntime {
         &'a termloop_domain::TaskRecord,
         &'a termloop_domain::PlaybookMilestone,
     )> {
-        self.store
-            .tasks()
-            .iter()
-            .filter(|task| {
-                task.project_id == playbook.project_id
-                    && task.status == termloop_domain::TaskStatus::Open
-                    && task.archived_at_epoch_ms.is_none()
-            })
-            .filter_map(|task| {
-                let answers = self
-                    .store
-                    .playbook_step_progress()
-                    .iter()
-                    .filter(|answer| answer.task_id == task.id)
-                    .collect::<Vec<_>>();
-                match termloop_domain::playbook_task_position(
-                    &playbook.milestones,
-                    &answers,
-                    self.store.playbook_task_route(&task.id),
-                ) {
-                    PlaybookPosition::At(index) => Some((task, &playbook.milestones[index])),
-                    PlaybookPosition::Done | PlaybookPosition::Stopped => None,
-                }
+        self.pipeline_standings(playbook)
+            .into_iter()
+            .filter(|standing| standing.asks)
+            .filter_map(|standing| match standing.position {
+                PlaybookPosition::At(index) => Some((standing.task, &playbook.milestones[index])),
+                PlaybookPosition::Done | PlaybookPosition::Stopped => None,
             })
             .collect()
     }
@@ -502,9 +485,10 @@ impl CoreRuntime {
             )
             .map_err(crate::store_error)?;
         if let Some(session_id) = delivery.session_id.as_deref() {
-            let _ = self.record_playbook_steward_request(
+            let _ = self.record_playbook_steward_request_at(
                 &delivery.project_id,
                 &delivery.task_id,
+                Some(&delivery.milestone_id),
                 termloop_domain::PlaybookStewardRequestKind::Message,
                 session_id,
                 &delivery.instruction,

@@ -9,9 +9,10 @@
 
 use super::pull_request_nudge::NUDGE_DEBOUNCE_MS;
 use super::*;
+use crate::companion_integrations::playbook_runtime::LineProgress;
 use termloop_domain::{
     PLAYBOOK_EVIDENCE_MAX_BYTES, PlaybookAgentReportPolicy, PlaybookConfiguration,
-    PlaybookGateKind, PlaybookMilestone, PlaybookPosition, PlaybookStepEvaluator,
+    PlaybookGateKind, PlaybookLine, PlaybookMilestone, PlaybookPosition, PlaybookStepEvaluator,
     PlaybookStepProgress, PlaybookStepVerdict, TaskStatus,
 };
 
@@ -91,8 +92,25 @@ struct TaskAgentStanding {
     task_id: String,
     task_title: String,
     playbook: PlaybookConfiguration,
-    position: PlaybookPosition,
+    lines: Vec<AgentLine>,
     answers: Vec<PlaybookStepProgress>,
+}
+
+/// Where the Task stands in one line.
+struct AgentLine {
+    line: PlaybookLine,
+    progress: LineProgress,
+    position: PlaybookPosition,
+    asks: bool,
+}
+
+impl AgentLine {
+    fn index(&self) -> Option<usize> {
+        match self.position {
+            PlaybookPosition::At(index) => Some(index),
+            PlaybookPosition::Done | PlaybookPosition::Stopped => None,
+        }
+    }
 }
 
 impl CoreRuntime {
@@ -138,16 +156,30 @@ impl CoreRuntime {
             .filter(|playbook| !playbook.milestones.is_empty())
             .ok_or(CoreError::NoTaskPlaybook)?
             .clone();
-        let (position, answers) = self
-            .task_playbook_position(&task.id)
-            .ok_or(CoreError::NoTaskPlaybook)?;
+        let lines = self
+            .task_line_standings(&task.id)
+            .into_iter()
+            .map(|standing| AgentLine {
+                line: standing.line,
+                progress: standing.progress,
+                position: standing.position,
+                asks: standing.asks,
+            })
+            .collect();
+        let answers = self
+            .store
+            .playbook_step_progress()
+            .iter()
+            .filter(|answer| answer.task_id == task.id)
+            .cloned()
+            .collect();
         Ok(TaskAgentStanding {
             session_id: session_id.to_owned(),
             project_id,
             task_id: task.id.clone(),
             task_title: task.title.clone(),
             playbook,
-            position,
+            lines,
             answers,
         })
     }
@@ -157,18 +189,37 @@ impl CoreRuntime {
     /// it is treated.
     pub fn read_task_agent_playbook_step(&self, token: &str) -> Result<Value, CoreError> {
         let standing = self.task_agent_standing(token)?;
-        let current_index = match standing.position {
-            PlaybookPosition::At(index) => Some(index),
-            PlaybookPosition::Done | PlaybookPosition::Stopped => None,
+        // The furthest line that is asked is the one the summary names.
+        let named_index = standing
+            .lines
+            .iter()
+            .rev()
+            .filter(|line| line.asks)
+            .find_map(AgentLine::index);
+        let route_of = |line: &AgentLine| {
+            self.store.playbook_line_route(
+                &standing.task_id,
+                line.line.key(&standing.playbook.milestones),
+            )
         };
-        let route = self.store.playbook_task_route(&standing.task_id);
         let steps = standing
             .playbook
             .milestones
             .iter()
             .enumerate()
             .map(|(index, milestone)| {
+                let line = standing
+                    .lines
+                    .iter()
+                    .find(|line| line.line.contains(index))
+                    .expect("every step is in a line");
+                let route = route_of(line);
+                let current_index = line.index();
                 let state = match current_index {
+                    _ if line.progress == LineProgress::NotStarted => "ahead",
+                    _ if line.progress == LineProgress::NotFollowed => "skipped",
+                    // The pull request merged or closed first.
+                    Some(current) if !line.asks && index >= current => "skipped",
                     // Order says nothing about a path through exits.
                     _ if route.is_some() && current_index != Some(index) => match route {
                         Some(route) if route.passed(&milestone.id) => "passed",
@@ -206,7 +257,7 @@ impl CoreRuntime {
                 step
             })
             .collect::<Vec<_>>();
-        let current = current_index.map(|index| &standing.playbook.milestones[index]);
+        let current = named_index.map(|index| &standing.playbook.milestones[index]);
         let mut view = json!({
             "taskId": standing.task_id,
             "taskTitle": standing.task_title,
@@ -221,9 +272,13 @@ impl CoreRuntime {
                 .map(|report| report.projection(&standing.task_id)),
             "reportWith": "playbook_step_report",
         });
-        if let Some(exit) = route.and_then(|route| route.last_exit.as_ref())
-            && let Some(reason) = exit.stop_reason
-        {
+        let stopped = standing
+            .lines
+            .iter()
+            .rev()
+            .filter_map(|line| route_of(line)?.last_exit.as_ref())
+            .find_map(|exit| Some((exit, exit.stop_reason?)));
+        if let Some((exit, reason)) = stopped {
             view["stopped"] = json!({"milestoneId": exit.milestone_id, "reason": reason});
         }
         Ok(view)
@@ -245,13 +300,14 @@ impl CoreRuntime {
         if playbook_revision != standing.playbook.revision {
             return Err(CoreError::TrackerReportStale);
         }
-        let PlaybookPosition::At(index) = standing.position else {
-            return Err(CoreError::TrackerReportStale);
-        };
+        let (line, index) = standing
+            .lines
+            .iter()
+            .filter(|line| line.asks)
+            .filter_map(|line| Some((line.line, line.index()?)))
+            .find(|(_, index)| standing.playbook.milestones[*index].id == milestone_id)
+            .ok_or(CoreError::TrackerReportStale)?;
         let milestone = standing.playbook.milestones[index].clone();
-        if milestone.id != milestone_id {
-            return Err(CoreError::TrackerReportStale);
-        }
         let evidence = evidence.trim();
         if evidence.is_empty()
             || evidence.len() > PLAYBOOK_EVIDENCE_MAX_BYTES
@@ -342,8 +398,8 @@ impl CoreRuntime {
                 .cancel_step_task_check(&milestone.routine_id, &task_id);
             self.tracker_runtime.agent_step_reports.remove(&task_id);
             if takes_exit {
-                self.ask_step_after_exit(&task_id, now_epoch_ms);
-            } else if let Some(next) = playbook.milestones.get(index + 1) {
+                self.ask_step_after_exit(&task_id, &milestone.id, now_epoch_ms);
+            } else if let Some(next) = playbook.milestones[..line.end].get(index + 1) {
                 self.tracker_runtime
                     .schedule_tracker_now(&next.routine_id, now_epoch_ms);
             }
@@ -380,9 +436,12 @@ impl CoreRuntime {
         let outcome = match status {
             // A blocker is for the Steward to read, not a reason to re-check.
             AgentStepReportStatus::Blocked => "recorded",
-            AgentStepReportStatus::Reached => {
-                self.request_agent_reported_check(&task_id, recently_requested, now_epoch_ms)
-            }
+            AgentStepReportStatus::Reached => self.request_agent_reported_check(
+                &task_id,
+                &milestone.routine_id,
+                recently_requested,
+                now_epoch_ms,
+            ),
         };
         Ok(AgentStepReportReceipt {
             project_id,
@@ -398,10 +457,15 @@ impl CoreRuntime {
     fn request_agent_reported_check(
         &mut self,
         task_id: &str,
+        routine_id: &str,
         recently_requested: bool,
         now_epoch_ms: u64,
     ) -> &'static str {
-        let Some((routine_id, due_at)) = self.playbook_automatic_step_for_task(task_id) else {
+        let Some((routine_id, due_at)) = self
+            .playbook_automatic_steps_for_task(task_id)
+            .into_iter()
+            .find(|(asked, _)| asked == routine_id)
+        else {
             return "recorded";
         };
         let active = self.store.tracker_configurations().iter().any(|routine| {
@@ -418,7 +482,11 @@ impl CoreRuntime {
                 .tracker_runtime
                 .step_task_is_checked(&routine_id, task_id)
             || due_at <= now_epoch_ms.saturating_add(NUDGE_DEBOUNCE_MS)
-            || !self.nudge_playbook_steps(&[task_id.to_owned()], now_epoch_ms)
+            || !self.nudge_steps_after(
+                &[(routine_id, task_id.to_owned())],
+                now_epoch_ms,
+                NUDGE_DEBOUNCE_MS,
+            )
         {
             return "verificationPending";
         }
@@ -511,7 +579,8 @@ impl CoreRuntime {
         if verdict == PlaybookStepVerdict::Passed || !arrived_during_check {
             self.tracker_runtime.agent_step_reports.remove(task_id);
         } else if report.status == AgentStepReportStatus::Reached {
-            self.nudge_playbook_steps(&[task_id.to_owned()], now_epoch_ms);
+            let step = (report.routine_id.clone(), task_id.to_owned());
+            self.nudge_steps_after(&[step], now_epoch_ms, NUDGE_DEBOUNCE_MS);
         }
     }
 }
