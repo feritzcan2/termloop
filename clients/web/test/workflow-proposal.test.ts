@@ -58,6 +58,18 @@ describe("what a proposal changes", () => {
     expect(change!.facts.map((fact) => fact.label)).toEqual(["A step is entered at most", "Order"]);
   });
 
+  it("tells a new way to the next branch, and keeps the steps", () => {
+    const value = proposal({ workflow: { ...workflow(DRAFTS).content.workflow!, changePath: "pullRequestPerChange" } });
+    const [change] = proposalChanges(value, BASE);
+    expect(change!.facts).toEqual([{ label: "How changes reach the next branch", text: "Each in a second pull request of its own", before: "Not chosen" }]);
+    const proposed = proposedFlow(value, BASE)!;
+    expect(proposed.playbook.changePath).toBe("pullRequestPerChange");
+    // Saying nothing is saying that it is not set.
+    const set: ProposalBase = { ...BASE, playbook: proposed.playbook };
+    expect(proposedFlow(workflow(DRAFTS), set)!.playbook.changePath).toBeUndefined();
+    expect(proposalChanges(workflow(DRAFTS), set)[0]!.facts[0]).toMatchObject({ text: "Not chosen", before: "Each in a second pull request of its own" });
+  });
+
   it("tells changed agents and Jobs, and removed Jobs", () => {
     const agent = BASE.agents.find((value) => value.id === "pr-reviewer")!;
     const job = FIXTURE_JOBS.find((value) => value.id === "job-release-note")!;

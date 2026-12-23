@@ -77,6 +77,13 @@
 .flow-notes p, .flow-no p, .flow-beside p { font-size: var(--text-caption); line-height: 1.2857rem; }
 .flow-notes p { color: var(--muted-foreground); }
 
+/* A part of the way, not a step: no solid edge, nothing to press. */
+.flow-check { padding: .7143rem .7857rem; background: var(--page-canvas); border: 1px dashed var(--border-strong); border-radius: var(--radius-xl); }
+.flow-canvas .flow-check { position: absolute; }
+.flow-check-title { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-weight: var(--weight-medium); line-height: 1.2857rem; }
+.flow-unmatched { flex-basis: 100%; max-width: 60rem; color: var(--foreground); }
+.flow-unmatched .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); }
+
 .flow-no { display: flex; flex-direction: column; justify-content: center; padding: calc(.5714rem - 1px) .7857rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-xl); }
 .flow-no.stops { border-color: color-mix(in srgb, var(--status-waiting) 45%, var(--border-strong)); color: var(--warning-text); }
 
@@ -149,7 +156,8 @@
 .flow-list-lane strong { font-weight: var(--weight-strong); }
 .flow-list-lane span { color: var(--muted-foreground); }
 .flow-list-no { display: grid; grid-template-columns: 1.7143rem minmax(0, 1fr) auto; align-items: center; gap: .5714rem; margin-top: .4286rem; padding-left: .7857rem; }
-.flow-list .flow-card + .flow-list-no + .flow-rows, .flow-list .flow-card + .flow-rows { margin-top: .4286rem; }
+.flow-list .flow-card + .flow-list-no + .flow-rows, .flow-list :is(.flow-card, .flow-check) + .flow-rows { margin-top: .4286rem; }
+.flow-list :is(.flow-check, .flow-rows) + .flow-list-merge { margin-top: .5714rem; }
 .flow-list-next { display: flex; align-items: center; gap: .5714rem; min-height: 1.1429rem; padding: .4286rem .7857rem; }
 .flow-list-next:empty { padding-block: 0; }
 .flow-list-merge { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 .8571rem; padding: .2857rem .4286rem .8571rem; }
@@ -172,7 +180,7 @@
    weight of the line. */
 .mark-word { flex: none; display: inline-flex; gap: .25rem; font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1.5; color: var(--foreground); white-space: nowrap; }
 .mark-word.is-added > span { color: var(--status-passed); }
-.mark-word.is-changed > span { color: var(--status-waiting); }
+.mark-word.is-changed > span { color: var(--warning-text); }
 .mark-word.is-removed > span { color: var(--status-blocked); }
 .flow-canvas .mark-word, .flow-list .mark-word { line-height: 1.2857rem; }
 .flow-card.is-added { border-color: var(--status-passed); }

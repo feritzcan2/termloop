@@ -1,5 +1,6 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { stepStory } from "../model/flow-words.js";
+import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { stepLabel } from "../model/workflow-exits.js";
 
@@ -15,6 +16,7 @@ export function StepPanel(props: Readonly<{
   agents: NamedAgents;
   /** How often a fixer may try; null while that is not known. */
   attempts: number | null;
+  path: ChangePath;
   /** How often a change may come to one step. */
   entries: number;
   /** Absent for someone who may only look. */
@@ -29,7 +31,7 @@ export function StepPanel(props: Readonly<{
       <h3 tabIndex={-1}>{stepLabel(steps, index)}</h3>
       {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
     </header>
-    <p className="step-story">{stepStory(steps, index, agents, props.attempts)}</p>
+    <p className="step-story">{stepStory(steps, index, agents, props.attempts, props.path)}</p>
     {facts.filter(quoted).map((fact) => <section key={fact.label} className="step-told">
       <h4>{heading(step, fact, agents)}</h4>
       <p>{fact.text}</p>

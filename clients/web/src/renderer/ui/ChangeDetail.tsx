@@ -1,11 +1,14 @@
 import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
+import type { FlowUnmatched } from "../model/flow-changes.js";
+import { MATCH_WORDS, personHasTo, sameChangeWords, type LaterPullRequest } from "../model/later-pull-request.js";
 import type { ActionRunView } from "../model/action-model.js";
 import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
+import { Unmatched } from "./FlowParts.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { TerminalsSection } from "./TerminalPanel.js";
@@ -23,7 +26,7 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
 /** One change. `decide` is present only for a session the server reported
     as full scope; everyone sees who decided what. `terminals` lets anyone
     signed in watch (never type into) the change's terminals. */
-export function ChangeDetailView(props: { change: ChangeView; now: number; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null }) {
+export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -43,6 +46,12 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
         {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
       </header>
       <div className="detail-main">
+        {change.later.length || props.unmatched?.length ? <section className="detail-section" aria-labelledby="later-heading">
+          <h3 id="later-heading" className="section-title">{change.later.length > 1 ? "Later pull requests" : "Second pull request"}</h3>
+          {props.unmatched?.map((pull) => <Unmatched key={pull.number} pull={pull} projectId={change.projectId} />)}
+          {change.later.map((pull) => <LaterPull key={pull.number} pull={pull} done={change.landings.some((landing) => landing.branch === pull.branch)} replaced={change.later.some((other) => other.number > pull.number && other.branch === pull.branch)} now={now} />)}
+        </section> : null}
+
         <section className="detail-section" aria-labelledby="path-heading">
           <h3 id="path-heading" className="section-title">Path</h3>
           {change.lastManualMove ? <ManualMoveNote move={change.lastManualMove} now={now} /> : null}
@@ -103,8 +112,29 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
   </article>;
 }
 
+const LATER_STATES = { open: "Open", merged: "Merged", closedUnmerged: "Closed without merging" } as const;
+
+/** A pull request that brings the change to a later branch, and whether it is
+    the same change. The evidence is an agent's own and renders as text. */
+function LaterPull(props: { pull: LaterPullRequest; /** The change is on its branch. */ done: boolean; replaced: boolean; now: number }) {
+  const { pull, now } = props;
+  const { comparison } = pull;
+  const todo = props.done || props.replaced ? null : personHasTo(pull);
+  return <div className="later-pull" role="group" aria-label={`Pull request ${pull.number} to ${pull.branch}`}>
+    <p className="later-pull-title"><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">#{pull.number}</a> : `#${pull.number}`}</strong> <span>to {pull.branch}</span> <span className="later-pull-state">{pull.revertedBy === null ? LATER_STATES[pull.state] : `Taken back by #${pull.revertedBy}`}</span></p>
+    {todo ? <p className="later-pull-todo"><span className="status-dot" /><span><strong>Needs you.</strong> {todo}</span></p> : null}
+    <dl className="path-facts">
+      <div><dt>Matched</dt><dd>{MATCH_WORDS[pull.matchedBy]}</dd></div>
+      <div><dt>Same change</dt><dd>{sameChangeWords(pull)}</dd></div>
+      {comparison ? <div><dt>Compared</dt><dd><span className="mono">{comparison.first ?? "?"}</span> with <span className="mono">{comparison.second ?? "?"}</span>, {formatAgo(comparison.atEpochMs, now)}</dd></div> : null}
+    </dl>
+    {comparison ? <div className="evidence"><span className="visually-hidden">What the agent found: </span>{comparison.evidence}</div> : null}
+  </div>;
+}
+
 const CARRIER_LABELS: Record<LandingView["carrier"], string> = {
   own: "its own pull request",
+  later: "its own later pull request",
   promotion: "a promotion pull request",
 };
 

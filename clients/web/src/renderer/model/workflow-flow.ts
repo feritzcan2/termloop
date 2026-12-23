@@ -24,6 +24,8 @@ export type FlowContent = Readonly<{
   chips: boolean;
   /** The lines each release pull request beside a curve carries. */
   releases: readonly number[];
+  /** On the later pull request a merge passes: whether it is the same change. */
+  check: Readonly<{ title: string; notes: readonly string[] }> | null;
   /** A proposal's word above the title. */
   marked: boolean;
 }>;
@@ -40,7 +42,7 @@ export type FlowCard = Readonly<{
   no: Readonly<{ box: FlowBox; lineCounts: readonly number[]; down: number; up: number | null }> | null;
   rows: FlowBox | null;
 }>;
-export type FlowMerge = Readonly<{ kind: "merge"; id: string; node: FlowPoint; beside: FlowBox; titleLines: number; noteLines: readonly number[]; rowLines: readonly number[] }>;
+export type FlowMerge = Readonly<{ kind: "merge"; id: string; node: FlowPoint; beside: FlowBox; /** On the way, with the changes under it. */ check: FlowCard | null; titleLines: number; noteLines: readonly number[]; rowLines: readonly number[] }>;
 export type FlowPlace = FlowCard | FlowMerge;
 
 /** A stretch of the way, coloured as the lane it leaves. */
@@ -66,13 +68,13 @@ export type FlowLayout = Readonly<{
 }>;
 
 const NAMES_WIDTH = 112;
-const LEAD = 18;
+const LEAD = [10, 18] as const;
 /** What gives way, all at once, where there is little room: from the least
     to the most that a card, the way between two steps, a curve and the words
     beside it take. */
-const CARD = [144, 220] as const;
-const GAP = [36, 40] as const;
-const CURVE = [58, 84] as const;
+const CARD = [140, 220] as const;
+const GAP = [32, 40] as const;
+const CURVE = [50, 84] as const;
 const BESIDE = [156, 208] as const;
 /** Where the least does not fit either, the flow scrolls at this size. */
 const SCROLLING = .7;
@@ -137,10 +139,10 @@ function sizeRows(item: FlowItem, width: number): Pick<Sized, "rowLines" | "rows
   return { rowLines, rowsHeight: sum(rowLines.map((lines) => ROW_HEIGHT + (lines - 1) * LINE + ROW_GAP)) + (item.more ? ROW_HEIGHT + ROW_GAP : 0) };
 }
 
-function sizeCard(item: FlowItem, width: number): Sized {
+function sizeCard(item: FlowItem, width: number, compact: boolean, mostLines = 2): Sized {
   const inner = width - 2 * PADDING - 2;
-  const titleLines = textLines(item.title, width < COMPACT_BELOW ? inner : inner - 40, 13, 3);
-  const noteLines = item.notes.map((note) => textLines(note, inner, 12, 2));
+  const titleLines = textLines(item.title, compact ? inner : inner - 40, 13, 3);
+  const noteLines = item.notes.map((note) => textLines(note, inner, 12, mostLines));
   const height = Math.max(CARD_SMALLEST, 2 * PADDING - 2 + (item.marked ? LINE : 0) + (titleLines + 1) * LINE)
     + (noteLines.length ? 13 + sum(noteLines) * LINE : 0);
   const noLines = item.no?.lines.map((line) => textLines(line, inner, 12, 2)) ?? [];
@@ -152,7 +154,7 @@ function sizeCard(item: FlowItem, width: number): Sized {
 function sizeBeside(item: FlowItem, width: number): Sized {
   const titleLines = textLines(item.title, width, 13, 3);
   const noteLines = item.notes.map((note) => textLines(note, width, 12, 2));
-  const rows = sizeRows(item, width);
+  const rows = item.check ? { rowLines: [], rowsHeight: 0 } : sizeRows(item, width);
   const height = (item.marked ? LINE : 0) + (titleLines + sum(noteLines)) * LINE
     + sum(item.releases.map((lines) => RELEASE.head + lines * LINE + RELEASE.foot + ROW_GAP))
     + (item.chips ? ROW_HEIGHT + ROW_GAP : 0) + rows.rowsHeight;
@@ -175,13 +177,15 @@ export function flowLayout(items: readonly FlowItem[], lanes: readonly Pick<Flow
 }
 
 function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kind">[], size: number): FlowLayout {
-  const [cardWidth, step, curve, besideWidth] = [grown(CARD, size), grown(GAP, size), grown(CURVE, size), grown(BESIDE, size)];
-  const sizes = items.map((item) => item.kind === "card" ? sizeCard(item, cardWidth) : sizeBeside(item, besideWidth));
+  const [cardWidth, lead, step, curve, besideWidth] = [grown(CARD, size), grown(LEAD, size), grown(GAP, size), grown(CURVE, size), grown(BESIDE, size)];
+  const sizes = items.map((item) => item.kind === "card" ? sizeCard(item, cardWidth, cardWidth < COMPACT_BELOW) : sizeBeside(item, besideWidth));
+
+  const checks = items.map((item) => item.via !== null && item.check ? sizeCard({ ...item, ...item.check, no: null, marked: false }, cardWidth, true, 3) : null);
 
   // Heights first: a lane is as high as the most that hangs from it. What
   // waits for a merge stands on the lane it has to leave.
   const below = lanes.map((lane, index) => Math.max(LANE_SMALLEST, index === (items.at(-1)?.lane ?? 0) ? DONE_ROOM : 0,
-    ...items.map((item, at) => (item.kind === "card" ? item.lane : item.via ?? item.from) === index ? sizes[at]!.hangs : 0)));
+    ...items.map((item, at) => (item.kind === "card" ? item.lane : item.via ?? item.from) === index ? Math.max(sizes[at]!.hangs, checks[at]?.hangs ?? 0) : 0)));
   const ys: number[] = [];
   let bottom = 0;
   lanes.forEach((lane, index) => {
@@ -209,17 +213,36 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
     }
   };
 
+  const card = (id: string, lane: number, size: Sized, compact: boolean, no: FlowItem["no"]): FlowCard => {
+    const box: FlowBox = { x, y: ys[lane]! - CARD_ABOVE, width: cardWidth, height: size.height };
+    x += cardWidth;
+    claim(lane, x);
+    const edge = box.y + box.height;
+    const noBox = no ? { x: box.x, y: edge + NO_ARROW, width: cardWidth, height: size.noHeight } : null;
+    return {
+      kind: "card", id, box, compact, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines,
+      no: noBox && { box: noBox, lineCounts: size.noLines, down: box.x + (compact ? 18 : 26), up: no!.back ? box.x + cardWidth - 20 : null },
+      rows: size.rowsHeight ? { x: box.x, y: (noBox ? noBox.y + noBox.height : edge) + ROW_GAP, width: cardWidth, height: size.rowsHeight - ROW_GAP } : null,
+    };
+  };
+
   const places = items.map((item, index): FlowPlace => {
     const after = index - 1;
-    const gap = index ? step : LEAD;
+    const gap = index ? step : lead;
     if (index) gaps.push({ x: x + step / 2, y: ys[item.from]! });
     const size = sizes[index]!;
     if (item.kind === "merge") {
       let from = item.from;
+      let check: FlowCard | null = null;
       if (item.via !== null) {
         bend(after, from, item.via, true, gap);
         from = item.via;
-        bend(after, from, item.lane, false, LEAD);
+        const checked = checks[index];
+        if (checked) {
+          straight(after, from, x + lead);
+          check = card(item.id, from, checked, true, null);
+        }
+        bend(after, from, item.lane, false, lead);
       } else if (from !== item.lane) bend(after, from, item.lane, false, gap);
       else straight(after, from, Math.max(x + gap, used[from]! + 8) + NODE_RADIUS);
       const node = { x, y: ys[item.lane]! };
@@ -227,20 +250,11 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
       claim(from, beside.x + beside.width);
       x += NODE_RADIUS;
       claim(item.lane, x);
-      return { kind: "merge", id: item.id, node, beside, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines };
+      return { kind: "merge", id: item.id, node, beside, check, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines };
     }
-    if (item.from !== item.lane) { bend(after, item.from, item.lane, true, gap); straight(after, item.lane, x + LEAD); }
+    if (item.from !== item.lane) { bend(after, item.from, item.lane, true, gap); straight(after, item.lane, x + lead); }
     else straight(after, item.lane, Math.max(x + gap, index ? used[item.lane]! + 8 : 0));
-    const box: FlowBox = { x, y: ys[item.lane]! - CARD_ABOVE, width: cardWidth, height: size.height };
-    x += cardWidth;
-    claim(item.lane, x);
-    const edge = box.y + box.height;
-    const noBox = item.no ? { x: box.x, y: edge + NO_ARROW, width: cardWidth, height: size.noHeight } : null;
-    return {
-      kind: "card", id: item.id, box, compact: cardWidth < COMPACT_BELOW, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines,
-      no: noBox && { box: noBox, lineCounts: size.noLines, down: box.x + (cardWidth < COMPACT_BELOW ? 18 : 26), up: item.no!.back ? box.x + cardWidth - 20 : null },
-      rows: size.rowsHeight ? { x: box.x, y: (noBox ? noBox.y + noBox.height : edge) + ROW_GAP, width: cardWidth, height: size.rowsHeight - ROW_GAP } : null,
-    };
+    return card(item.id, item.lane, size, cardWidth < COMPACT_BELOW, item.no);
   });
 
   const last = items.at(-1)?.lane ?? 0;

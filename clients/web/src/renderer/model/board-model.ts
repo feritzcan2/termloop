@@ -40,7 +40,7 @@ export const UNPLACED_COLUMN_ID = "unplaced";
 /** Attention first (the kind people act on soonest first), then the oldest.
     A pull request closed without merging comes first: nothing about that
     change moves again until a person decides. */
-const ATTENTION_ORDER: Record<AttentionKind, number> = { closedUnmerged: 0, stopped: 1, blocked: 2, noEvaluator: 3, cannotEvaluate: 4, humanGate: 5 };
+const ATTENTION_ORDER: Record<AttentionKind, number> = { closedUnmerged: 0, stopped: 1, blocked: 2, noEvaluator: 3, cannotEvaluate: 4, humanGate: 5, reverted: 6 };
 
 export function byUrgency(left: ChangeView, right: ChangeView): number {
   const leftRank = left.attention ? ATTENTION_ORDER[left.attention.kind] ?? 9 : 10;

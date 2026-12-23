@@ -1,16 +1,16 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookJobDto } from "@termloop/contract/current";
-import { pathSentence, type ChangePath } from "../model/change-path.js";
+import { pathRequest, pathSentence, pathWords, type ChangePath } from "../model/change-path.js";
 import type { FlowChanges } from "../model/flow-changes.js";
 import { flowPath, type FlowLane } from "../model/flow-path.js";
-import { addRequest, answererName, cardNotes, jobsAfter, mergeWords, noWords, saidOf, yesGoesOn } from "../model/flow-words.js";
+import { addRequest, answererName, cardNotes, checkWords, jobsAfter, mergeWords, noWords, saidOf, yesGoesOn } from "../model/flow-words.js";
 import { stepName } from "../model/workflow-exits.js";
 import type { NamedAgents } from "../model/workflow-facts.js";
 import { DONE_RADIUS, FLOW_UNITS_PER_REM, flowLayout, linePath, type FlowBox, type FlowItem, type FlowLayout, type FlowLine, type FlowPlace } from "../model/workflow-flow.js";
 import type { ProposedFlow } from "../model/workflow-proposal.js";
 import { routeHref } from "../state/route.js";
 import { ADD_WIDTH_REM, AddButton, AddPopover } from "./FlowAdd.js";
-import { ChangeRows, DoneMark, MergeButton, MergeWords, NoBox, releaseLines, StepCard, type StepView } from "./FlowParts.js";
+import { ChangeRows, CheckCard, DoneMark, MergeButton, MarkWord, MergeWords, NoBox, Unmatched, releaseLines, StepCard, type StepView } from "./FlowParts.js";
 import { useMediaQuery } from "./hooks.js";
 import type { Loaded } from "./parts.js";
 
@@ -41,7 +41,10 @@ type FlowProps = Readonly<{
 /** The workflow as branches: a line for each, the steps on the line where a
     change is at that point, and a curve for every merge. */
 export function WorkflowFlow(props: FlowProps) {
-  const { agents, changes, proposed, path } = props;
+  const { agents, changes, proposed } = props;
+  const now = props.path;
+  // A proposal says anew how changes go on.
+  const path = useMemo(() => proposed ? { ...now, kind: proposed.playbook.changePath ?? null } : now, [now, proposed]);
   // Where answers lead is said about the steps there will be.
   const { milestones: steps, projectId } = proposed?.playbook ?? props.playbook;
   const drawn = proposed?.drawn ?? steps;
@@ -51,25 +54,28 @@ export function WorkflowFlow(props: FlowProps) {
     const index = steps.findIndex((value) => value.id === step.id);
     const stop = flow.stops[at]!;
     const mark = proposed?.marks.get(step.id) ?? null;
-    const merge = stop.kind === "merge" ? index < 0 ? { title: stepName(step), notes: [] } : mergeWords(steps, index, stop, flow.lanes) : null;
+    const merge = stop.kind === "merge" ? index < 0 ? { title: stepName(step), notes: [] } : mergeWords(steps, index, stop, flow.lanes, path) : null;
     const here = changes?.at.get(step.id) ?? [];
     const releases = merge && stop.branch !== null && index >= 0 && stop.from !== stop.lane ? changes?.releases.get(stop.branch) ?? [] : [];
     const carried = new Set(releases.flatMap((release) => release.carries.map((change) => change.taskId)));
     const listed = here.filter((change) => change.tone === "needs" || !carried.has(change.taskId));
-    const shown = listed.slice(0, ROWS_SHOWN);
-    const inChips = (change: typeof shown[number]) => merge !== null && change.tone !== "needs";
+    const inChips = (change: typeof listed[number]) => merge !== null && change.tone !== "needs" && (stop.via === null || change.proven === true);
+    // A later pull request is a place of its own, beside the way out of it.
+    const shown = stop.via === null ? listed.slice(0, ROWS_SHOWN) : [false, true].flatMap((chips) => listed.filter((change) => inChips(change) === chips).slice(0, ROWS_SHOWN));
     return {
       step, mark, selected: step.id === props.selected,
       said: index < 0 ? "Removed by the proposal." : saidOf(steps, index, agents),
       answerer: answererName(step, agents), title: merge?.title ?? stepName(step),
       notes: merge?.notes ?? (index < 0 ? [] : cardNotes(steps, index, flow.lanes[stop.lane])),
       no: merge || index < 0 ? null : noWords(steps, index, agents),
+      check: stop.via === null || index < 0 ? null : checkWords(steps, index, path),
       freshNo: proposed?.newExits.has(`${step.id}:no`) ?? false,
       onward: index < 0 || yesGoesOn(steps, index),
       rows: shown.filter((change) => !inChips(change)), chips: shown.filter(inChips), more: listed.length - shown.length, releases,
     };
-  }), [drawn, steps, flow, proposed, changes, agents, props.selected]);
+  }), [drawn, steps, flow, path, proposed, changes, agents, props.selected]);
 
+  const ask = pathRequest(path, flow.branches);
   const [adding, setAdding] = useState<Readonly<{ id: string; opener: HTMLButtonElement }> | null>(null);
   const addAt = props.add && adding ? drawn.findIndex((step) => step.id === adding.id) : -1;
   // Only behind a step that is there now, and not while a proposal is shown.
@@ -89,8 +95,9 @@ export function WorkflowFlow(props: FlowProps) {
   const phone = useMediaQuery(PHONE);
   return <>
     <div className="flow-top">
-      <p>{pathSentence(path, flow.branches)}{changes?.astray ? <> <a href={routeHref({ view: "board", projectId, attentionOnly: true, layout: "list" })}>{changes.astray} stopped at a step that was removed</a></> : null}</p>
+      <p>{proposed && now.kind !== path.kind ? <><MarkWord mark="changed" /> <del><span className="visually-hidden">Before: </span>{pathWords(now.kind)}.</del> </> : null}{pathSentence(path, flow.branches)}{ask && canAdd ? <> <button type="button" className="link-button" onClick={() => props.add!.onRequest(ask.text)}>{ask.label}</button></> : null}{changes?.astray ? <> <a href={routeHref({ view: "board", projectId, attentionOnly: true, layout: "list" })}>{changes.astray} stopped at a step that was removed</a></> : null}</p>
       {props.children}
+      {changes?.unmatched.map((pull) => <Unmatched key={pull.number} pull={pull} projectId={projectId} />)}
     </div>
     {phone ? <FlowList {...drawing} /> : <FlowDrawing {...drawing} />}
   </>;
@@ -112,7 +119,7 @@ function FlowDrawing(props: DrawingProps) {
   const canvas = useRef<HTMLDivElement>(null);
   const room = useRoom(canvas);
   const layout = useMemo(() => flowLayout(views.map((view, at): FlowItem => ({
-    ...stops[at]!, title: view.title, notes: view.notes, no: view.no, rows: view.rows, more: view.more > 0,
+    ...stops[at]!, title: view.title, notes: view.notes, no: view.no, check: view.check, rows: view.rows, more: view.more > 0,
     chips: view.chips.length > 0, releases: view.releases.map(releaseLines), marked: view.mark !== null,
   })), lanes, room), [views, lanes, stops, room]);
   const chosen = layout.places[views.findIndex((view) => view.selected)];
@@ -148,6 +155,8 @@ function Placed(props: { view: StepView; at: FlowPlace; tone: string; flow: Draw
   const { view, at, flow } = props;
   const select = () => flow.onSelect(view.step.id);
   if (at.kind === "merge") return <>
+    {at.check ? <CheckCard view={view} fitted={at.check} style={place(at.check.box)} /> : null}
+    {at.check?.rows ? <ChangeRows view={view} projectId={flow.projectId} lineCounts={at.check.rowLines} style={{ left: rem(at.check.rows.x), top: rem(at.check.rows.y), width: rem(at.check.rows.width) }} /> : null}
     <MergeButton view={view} tone={props.tone} panelId={flow.panelId} onSelect={select} style={{ left: rem(at.node.x), top: rem(at.node.y) }} />
     <MergeWords view={view} projectId={flow.projectId} fitted={at} style={{ left: rem(at.beside.x), top: rem(at.beside.y), width: rem(at.beside.width) }} />
   </>;
@@ -204,11 +213,12 @@ function FlowList(props: DrawingProps) {
       {views.map((view, at) => {
         const stop = stops[at]!;
         const lane = lanes[stop.lane]!;
-        const second = stop.via !== null ? lanes[stop.via]! : lane.kind === "second" && stop.from !== stop.lane ? lane : null;
+        const second = stop.via === null ? null : lanes[stop.via]!;
         const select = () => props.onSelect(view.step.id);
         return <li key={view.step.id}>
           {second ? <LaneHead lane={second} /> : null}
           {stop.kind === "merge" ? <>
+            {view.check ? <><CheckCard view={view} /><ChangeRows view={view} projectId={projectId} /></> : null}
             <div className="flow-list-merge">
               <MergeButton view={view} tone={lane.tone} panelId={props.panelId} onSelect={select} />
               <MergeWords view={view} projectId={projectId} />

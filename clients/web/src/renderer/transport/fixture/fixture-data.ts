@@ -1,3 +1,4 @@
+import type { ChangeComparisonDto, ChangeComparisonResult, TaskChangePullRequestDto } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snapshot.js";
 import { projectSnapshot, type MilestoneSpec, type ProjectSpec } from "./fixture-builders.js";
 import { fixtureTeamAgents } from "./fixture-team.js";
@@ -295,7 +296,8 @@ function storefront(now: number): ProjectSpec {
     pipelineName: "Change to production",
     milestones: PR_PIPELINE,
     trackedBranches: ["development", "master"],
-    changePath: { kind: "releasePullRequest", releases: [{ number: 1215, targetBranch: "master", taskIds: ["task-promo", "task-checkout"] }] },
+    changePath: "releasePullRequest",
+    releasePullRequests: [{ number: 1215, title: "Release week 51", url: "https://github.com/acme/storefront/pull/1215", fromBranch: "development", toBranch: "master", headOid: OID.checkoutHead, draft: false, taskIds: ["task-promo", "task-checkout"], complete: false }],
     changes: [
       {
         taskId: "task-search",
@@ -425,6 +427,7 @@ function mobile(now: number): ProjectSpec {
       { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed.", onNo: { kind: "goTo", milestoneId: "pr-review" } },
     ],
     trackedBranches: ["main"],
+    changePath: "singleBranch",
     sourceState: "attention",
     sourceFailure: "rateLimited",
     changes: [
@@ -514,6 +517,11 @@ function billing(now: number): ProjectSpec {
   const passed = (evidence: string) => ({ verdict: "passed" as const, evidence, decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null });
   const merged = { "code-review": passed("Reviewed."), "in-dev": passed("Merged into development.") };
   const landed = (number: number) => [{ branch: "development", commit_oid: OID.ratesOld, pull_request_number: number, landed_at_epoch_ms: now - 2 * D }];
+  const onDev = { ...merged, "works-dev": passed("Works.") };
+  const second = (number: number, more: Partial<TaskChangePullRequestDto> & Pick<TaskChangePullRequestDto, "matched_by">): TaskChangePullRequestDto => ({
+    number, url: `https://github.com/acme/billing/pull/${number}`, target_branch: "master", state: "open", head_oid: OID.ratesNew, proven: false, ...more,
+  });
+  const compared = (result: ChangeComparisonResult, evidence: string): ChangeComparisonDto => ({ result, evidence, first_head_oid: OID.ratesOld, second_head_oid: OID.ratesNew, compared_at_epoch_ms: now - H });
   return {
     id: "proj-billing",
     name: "Billing",
@@ -524,17 +532,11 @@ function billing(now: number): ProjectSpec {
       { id: "code-review", title: "Is the code good?", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", completeWhen: "The diff was reviewed and has no blocking problems." },
       { id: "in-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" } },
       { id: "works-dev", title: "Works on the dev site?", teamAgentId: "environment-verifier", onNo: { kind: "stop" }, completeWhen: "The change behaves as described on the dev site." },
-      { id: "same-change", title: "Same change as on dev?", teamAgentId: "pr-reviewer", onNo: { kind: "stop" }, completeWhen: "The second pull request holds the same work as the first." },
       { id: "in-master", title: "Merged to master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
+      { id: "works-live", title: "Works on the live site?", teamAgentId: "environment-verifier", onNo: { kind: "stop" }, completeWhen: "The change behaves as described on the live site." },
     ],
-    changePath: {
-      kind: "pullRequestPerChange",
-      secondPullRequestStepIds: ["same-change"],
-      pullRequests: {
-        "task-credit": [{ targetBranch: "development", number: 312, state: "merged" }, { targetBranch: "master", number: 318, state: "open", match: { result: "different", summary: "1 file missing on master" } }],
-        "task-vat": [{ targetBranch: "development", number: 305, state: "merged" }, { targetBranch: "master", number: 316, state: "open", match: { result: "same" } }],
-      },
-    },
+    changePath: "pullRequestPerChange",
+    unmatchedPullRequests: [{ number: 340, headOid: OID.ratesNew, reason: "severalTasks", taskIds: ["task-discount", "task-retry"] }],
     changes: [
       { taskId: "task-dunning", title: "Remind customers before a card expires", createdAtEpochMs: now - 40 * M, at: "code-review", evaluating: true, pullRequest: { ...repo, number: 331, headBranch: "feat/PAY-91-card-expiry", author: "mira-k" }, answers: {} },
       {
@@ -542,17 +544,37 @@ function billing(now: number): ProjectSpec {
         answers: { "code-review": { verdict: "blocked", evidence: "Two countries share one counter.", decidedAtEpochMs: now - 20 * M, nextAttemptAtEpochMs: null } },
         fixerRuns: [{ milestoneId: "code-review", milestoneTitle: "Is the code good?", teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer", headCommit: OID.feesHead, attempt: 2, startedAtEpochMs: now - 4 * M, outcome: "inProgress" }],
       },
+      { taskId: "task-both", title: "Receipt discount and charge retry", createdAtEpochMs: now - 30 * M, at: "code-review", pullRequest: { ...repo, number: 340, headBranch: "release/two-fixes", baseBranch: "master", author: "lea" }, answers: {} },
       { taskId: "task-discount", title: "Show the discount on the receipt", createdAtEpochMs: now - D, at: "in-dev", pullRequest: { ...repo, number: 322, headBranch: "feat/PAY-86-receipt-discount", author: "lea" }, answers: { "code-review": passed("Reviewed.") } },
       {
         taskId: "task-retry", title: "Retry a failed charge once a day", createdAtEpochMs: now - 3 * D, at: "works-dev", landings: landed(320), pullRequest: { ...repo, number: 320, headBranch: "fix/PAY-85-charge-retry", author: "sam-o" },
         answers: { ...merged, "works-dev": { verdict: "waiting", evidence: "The deploy to the dev site still runs.", decidedAtEpochMs: now - 4 * M, nextAttemptAtEpochMs: now + 6 * M } },
       },
       {
-        taskId: "task-credit", title: "Price credits like invoices", createdAtEpochMs: now - 4 * D, at: "stopped", landings: landed(312), pullRequest: { ...repo, number: 312, headBranch: "feat/PAY-79-credit-prices", author: "devon" },
-        answers: { ...merged, "works-dev": passed("Works."), "same-change": { verdict: "blocked", evidence: "Development changed PriceService and its test. The master pull request lacks the test.", decidedAtEpochMs: now - H, nextAttemptAtEpochMs: null } },
-        stopped: { milestoneId: "same-change", milestoneTitle: "Same change as on dev?", reason: "stepAnsweredNo", evidence: "The master pull request lacks the test.", stoppedAtEpochMs: now - H },
+        taskId: "task-credit", title: "Price credits like invoices", createdAtEpochMs: now - 4 * D, at: "in-master", landings: landed(312), pullRequest: { ...repo, number: 312, headBranch: "feat/PAY-79-credit-prices", author: "devon" },
+        later: [second(318, { matched_by: "ticket", comparison: compared("missing", "PriceService is the same. Its test CreditPriceTest is missing in the second pull request.") })],
+        answers: { ...onDev, "in-master": { verdict: "blocked", evidence: "PR #318 does not bring all of PR #312 to master.", decidedAtEpochMs: now - H, nextAttemptAtEpochMs: null } },
       },
-      { taskId: "task-vat", title: "Send the VAT number to the ledger", createdAtEpochMs: now - 6 * D, at: "in-master", landings: landed(305), pullRequest: { ...repo, number: 305, headBranch: "feat/PAY-74-vat-ledger", author: "lea" }, answers: { ...merged, "works-dev": passed("Works."), "same-change": passed("Identical.") } },
+      {
+        taskId: "task-iban", title: "Check the IBAN before saving it", createdAtEpochMs: now - 5 * D, at: "in-master", landings: landed(309), pullRequest: { ...repo, number: 309, headBranch: "fix/PAY-77-iban", author: "sam-o" },
+        later: [second(317, { state: "merged", matched_by: "trailer", comparison: compared("unclear", "The second one also moves the validation to another module. Whether the old callers still use it could not be established.") })],
+        answers: { ...onDev, "in-master": { verdict: "blocked", evidence: "A person has to decide whether PR #317 brings PR #309 to master.", decidedAtEpochMs: now - 2 * H, nextAttemptAtEpochMs: null } },
+      },
+      {
+        taskId: "task-reminder", title: "Send payment reminders in the morning", createdAtEpochMs: now - 6 * D, at: "in-master", landings: landed(303), pullRequest: { ...repo, number: 303, headBranch: "feat/PAY-72-reminders", author: "mira-k" },
+        later: [second(314, { state: "merged", matched_by: "trailer", proven: true, reverted_by_number: 329 })],
+        answers: { ...onDev, "in-master": { verdict: "waiting", evidence: "PR #314 brought the change of PR #303 to master, and PR #329 took it back.", decidedAtEpochMs: now - 3 * H, nextAttemptAtEpochMs: now + 9 * M } },
+      },
+      {
+        taskId: "task-vat", title: "Send the VAT number to the ledger", createdAtEpochMs: now - 6 * D, at: "in-master", landings: landed(305), pullRequest: { ...repo, number: 305, headBranch: "feat/PAY-74-vat-ledger", author: "lea" },
+        later: [second(316, { matched_by: "sameCode", proven: true })],
+        answers: { ...onDev, "in-master": { verdict: "waiting", evidence: "PR #316 brings the change of PR #305 to master and is not merged yet.", decidedAtEpochMs: now - 5 * M, nextAttemptAtEpochMs: now + 5 * M } },
+      },
+      {
+        taskId: "task-export", title: "Export payments as CSV", createdAtEpochMs: now - 8 * D, at: "works-live", landings: [...landed(301), { branch: "master", commit_oid: OID.roundingMaster, pull_request_number: 310, landed_at_epoch_ms: now - D }], pullRequest: { ...repo, number: 301, headBranch: "feat/PAY-70-export", author: "ana-p" },
+        later: [second(310, { state: "merged", matched_by: "ticket", proven: true, comparison: compared("same", "Both add the same export. Only the import list differs, because master has no currency module yet.") })],
+        answers: { ...onDev, "in-master": passed("The change of PR #301 reached master as 2fd4e1c with PR #310.") }, evaluating: true,
+      },
     ],
   };
 }
