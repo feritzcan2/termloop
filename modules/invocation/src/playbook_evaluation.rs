@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 5,
+    version: 6,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -37,6 +37,66 @@ pub(super) const PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE: PromptTemplate = PromptTem
         "../../../resources/prompts/builtin.agent.playbook-evaluator-no-exit.md"
     ),
 };
+
+pub(super) const PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-evaluator-change-comparison",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-change-comparison.md"
+    ),
+};
+
+/// Two pull requests that may be one change. Every value is TermLoop's own
+/// observation or Project configuration, never text of a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaybookChangeComparison<'a> {
+    pub first_number: u64,
+    pub first_head: &'a str,
+    /// The commit before the change, when it could be determined.
+    pub first_base: Option<&'a str>,
+    pub second_number: u64,
+    pub second_head: &'a str,
+    pub second_base: Option<&'a str>,
+    pub target_branch: &'a str,
+}
+
+/// The completion rule of a run that compares two pull requests, in place of
+/// the step's own.
+pub fn playbook_change_comparison_rule(
+    comparison: &PlaybookChangeComparison<'_>,
+) -> Result<String, InvocationError> {
+    let commits = [
+        Some(comparison.first_head),
+        comparison.first_base,
+        Some(comparison.second_head),
+        comparison.second_base,
+    ];
+    if commits
+        .into_iter()
+        .flatten()
+        .any(|oid| !termloop_domain::valid_commit_oid(oid))
+        || comparison.target_branch.is_empty()
+        || comparison.target_branch.chars().any(char::is_control)
+    {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
+    let template = &PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE;
+    assistant::validate_template_asset(template)?;
+    Ok(bind_ordered(
+        template.body(),
+        &[
+            ("target_branch", comparison.target_branch),
+            ("first_number", &comparison.first_number.to_string()),
+            ("first_head", comparison.first_head),
+            ("first_base", comparison.first_base.unwrap_or("null")),
+            ("second_number", &comparison.second_number.to_string()),
+            ("second_head", comparison.second_head),
+            ("second_base", comparison.second_base.unwrap_or("null")),
+        ],
+    )?
+    .trim()
+    .to_owned())
+}
 
 /// What an evaluator reads with a step whose no leads somewhere. Everywhere
 /// else a block only says that the step could not be proven.
@@ -172,6 +232,7 @@ pub enum PlaybookEvaluatorCheckoutReason {
     PullRequestHead,
     LandedOnBranch { branch: String },
     TrackedBranchTip { branch: String },
+    ComparedPullRequest,
 }
 
 impl PlaybookEvaluatorCheckoutReason {
@@ -180,12 +241,13 @@ impl PlaybookEvaluatorCheckoutReason {
             Self::PullRequestHead => "pullRequestHead",
             Self::LandedOnBranch { .. } => "landedOnBranch",
             Self::TrackedBranchTip { .. } => "trackedBranchTip",
+            Self::ComparedPullRequest => "comparedPullRequest",
         }
     }
 
     fn branch(&self) -> Option<&str> {
         match self {
-            Self::PullRequestHead => None,
+            Self::PullRequestHead | Self::ComparedPullRequest => None,
             Self::LandedOnBranch { branch } | Self::TrackedBranchTip { branch } => Some(branch),
         }
     }

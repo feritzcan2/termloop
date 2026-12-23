@@ -35,6 +35,9 @@ struct PlaybookUpdateDraft {
     /// Absent keeps the current limit; `null` returns to the default.
     #[serde(default, deserialize_with = "present_value")]
     max_step_entries: Option<Option<u32>>,
+    /// Absent keeps the current path; `null` clears it.
+    #[serde(default, deserialize_with = "present_value")]
+    change_path: Option<Option<termloop_domain::PlaybookChangePath>>,
     expected_playbook_revision: u64,
     expected_revision: u64,
 }
@@ -341,6 +344,10 @@ impl CoreRuntime {
             Some(max) => max,
             None => current.as_ref().and_then(|value| value.max_step_entries),
         };
+        let change_path = match draft.change_path {
+            Some(path) => path,
+            None => current.as_ref().and_then(|value| value.change_path),
+        };
         if max_step_entries
             .is_some_and(|max| !(1..=termloop_domain::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
         {
@@ -372,6 +379,7 @@ impl CoreRuntime {
             value.active_hours != active_hours
                 || value.watches != watches
                 || value.max_step_entries != max_step_entries
+                || value.change_path != change_path
                 || value.active_pipeline_name != draft.active_pipeline_name
                 || value.milestones != milestones
                 || value.saved_pipelines != saved_pipelines
@@ -403,6 +411,7 @@ impl CoreRuntime {
             updated_at_epoch_ms,
             watches,
             max_step_entries,
+            change_path,
         };
         // Named before the document's own bounds, which could only say that
         // something about it is wrong. Kept pipelines are checked too: one
@@ -1161,6 +1170,9 @@ fn playbook_projection(
     });
     if let Some(max) = configuration.max_step_entries {
         projected["maxStepEntries"] = json!(max);
+    }
+    if let Some(path) = configuration.change_path {
+        projected["changePath"] = json!(path);
     }
     Ok(projected)
 }

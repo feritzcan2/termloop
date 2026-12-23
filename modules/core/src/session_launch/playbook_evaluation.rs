@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::{AgentLaunchPlan, AgentMcpRole, TaskLaunchGuard};
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
+use crate::runtime::playbook_evaluation::change_comparison;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 use termloop_domain::{PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord};
 
@@ -51,13 +52,20 @@ impl CoreRuntime {
         self.playbook_evaluation
             .waiting
             .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        let comparing = change_comparison::pair_of(&claim.result).is_some();
+        let claim = &self.with_compared_bases(claim)?;
         // Evaluate through a fork of the Agent that did the work: it knows
         // where the evidence is. A Task with no such Agent waits for one
         // rather than getting an evaluator that never saw the work. A fresh
         // evaluator only stands in when that Agent exists but cannot fork,
         // or for a Task imported from a pull request, which never gets an
-        // Agent of its own.
-        let source = self.select_playbook_source(&capability.project_id, &task_id, now)?;
+        // Agent of its own. Two pull requests are never compared by an agent
+        // that worked on them.
+        let source = if comparing {
+            None
+        } else {
+            self.select_playbook_source(&capability.project_id, &task_id, now)?
+        };
         let (mut plan, source) = match source {
             Some(source) => match self.plan_evaluation_fork(&source) {
                 Ok(plan) => (plan, Some(source)),
@@ -124,6 +132,9 @@ impl CoreRuntime {
                 selection.model = model;
             }
             selection.permission = settings.permission;
+        }
+        if comparing {
+            selection.permission = "plan".into();
         }
         // The generated Session name; a fresh evaluator is not a fork.
         plan.fork_name = Some("Playbook evaluation".into());

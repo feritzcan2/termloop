@@ -13,6 +13,7 @@ pub use termloop_domain::{
     TaskSourceStatusSelection,
 };
 
+mod change_pull_requests;
 mod observer;
 mod projection;
 mod proposal;
@@ -21,6 +22,10 @@ mod pull_request_actions;
 mod pull_request_landing;
 mod pull_request_verdicts;
 mod pull_request_watch;
+pub(crate) use change_pull_requests::LaterPullRequest;
+pub use change_pull_requests::{
+    ChangePair, ChangePullRequestObservation, ReleasePullRequest, ReleasePullRequestObservation,
+};
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
@@ -135,6 +140,10 @@ struct TaskSourceRuntimeEntry {
     truncated: bool,
     observation_sequence: u64,
     candidates: Vec<TaskSourceCandidateObservation>,
+    /// Pull requests that may be a later one of a change; they wait for a
+    /// refresh that can tell before they are imported on their own.
+    undecided_changes: HashSet<u64>,
+    releases: Vec<ReleasePullRequest>,
 }
 
 #[derive(Debug, Default)]
@@ -142,6 +151,7 @@ pub(crate) struct TaskSourceRuntimeState {
     entries: HashMap<String, TaskSourceRuntimeEntry>,
     /// Per-Task retry state of verdict publication, keyed by Task id.
     verdict_publications: pull_request_verdicts::VerdictPublicationRuntimes,
+    change_reads: change_pull_requests::ChangeReadCache,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,6 +165,10 @@ pub struct TaskSourceView {
     pub candidate_count: usize,
     pub truncated: bool,
     pub observation_sequence: u64,
+    /// The open release pull requests last seen.
+    pub releases: Vec<ReleasePullRequest>,
+    /// Pull requests that could be several Tasks' change and joined none.
+    pub unmatched_changes: Vec<termloop_domain::UnmatchedChangePullRequest>,
     /// Present only for a pull-request source that publishes verdicts.
     pub verdict_publication: Option<VerdictPublicationView>,
 }
@@ -167,6 +181,8 @@ pub struct TaskSourceCandidateView {
     pub task_id: Option<String>,
     pub observed_generation: u64,
     pub observation_sequence: u64,
+    /// It may still turn out to be another Task's change.
+    pub undecided_change: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -179,7 +195,7 @@ pub struct TaskSourceRefreshPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskSourceRefreshOutcome {
     Success(JiraSearchResult),
-    Observed(TaskSourceObservation),
+    Observed(Box<TaskSourceObservation>),
     Failure {
         reason: TaskSourceFailure,
         retry_after_seconds: Option<u64>,
@@ -589,6 +605,14 @@ impl CoreRuntime {
             candidate_count: runtime.map_or(0, |runtime| runtime.candidates.len()),
             truncated: runtime.is_some_and(|runtime| runtime.truncated),
             observation_sequence: runtime.map_or(0, |runtime| runtime.observation_sequence),
+            releases: runtime.map_or_else(Vec::new, |runtime| runtime.releases.clone()),
+            unmatched_changes: self
+                .store
+                .unmatched_change_pull_requests()
+                .iter()
+                .filter(|record| record.source_id == source.id)
+                .cloned()
+                .collect(),
             verdict_publication: self.verdict_publication_view(&source),
             configuration: source,
         }
@@ -672,10 +696,25 @@ impl CoreRuntime {
         entry.observation_sequence = sequence;
         let mut landings = None;
         let mut watched = None;
+        let mut changes = None;
+        let mut release_failure = None;
         match outcome.into_observation() {
             Ok(result) => {
                 landings = result.landings;
                 watched = result.watched;
+                changes = result.changes;
+                entry.undecided_changes = changes
+                    .as_ref()
+                    .map(|changes| changes.undecided.clone())
+                    .unwrap_or_default();
+                release_failure = result
+                    .releases
+                    .as_ref()
+                    .and_then(|releases| releases.failure);
+                entry.releases = result
+                    .releases
+                    .map(|releases| releases.releases)
+                    .unwrap_or_default();
                 let mut truncated = result.truncated || result.candidates.len() > 50;
                 let mut current_ids = HashSet::new();
                 let mut candidates = Vec::with_capacity(result.candidates.len().min(50));
@@ -744,13 +783,20 @@ impl CoreRuntime {
             let read_failure = landings
                 .as_ref()
                 .and_then(|landings| landings.failure)
-                .or_else(|| watched.as_ref().and_then(|watched| watched.failure));
+                .or_else(|| watched.as_ref().and_then(|watched| watched.failure))
+                .or_else(|| changes.as_ref().and_then(|changes| changes.failure))
+                .or(release_failure);
             // What the pass did learn is kept even when part of it failed.
             self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
             // After the landings and new head commits: a merged change is not
             // watched, and an answer about an older commit no longer counts.
             if let Some(watched) = watched {
                 self.apply_pull_request_watch(&source, watched, now_epoch_ms)?;
+            }
+            // After the landings: a change reaches its next branch only once it
+            // is on its first.
+            if let Some(changes) = changes {
+                self.apply_change_pull_requests(&source, changes, now_epoch_ms)?;
             }
             // Candidates were observed; what else was asked was not complete.
             // The source asks for attention until a pass has no such
@@ -1086,8 +1132,12 @@ impl CoreRuntime {
         candidate: &TaskSourceCandidateObservation,
     ) -> TaskSourceCandidateView {
         let linked = self.find_linked_issue(source, &candidate.candidate.external_id);
-        let possible_duplicate = linked
+        // A later pull request of a change is on its Task's board already.
+        let joined = linked
             .is_none()
+            .then(|| self.task_of_change_pull_request(source, &candidate.candidate.external_id))
+            .flatten();
+        let possible_duplicate = (linked.is_none() && joined.is_none())
             .then(|| self.find_possible_legacy_task(source, &candidate.candidate))
             .flatten();
         let state = if let Some((link, _)) = linked {
@@ -1100,6 +1150,8 @@ impl CoreRuntime {
             } else {
                 "added"
             }
+        } else if joined.is_some() {
+            "added"
         } else if possible_duplicate.is_some() {
             "possibleDuplicate"
         } else if source
@@ -1119,9 +1171,20 @@ impl CoreRuntime {
             state,
             task_id: linked
                 .map(|(_, task)| task.id.clone())
+                .or_else(|| joined.map(|task| task.id.clone()))
                 .or_else(|| possible_duplicate.map(|task| task.id.clone())),
             observed_generation: candidate.observed_generation,
             observation_sequence: candidate.observation_sequence,
+            undecided_change: candidate
+                .candidate
+                .pull_request
+                .as_ref()
+                .is_some_and(|facts| {
+                    self.task_source_runtime
+                        .entries
+                        .get(&source.id)
+                        .is_some_and(|entry| entry.undecided_changes.contains(&facts.number))
+                }),
         }
     }
 
@@ -1132,6 +1195,7 @@ impl CoreRuntime {
     ) -> Option<&'a TaskRecord> {
         self.find_linked_issue(source, external_id)
             .map(|(_, task)| task)
+            .or_else(|| self.task_of_change_pull_request(source, external_id))
     }
 
     fn find_linked_issue<'a>(

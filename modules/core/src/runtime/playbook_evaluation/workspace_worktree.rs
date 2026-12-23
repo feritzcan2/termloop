@@ -94,7 +94,11 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
                 request.slot + 1
             ),
         };
-        let (commit, base) = source.resolve(request)?;
+        let Resolved {
+            commit,
+            base,
+            compared_base,
+        } = source.resolve(request)?;
         place(&runner, &repository, &slot, &commit)?;
         // A Project may be a folder inside its repository.
         let inside = repository
@@ -118,6 +122,7 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
                 .to_owned(),
             commit: commit.as_hex().to_owned(),
             base_commit: base.map(|base| base.as_hex().to_owned()),
+            compared_base_commit: compared_base.map(|base| base.as_hex().to_owned()),
         })
     }
 }
@@ -196,12 +201,15 @@ struct CommitSource<'a> {
     ref_prefix: String,
 }
 
+struct Resolved {
+    commit: ObjectId,
+    base: Option<ObjectId>,
+    compared_base: Option<ObjectId>,
+}
+
 impl CommitSource<'_> {
     /// The commit to judge, held locally, and the commit it is compared with.
-    fn resolve(
-        &self,
-        request: &EvaluationWorkspaceRequest,
-    ) -> Result<(ObjectId, Option<ObjectId>), Failure> {
+    fn resolve(&self, request: &EvaluationWorkspaceRequest) -> Result<Resolved, Failure> {
         let target = self.private_ref("commit")?;
         match &request.commit {
             EvaluationCommit::PullRequestHead { head } => {
@@ -211,8 +219,45 @@ impl CommitSource<'_> {
                     .transpose()
                     .map_err(failure)?;
                 let commit = self.available(head.as_deref(), fetch, &target)?;
-                let base = self.pull_request_base(request, &commit);
-                Ok((commit, base))
+                let base = self.pull_request_base(
+                    &request.tracked_branches,
+                    request.merged_as.as_deref(),
+                    &commit,
+                );
+                Ok(Resolved {
+                    commit,
+                    base,
+                    compared_base: None,
+                })
+            }
+            // Both changes are held here, so the agent can read each of them
+            // without asking the host.
+            EvaluationCommit::Comparison {
+                pair,
+                second_merged_as,
+            } => {
+                let first = self.pull_request_head(
+                    pair.first_number,
+                    &pair.first_head_oid,
+                    &self.private_ref("compared")?,
+                )?;
+                let compared_base = self.pull_request_base(
+                    &request.tracked_branches,
+                    request.merged_as.as_deref(),
+                    &first,
+                );
+                let commit =
+                    self.pull_request_head(pair.second_number, &pair.second_head_oid, &target)?;
+                let base = self.pull_request_base(
+                    std::slice::from_ref(&pair.target_branch),
+                    second_merged_as.as_deref(),
+                    &commit,
+                );
+                Ok(Resolved {
+                    commit,
+                    base,
+                    compared_base,
+                })
             }
             EvaluationCommit::Landed { branch, commit } => {
                 let fetch = PrivateFetch::branch(branch, target.clone()).map_err(failure)?;
@@ -224,9 +269,23 @@ impl CommitSource<'_> {
                         .ok()
                         .flatten()
                 });
-                Ok((landed, base))
+                Ok(Resolved {
+                    commit: landed,
+                    base,
+                    compared_base: None,
+                })
             }
         }
+    }
+
+    fn pull_request_head(
+        &self,
+        number: u64,
+        head: &str,
+        target: &GitRefName,
+    ) -> Result<ObjectId, Failure> {
+        let fetch = PrivateFetch::pull_request_head(number, target.clone()).map_err(failure)?;
+        self.available(Some(head), Some(fetch), target)
     }
 
     /// `wanted`, from the repository, else from `fetch`, else by its own id
@@ -287,11 +346,11 @@ impl CommitSource<'_> {
     /// part of this one, so after a failed fetch it stays unknown.
     fn pull_request_base(
         &self,
-        request: &EvaluationWorkspaceRequest,
+        tracked_branches: &[String],
+        merged_as: Option<&str>,
         head: &ObjectId,
     ) -> Option<ObjectId> {
-        let destinations = request
-            .tracked_branches
+        let destinations = tracked_branches
             .iter()
             .enumerate()
             .filter_map(|(index, branch)| {
@@ -322,9 +381,7 @@ impl CommitSource<'_> {
         };
         // Once merged, the branch holds the change itself; compare with the
         // branch as it was right before.
-        let merged = request
-            .merged_as
-            .as_deref()
+        let merged = merged_as
             .and_then(|oid| ObjectId::from_hex(oid.as_bytes().to_vec()).ok())
             .and_then(|oid| self.runner.first_parent(self.repository, &oid).ok()?);
         let branches = match merged {

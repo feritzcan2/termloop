@@ -89,6 +89,9 @@ impl Store {
             .ok_or(StoreError::NotFound)?;
         let previous = self.state.clone();
         let deleted = self.state.task_source_configurations.remove(index);
+        self.state
+            .unmatched_change_pull_requests
+            .retain(|record| record.source_id != source_id);
         self.commit_or_restore(previous)?;
         Ok(deleted)
     }

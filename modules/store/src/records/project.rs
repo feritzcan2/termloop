@@ -154,6 +154,9 @@ impl Store {
             .issue_links
             .retain(|link| !task_ids.contains(&link.task_id));
         self.state
+            .task_change_pull_requests
+            .retain(|record| !task_ids.contains(&record.task_id));
+        self.state
             .task_landings
             .retain(|landing| !task_ids.contains(&landing.task_id));
         self.state
@@ -174,6 +177,10 @@ impl Store {
         self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
+        let sources = &self.state.task_source_configurations;
+        self.state
+            .unmatched_change_pull_requests
+            .retain(|record| sources.iter().any(|source| source.id == record.source_id));
         self.state
             .project_run_environments
             .retain(|environment| environment.project_id != project_id);

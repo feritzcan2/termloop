@@ -27,6 +27,7 @@ impl EvaluationWorkspaceProvider for FakeWorkspaces {
         let commit = match &request.commit {
             EvaluationCommit::PullRequestHead { head } => head.clone(),
             EvaluationCommit::Landed { commit, .. } => commit.clone(),
+            EvaluationCommit::Comparison { pair, .. } => Some(pair.second_head_oid.clone()),
         };
         let directory = self.directory.join(request.slot.to_string());
         std::fs::create_dir_all(&directory).unwrap();
@@ -34,6 +35,7 @@ impl EvaluationWorkspaceProvider for FakeWorkspaces {
             directory: directory.to_str().unwrap().to_owned(),
             commit: commit.unwrap_or_else(|| HEAD_A.to_owned()),
             base_commit: None,
+            compared_base_commit: None,
         })
     }
 

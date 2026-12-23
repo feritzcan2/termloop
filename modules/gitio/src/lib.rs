@@ -9,6 +9,7 @@ mod detached_worktree;
 mod error;
 mod health;
 mod mutation;
+mod patch_id;
 mod path_history;
 mod pre_image;
 mod prepared_commit;

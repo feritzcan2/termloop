@@ -121,6 +121,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::task_landing::landing_records_are_invalid,
     ),
     (
+        "task change pull requests",
+        super::records::task_change_pull_request::change_pull_request_records_are_invalid,
+    ),
+    (
         "playbook manual moves",
         super::records::playbook_manual_move::manual_moves_are_invalid,
     ),

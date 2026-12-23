@@ -139,7 +139,7 @@ impl Store {
     }
 }
 
-fn has_pull_request_link(state: &CurrentState, task_id: &str) -> bool {
+pub(super) fn has_pull_request_link(state: &CurrentState, task_id: &str) -> bool {
     state
         .issue_links
         .iter()

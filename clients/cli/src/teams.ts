@@ -17,7 +17,7 @@ import type {
   TaskSourcePullRequestDto,
   TermLoopControlClient,
 } from "@termloop/contract/current";
-import { EXAMPLE_PLAYBOOK, playbookDocumentFrom, playbookProblems } from "./teams-playbook.js";
+import { CHANGE_PATHS, EXAMPLE_PLAYBOOK, playbookDocumentFrom, playbookProblems } from "./teams-playbook.js";
 import { WORK_METHODS, isWorkCommand, isWorkParams, parseWorkArgs, runWork, type WorkCommand, type WorkParams } from "./work.js";
 
 /// The commands an admin needs to set up a TermLoop Teams Project from a shell.
@@ -470,6 +470,7 @@ function playbookLines(result: PlaybookGetResult): string[] {
     }),
     "  Then: done.",
     ...(playbook.maxStepEntries === undefined ? [] : [`  Exits bring a Task into the same step at most ${playbook.maxStepEntries} time${playbook.maxStepEntries === 1 ? "" : "s"}.`]),
+    ...(playbook.changePath === undefined ? [] : [`  Between branches: ${CHANGE_PATHS[playbook.changePath] ?? plain(playbook.changePath)}.`]),
     ...(playbook.savedPipelines.length > 0 ? [`Saved pipelines: ${playbook.savedPipelines.map((pipeline) => JSON.stringify(plain(pipeline.name))).join(", ")}`] : []),
   ];
 }

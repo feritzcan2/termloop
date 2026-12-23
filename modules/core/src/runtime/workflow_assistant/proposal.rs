@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use termloop_domain::{
     CONFIGURATION_VERSION_ALSO_CHANGED_MAX, ImproverSessionTarget, ImproverSessionTargetKind,
     PLAYBOOK_MILESTONES_MAX, PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS,
-    PLAYBOOK_TITLE_MAX_BYTES, PlaybookAgentReportPolicy, PlaybookDecisionActor,
+    PLAYBOOK_TITLE_MAX_BYTES, PlaybookAgentReportPolicy, PlaybookChangePath, PlaybookDecisionActor,
     PlaybookDeterministicCheck, PlaybookDeterministicCheckKind, PlaybookGateKind, PlaybookNoExit,
     PlaybookStepAction, PlaybookStepFixerJob, PlaybookYesExit, RoutineActionHandling,
     TRACKER_PROMPT_MAX_BYTES, TeamAgent, TeamAgentPermission, WORKFLOW_PROPOSAL_MAX_BYTES,
@@ -63,6 +63,8 @@ struct WorkflowDraft {
     name: Option<String>,
     #[serde(default, deserialize_with = "present_value")]
     max_step_entries: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present_value")]
+    change_path: Option<Option<PlaybookChangePath>>,
     steps: Vec<StepDraft>,
 }
 
@@ -135,6 +137,8 @@ struct ProposalContent {
 struct ProposedWorkflow {
     name: String,
     max_step_entries: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change_path: Option<PlaybookChangePath>,
     steps: Vec<PlaybookMilestoneDraft>,
 }
 
@@ -302,6 +306,11 @@ impl CoreRuntime {
                 .as_ref()
                 .and_then(|current| current.max_step_entries)
         });
+        let change_path = self.completed_change_path(
+            project_id,
+            current.as_ref().and_then(|current| current.change_path),
+            draft.change_path,
+        )?;
         let steps = draft
             .steps
             .into_iter()
@@ -327,10 +336,46 @@ impl CoreRuntime {
         let proposed = ProposedWorkflow {
             name,
             max_step_entries,
+            change_path,
             steps,
         };
         let unchanged = current.is_some_and(|current| json!(current) == json!(proposed));
         Ok((!unchanged).then_some(proposed))
+    }
+
+    /// The path after the change. A path between branches needs two of them;
+    /// one that is only kept is never questioned.
+    fn completed_change_path(
+        &self,
+        project_id: &str,
+        current: Option<PlaybookChangePath>,
+        draft: Option<Option<PlaybookChangePath>>,
+    ) -> Result<Option<PlaybookChangePath>, String> {
+        let path = draft.unwrap_or(current);
+        let tracked = self
+            .store
+            .task_source_configurations()
+            .iter()
+            .filter(|source| source.project_id == project_id)
+            .map(|source| source.tracked_branches.len())
+            .max()
+            .unwrap_or(0);
+        if path != current
+            && matches!(
+                path,
+                Some(
+                    PlaybookChangePath::ReleasePullRequest
+                        | PlaybookChangePath::PullRequestPerChange
+                )
+            )
+            && tracked < 2
+        {
+            return Err(
+                "changePath: this Project tracks fewer than two branches, so a change has no next branch; a person adds one in the Project's settings first"
+                    .into(),
+            );
+        }
+        Ok(path)
     }
 
     fn current_workflow(&self, project_id: &str) -> Result<Option<ProposedWorkflow>, String> {
@@ -349,6 +394,8 @@ impl CoreRuntime {
             max_step_entries: value["maxStepEntries"]
                 .as_u64()
                 .and_then(|max| u32::try_from(max).ok()),
+            change_path: serde_json::from_value(value["changePath"].take())
+                .map_err(|error| error.to_string())?,
             steps: serde_json::from_value(steps).map_err(|error| error.to_string())?,
         }))
     }
@@ -440,6 +487,7 @@ impl CoreRuntime {
                 "milestones": workflow.steps,
                 "savedPipelines": if saved.is_null() { json!([]) } else { saved },
                 "maxStepEntries": workflow.max_step_entries,
+                "changePath": workflow.change_path,
                 "expectedPlaybookRevision": current["revision"].as_u64().unwrap_or(0),
                 "expectedRevision": self.store.revision(),
             }),

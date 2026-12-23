@@ -5,11 +5,17 @@
 //! nothing is asked of the Git host while the step is decided, so a merge
 //! type or a missing local fetch never changes the answer.
 
-use super::DeterministicDecision;
-use crate::CoreRuntime;
+use serde_json::Value;
 use termloop_domain::{
-    IssueLinkProvider, PlaybookDeterministicFallback as Fallback, TaskLanding, short_commit_oid,
+    ChangeComparison, ChangeComparisonResult, PlaybookDeterministicFallback as Fallback,
+    PlaybookStepVerdict, TaskLanding, short_commit_oid,
 };
+
+use super::DeterministicDecision;
+use crate::companion_integrations::playbook_runtime::{StewardStepVerdict, plain_evidence};
+use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
+use crate::task_source::{ChangePair, LaterPullRequest};
+use crate::{CoreError, CoreRuntime};
 
 impl CoreRuntime {
     pub(super) fn change_reached_decision(
@@ -17,19 +23,156 @@ impl CoreRuntime {
         task_id: &str,
         branch: Option<&str>,
     ) -> DeterministicDecision {
-        let own_pull_request = self
-            .store
-            .issue_links()
-            .iter()
-            .find(|link| link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest)
-            .and_then(|link| link.external_id.as_deref()?.parse::<u64>().ok());
+        let own_pull_request = self.own_pull_request_number(task_id);
         let landing = branch.and_then(|branch| {
             self.store
                 .task_landings()
                 .iter()
                 .find(|landing| landing.task_id == task_id && landing.branch == branch)
         });
-        decide_change_reached(branch, own_pull_request, landing)
+        let decision = decide_change_reached(branch, own_pull_request, landing);
+        let Some((own, branch)) = own_pull_request.zip(branch) else {
+            return decision;
+        };
+        match (decision, landing) {
+            // What made two different pull requests one change is said.
+            (DeterministicDecision::Passed(evidence), Some(landing)) => {
+                let compared = self
+                    .store
+                    .task_change_pull_requests()
+                    .iter()
+                    .find(|record| {
+                        record.task_id == task_id && record.number == landing.pull_request_number
+                    })
+                    .filter(|record| !record.whole_change)
+                    .and_then(|record| record.comparison.as_ref())
+                    .filter(|comparison| comparison.result == ChangeComparisonResult::Same);
+                DeterministicDecision::Passed(match compared {
+                    Some(comparison) => super::bounded_evidence(format!(
+                        "{evidence} {}",
+                        said_by_comparison(comparison)
+                    )),
+                    None => evidence,
+                })
+            }
+            (DeterministicDecision::Waiting(evidence), _) => {
+                decide_later_pull_request(own, branch, &self.later_pull_request(task_id, branch))
+                    .unwrap_or(DeterministicDecision::Waiting(evidence))
+            }
+            (decision, _) => decision,
+        }
+    }
+
+    /// Keeps what an agent found for the two pull requests of its claim and
+    /// records what the step now says. The agent's word is never the step's
+    /// own answer: the same rules decide as without it.
+    pub(crate) fn finish_change_comparison(
+        &mut self,
+        capability: &TrackerCheckCapability,
+        task_id: &str,
+        pair: &ChangePair,
+        verdict: PlaybookStepVerdict,
+        evidence: String,
+        now_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        let result = match verdict {
+            PlaybookStepVerdict::Passed => ChangeComparisonResult::Same,
+            PlaybookStepVerdict::Blocked => ChangeComparisonResult::Missing,
+            PlaybookStepVerdict::Waiting => ChangeComparisonResult::Unclear,
+        };
+        let evidence = plain_evidence(&evidence).trim().to_owned();
+        self.record_change_comparison(task_id, pair, result, evidence, now_epoch_ms)?;
+        let (verdict, evidence, answered) =
+            match self.change_reached_decision(task_id, Some(&pair.target_branch)) {
+                DeterministicDecision::Passed(evidence) => {
+                    (PlaybookStepVerdict::Passed, evidence, true)
+                }
+                DeterministicDecision::Settled {
+                    verdict,
+                    evidence,
+                    answered,
+                } => (verdict, evidence, answered),
+                _ => return Err(CoreError::TrackerReportStale),
+            };
+        self.record_decided_step(
+            capability,
+            StewardStepVerdict {
+                task_id: task_id.to_owned(),
+                verdict,
+                evidence,
+                due_in_seconds: None,
+                waiting_on: None,
+            },
+            answered,
+            now_epoch_ms,
+        )
+    }
+}
+
+fn said_by_comparison(comparison: &ChangeComparison) -> String {
+    format!(
+        "An agent compared {} with {}: {}",
+        short_commit_oid(&comparison.first_head_oid),
+        short_commit_oid(&comparison.second_head_oid),
+        comparison.evidence
+    )
+}
+
+/// What a step says while the change has no landing on `branch`, from its
+/// later pull request. `None` when there is none to say anything about. Pure.
+fn decide_later_pull_request(
+    own: u64,
+    branch: &str,
+    later: &LaterPullRequest,
+) -> Option<DeterministicDecision> {
+    let settled = |verdict, evidence: String, answered| {
+        Some(DeterministicDecision::Settled {
+            verdict,
+            evidence: super::bounded_evidence(evidence),
+            answered,
+        })
+    };
+    let waiting = |evidence| settled(PlaybookStepVerdict::Waiting, evidence, true);
+    match later {
+        LaterPullRequest::None => None,
+        LaterPullRequest::Proven {
+            number,
+            merged: false,
+        } => waiting(format!(
+            "PR #{number} brings the change of PR #{own} to {branch} and is not merged yet."
+        )),
+        LaterPullRequest::Proven {
+            number,
+            merged: true,
+        } => waiting(format!(
+            "PR #{number} brought the change to {branch}, but PR #{own} itself is not merged yet."
+        )),
+        LaterPullRequest::Unread { number } => waiting(format!(
+            "PR #{number} may bring the change of PR #{own} to {branch}; TermLoop has not read its newest commits yet."
+        )),
+        LaterPullRequest::Reverted { number, by } => waiting(format!(
+            "PR #{number} brought the change of PR #{own} to {branch}, and PR #{by} took it back."
+        )),
+        LaterPullRequest::NeedsComparison(_) => {
+            Some(DeterministicDecision::Fallback(Fallback::ChangeComparison))
+        }
+        LaterPullRequest::Compared { number, comparison } => {
+            let said = said_by_comparison(comparison);
+            match comparison.result {
+                ChangeComparisonResult::Missing => settled(
+                    PlaybookStepVerdict::Blocked,
+                    format!("PR #{number} does not bring all of PR #{own} to {branch}. {said}"),
+                    true,
+                ),
+                _ => settled(
+                    PlaybookStepVerdict::Blocked,
+                    format!(
+                        "A person has to decide whether PR #{number} brings PR #{own} to {branch}. {said}"
+                    ),
+                    false,
+                ),
+            }
+        }
     }
 }
 

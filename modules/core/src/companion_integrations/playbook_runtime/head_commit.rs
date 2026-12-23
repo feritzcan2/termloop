@@ -13,7 +13,8 @@
 //! releases nothing.
 
 use termloop_domain::{
-    PlaybookConfiguration, PlaybookPosition, PlaybookStepProgress, PlaybookStepVerdict,
+    PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookPosition, PlaybookStepProgress,
+    PlaybookStepVerdict,
 };
 
 use crate::runtime::pull_request_task::short_commit_oid;
@@ -140,6 +141,60 @@ impl CoreRuntime {
         Ok(())
     }
 
+    /// Asks every step again that passed because the change was on `branch`.
+    /// A person's own decision stands.
+    pub(crate) fn reopen_reached_branch(
+        &mut self,
+        task_id: &str,
+        branch: &str,
+        evidence: String,
+        now_epoch_ms: u64,
+    ) -> Result<(), CoreError> {
+        let Some(project_id) = self
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == task_id)
+            .map(|task| task.project_id.clone())
+        else {
+            return Ok(());
+        };
+        let Some(playbook) = self.store.playbook_for_project(&project_id).cloned() else {
+            return Ok(());
+        };
+        let Some((previous_position, answers)) = self.task_playbook_position(task_id) else {
+            return Ok(());
+        };
+        if previous_position == PlaybookPosition::Stopped {
+            return Ok(());
+        }
+        let reopened = answers
+            .into_iter()
+            .filter(|answer| {
+                answer.verdict == PlaybookStepVerdict::Passed
+                    && answer.hand_decision.is_none()
+                    && playbook.milestones.iter().any(|milestone| {
+                        milestone.id == answer.milestone_id
+                            && milestone.routine_id == answer.routine_id
+                            && milestone.deterministic_check.as_ref().is_some_and(|check| {
+                                check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch
+                                    && check.base_branch.as_deref() == Some(branch)
+                            })
+                    })
+            })
+            .map(|answer| waiting_again(answer, evidence.clone(), now_epoch_ms))
+            .collect::<Vec<_>>();
+        if reopened.is_empty() {
+            return Ok(());
+        }
+        let revision = self.store.revision();
+        self.store
+            .record_playbook_step_progress(&self.write_authority, &project_id, reopened, revision)
+            .map_err(crate::store_error)?;
+        self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+        Ok(())
+    }
+
     /// Asks the step the released answers left the Task at, and gives up a
     /// check of the one it stood at before.
     fn follow_released_position(
@@ -181,20 +236,12 @@ fn released_answer(
         } else {
             "Answered no"
         };
-        answer.verdict = PlaybookStepVerdict::Waiting;
-        answer.evidence = format!(
+        let evidence = format!(
             "{said} at {}; the pull request head is now {}, so this step is checked again.",
             short_commit_oid(&reviewed),
             short_commit_oid(current),
         );
-        answer.decided_at_epoch_ms = now_epoch_ms;
-        answer.next_attempt_at_epoch_ms = Some(now_epoch_ms);
-        answer.due_at_epoch_ms = None;
-        answer.waiting_on = None;
-        answer.waiting_since_epoch_ms = Some(now_epoch_ms);
-        answer.on_enter_sent_at_epoch_ms = None;
-        // Whoever passed it vouched for the old commit, not this one.
-        answer.hand_decision = None;
+        answer = waiting_again(answer, evidence, now_epoch_ms);
     } else {
         answer.next_attempt_at_epoch_ms = Some(
             answer
@@ -202,6 +249,25 @@ fn released_answer(
                 .map_or(now_epoch_ms, |next| next.min(now_epoch_ms)),
         );
     }
+    answer
+}
+
+fn waiting_again(
+    mut answer: PlaybookStepProgress,
+    evidence: String,
+    now_epoch_ms: u64,
+) -> PlaybookStepProgress {
+    answer.verdict = PlaybookStepVerdict::Waiting;
+    answer.evidence = evidence;
+    answer.decided_at_epoch_ms = now_epoch_ms;
+    answer.next_attempt_at_epoch_ms = Some(now_epoch_ms);
+    answer.backoff_delay_ms = None;
+    answer.due_at_epoch_ms = None;
+    answer.waiting_on = None;
+    answer.waiting_since_epoch_ms = Some(now_epoch_ms);
+    answer.on_enter_sent_at_epoch_ms = None;
+    // Whoever passed it vouched for what was there then.
+    answer.hand_decision = None;
     answer
 }
 

@@ -13,8 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use termloop_domain::{
-    GITHUB_PULL_REQUEST_SITE_BASE_URL, IssueLink, IssueLinkProvider, TaskBranchBinding, TaskRecord,
-    TaskSourceBranchNaming, TaskSourceProvider, TaskSourceScope, github_pull_request_repository,
+    GITHUB_PULL_REQUEST_SITE_BASE_URL, IssueLink, IssueLinkProvider, PlaybookChangePath,
+    TaskBranchBinding, TaskRecord, TaskSourceBranchNaming, TaskSourceProvider, TaskSourceScope,
+    github_pull_request_repository,
 };
 use termloop_gitio::{GitRefName, GitRunner};
 use termloop_providers::{
@@ -22,6 +23,10 @@ use termloop_providers::{
     TrackedBranchPullRequestList,
 };
 
+use super::change_pull_requests::{
+    ChangeMatchPlan, ChangePullRequestObservation, ChangeReadCache, ListedPullRequest,
+    ListedRelease, Matching, ReleasePullRequestObservation, observe_releases,
+};
 use super::pull_request_landing::{
     FollowedTaskChange, PullRequestLandingObservation, is_carrier_branch, observe_landings,
 };
@@ -42,7 +47,7 @@ const PROVIDER_DEADLINE: Duration = Duration::from_secs(8);
 #[derive(Debug, Clone)]
 pub enum TaskSourceRefreshRequest {
     Jira(JiraSearchRequest),
-    PullRequests(TaskSourcePullRequestRefresh),
+    PullRequests(Box<TaskSourcePullRequestRefresh>),
 }
 
 /// Everything a pull-request refresh needs outside the core lock.
@@ -57,6 +62,10 @@ pub struct TaskSourcePullRequestRefresh {
     pub(super) watched: Vec<FollowedTaskChange>,
     /// The pull requests this server itself opened.
     own: Vec<OwnPullRequest>,
+    /// Set when each change has a pull request of its own per branch.
+    changes: Option<ChangeMatchPlan>,
+    /// Set when release pull requests carry the changes.
+    releases: Option<ChangeReadCache>,
 }
 
 /// A pull request the server's App opened for a recorded request, and every
@@ -111,6 +120,12 @@ pub struct TaskSourceObservation {
     /// What was read about its watched Tasks' pull requests; `None` when
     /// nothing was asked.
     pub watched: Option<PullRequestWatchObservation>,
+    /// Which later pull requests are which change; `None` when the Project
+    /// does not work that way.
+    pub changes: Option<ChangePullRequestObservation>,
+    /// The open release pull requests; `None` when the Project has none by
+    /// its own word.
+    pub releases: Option<ReleasePullRequestObservation>,
 }
 
 /// Pull-request facts a candidate carries beyond the provider-neutral shape.
@@ -139,8 +154,10 @@ impl TaskSourceRefreshOutcome {
                 candidates: result.issues.into_iter().map(Into::into).collect(),
                 landings: None,
                 watched: None,
+                changes: None,
+                releases: None,
             }),
-            Self::Observed(observation) => Ok(observation),
+            Self::Observed(observation) => Ok(*observation),
             Self::Failure {
                 reason,
                 retry_after_seconds,
@@ -153,7 +170,7 @@ impl TaskSourcePullRequestRefresh {
     /// Blocking: runs Git and `gh`. Never call under the core lock.
     pub fn observe(&self) -> TaskSourceRefreshOutcome {
         match self.observe_candidates() {
-            Ok(observation) => TaskSourceRefreshOutcome::Observed(observation),
+            Ok(observation) => TaskSourceRefreshOutcome::Observed(Box::new(observation)),
             Err((reason, retry_after_seconds)) => TaskSourceRefreshOutcome::Failure {
                 reason,
                 retry_after_seconds,
@@ -203,6 +220,10 @@ impl TaskSourcePullRequestRefresh {
             .iter()
             .map(|pull_request| pull_request.summary.number)
             .collect::<HashSet<_>>();
+        let releases = self
+            .releases
+            .as_ref()
+            .map(|_| listed_releases(&repository, &self.tracked_branches, &self.own, &list));
         let mut observation = pull_request_candidates(
             &repository,
             &repository_root,
@@ -229,6 +250,33 @@ impl TaskSourcePullRequestRefresh {
             |number| !listed_all || open_numbers.contains(&number),
             rotation,
         );
+        if let Some(plan) = &self.changes {
+            let runner = runner.without_absolute_deadline();
+            let patch_id = |diff| {
+                runner
+                    .stable_patch_id(&self.project_folder, diff)
+                    .map_err(|_| ProviderFailure::ProviderUnavailable)
+            };
+            observation.changes = Some(
+                Matching {
+                    host: github,
+                    repository: &repository,
+                    tracked_branches: &self.tracked_branches,
+                    patch_id: &patch_id,
+                    rotation,
+                }
+                .observe(plan, &listed_pull_requests(&observation.candidates)),
+            );
+        }
+        if let (Some(cache), Some(listed)) = (&self.releases, releases) {
+            observation.releases = Some(observe_releases(
+                github,
+                &repository,
+                cache,
+                listed,
+                &self.followed,
+            ));
+        }
         Ok(observation)
     }
 }
@@ -336,7 +384,59 @@ pub(super) fn pull_request_candidates(
         truncated: list.truncated,
         landings: None,
         watched: None,
+        changes: None,
+        releases: None,
     }
+}
+
+/// The trusted, open pull requests recognising changes may use.
+pub(super) fn listed_pull_requests(
+    candidates: &[TaskSourceCandidateSnapshot],
+) -> Vec<ListedPullRequest> {
+    candidates
+        .iter()
+        .filter_map(|candidate| candidate.pull_request.as_ref())
+        .filter_map(|facts| {
+            Some(ListedPullRequest {
+                number: facts.number,
+                base_branch: facts.base_branch.clone(),
+                head_oid: facts.head_oid.clone()?,
+            })
+        })
+        .collect()
+}
+
+/// The trusted, open pull requests from one tracked branch to another.
+pub(super) fn listed_releases(
+    repository: &GitHubRepository,
+    tracked_branches: &[String],
+    own: &[OwnPullRequest],
+    list: &TrackedBranchPullRequestList,
+) -> Vec<ListedRelease> {
+    list.pull_requests
+        .iter()
+        .filter(|pull_request| trusted_pull_request(repository, own, pull_request))
+        .filter(|pull_request| {
+            let summary = &pull_request.summary;
+            summary.head_branch != summary.base_branch
+                && is_carrier_branch(&summary.head_branch, tracked_branches)
+        })
+        .filter_map(|pull_request| {
+            let summary = &pull_request.summary;
+            Some(ListedRelease {
+                number: summary.number,
+                title: summary.title.clone(),
+                url: summary.url.clone(),
+                from_branch: summary.head_branch.clone(),
+                to_branch: summary.base_branch.clone(),
+                head_oid: pull_request
+                    .head_oid
+                    .clone()
+                    .filter(|oid| termloop_domain::valid_commit_oid(oid))?,
+                draft: summary.state == PullRequestState::Draft,
+            })
+        })
+        .collect()
 }
 
 /// `owner/repository` of an exact GitHub pull-request URL, lowercased.
@@ -555,14 +655,18 @@ impl CoreRuntime {
             TaskSourceProvider::Jira => TaskSourceRefreshRequest::Jira(refresh_request(source)),
             TaskSourceProvider::GithubPullRequests => {
                 let followed = self.followed_task_changes(source);
-                TaskSourceRefreshRequest::PullRequests(TaskSourcePullRequestRefresh {
+                TaskSourceRefreshRequest::PullRequests(Box::new(TaskSourcePullRequestRefresh {
                     project_folder: self.task_source_project_folder(&source.project_id)?,
                     tracked_branches: source.tracked_branches.clone(),
                     github: self.github_client.clone(),
                     watched: self.watched_task_changes(&followed),
                     followed,
                     own: self.own_pull_requests(&source.project_id),
-                })
+                    changes: self.change_match_plan(source),
+                    releases: (self.change_path_of(&source.project_id)
+                        == Some(PlaybookChangePath::ReleasePullRequest))
+                    .then(|| self.task_source_runtime.change_reads.clone()),
+                }))
             }
         })
     }
@@ -942,7 +1046,11 @@ pub(super) mod tests {
                 TaskSourceRefreshRequest::PullRequests(_)
             ));
             self.runtime
-                .apply_task_source_refresh(plan, TaskSourceRefreshOutcome::Observed(observed), now)
+                .apply_task_source_refresh(
+                    plan,
+                    TaskSourceRefreshOutcome::Observed(Box::new(observed)),
+                    now,
+                )
                 .unwrap();
         }
 

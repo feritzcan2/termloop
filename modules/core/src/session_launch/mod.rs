@@ -472,6 +472,23 @@ impl AgentLaunchPlan {
         self.observation_warning.as_deref()
     }
 
+    /// Whether it forks, the permission it gets, and what a fresh evaluator
+    /// is told.
+    #[cfg(test)]
+    pub(crate) fn evaluator(
+        &self,
+    ) -> (
+        bool,
+        &str,
+        &termloop_invocation::PlaybookEvaluatorTaskContext,
+    ) {
+        (
+            self.fork_source_ref.is_some(),
+            &self.interactive_options.as_ref().unwrap().permission,
+            self.playbook_evaluator_context.as_ref().unwrap(),
+        )
+    }
+
     #[cfg(test)]
     pub(crate) fn fork_name(&self) -> Option<&str> {
         self.fork_name.as_deref()

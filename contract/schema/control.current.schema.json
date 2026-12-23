@@ -4243,6 +4243,17 @@
       "properties": {
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "maxStepEntries": { "description": "Null is the default, 3.", "type": ["integer", "null"], "minimum": 1, "maximum": 10, "x-rust-type": "u32" },
+        "changePath": {
+          "description": "Absent or null: not set.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/playbookChangePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "steps": { "type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/playbookMilestoneDraftDto"} }
       }
     },
@@ -7122,6 +7133,14 @@
           "type": "array",
           "maxItems": 11,
           "items": { "$ref": "#/$defs/taskPullRequestLandingDto" }
+        },
+        "change_pull_requests": {
+          "description": "The later pull requests of a pull-request Task's change, when the Playbook's changePath is pullRequestPerChange. Absent when it has none.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/taskChangePullRequestDto"
+          }
         },
         "pull_request_closed_unmerged": {
           "description": "The Task's pull request was closed without merging. Present only when true; a person decides what happens to the Task.",
@@ -17548,7 +17567,23 @@
           "type": "boolean",
           "description": "Present and true only while the source publishes its Tasks' Playbook verdicts to their pull requests as commit statuses and one comment. Absent means off."
         },
-        "verdictPublication": { "$ref": "#/$defs/taskSourceVerdictPublicationDto" }
+        "verdictPublication": { "$ref": "#/$defs/taskSourceVerdictPublicationDto" },
+        "releasePullRequests": {
+          "description": "The open pull requests from one tracked branch to another last seen, when the Playbook's changePath is releasePullRequest. They gate nothing. Absent when there are none.",
+          "type": "array",
+          "maxItems": 10,
+          "items": {
+            "$ref": "#/$defs/releasePullRequestDto"
+          }
+        },
+        "unmatchedPullRequests": {
+          "description": "Pull requests that may be a Task's change but joined none, and why. Absent when there are none.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/unmatchedPullRequestDto"
+          }
+        }
       }
     },
     "taskSourceVerdictPublicationDto": {
@@ -19236,6 +19271,9 @@
           "maximum": 10,
           "x-rust-type": "u32"
         },
+        "changePath": {
+          "$ref": "#/$defs/playbookChangePath"
+        },
         "updatedAtEpochMs": {
           "type": "integer",
           "minimum": 0,
@@ -20095,6 +20133,17 @@
           "minimum": 1,
           "maximum": 10,
           "x-rust-type": "u32"
+        },
+        "changePath": {
+          "description": "Absent keeps the current path; null clears it.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/playbookChangePath"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "expectedPlaybookRevision": {
           "type": "integer",
@@ -22621,8 +22670,258 @@
         "providerFailure",
         "multipleMatches",
         "checksUnsupported",
-        "commitsUnavailable"
+        "commitsUnavailable",
+        "changeComparison"
       ]
+    },
+    "playbookChangePath": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookChangePath",
+      "description": "How a change travels from one tracked branch to the next. singleBranch: its merge is the end. releasePullRequest: one pull request from one tracked branch to the next carries many changes. pullRequestPerChange: each change has a pull request of its own per branch, usually cherry-picked.",
+      "type": "string",
+      "enum": [
+        "singleBranch",
+        "releasePullRequest",
+        "pullRequestPerChange"
+      ]
+    },
+    "changePullRequestState": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangePullRequestState",
+      "description": "open, merged, or closed without a merge.",
+      "type": "string",
+      "enum": [
+        "open",
+        "merged",
+        "closedUnmerged"
+      ]
+    },
+    "changePullRequestMatch": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangePullRequestMatch",
+      "description": "Why it belongs to the Task. trailer: it names a commit of the change it was cherry-picked from. sameCode: its code is identical. ticket: only the ticket is the same, which proves nothing by itself.",
+      "type": "string",
+      "enum": [
+        "trailer",
+        "sameCode",
+        "ticket"
+      ]
+    },
+    "changeComparisonResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeComparisonResult",
+      "description": "What an agent found. same: both do the same work. missing: something of the change is missing. unclear: a person decides.",
+      "type": "string",
+      "enum": [
+        "same",
+        "missing",
+        "unclear"
+      ]
+    },
+    "changeComparisonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeComparisonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "result",
+        "evidence",
+        "first_head_oid",
+        "second_head_oid",
+        "compared_at_epoch_ms"
+      ],
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/changeComparisonResult"
+        },
+        "evidence": {
+          "description": "Untrusted plain text of the agent.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "x-utf8-max-bytes": 2048
+        },
+        "first_head_oid": {
+          "description": "The head of the Task's own pull request it compared.",
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "second_head_oid": {
+          "description": "The head of this pull request it compared.",
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "compared_at_epoch_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "taskChangePullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskChangePullRequestDto",
+      "description": "A later pull request that brings a Task's change to another tracked branch.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "target_branch",
+        "state",
+        "head_oid",
+        "matched_by",
+        "proven"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u64"
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "target_branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "x-utf8-max-bytes": 255
+        },
+        "state": {
+          "$ref": "#/$defs/changePullRequestState"
+        },
+        "head_oid": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "matched_by": {
+          "$ref": "#/$defs/changePullRequestMatch"
+        },
+        "proven": {
+          "description": "Its present commits are proven to be the whole change: by the match itself or by a comparison that found the same work.",
+          "type": "boolean"
+        },
+        "reverted_by_number": {
+          "description": "The merged pull request that took it back from its branch.",
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u64"
+        },
+        "comparison": {
+          "$ref": "#/$defs/changeComparisonDto"
+        }
+      }
+    },
+    "releasePullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ReleasePullRequestDto",
+      "description": "An open pull request from one tracked branch to another, with the Tasks whose change it carries.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "title",
+        "url",
+        "fromBranch",
+        "toBranch",
+        "headOid",
+        "draft",
+        "taskIds",
+        "complete"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u64"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "fromBranch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "x-utf8-max-bytes": 255
+        },
+        "toBranch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "x-utf8-max-bytes": 255
+        },
+        "headOid": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "taskIds": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "complete": {
+          "description": "False while some Tasks could not be asked about yet.",
+          "type": "boolean"
+        }
+      }
+    },
+    "unmatchedPullRequestReason": {
+      "x-codegen": true,
+      "x-codegen-name": "UnmatchedPullRequestReason",
+      "description": "severalTasks: it could be the change of any of several Tasks, so it joined none.",
+      "type": "string",
+      "enum": [
+        "severalTasks"
+      ]
+    },
+    "unmatchedPullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "UnmatchedPullRequestDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "number",
+        "headOid",
+        "reason",
+        "taskIds"
+      ],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u64"
+        },
+        "headOid": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "reason": {
+          "$ref": "#/$defs/unmatchedPullRequestReason"
+        },
+        "taskIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     }
   }
 }

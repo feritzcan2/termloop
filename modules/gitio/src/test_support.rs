@@ -251,3 +251,28 @@ pub fn push_branches(
     runner.checked(GitOperation::CreateRef, repository, args)?;
     Ok(())
 }
+
+/// Runs any Git command in a fixture repository, with a fixed identity, and
+/// returns what it printed. A failing command, such as a cherry-pick that
+/// conflicts, is an error.
+pub fn git(runner: &GitRunner, repository: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let identity = [
+        "-c",
+        "user.name=TermLoop Fixture",
+        "-c",
+        "user.email=fixture@termloop.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "core.editor=true",
+        "-c",
+        "core.autocrlf=false",
+    ];
+    runner
+        .checked(
+            GitOperation::CreateRef,
+            repository,
+            identity.iter().chain(args).map(OsString::from),
+        )
+        .map(|outcome| outcome.stdout)
+}

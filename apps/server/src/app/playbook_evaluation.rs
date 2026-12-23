@@ -107,10 +107,13 @@ pub(super) async fn route_assignment(
 /// so it happens between two holds of the core lock.
 async fn plan_in_workspace(
     state: &AppState,
-    claim: &StewardRoutineClaim,
+    claim: &mut StewardRoutineClaim,
 ) -> Result<PlaybookEvaluationLaunch, CoreError> {
     let preparation = {
         let mut core = state.core.lock().await;
+        if !core.ask_change_comparison(claim)? {
+            return Ok(PlaybookEvaluationLaunch::Skipped(claim.result.clone()));
+        }
         match core.lease_evaluation_workspace(claim)? {
             EvaluationWorkspaceStep::NotNeeded => return core.plan_playbook_evaluation(claim),
             EvaluationWorkspaceStep::Answered(result) => {

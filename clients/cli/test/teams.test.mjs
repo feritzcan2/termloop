@@ -400,6 +400,7 @@ test("playbook show, apply and runtime know a step's exits", async () => {
   const branching = {
     ...EXAMPLE_PLAYBOOK,
     maxStepEntries: 2,
+    changePath: "pullRequestPerChange",
     milestones: [
       { ...review, onNo: { kind: "stop" } },
       merged,
@@ -410,14 +411,17 @@ test("playbook show, apply and runtime know a step's exits", async () => {
   const document = playbookDocumentFrom(JSON.stringify(branching));
   assert.deepEqual(document.milestones[2].onNo, { kind: "goTo", milestoneId: "pr-review" });
   assert.equal(document.maxStepEntries, 2);
+  assert.equal(document.changePath, "pullRequestPerChange");
+  assert.equal("changePath" in playbookDocumentFrom(JSON.stringify(EXAMPLE_PLAYBOOK)), false);
   assert.deepEqual(playbookProblems(document), []);
 
-  const problems = playbookProblems({ ...branching, maxStepEntries: 11, milestones: [
+  const problems = playbookProblems({ ...branching, maxStepEntries: 11, changePath: "toString", milestones: [
     { ...review, onNo: { kind: "goTo", milestoneId: "gone" } },
     { ...merged, onYes: { kind: "goTo", milestoneId: merged.id } },
     { ...verified, onYes: { kind: "stop" } },
   ] }).join("\n");
   assert.match(problems, /maxStepEntries must be/);
+  assert.match(problems, /changePath must be one of singleBranch, /);
   assert.match(problems, /step 1 \(pr-review\): onNo\.milestoneId must name a step/);
   assert.match(problems, /step 2 .*: onYes leads to its own step/);
   assert.match(problems, /step 3 .*: onYes\.kind must be one of next, goTo, done/);
@@ -425,6 +429,7 @@ test("playbook show, apply and runtime know a step's exits", async () => {
   const playbook = { ...branching, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
   const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
   const [, first, second, third] = shown.human.split("\n");
+  assert.match(shown.human, /Between branches: each change has its own pull request/);
   assert.match(first, /, on no: stop, needs a person$/);
   assert.doesNotMatch(second, /on yes|on no/);
   assert.match(third, /, on yes: done, on no: go to pr-review$/);

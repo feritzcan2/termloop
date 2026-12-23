@@ -677,6 +677,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
             max_step_entries: None,
+            change_path: None,
         });
     store
         .state

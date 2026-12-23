@@ -397,6 +397,8 @@ pub enum PlaybookDeterministicFallback {
     ChecksUnsupported,
     /// Local Git could not count the Task branch's own commits.
     CommitsUnavailable,
+    /// Only an agent can tell whether a later pull request is this change.
+    ChangeComparison,
 }
 
 /// The one current Playbook document for a Project. Replace-only: updates
@@ -429,7 +431,24 @@ pub struct PlaybookConfiguration {
     /// `PLAYBOOK_STEP_ENTRIES_DEFAULT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_step_entries: Option<u32>,
+    /// How a change travels from one tracked branch to the next. `None` is
+    /// not said, and behaves as a Playbook always did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_path: Option<PlaybookChangePath>,
     pub updated_at_epoch_ms: u64,
+}
+
+/// How a change travels from one tracked branch to the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaybookChangePath {
+    /// The first merge is the end.
+    SingleBranch,
+    /// One pull request from a tracked branch to the next carries many
+    /// changes.
+    ReleasePullRequest,
+    /// Each change reaches the next branch in a pull request of its own.
+    PullRequestPerChange,
 }
 
 /// A named delivery path a Project can switch to. Its stages keep their own
@@ -908,6 +927,7 @@ mod tests {
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
             max_step_entries: None,
+            change_path: None,
         }
     }
 

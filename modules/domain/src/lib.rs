@@ -177,6 +177,7 @@ pub use playbook_watching::{
     watch_reasons_text,
 };
 mod pull_request_verdict_publication;
+mod task_change_pull_request;
 mod task_landing;
 mod task_source;
 pub use playbook::{
@@ -186,7 +187,7 @@ pub use playbook::{
     PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS, PLAYBOOK_REWIND_MAX_TIMES,
     PLAYBOOK_REWIND_WHEN_MAX_BYTES, PLAYBOOK_ROUTINE_ID_MAX_BYTES, PLAYBOOK_SAVED_PIPELINES_MAX,
     PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TIME_ZONE_MAX_BYTES,
-    PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours, PlaybookAgentReportPolicy,
+    PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours, PlaybookAgentReportPolicy, PlaybookChangePath,
     PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookDeterministicCheckKind,
     PlaybookDeterministicFallback, PlaybookGateKind, PlaybookMilestone, PlaybookPipeline,
     PlaybookPosition, PlaybookStepEvaluator, PlaybookStepEvaluatorModels, PlaybookStepProgress,
@@ -196,6 +197,12 @@ pub use playbook::{
 pub use pull_request_verdict_publication::{
     EarlierVerdictComment, PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState,
     PublishedVerdictStatus, PullRequestVerdictPublication,
+};
+pub use task_change_pull_request::{
+    CHANGE_COMPARISON_EVIDENCE_MAX_BYTES, CHANGE_PULL_REQUESTS_PER_TASK_MAX, ChangeComparison,
+    ChangeComparisonResult, ChangeProof, ChangePullRequestMatch, ChangePullRequestState,
+    TaskChangePullRequest, UNMATCHED_CHANGE_PULL_REQUESTS_PER_SOURCE_MAX,
+    UNMATCHED_CHANGE_TASKS_MAX, UnmatchedChangePullRequest,
 };
 pub use task_landing::{
     PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,

@@ -1058,3 +1058,115 @@ fn project_deletion_removes_verdict_publications() {
     drop(reopened);
     let _ = std::fs::remove_file(path);
 }
+
+fn change_pull_request(task_id: &str, number: u64) -> termloop_domain::TaskChangePullRequest {
+    termloop_domain::TaskChangePullRequest {
+        task_id: task_id.into(),
+        number,
+        target_branch: "master".into(),
+        state: termloop_domain::ChangePullRequestState::Open,
+        head_oid: LANDED_B.into(),
+        matched_by: termloop_domain::ChangePullRequestMatch::Ticket,
+        matched_first_head_oid: LANDED_A.into(),
+        matched_head_oid: LANDED_B.into(),
+        whole_change: false,
+        merge_known: false,
+        merge_commit_oid: None,
+        merged_at_epoch_ms: None,
+        reverted_by_number: None,
+        comparison: None,
+    }
+}
+
+#[test]
+fn later_pull_requests_are_kept_once_durably_and_go_with_their_task_and_source() {
+    let path = temp_state_path("change-pull-requests");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    // State without any names none of it.
+    let stored = std::fs::read_to_string(&path).unwrap();
+    assert!(!stored.contains("changePullRequests") && !stored.contains("change_pull_requests"));
+
+    let revision = store.revision();
+    let of_nobody = ChangePullRequestUpdate {
+        pull_requests: vec![
+            change_pull_request("task-1", 8),
+            change_pull_request("nobody", 8),
+        ],
+        ..Default::default()
+    };
+    assert!(matches!(
+        store.apply_change_pull_request_update(&authority, of_nobody),
+        Err(StoreError::ConstraintViolation)
+    ));
+    assert_eq!(store.revision(), revision);
+    assert!(store.task_change_pull_requests().is_empty());
+
+    let update = ChangePullRequestUpdate {
+        pull_requests: vec![change_pull_request("task-1", 8)],
+        unmatched: Some((
+            "pr-source".into(),
+            vec![termloop_domain::UnmatchedChangePullRequest {
+                source_id: "pr-source".into(),
+                number: 9,
+                head_oid: LANDED_A.into(),
+                task_ids: vec!["task-1".into(), "task-2".into()],
+            }],
+        )),
+        withdrawn_landings: vec![],
+    };
+    for _ in 0..2 {
+        let recorded = store
+            .apply_change_pull_request_update(&authority, update.clone())
+            .unwrap();
+        assert_eq!(recorded, revision + 1, "the same again changes nothing");
+    }
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(
+        store.task_change_pull_requests(),
+        &[change_pull_request("task-1", 8)]
+    );
+    assert_eq!(store.unmatched_change_pull_requests().len(), 1);
+
+    // A landing that was taken back goes, and only that one.
+    store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings: vec![
+                    landing("task-1", "main", LANDED_A, 7),
+                    landing("task-1", "master", LANDED_B, 8),
+                ],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store
+        .apply_change_pull_request_update(
+            &authority,
+            ChangePullRequestUpdate {
+                withdrawn_landings: vec![("task-1".into(), 8)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.task_landings(),
+        &[landing("task-1", "main", LANDED_A, 7)]
+    );
+
+    store.delete_task(&authority, "task-1").unwrap();
+    assert!(store.task_change_pull_requests().is_empty());
+    drop(store);
+    let _ = std::fs::remove_file(path);
+}

@@ -937,7 +937,11 @@ impl CoreRuntime {
         let for_fixer = self
             .playbook_evaluation
             .evaluations
-            .contains_key(&capability.check_id);
+            .contains_key(&capability.check_id)
+            // One comparing two pull requests says nothing a fixer of the
+            // first could act on.
+            && deterministic_fallback
+                != Some(termloop_domain::PlaybookDeterministicFallback::ChangeComparison);
         // A run answers for exactly one Task.
         let route_move = answers.first().filter(|_| answered).and_then(|answer| {
             self.planned_exit(
@@ -1607,7 +1611,7 @@ fn step_waiting_source_key(
 /// answer refuses made plain: a line break stays a line break, anything else
 /// (a tab, a carriage return) becomes a space. Refusing the whole verdict
 /// over a tab would leave the step unanswered for a formatting detail.
-fn plain_evidence(text: &str) -> String {
+pub(crate) fn plain_evidence(text: &str) -> String {
     text.replace("\r\n", "\n")
         .chars()
         .map(|character| {
@@ -1844,6 +1848,7 @@ pub(crate) mod tests {
                     updated_at_epoch_ms: 100,
                     watches: Vec::new(),
                     max_step_entries: None,
+                    change_path: None,
                 },
                 revision,
             )
@@ -1890,6 +1895,8 @@ pub(crate) mod tests {
             truncated: false,
             landings: None,
             watched: None,
+            changes: None,
+            releases: None,
         }
     }
 
@@ -1913,9 +1920,9 @@ pub(crate) mod tests {
         runtime
             .apply_task_source_refresh(
                 plan,
-                crate::TaskSourceRefreshOutcome::Observed(pull_request_seven(
+                crate::TaskSourceRefreshOutcome::Observed(Box::new(pull_request_seven(
                     root, head_oid, updated_at,
-                )),
+                ))),
                 now,
             )
             .unwrap();

@@ -307,7 +307,9 @@ pub(super) fn auto_import_after_refresh(
         for candidate in candidates
             .into_iter()
             .filter(|candidate| {
-                candidate.state == "new" && candidate.observation_sequence == observation_sequence
+                candidate.state == "new"
+                    && !candidate.undecided_change
+                    && candidate.observation_sequence == observation_sequence
             })
             .take(available_slots)
         {
@@ -1074,7 +1076,7 @@ mod tests {
             let applied = core
                 .apply_task_source_refresh(
                     plan,
-                    termloop_core::TaskSourceRefreshOutcome::Observed(
+                    termloop_core::TaskSourceRefreshOutcome::Observed(Box::new(
                         termloop_core::TaskSourceObservation {
                             candidates: numbers
                                 .iter()
@@ -1084,8 +1086,10 @@ mod tests {
                             truncated: false,
                             landings: None,
                             watched: None,
+                            changes: None,
+                            releases: None,
                         },
-                    ),
+                    )),
                     now,
                 )
                 .unwrap();
@@ -1187,14 +1191,16 @@ mod tests {
         let applied = core
             .apply_task_source_refresh(
                 plan,
-                termloop_core::TaskSourceRefreshOutcome::Observed(
+                termloop_core::TaskSourceRefreshOutcome::Observed(Box::new(
                     termloop_core::TaskSourceObservation {
                         candidates: vec![pull_request_candidate(7)],
                         truncated: false,
                         landings: None,
                         watched: None,
+                        changes: None,
+                        releases: None,
                     },
-                ),
+                )),
                 30,
             )
             .unwrap();

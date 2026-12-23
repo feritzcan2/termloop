@@ -121,6 +121,40 @@ pub fn task_source_pull_request_view_json(view: &TaskSourceView) -> Value {
             });
         }
     }
+    // Present only when there are some.
+    if !view.releases.is_empty() {
+        value["releasePullRequests"] = view
+            .releases
+            .iter()
+            .map(|release| {
+                json!({
+                    "number": release.number,
+                    "title": release.title,
+                    "url": release.url,
+                    "fromBranch": release.from_branch,
+                    "toBranch": release.to_branch,
+                    "headOid": release.head_oid,
+                    "draft": release.draft,
+                    "taskIds": release.task_ids,
+                    "complete": release.complete,
+                })
+            })
+            .collect();
+    }
+    if !view.unmatched_changes.is_empty() {
+        value["unmatchedPullRequests"] = view
+            .unmatched_changes
+            .iter()
+            .map(|unmatched| {
+                json!({
+                    "number": unmatched.number,
+                    "headOid": unmatched.head_oid,
+                    "reason": "severalTasks",
+                    "taskIds": unmatched.task_ids,
+                })
+            })
+            .collect();
+    }
     value
 }
 

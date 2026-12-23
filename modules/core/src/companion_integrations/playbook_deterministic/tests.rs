@@ -1036,12 +1036,14 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
     runtime
         .apply_task_source_refresh(
             plan,
-            crate::TaskSourceRefreshOutcome::Observed(crate::TaskSourceObservation {
+            crate::TaskSourceRefreshOutcome::Observed(Box::new(crate::TaskSourceObservation {
                 candidates: vec![candidate],
                 truncated: false,
                 landings: None,
                 watched: None,
-            }),
+                changes: None,
+                releases: None,
+            })),
             20,
         )
         .unwrap();

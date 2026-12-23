@@ -730,6 +730,16 @@ impl CoreRuntime {
             .then(|| (evidence.clone(), criteria.clone()));
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
+            if let Some(pair) = change_comparison::pair_of(&evaluation.assignment) {
+                return runtime.finish_change_comparison(
+                    &evaluation.capability,
+                    &evaluation.task_id,
+                    &pair,
+                    verdict,
+                    evidence,
+                    now,
+                );
+            }
             let mut result = runtime.apply_playbook_step_verdicts(
                 &evaluation.capability,
                 vec![StewardStepVerdict {
@@ -787,6 +797,11 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
+            if change_comparison::pair_of(&evaluation.assignment).is_some() {
+                return Err(CoreError::InvalidParams(format!(
+                    "{EVALUATION_REPORT_GUIDANCE_PREFIX}a comparison is satisfied, blocked, or pending, never rewind."
+                )));
+            }
             runtime.apply_playbook_step_rewind(
                 &evaluation.capability,
                 &evaluation.task_id,
@@ -1067,6 +1082,7 @@ impl CoreRuntime {
 }
 
 pub mod cache_warm_up;
+pub(crate) mod change_comparison;
 pub(crate) mod commit_ci;
 pub(crate) mod review_feedback;
 pub(crate) mod run_commands;

@@ -28,6 +28,7 @@ use termloop_domain::{
     github_pull_request_repository,
 };
 
+use super::change_comparison;
 use super::commit_ci::{CommitCiSource, read_commit_ci};
 use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
@@ -38,6 +39,7 @@ use super::run_container::{
 };
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::task_source::ChangePair;
 use crate::{CoreError, CoreRuntime};
 
 /// Workspaces per Project, and so its concurrent unattended evaluators.
@@ -57,6 +59,12 @@ pub enum EvaluationCommit {
     Landed {
         branch: String,
         commit: Option<String>,
+    },
+    /// The head of a change's later pull request, to compare with its own.
+    Comparison {
+        pair: ChangePair,
+        /// The commit the later pull request merged as, when it did.
+        second_merged_as: Option<String>,
     },
 }
 
@@ -87,6 +95,8 @@ pub struct EvaluationWorkspace {
     pub commit: String,
     /// The commit the change is compared with, when it could be determined.
     pub base_commit: Option<String>,
+    /// The same for the pull request a comparison compares with.
+    pub compared_base_commit: Option<String>,
 }
 
 /// A workspace ready for its evaluator, with what CI reported for its commit.
@@ -481,7 +491,9 @@ impl CoreRuntime {
             EvaluationWorkspacePlan {
                 provider,
                 ci_source: self.playbook_evaluation.workspaces.ci_source.clone(),
-                feedback: self.watched_feedback_plan(self.claimed_step_milestone(capability)),
+                feedback: self
+                    .watched_feedback_plan(self.claimed_step_milestone(capability))
+                    .filter(|_| change_comparison::pair_of(&claim.result).is_none()),
                 request,
                 run,
             },
@@ -594,6 +606,7 @@ impl CoreRuntime {
         let (prepared, _) = lease.prepared.as_ref()?;
         let reason = match &lease.commit {
             EvaluationCommit::PullRequestHead { .. } => Reason::PullRequestHead,
+            EvaluationCommit::Comparison { .. } => Reason::ComparedPullRequest,
             EvaluationCommit::Landed {
                 branch,
                 commit: Some(_),
@@ -811,6 +824,12 @@ impl CoreRuntime {
         task_id: &str,
     ) -> EvaluationCommit {
         let head = self.claimed_step_head_oid(capability);
+        if let Some(pair) = self.claimed_change_pair(capability) {
+            return EvaluationCommit::Comparison {
+                second_merged_as: self.change_pair_merged_as(task_id, &pair),
+                pair,
+            };
+        }
         match (
             self.store.playbook_for_project(&capability.project_id),
             self.claimed_step_milestone_id(capability),

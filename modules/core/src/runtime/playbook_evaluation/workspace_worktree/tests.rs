@@ -284,3 +284,61 @@ fn a_linked_slot_is_refused_and_its_target_kept() {
     );
     assert!(precious.join("keep").exists());
 }
+
+/// Both changes are read from the Project's own repository, each from the
+/// commit it starts after, whether or not they have merged.
+#[test]
+fn a_comparison_stands_at_the_second_head_and_holds_the_first() {
+    let fixture = Fixture::new();
+    let base = fixture.commit("app.txt", "one\n");
+    let git = |args: &[&str]| test_support::git(&fixture.runner, &fixture.upstream, args).unwrap();
+    git(&["branch", "master"]);
+    let first = fixture.pull_request("feature", "change\n");
+    git(&["merge", "--no-ff", "-m", "Merge", "feature"]);
+    let merged_as = String::from_utf8(git(&["rev-parse", "HEAD"])).unwrap();
+    test_support::checkout(&fixture.runner, &fixture.upstream, "master").unwrap();
+    let master = fixture.commit("only-master.txt", "older\n");
+    test_support::checkout_new_branch(&fixture.runner, &fixture.upstream, "to-master").unwrap();
+    let second = fixture.commit("change.txt", "change, adapted\n");
+    test_support::update_ref(
+        &fixture.runner,
+        &fixture.upstream,
+        "refs/pull/8/head",
+        &second,
+    )
+    .unwrap();
+    let request = |second_head: &str| EvaluationWorkspaceRequest {
+        merged_as: Some(merged_as.trim().to_owned()),
+        tracked_branches: vec!["main".into(), "master".into()],
+        ..fixture.request(EvaluationCommit::Comparison {
+            pair: crate::ChangePair {
+                first_number: 7,
+                first_head_oid: first.clone(),
+                second_number: 8,
+                second_head_oid: second_head.to_owned(),
+                target_branch: "master".into(),
+            },
+            second_merged_as: None,
+        })
+    };
+    let workspace = fixture.pool().prepare(&request(&second)).unwrap();
+    assert_eq!(workspace.commit, second);
+    assert_eq!(workspace.base_commit, Some(master));
+    assert_eq!(workspace.compared_base_commit, Some(base));
+    assert_eq!(
+        read(&workspace.directory, "change.txt").as_deref(),
+        Some("change, adapted\n")
+    );
+    // The agent reads the first change here too.
+    let shown = test_support::git(
+        &fixture.runner,
+        Path::new(&workspace.directory),
+        &["show", &format!("{first}:change.txt")],
+    )
+    .unwrap();
+    assert_eq!(shown, b"change\n");
+    assert_eq!(
+        fixture.pool().prepare(&request(&"e".repeat(40))),
+        Err(Failure::CommitMissing)
+    );
+}

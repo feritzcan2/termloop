@@ -1,7 +1,7 @@
 # Task Playbook evaluation: Task context
 
 - id: `builtin.agent.playbook-evaluator-task-context`
-- version: `5`
+- version: `6`
 
 ## This Task's context
 
@@ -56,6 +56,8 @@ commit, with nothing left over from an earlier evaluation:
   does not know the commit it landed as, so this is the newest commit of that
   branch, fetched just now. It can hold later, unrelated changes. Say in your
   evidence that you checked the branch tip.
+- `comparedPullRequest`: the head commit of the second pull request that the
+  completion rule names. The pull request above is the first one.
 
 Read the code from this checkout: open its files directly, and see the change
 with `git diff <before> <checked-out>`, `git log <before>..<checked-out>`, and

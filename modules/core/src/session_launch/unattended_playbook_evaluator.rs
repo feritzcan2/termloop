@@ -8,6 +8,7 @@ use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
 
 use super::AgentLaunchPlan;
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
+use crate::runtime::playbook_evaluation::change_comparison;
 use crate::runtime::playbook_evaluation::run_commands::RUN_CONTAINER_FAILED;
 use crate::runtime::playbook_evaluation::workspace::PreparedEvaluation;
 use crate::{CoreError, CoreRuntime};
@@ -92,9 +93,10 @@ impl CoreRuntime {
         };
         Ok(self.task_is_pull_request_import(task_id)
             && has_agent
-            && self
-                .select_playbook_source(project_id, task_id, now)?
-                .is_none())
+            && (change_comparison::pair_of(assignment).is_some()
+                || self
+                    .select_playbook_source(project_id, task_id, now)?
+                    .is_none()))
     }
 
     /// Plans the fresh evaluator of a pull-request Task in the workspace
