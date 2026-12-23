@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { Attention, CurrentVerdict, GateKind, PullRequestView, StepState } from "../model/change-model.js";
 import type { ChangeFixView } from "../model/fixer-model.js";
 import { formatElapsed, formatTimestamp, isAging } from "../model/duration.js";
+import { OFF_WORDS } from "../model/off-change.js";
 import type { NextActor } from "../model/next-actor.js";
 import { GateIcon, Glyph, StatusIcon, type GlyphName } from "./icons.js";
 import { PanelToggle } from "./Shell.js";
@@ -15,6 +16,7 @@ const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   done: "Done",
   stopped: "Stopped: needs a person",
   closedUnmerged: "Closed without merging",
+  off: OFF_WORDS,
 };
 
 const STEP_LABELS: Record<StepState, string> = {

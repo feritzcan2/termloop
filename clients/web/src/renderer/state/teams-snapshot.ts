@@ -1,4 +1,5 @@
 import type {
+  DeveloperListResult,
   PlaybookDto,
   PlaybookRuntimeResult,
   ProjectDto,
@@ -32,6 +33,9 @@ export type TeamsProjectSnapshot = Readonly<{
   tasks: readonly TaskDto[];
   pullRequestSources: readonly TaskSourcePullRequestDto[];
   pullRequestCandidates: readonly TaskSourcePullRequestCandidateDto[];
+  /** Whose pull requests agents work on (`developer.list`). Absent when they
+      work on everyone's, or the source could not read it. */
+  developers?: DeveloperListResult;
   changeFacts?: Readonly<Record<string, ChangeFacts>>;
   /** This Project's current Sessions (`session.list`), for the terminals a
       change shows. Absent when the source lists none or refused the read. */

@@ -52,6 +52,7 @@ function serve(server: FakeAccessServer, snapshot: TeamsSnapshot): void {
     return runtime ?? new ControlFailure("notFound", "no playbook");
   });
   server.handle("taskSource.list", (params) => ({ sources: [], pullRequestSources: project(params).pullRequestSources, stateRevision: 1, observationSequence: 1 }));
+  server.handle("developer.list", (params) => project(params).developers);
   server.handle("taskSource.candidateList", (params) => {
     const owner = snapshot.projects.find((value) => value.pullRequestSources.some((source) => source.id === params["sourceId"]))!;
     return {
@@ -126,6 +127,7 @@ describe("snapshot assembly", () => {
       expect(project.pullRequestSources).toEqual(expected.pullRequestSources);
       expect(project.pullRequestCandidates).toEqual(expected.pullRequestCandidates);
       expect(project.sessions).toEqual(expected.sessions);
+      expect(project.developers).toEqual(expected.developers);
       // No daemon source for a pull request's head commit yet.
       expect(project.changeFacts).toBeUndefined();
     }

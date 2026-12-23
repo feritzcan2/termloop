@@ -70,7 +70,7 @@ describe("one change on every line", () => {
     expect(words(change("task-orders-refund")).map(([, word]) => word)).toEqual(["Finished", expect.stringMatching(/no/), "Reached"]);
     expect(words(change("task-orders-index")).map(([, word]) => word)).toEqual(["Finished", "Finished", "Reached"]);
     expect(words(change("task-orders-currency"))[1]).toEqual(["development", NOT_FOLLOWED]);
-    expect(NOT_FOLLOWED).toBe("Reached before lines were turned on, not checked");
+    expect(NOT_FOLLOWED).toBe("Reached before this was turned on, not checked");
     expect(words(change("task-orders-note"))[0]).toEqual(["PR", "Answered no, being fixed"]);
   });
 

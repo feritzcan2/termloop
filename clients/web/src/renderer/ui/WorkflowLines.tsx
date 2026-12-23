@@ -70,7 +70,7 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
       <p id={`${id}-said`} className="visually-hidden">Starts when {line.event}. {event?.said}</p>
       {line.detail ? <p>{line.detail}</p> : null}
       {state && change ? <Since note={lineNote(change, state, line.start === null ? undefined : standing(line.start))} at={state.state === "notStarted" ? null : state.startedAtEpochMs} now={props.now} />
-        : <Reached count={props.counts.reached[at] ?? 0} ahead={line.start === null ? undefined : props.counts.steps.get(line.start)} />}
+        : <Reached count={props.counts.reached[at] ?? 0} off={props.counts.off[at] ?? 0} ahead={line.start === null ? undefined : props.counts.steps.get(line.start)} />}
       {releases.map((release) => <p key={release.number}>{carried(release)}</p>)}
       {event ? <Beside {...props} event asked={event} /> : null}
     </div>
@@ -94,12 +94,12 @@ function Since(props: { note: AnswerPart | null; at: number | null; now: number 
 }
 
 /** How many changes the line started for, and how many are about to. */
-function Reached(props: { count: number; ahead: StepCounts | undefined }) {
-  const { count, ahead } = props;
+function Reached(props: { count: number; /** More whose developer is off. */ off: number; ahead: StepCounts | undefined }) {
+  const { count, off, ahead } = props;
   const asks = ahead ? ahead.no + ahead.needs + ahead.unchecked : 0;
   const waits = ahead ? asks + ahead.waiting + ahead.checking + ahead.fixing : 0;
   return <>
-    <p>{count === 0 ? "No change yet" : `${count} ${count === 1 ? "change" : "changes"}`}</p>
+    <p>{count ? `${count} ${count === 1 ? "change" : "changes"}${off ? `, ${off} more off` : ""}` : off ? `${off} off` : "No change yet"}</p>
     {waits ? <p>{waits} {waits === 1 ? "waits" : "wait"} for it{asks ? <>, <Part part={{ text: `${asks} ${asks === 1 ? "needs" : "need"} you`, tone: "ask" }} /></> : null}</p> : null}
   </>;
 }

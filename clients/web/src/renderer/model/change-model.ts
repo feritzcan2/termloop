@@ -21,6 +21,7 @@ import { serviceName } from "./flow-tools.js";
 import { changeFix, fixes, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
+import { offChange } from "./off-change.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
@@ -34,8 +35,9 @@ export type StepState = "passed" | "waiting" | "blocked" | "notReached" | "notRe
 /** The verdict shown on a card for the step the change stands at.
     `closedUnmerged` overrides the step's own verdict: the Task's pull request
     was closed without merging, so nothing lands until a person decides.
-    `stopped`: an answer ended its walk before Done, until a person moves it. */
-export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "stopped" | "closedUnmerged";
+    `stopped`: an answer ended its walk before Done, until a person moves it.
+    `off`: its developer is off, so nothing starts for it. */
+export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "stopped" | "closedUnmerged" | "off";
 
 export type AttentionKind = "closedUnmerged" | "stopped" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate" | "reverted";
 
@@ -130,6 +132,8 @@ export type ChangeView = Readonly<{
   title: string;
   /** The Task is closed (or archived): the change has left the board. */
   closed: boolean;
+  /** Its developer is off in this Project (see off-change). */
+  off: boolean;
   pullRequest: PullRequestView | null;
   /** The pull request's head commit when the source reports it, otherwise
       the commit the current step last reviewed (see `headCommitReported`). */
@@ -539,12 +543,13 @@ export function changeView(
     : position.kind === "done" ? "done" : lead?.verdict ?? (next ? "waiting" : "pending");
   const lastAnswer = Math.max(task.updated_at_epoch_ms, ...steps.map((step) => step.decidedAtEpochMs ?? 0));
 
-  return {
+  const view: ChangeView = {
     projectId: snapshot.project.id,
     projectName: cleanLine(snapshot.project.name, 120),
     taskId: task.id,
     title: cleanLine(task.title, 300) || "Untitled change",
     closed,
+    off: false,
     pullRequest: candidate ? pullRequestView(candidate) : null,
     headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
     headCommitReported: shortCommit(headOid) !== null,
@@ -576,6 +581,7 @@ export function changeView(
       : null,
     sessions: changeSessions(snapshot, task.id),
   };
+  return !closed && snapshot.runtime?.offTaskIds?.includes(task.id) ? offChange(view) : view;
 }
 
 /** Every open change in a Project, in the runtime's order within each step. */

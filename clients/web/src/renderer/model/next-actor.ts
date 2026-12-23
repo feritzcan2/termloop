@@ -5,7 +5,7 @@ import type { ChangeView } from "./change-model.js";
 export type NextActor = Readonly<{ kind: "person" | "agent" | "branch" | "server"; label: string }>;
 
 export function nextActor(change: ChangeView): NextActor | null {
-  if (change.closed) return null;
+  if (change.closed || change.off) return null;
   if (change.attention) return { kind: "person", label: change.attention.label };
   if (change.position.kind === "done") return null;
   const step = change.steps.find((value) => value.isCurrent);

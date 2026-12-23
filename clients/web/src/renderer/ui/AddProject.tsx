@@ -16,6 +16,7 @@ import { engineLabel, providerLabel } from "../model/team-model.js";
 import { routeHref } from "../state/route.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { ConnectGitHub, TokenForm, TokenStored } from "./GitHubToken.js";
+import { developersHref } from "./Developers.js";
 import { FindAfterSetup } from "./PathFacts.js";
 import { RepositoryChoicesState, RepositoryField, type RepositoryChoices } from "./RepositoryField.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
@@ -359,6 +360,7 @@ function SetupDone(props: { project: ProjectDto; finished: SetupFinished; workfl
   const port = props.workflow?.admin ? props.workflow.port : null;
   return <StatePanel title={`${cleanLine(props.project.name, 120)} is set up`}>
     <p>Pipeline: {cleanLine(props.finished.pipelineName, 120)}. {props.finished.sourceCreated ? "Its pull requests" : "Pull requests into its tracked branches"} appear on the board within a few minutes.</p>
+    {props.finished.developersStartOff ? <p>Everyone who opens a pull request there starts off. <a href={developersHref(props.project.id)}>Turn developers on</a> to have agents work on theirs.</p> : null}
     {port ? <FindAfterSetup projectId={props.project.id} port={port} connected={props.workflow!.connected} branches={props.finished.branches} /> : null}
     <p><a href={href}>Open the board</a> · <button type="button" className="link-button" onClick={props.onAgain}>Add another project</button></p>
   </StatePanel>;

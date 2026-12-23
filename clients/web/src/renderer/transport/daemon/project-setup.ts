@@ -144,7 +144,7 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
   if (existing) {
     await updatePublishResults((method, params) => client.call(method, params), existing, plan.publishResults, sources.stateRevision);
   } else {
-    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, publishVerdicts: plan.publishResults, expectedRevision: sources.stateRevision });
+    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, publishVerdicts: plan.publishResults, onlyEnabledDevelopers: true, expectedRevision: sources.stateRevision });
     sourceCreated = true;
   }
   const template = await client.call("playbook.template", { template: plan.template, trackedBranches });
@@ -176,6 +176,6 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
     kickoffMessage: automation.configuration.kickoffMessage,
     expectedRevision: automation.stateRevision,
   });
-  return { sourceCreated, pipelineName: template.activePipelineName, branches: existing?.trackedBranches ?? trackedBranches };
+  return { sourceCreated, developersStartOff: existing ? existing.onlyEnabledDevelopers ?? false : true, pipelineName: template.activePipelineName, branches: existing?.trackedBranches ?? trackedBranches };
 }
 

@@ -195,10 +195,11 @@ function ChangesRows({ state, route, model }: RowsProps) {
     <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} glyph="project" label={project.name}
-      current={currentProject(route) === project.projectId} count={project.changeCount} countOf="open" needs={project.attentionCount}
+      current={currentProject(route) === project.projectId && route.view !== "developers"} count={project.changeCount} countOf="open" needs={project.attentionCount}
     >
       {currentProject(route) === project.projectId ? <ul className="nav-list nav-sub">
         <NavRow href={routeHref({ view: "workflow", projectId: project.projectId })} label="Workflow" current={false} />
+        <NavRow href={routeHref({ view: "developers", projectId: project.projectId })} label="Developers" current={route.view === "developers"} />
       </ul> : null}
     </NavRow>}</ProjectRows>
   </>;

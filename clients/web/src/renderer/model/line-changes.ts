@@ -2,6 +2,7 @@ import type { ActionRunView } from "./action-model.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { byUrgency } from "./board-model.js";
 import { projectChanges, type ChangeView } from "./change-model.js";
+import { OFF_WORDS } from "./off-change.js";
 import type { ChangeLine, Standing } from "./change-lines.js";
 import type { ChangePath } from "./change-path.js";
 import { changeLabel } from "./flow-changes.js";
@@ -12,7 +13,7 @@ import { firstStep } from "./workflow-lines.js";
     missing; `fixing` is a no that an agent works on. */
 export type StepCounts = Readonly<{ passed: number; no: number; needs: number; unchecked: number; fixing: number; waiting: number; checking: number; /** Merged although it said no. */ merged: number; /** The service all of `unchecked` miss, when it is one. */ noAccessTo?: string }>;
 /** `reached`: how many changes the line has started for. */
-export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
+export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** The same for changes whose developer is off, which nothing else counts. */ off: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
 
 export function actionKey(stepId: string, { kind, answer }: Pick<ActionRunView, "kind" | "answer">): string {
   return `${stepId}:${answer}:${kind}`;
@@ -51,9 +52,13 @@ function standsAs({ stopped, verdict, attention, fixing }: Standing): Counted {
   return attention ? "needs" : verdict === "evaluating" ? "checking" : "waiting";
 }
 
-export function lineCounts(changes: readonly ChangeView[]): LineCounts {
+export function lineCounts(all: readonly ChangeView[]): LineCounts {
+  const changes = all.filter((change) => !change.off);
   const steps = new Map<string, StepCounts>();
   const reached: number[] = [];
+  const off: number[] = [];
+  const reach = (counts: number[], change: ChangeView) => change.lines.forEach((line, at) => { counts[at] = (counts[at] ?? 0) + Number(line.state !== "notStarted"); });
+  for (const change of all) reach(change.off ? off : reached, change);
   const missing = new Map<string, Set<string | null>>();
   const count = (id: string, key: Counted) => { const known = steps.get(id) ?? NONE; steps.set(id, { ...known, [key]: known[key] + 1 }); };
   for (const change of changes) {
@@ -68,10 +73,9 @@ export function lineCounts(changes: readonly ChangeView[]): LineCounts {
       count(value.milestoneId, as);
       if (as === "unchecked") missing.set(value.milestoneId, (missing.get(value.milestoneId) ?? new Set()).add(value.noAccessTo));
     }
-    change.lines.forEach((line, at) => { reached[at] = (reached[at] ?? 0) + Number(line.state !== "notStarted"); });
   }
   for (const [id, [service, ...others]] of missing) if (service && !others.length) steps.set(id, { ...steps.get(id)!, noAccessTo: service });
-  return { steps, reached, actions: actionCounts(changes) };
+  return { steps, reached, off, actions: actionCounts(changes) };
 }
 
 /** `ask`: a person has to do something. `run`: it runs now. */
@@ -104,6 +108,7 @@ export function changeAnswer(change: ChangeView, stepId: string, standing: strin
   const reason = step.decisionReason || step.evidence;
   const now = told(standing);
   const says = (...parts: AnswerPart[]): CardAnswer => ({ parts, reason, yes: false });
+  if (stands && change.off) return says({ text: stands.verdict === "evaluating" ? "Checking now" : stands.stopped || stands.verdict === "blocked" ? "No" : "Stands here" });
   if (stands) switch (standsAs(stands)) {
     case "no": return says({ text: `No, ${inside(now ?? "Needs you")}`, tone: "no" });
     case "fixing": return says({ text: "No" }, { text: inside(now ?? "Being fixed"), ...stands.fixing ? { tone: "run" as const } : {} });
@@ -126,7 +131,7 @@ const inside = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 export function lineNote(change: ChangeView, at: ChangeLine, standing: string | undefined): AnswerPart | null {
   const { line, state, index } = at;
   const asks = at.needs ? { tone: "ask" as const } : {};
-  if (state === "notStarted" || line.start !== null && index === line.first) return { text: told(standing) ?? (at.needs ? at.word : "Has not happened yet"), ...asks };
+  if (state === "notStarted" || line.start !== null && index === line.first) return { text: (change.off ? null : told(standing)) ?? (at.needs ? at.word : "Has not happened yet"), ...asks };
   if (state === "notFollowed") return { text: at.word };
   if (state === "done") return firstStep(line) < line.end && change.steps[line.end - 1]?.state === "passed" ? null : { text: at.word };
   // It stands at a step that is not in the workflow any more.
@@ -137,6 +142,7 @@ export function lineNote(change: ChangeView, at: ChangeLine, standing: string | 
     it is out of the ordinary. */
 export function changeNote(change: ChangeView): string | null {
   if (change.closed) return "This change is closed.";
+  if (change.off) return `${OFF_WORDS}. Nothing new starts for this change.`;
   if (change.closedUnmerged) return "Its pull request was closed without merging.";
   if (!change.independent) return null;
   const at = change.lines.findIndex((line) => line.tone === "blocked" || line.state === "stopped");
@@ -154,10 +160,11 @@ export function needsYou(change: ChangeView): boolean {
 
 export type FollowRow = Readonly<{ change: ChangeView; label: string }>;
 
-/** Needs a person, then at work, then waiting, then what is finished. */
+/** Needs a person, then at work, then waiting, then what is finished, then
+    what is off. */
 export function changesToFollow(project: TeamsProjectSnapshot, path: Pick<ChangePath, "kind">, search: string): readonly FollowRow[] {
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const rank = (change: ChangeView) => needsYou(change) ? 0 : change.lines.some((line) => line.tone === "evaluating") ? 1 : change.standings.length ? 2 : change.position.kind === "done" ? 4 : 3;
+  const rank = (change: ChangeView) => change.off ? 5 : needsYou(change) ? 0 : change.lines.some((line) => line.tone === "evaluating") ? 1 : change.standings.length ? 2 : change.position.kind === "done" ? 4 : 3;
   return projectChanges(project)
     .map((change) => ({ change, label: changeLabel(change, path) }))
     .filter(({ change: { title, pullRequest: pr }, label }) => {

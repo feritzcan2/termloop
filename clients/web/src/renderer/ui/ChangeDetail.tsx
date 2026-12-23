@@ -11,6 +11,7 @@ import { Glyph, StatusIcon } from "./icons.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
 import { Unmatched } from "./FlowParts.js";
 import { LineStates } from "./LineStates.js";
+import { developersHref } from "./Developers.js";
 import { needsYou } from "../model/line-changes.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
@@ -29,7 +30,7 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
 /** One change. `decide` is present only for a session the server reported
     as full scope; everyone sees who decided what. `terminals` lets anyone
     signed in watch (never type into) the change's terminals. */
-export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null; /** Has an agent act once more; null for someone who may not. */ onActAgain?: ActAgain | null }) {
+export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; /** May turn its developer on. */ admin?: boolean; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null; /** Has an agent act once more; null for someone who may not. */ onActAgain?: ActAgain | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -45,7 +46,8 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
         {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
         {change.stop && !change.closed ? <StoppedNote stop={change.stop} told={change.steps.some((step) => step.evidence.includes(change.stop!.evidence))} independent={change.independent} now={now} canMove={Boolean(props.decide && change.decisionBasis && change.steps[change.decisionBasis.passedMilestoneCount]?.milestoneId === change.standings.find((standing) => standing.stopped)?.milestoneId)} /> : null}
-        {change.closedUnmerged && !change.closed ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
+        {change.off ? <OffNote change={change} admin={props.admin ?? false} /> : null}
+        {change.closedUnmerged && !change.closed && !change.off ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
         {change.opened.map((pull) => <p key={pull.label}><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">{pull.label}</a> : pull.label}</strong> <span className="quiet">{pull.standing}</span>{pull.taskId ? <> <a href={routeHref({ view: "change", projectId: change.projectId, taskId: pull.taskId })}>See it here</a></> : null}</p>)}
         {change.openedFor.map((origin) => <p key={`${origin.taskId}:${origin.step}`}>{origin.fix ? "Fixes" : "Follows from"} <a href={routeHref({ view: "change", projectId: change.projectId, taskId: origin.taskId })}>{origin.title}</a> <span className="quiet">at {origin.step}</span></p>)}
         {change.perChange && (change.opened.length || change.openedFor.length) ? <p className="quiet">{BELONG_TOGETHER}</p> : null}
@@ -55,7 +57,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         {change.later.length || props.unmatched?.length ? <section className="detail-section" aria-labelledby="later-heading">
           <h3 id="later-heading" className="section-title">{change.later.length > 1 ? "Later pull requests" : "Second pull request"}</h3>
           {props.unmatched?.map((pull) => <Unmatched key={pull.number} pull={pull} projectId={change.projectId} />)}
-          {change.later.map((pull) => <LaterPull key={pull.number} pull={pull} done={change.landings.some((landing) => landing.branch === pull.branch)} replaced={change.later.some((other) => other.number > pull.number && other.branch === pull.branch)} now={now} />)}
+          {change.later.map((pull) => <LaterPull key={pull.number} pull={pull} off={change.off} done={change.landings.some((landing) => landing.branch === pull.branch)} replaced={change.later.some((other) => other.number > pull.number && other.branch === pull.branch)} now={now} />)}
         </section> : null}
 
         <section className="detail-section" aria-labelledby="path-heading">
@@ -126,10 +128,10 @@ const LATER_STATES = { open: "Open", merged: "Merged", closedUnmerged: "Closed w
 
 /** A pull request that brings the change to a later branch, and whether it is
     the same change. The evidence is an agent's own and renders as text. */
-function LaterPull(props: { pull: LaterPullRequest; /** The change is on its branch. */ done: boolean; replaced: boolean; now: number }) {
+function LaterPull(props: { pull: LaterPullRequest; /** Nobody has to do anything about it. */ off: boolean; /** The change is on its branch. */ done: boolean; replaced: boolean; now: number }) {
   const { pull, now } = props;
   const { comparison } = pull;
-  const todo = props.done || props.replaced ? null : personHasTo(pull);
+  const todo = props.off || props.done || props.replaced ? null : personHasTo(pull);
   return <div className="later-pull" role="group" aria-label={`Pull request ${pull.number} to ${pull.branch}`}>
     <p className="later-pull-title"><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">#{pull.number}</a> : `#${pull.number}`}</strong> <span>to {pull.branch}</span> <span className="later-pull-state">{pull.revertedBy === null ? LATER_STATES[pull.state] : `Taken back by #${pull.revertedBy}`}</span></p>
     {todo ? <p className="later-pull-todo"><span className="status-dot" /><span><strong>Needs you.</strong> {todo}</span></p> : null}
@@ -167,6 +169,13 @@ function LandingStop(props: { landing: LandingView; index: number; furthest: boo
 }
 
 const VERDICT_WORDS: Partial<Record<StepView["state"], string>> = { passed: "Passed", blocked: "Blocked", waiting: "Answered" };
+
+/** Why nothing happens about it, and for an admin where to change that. */
+function OffNote(props: { change: ChangeView; admin: boolean }) {
+  const { change } = props;
+  if (!change.pullRequest?.authorLogin) return <p className="quiet">Nothing new starts for this change, because GitHub names no author.</p>;
+  return <p className="quiet">Nothing new starts for this change until {props.admin ? <>its developer is turned on under <a href={developersHref(change.projectId)}>Developers</a></> : "an admin turns its developer on"}.</p>;
+}
 
 /** The walk ended before Done. The reason and evidence are the server's
     record; evidence is untrusted and renders as text. */
@@ -212,21 +221,23 @@ function Steps(props: { change: ChangeView; first: number; end: number; now: num
   const { change, first } = props;
   return <ol className="path" start={first + 1}>{change.steps.slice(first, props.end).map((step, at) => {
     const standing = change.standings.find((value) => value.index === first + at);
-    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} nested={change.lines.length > 1} />;
+    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} off={change.off} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} nested={change.lines.length > 1} />;
   })}</ol>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Under a line's own heading. */ nested: boolean }) {
+function StepItem(props: { step: StepView; index: number; stopped: boolean; /** Its developer is. */ off: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Under a line's own heading. */ nested: boolean }) {
   const { step, now } = props;
   const Heading = props.nested ? "h5" : "h4";
+  // It stands here, but nobody waits for an answer.
+  const rests = props.off && step.isCurrent && step.state === "waiting" && !props.working;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
-    <span className={`path-marker${props.asks ? " asks" : ""}`} aria-hidden="true"><StatusIcon tone={props.working ? "evaluating" : step.state} /></span>
+    <span className={`path-marker${props.asks ? " asks" : ""}`} aria-hidden="true"><StatusIcon tone={props.working ? "evaluating" : rests ? "off" : step.state} /></span>
     <div className="path-body">
       <header className="path-head">
         <Heading><span className="path-index">{props.index + 1}.</span> {step.title}</Heading>
-        {props.working ? null : <StepStateBadge state={step.state} />}
+        {props.working || rests ? null : <StepStateBadge state={step.state} />}
         <KindBadge kind={step.kind} working={props.working} />
-        {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
+        {step.isCurrent ? <span className={`current-tag${props.off ? " off" : ""}`}>{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       <dl className="path-facts">
         {step.checkLabel ? <div><dt>Check</dt><dd>{step.checkLabel}</dd></div> : null}

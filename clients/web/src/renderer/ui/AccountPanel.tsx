@@ -64,6 +64,7 @@ const PART_LABELS: Record<string, string> = {
   "task.list": "changes",
   "taskSource.list": "pull request sources",
   "taskSource.candidateList": "pull request details",
+  "developer.list": "developers",
   "session.list": "terminals",
   "teamAgent.list": "Team agents",
 };

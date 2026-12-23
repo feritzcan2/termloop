@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { changesToFollow, needsYou } from "../model/line-changes.js";
+import { OFF_WORDS } from "../model/off-change.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { LineStates } from "./LineStates.js";
@@ -33,7 +34,7 @@ export function FollowChanges(props: { project: TeamsProjectSnapshot; taskId: st
         <a className="follow-item" href={href(change.taskId)} aria-current={change.taskId === taskId ? "true" : undefined} onClick={props.onChoose} title={change.title}>
           <span className="follow-title">{label === change.title ? change.title : <><span className="follow-label">{label}</span> {change.title}</>}</span>
           {needsYou(change) ? <span className={change.lines.some((line) => line.needs) ? undefined : "status-dot"}><span className="visually-hidden">Needs a person. </span></span> : null}
-          <LineStates lines={change.lines} />
+          {change.off ? <span className="line-states">{OFF_WORDS}</span> : <LineStates lines={change.lines} />}
         </a>
       </li>)}
     </ul>

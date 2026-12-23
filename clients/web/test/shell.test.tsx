@@ -22,6 +22,7 @@ describe("the shell", () => {
     const places: readonly [Route, string][] = [
       [{ view: "overview" }, "changes"],
       [{ view: "board", projectId: PROJECT, attentionOnly: false }, "changes"],
+      [{ view: "developers", projectId: PROJECT }, "changes"],
       [{ view: "workflow", projectId: PROJECT }, "workflow"],
       [{ view: "teamAgents" }, "agents"],
       [{ view: "teamTools" }, "agents"],

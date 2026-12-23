@@ -60,6 +60,13 @@ describe("publishing results", () => {
     expect(sent.filter((entry) => entry.method === "taskSource.pullRequestUpdate")).toHaveLength(1);
   });
 
+  it("leaves out whether only developers that are on are followed, which keeps it", async () => {
+    const followed = { ...SOURCE, onlyEnabledDevelopers: true };
+    const { settings, sent } = port(ADMIN, (method) => method === "taskSource.list" ? { ...LISTED, pullRequestSources: [followed] } : { source: followed, stateRevision: 8 });
+    expect(await settings.setPublishResults("proj-storefront", SOURCE.id, true)).toEqual({ ok: true, value: null });
+    expect(sent[1]!.params).not.toHaveProperty("onlyEnabledDevelopers");
+  });
+
   it("sends nothing for a viewer", async () => {
     const { settings, sent } = port(VIEWER, () => LISTED);
     expect(await settings.setPublishResults("proj-storefront", SOURCE.id, true)).toEqual({ ok: false, message: "This device can only view, so it cannot change settings." });
