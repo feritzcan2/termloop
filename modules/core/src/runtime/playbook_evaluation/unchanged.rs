@@ -1,0 +1,292 @@
+//! A step whose agent did not pass a Task is looked at again on its own
+//! cadence and whenever GitHub reports something about the pull request. That
+//! must not cost an agent run when nothing the answer depends on changed:
+//! then the answer stands and no agent starts.
+//!
+//! What counts is the commit, the pull request's own text, what CI reported,
+//! the review feedback, its state and review decision, the step as it is
+//! configured, and the agent. Where the base branch stands does not: on a busy
+//! repository it moves all day, and GitHub recomputes every open pull request
+//! each time. What could not be read this time is no change either.
+//!
+//! An answer that waits for something none of this shows is asked again after
+//! `WATCHED_WAIT_FALLBACK_DELAY_MS`, so it cannot get stuck.
+//!
+//! What an answer was given for is remembered in memory only, as hashes.
+//! After a restart each such step is asked once more.
+
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use serde_json::{Value, json};
+use termloop_domain::{
+    PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict, PlaybookWaitingOnKind,
+};
+use termloop_invocation::{
+    PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorCiResults, PlaybookEvaluatorCiState,
+    PlaybookEvaluatorTaskContext, PlaybookPullRequest, PlaybookReviewFeedback,
+};
+
+use super::PlaybookEvaluation;
+use crate::companion_integrations::playbook_runtime::{
+    WATCHED_WAIT_FALLBACK_DELAY_MS, repeated_answer_delay_ms,
+};
+use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
+use crate::{CoreError, CoreRuntime};
+
+/// What one run is given to answer from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnswerFacts {
+    /// The commit, the step, and the agent.
+    question: u64,
+    /// `None` for each that could not be read.
+    pull_request: Option<u64>,
+    ci_results: Option<u64>,
+    review_feedback: Option<u64>,
+    /// The pull request's state and review decision.
+    standing: Option<u64>,
+    /// The run judges a branch as it is now rather than one fixed commit.
+    follows_branch: bool,
+}
+
+/// What a step's stored answer was given for.
+pub(crate) struct AnsweredStep {
+    decided_at_epoch_ms: u64,
+    facts: AnswerFacts,
+}
+
+fn hashed(value: &impl std::fmt::Debug) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    format!("{value:?}").hash(&mut hasher);
+    hasher.finish()
+}
+
+impl AnswerFacts {
+    /// `agent` is everything else that decides who answers and how.
+    pub(crate) fn of(
+        context: &PlaybookEvaluatorTaskContext,
+        agent: &impl std::fmt::Debug,
+        assignment: &Value,
+    ) -> Self {
+        use PlaybookEvaluatorCheckoutReason as Reason;
+        let follows_branch = matches!(context.checkout.reason, Reason::TrackedBranchTip { .. });
+        let reports = assignment["step"]["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|task| &task["agentReport"])
+            .collect::<Vec<_>>();
+        // The setup's output and the cache differ between equal runs.
+        let environment = context.run_environment.as_ref().map(|environment| {
+            (
+                environment.network,
+                &environment.allowed_hosts,
+                environment
+                    .setup
+                    .iter()
+                    .map(|setup| (&setup.command, setup.outcome))
+                    .collect::<Vec<_>>(),
+            )
+        });
+        let question = hashed(&(
+            (!follows_branch).then_some(&context.checkout.commit),
+            &context.checkout.reason,
+            &context.milestone_title,
+            &context.complete_when,
+            &context.task_brief,
+            &context.team_agent,
+            environment,
+            context.reading_only,
+            agent,
+            reports,
+        ));
+        let ci_results = match &context.ci_results {
+            PlaybookEvaluatorCiResults::Unavailable => None,
+            PlaybookEvaluatorCiResults::NoneReported => Some(hashed(&"none")),
+            PlaybookEvaluatorCiResults::Reported { checks, .. } => {
+                use PlaybookEvaluatorCiState as State;
+                let mut checks = checks
+                    .iter()
+                    .map(|check| {
+                        // A check that starts has said nothing new yet.
+                        let state = match check.state {
+                            State::Queued | State::Running => State::Pending,
+                            state => state,
+                        };
+                        (&check.name, state)
+                    })
+                    .collect::<Vec<_>>();
+                checks.sort_unstable();
+                Some(hashed(&checks))
+            }
+        };
+        Self {
+            question,
+            pull_request: match &context.pull_request {
+                PlaybookPullRequest::Unavailable => None,
+                read => Some(hashed(read)),
+            },
+            ci_results,
+            // Whether it conflicts follows the base branch.
+            review_feedback: match &context.review_feedback {
+                Some(PlaybookReviewFeedback::Read { items, .. }) => Some(hashed(items)),
+                Some(PlaybookReviewFeedback::Unavailable) | None => None,
+            },
+            standing: None,
+            follows_branch,
+        }
+    }
+
+    /// Whether `now` holds nothing that this did not.
+    fn still_hold(&self, now: &Self) -> bool {
+        let same = |then: Option<u64>, now: Option<u64>| now.is_none() || now == then;
+        self.question == now.question
+            && same(self.pull_request, now.pull_request)
+            && same(self.ci_results, now.ci_results)
+            && same(self.review_feedback, now.review_feedback)
+            // Read at another time than the rest, so one that was not known
+            // when the answer was given is no news.
+            && (self.standing.is_none() || same(self.standing, now.standing))
+    }
+}
+
+/// Until when an unchanged answer stands; `None` until something changes.
+fn stands_until(answer: &PlaybookStepProgress, facts: &AnswerFacts) -> Option<u64> {
+    // Only a no about the change itself waits for nothing but the change.
+    let about_the_change = answer.verdict == PlaybookStepVerdict::Blocked
+        && !facts.follows_branch
+        && answer
+            .waiting_on
+            .as_ref()
+            .is_none_or(|waiting| waiting.kind == PlaybookWaitingOnKind::AgentWork);
+    let slow = (!about_the_change).then(|| {
+        answer
+            .decided_at_epoch_ms
+            .saturating_add(WATCHED_WAIT_FALLBACK_DELAY_MS)
+    });
+    slow.into_iter().chain(answer.due_at_epoch_ms).min()
+}
+
+impl CoreRuntime {
+    /// `facts` with the state and review decision of the Task's pull requests
+    /// and the step as it is configured.
+    pub(crate) fn complete_answer_facts(
+        &self,
+        mut facts: AnswerFacts,
+        claim: &StewardRoutineClaim,
+        task_id: &str,
+    ) -> AnswerFacts {
+        let step = claim
+            .capability
+            .as_ref()
+            .and_then(|capability| self.claimed_step_milestone(capability));
+        facts.question = hashed(&(facts.question, step));
+        facts.standing = self
+            .pull_request_standing(task_id)
+            .map(|standing| hashed(&standing));
+        facts
+    }
+
+    /// Keeps what the answer this evaluation just gave was about.
+    pub(super) fn remember_answered_step(&mut self, evaluation: &PlaybookEvaluation) {
+        let Some(facts) = evaluation.facts.clone() else {
+            return;
+        };
+        let answers = self.store.playbook_step_progress();
+        self.playbook_evaluation
+            .answered_steps
+            .retain(|(task_id, milestone_id), _| {
+                answers.iter().any(|answer| {
+                    answer.task_id == *task_id && answer.milestone_id == *milestone_id
+                })
+            });
+        if let Some(answer) = answers.iter().find(|answer| {
+            answer.task_id == evaluation.task_id
+                && answer.routine_id == evaluation.capability.tracker_id
+                && answer.verdict != PlaybookStepVerdict::Passed
+        }) {
+            self.playbook_evaluation.answered_steps.insert(
+                (answer.task_id.clone(), answer.milestone_id.clone()),
+                AnsweredStep {
+                    decided_at_epoch_ms: answer.decided_at_epoch_ms,
+                    facts,
+                },
+            );
+        }
+    }
+
+    /// Something these Tasks wait for changed where the facts do not show it.
+    pub(crate) fn forget_answered_steps(&mut self, task_ids: &[String]) {
+        self.playbook_evaluation
+            .answered_steps
+            .retain(|(task_id, _), _| !task_ids.contains(task_id));
+    }
+
+    /// Lets the step's answer stand when nothing in `facts` is new to it, and
+    /// answers the claim without an agent. Never when a person asked for this
+    /// check. Otherwise an agent starts, and until it answers nothing is
+    /// known: one that ends without an answer is retried as ever.
+    pub(crate) fn keep_unchanged_answer(
+        &mut self,
+        claim: &StewardRoutineClaim,
+        task_id: &str,
+        facts: &AnswerFacts,
+        now_epoch_ms: u64,
+    ) -> Result<Option<Value>, CoreError> {
+        let Some(capability) = claim.capability.as_ref() else {
+            return Ok(None);
+        };
+        let Some(milestone) = self.claimed_step_milestone(capability).cloned() else {
+            return Ok(None);
+        };
+        let key = (task_id.to_owned(), milestone.id.clone());
+        let Some(mut kept) = self.playbook_evaluation.answered_steps.remove(&key) else {
+            return Ok(None);
+        };
+        let Some(mut answer) = self
+            .store
+            .playbook_step_progress()
+            .iter()
+            .find(|answer| {
+                answer.task_id == task_id
+                    && answer.milestone_id == milestone.id
+                    && answer.verdict != PlaybookStepVerdict::Passed
+                    && answer.decided_at_epoch_ms == kept.decided_at_epoch_ms
+            })
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let until = stands_until(&answer, facts);
+        if !kept.facts.still_hold(facts)
+            || until.is_some_and(|until| until <= now_epoch_ms)
+            || self.step_run_now_covers(&capability.tracker_id, task_id)
+        {
+            return Ok(None);
+        }
+        let configuration = self.validate_current_check(capability, now_epoch_ms)?;
+        let delay = repeated_answer_delay_ms(
+            &milestone,
+            Some(&answer),
+            answer.verdict,
+            PlaybookStepEvaluator::Routine,
+        );
+        let next = now_epoch_ms.saturating_add(delay);
+        answer.backoff_delay_ms = Some(delay);
+        answer.next_attempt_at_epoch_ms = Some(until.map_or(next, |until| next.min(until)));
+        self.store
+            .record_playbook_step_progress(
+                &self.write_authority,
+                &capability.project_id,
+                vec![answer],
+                self.store.revision(),
+            )
+            .map_err(crate::store_error)?;
+        kept.facts.standing = kept.facts.standing.or(facts.standing);
+        self.playbook_evaluation.answered_steps.insert(key, kept);
+        self.finish_steward_step_check(capability, now_epoch_ms, &configuration);
+        Ok(Some(json!({"status": "idle"})))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -7,7 +7,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_FIXER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-fixer",
-    version: 2,
+    version: 3,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.playbook-fixer.md"),
 };
 
@@ -157,6 +157,8 @@ pub fn playbook_fixer_headless(
             team_agent_template: &PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
             names: &VALUES,
             values,
+            pull_request: Some(&context.task.pull_request),
+            github_cli: context.task.github_cli,
             review_feedback: context.task.review_feedback.as_ref(),
             team_agent,
             job: context.job.as_ref(),
@@ -181,6 +183,9 @@ pub(super) struct ChangePrompt<'a> {
     /// The asset's values, in the order it uses them.
     pub(super) names: &'a [&'static str],
     pub(super) values: Vec<(&'static str, String)>,
+    /// `None` for work that has no pull request yet.
+    pub(super) pull_request: Option<&'a PlaybookPullRequest>,
+    pub(super) github_cli: bool,
     pub(super) review_feedback: Option<&'a PlaybookReviewFeedback>,
     pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
     pub(super) job: Option<&'a termloop_domain::PlaybookStepFixerJob>,
@@ -219,6 +224,14 @@ pub(super) fn unattended_change_launch(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect::<Vec<_>>();
+    if let Some(pull_request) = prompt.pull_request {
+        pull_request::append_pull_request(
+            pull_request,
+            prompt.github_cli,
+            &mut bindings,
+            &mut delivered,
+        )?;
+    }
     review_feedback::append_review_feedback(prompt.review_feedback, &mut bindings, &mut delivered)?;
     team_agent::append_team_agent(
         prompt.team_agent_template,
@@ -257,6 +270,7 @@ pub(super) fn unattended_change_launch(
             playbook_evaluation::command_answer_seconds(prompt.command_timeout_seconds)
                 .max(SUBMISSION_ANSWER_SECONDS),
         ),
+        prompt.github_cli,
     )?;
     resolved.positional_message(&delivered, source, prompt.label)?;
     resolved.set_bindings(bindings);

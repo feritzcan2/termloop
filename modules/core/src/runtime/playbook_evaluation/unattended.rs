@@ -70,11 +70,13 @@ impl CoreRuntime {
         check_id: &str,
         session_id: &str,
         headless: bool,
+        facts: Option<super::unchanged::AnswerFacts>,
     ) {
         let ready_at = self.occupy_evaluation_workspace(check_id, session_id);
         if let Some(evaluation) = self.playbook_evaluation.evaluations.get_mut(check_id) {
             evaluation.unattended = true;
             evaluation.headless = headless;
+            evaluation.facts = facts;
             if let Some(ready_at) = ready_at {
                 evaluation.could_start_at_epoch_ms = ready_at;
             }

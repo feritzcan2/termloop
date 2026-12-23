@@ -87,6 +87,7 @@ impl CoreRuntime {
         let provider = pool.provider.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
         // CI says nothing about work that does not exist yet.
         let ci_source = pool.ci_source.clone().filter(|_| task_id.is_some());
+        let facts_source = pool.facts_source.clone();
         let slot = pool
             .free_slot(project_id)
             .filter(|_| !pool.containers_are_full())
@@ -119,6 +120,7 @@ impl CoreRuntime {
         Ok(EvaluationWorkspacePlan {
             provider,
             ci_source,
+            facts_source,
             feedback: None,
             request,
             run: Some(RunContainerPlan {

@@ -22,6 +22,7 @@ fn context() -> AgentWorkContext {
             commands_max: 40,
             setup: vec![],
         },
+        github_cli: false,
         protected_paths: vec![".github/**".into()],
         files_max: 100,
         file_max_bytes: 1_024 * 1_024,

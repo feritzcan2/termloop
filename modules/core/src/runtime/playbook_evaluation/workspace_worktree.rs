@@ -291,18 +291,22 @@ impl CommitSource<'_> {
                     &pair.first_head_oid,
                     &self.private_ref("compared")?,
                 )?;
-                let compared_base = self.pull_request_base(
-                    &request.tracked_branches,
-                    request.merged_as.as_deref(),
-                    &first,
-                );
+                let compared_base = self
+                    .pull_request_base(
+                        &request.tracked_branches,
+                        request.merged_as.as_deref(),
+                        &first,
+                    )
+                    .or_else(|| self.known_base(request, pair.first_number, &first));
                 let commit =
                     self.pull_request_head(pair.second_number, &pair.second_head_oid, &target)?;
-                let base = self.pull_request_base(
-                    std::slice::from_ref(&pair.target_branch),
-                    second_merged_as.as_deref(),
-                    &commit,
-                );
+                let base = self
+                    .pull_request_base(
+                        std::slice::from_ref(&pair.target_branch),
+                        second_merged_as.as_deref(),
+                        &commit,
+                    )
+                    .or_else(|| self.known_base(request, pair.second_number, &commit));
                 Ok(Resolved {
                     commit,
                     base,
@@ -446,6 +450,23 @@ impl CommitSource<'_> {
         };
         self.runner
             .nearest_merge_base(self.repository, head, &branches)
+            .ok()?
+            .filter(|base| base != head)
+    }
+
+    /// The same from the commit GitHub names for the pull request, for a
+    /// change that goes to a branch nobody tracks or that is gone.
+    fn known_base(
+        &self,
+        request: &EvaluationWorkspaceRequest,
+        number: u64,
+        head: &ObjectId,
+    ) -> Option<ObjectId> {
+        let (_, known) = request.known_bases.iter().find(|(of, _)| *of == number)?;
+        let target = self.private_ref("known-base").ok()?;
+        let known = self.available(Some(known), None, &target).ok()?;
+        self.runner
+            .nearest_merge_base(self.repository, head, &[known])
             .ok()?
             .filter(|base| base != head)
     }

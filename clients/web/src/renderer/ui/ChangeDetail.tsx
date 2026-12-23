@@ -66,9 +66,9 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           </div> : null}
         </section>
 
-        {props.decide ? <DecisionPanel key={change.taskId} change={change} controls={props.decide} /> : null}
+        {props.decide ? <DecisionPanel key={`decide:${change.taskId}`} change={change} controls={props.decide} /> : null}
 
-        <TerminalsSection key={change.taskId} sessions={change.sessions} source={props.terminals} />
+        <TerminalsSection key={`terminals:${change.taskId}`} sessions={change.sessions} source={props.terminals} />
 
         <section className="detail-section" aria-labelledby="landings-heading">
           <h3 id="landings-heading" className="section-title">Where this change is</h3>

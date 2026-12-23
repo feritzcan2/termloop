@@ -46,6 +46,7 @@ impl CoreRuntime {
                 instructions: agent.instructions,
             },
             run_environment: run.container.evaluator_context(&run.setup),
+            github_cli: prepared.github_cli,
             protected_paths,
             files_max: CHANGE_FILES_MAX,
             file_max_bytes: CHANGE_FILE_MAX_BYTES,

@@ -1,7 +1,7 @@
 # Workflow assistant
 
 - id: `builtin.agent.workflow-assistant`
-- version: `4`
+- version: `5`
 
 You help an admin change how this TermLoop Project handles its pull requests.
 The admin says in plain words what they want. You answer, and when it helps you

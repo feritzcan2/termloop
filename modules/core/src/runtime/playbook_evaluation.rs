@@ -44,6 +44,8 @@ pub(crate) struct PlaybookEvaluationRuntime {
     /// their Project, until the server delivers their Steward wakes.
     unattended_verdicts: Vec<(String, Value)>,
     workspaces: workspace::EvaluationWorkspacePool,
+    /// By Task and step: what its stored answer was given for.
+    answered_steps: HashMap<(String, String), unchanged::AnsweredStep>,
     /// The (Task, step) pairs whose stored block is a no that waits for the
     /// step's fixer. Lost with the daemon: the step is then asked again.
     pub(crate) noes_for_fixer: std::collections::HashSet<(String, String)>,
@@ -90,6 +92,8 @@ pub(crate) struct PlaybookEvaluation {
     /// The per-criterion findings of the report being applied, read when its
     /// receipt is finished.
     pub(crate) criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
+    /// What an unattended run was given to answer from.
+    pub(crate) facts: Option<unchanged::AnswerFacts>,
 }
 
 #[derive(Default)]
@@ -490,6 +494,7 @@ impl CoreRuntime {
                 headless: false,
                 exit_code: None,
                 criteria: Vec::new(),
+                facts: None,
             },
         );
         Ok(())
@@ -771,6 +776,7 @@ impl CoreRuntime {
             {
                 result["watchProposal"] = proposal;
             }
+            runtime.remember_answered_step(evaluation);
             if let Some((evidence, criteria)) = blocked
                 && let Some(milestone_id) = evaluation.assignment["step"]["milestoneId"].as_str()
             {
@@ -1086,11 +1092,13 @@ impl CoreRuntime {
 pub mod cache_warm_up;
 pub(crate) mod change_comparison;
 pub(crate) mod commit_ci;
+pub(crate) mod pull_request_facts;
 pub(crate) mod review_feedback;
 pub(crate) mod run_commands;
 pub mod run_container;
 mod run_output;
 pub(crate) mod unattended;
+pub(crate) mod unchanged;
 pub mod workspace;
 pub mod workspace_worktree;
 

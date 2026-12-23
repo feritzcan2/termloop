@@ -76,6 +76,12 @@ fn the_app_then_the_owners_token_then_the_personal_login_acts() {
     );
     assert_eq!(client.write_actor(&other), Ok(ADA));
     assert_eq!(client.write_actor(&nobodys), Ok(GitHubActor::Personal));
+    // Only where nobody else acts is the server's own login the reader.
+    for (repository, own_login) in [(&widgets, false), (&other, false), (&nobodys, true)] {
+        assert_eq!(client.reads_with_own_login(repository, TIMEOUT), own_login);
+    }
+    let plain = GitHubClient::new("/dev/null/no-such-registry");
+    assert!(plain.reads_with_own_login(&widgets, TIMEOUT));
 
     let holds = |slug: &str| {
         client

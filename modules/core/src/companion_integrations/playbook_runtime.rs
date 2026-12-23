@@ -1418,7 +1418,7 @@ const REPEATED_ANSWER_DELAY_MAX_MS: u64 = 30 * 60 * 1_000;
 /// from the stored answer, so nothing new is persisted. A different verdict, a
 /// deterministic answer, or a Playbook edit restarts from the step's delay,
 /// and a nudge still brings the next check forward.
-fn repeated_answer_delay_ms(
+pub(crate) fn repeated_answer_delay_ms(
     milestone: &PlaybookMilestone,
     previous: Option<&PlaybookStepProgress>,
     verdict: PlaybookStepVerdict,

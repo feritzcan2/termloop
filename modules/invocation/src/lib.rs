@@ -40,6 +40,7 @@ pub use workflow_assistant::{
     workflow_assistant_headless,
 };
 mod project_workflow;
+mod pull_request;
 mod review_feedback;
 mod run_environment;
 mod team_agent;
@@ -56,6 +57,7 @@ pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
+pub use pull_request::{PLAYBOOK_PULL_REQUEST_DESCRIPTION_MAX_BYTES, PlaybookPullRequest};
 pub use review_feedback::{
     PLAYBOOK_REVIEW_FEEDBACK_BLOCK_MAX_BYTES, PLAYBOOK_REVIEW_FEEDBACK_TEXT_MAX_BYTES,
     PlaybookReviewFeedback, PlaybookReviewFeedbackItem, PlaybookReviewFeedbackKind,
@@ -341,6 +343,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
         review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
+        pull_request::PLAYBOOK_PULL_REQUEST_TEMPLATE,
+        pull_request::PLAYBOOK_GITHUB_CLI_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,

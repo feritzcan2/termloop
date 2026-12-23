@@ -66,6 +66,7 @@ impl Fixing {
     /// Makes the blocked step due again now.
     fn claim_again(&mut self, check: &str) -> StewardRoutineClaim {
         let at = now();
+        self.run.runtime.forget_answered_steps(&[TASK.to_owned()]);
         self.run
             .runtime
             .nudge_playbook_steps_after(&[TASK.to_owned()], at, 0);
