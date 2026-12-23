@@ -6,6 +6,7 @@ import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
     - `#/`                                   overview across Projects
     - `#/projects/<projectId>`               a Project's board
     - `#/projects/<projectId>?attention`     the board, only changes needing a person
+    - `#/projects/<projectId>?list&step=<id>`  the changes at one step
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
     - `#/projects/<projectId>/settings`      the Project's settings
     - `#/projects/<projectId>/workflow`      its steps and where each answer leads
@@ -24,7 +25,7 @@ export type Route =
   | Readonly<{ view: "github" }>
   | Readonly<{ view: "work" }>
   | TeamRoute
-  | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list" }>
+  | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list"; step?: string }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
   | Readonly<{ view: "projectSettings"; projectId: string }>
   | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk }>;
@@ -84,11 +85,13 @@ export function parseRoute(hash: string): Route {
   if (!projectId) return { view: "overview" };
   if (segments.length === 2) {
     const flags = query.split("&");
+    const step = decode(flags.find((flag) => flag.startsWith("step="))?.slice(5) ?? "");
     return {
       view: "board",
       projectId,
       attentionOnly: flags.includes("attention"),
       ...(flags.includes("list") ? { layout: "list" as const } : {}),
+      ...(step ? { step } : {}),
     };
   }
   if (segments[2] === "settings" && segments.length === 3) return { view: "projectSettings", projectId };
@@ -122,7 +125,7 @@ export function routeHref(route: Route): string {
     case "teamRuntimes":
       return "#/team/runtimes";
     case "board": {
-      const flags = [route.attentionOnly ? "attention" : "", route.layout === "list" ? "list" : ""].filter(Boolean);
+      const flags = [route.attentionOnly ? "attention" : "", route.layout === "list" ? "list" : "", route.step ? `step=${encodeURIComponent(route.step)}` : ""].filter(Boolean);
       return `#/projects/${encodeURIComponent(route.projectId)}${flags.length ? `?${flags.join("&")}` : ""}`;
     }
     case "change":

@@ -7,6 +7,8 @@ import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../s
 export const FIXTURE_JOBS: readonly PlaybookJobDto[] = [
   { id: "tests-cover-the-change", name: "Tests cover the change?", kind: "ask", builtIn: true, question: "Automated tests cover the behaviour this pull request adds or changes, including its error paths." },
   { id: "write-missing-tests", name: "Write missing tests", kind: "do", builtIn: true, instructions: "Write the tests this pull request is missing.\n\n- Cover the behaviour the pull request adds or changes, its error paths, and any bug it fixes.\n- Follow the way this repository already tests.\n- Change only tests and what they need." },
+  { id: "ci-green", name: "CI is green", kind: "wait", builtIn: true, deterministicCheck: { kind: "pullRequestChecksPassing", baseBranch: null } },
+  { id: "tell-author", name: "Comment on the pull request", kind: "tell", builtIn: true, text: "{{step}} was answered {{answer}}." },
   { id: "job-release-note", name: "Release note written", kind: "ask", builtIn: false, question: "A user-visible change has a release note under docs/releases." },
 ];
 

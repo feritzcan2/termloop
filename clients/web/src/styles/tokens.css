@@ -75,6 +75,10 @@
   --status-passed: #62a66f;
   --status-blocked: #dd7269;
   --status-done: #62a66f;
+  /* A change's own line on the flow, and the branches it reaches by turns. */
+  --branch-pull: #7b9ddd;
+  --branch-first: #4fae9f;
+  --branch-next: #b592e0;
   --danger-text: #e88d85;
   --warning-text: #d3ae66;
   /* Notices are neutral; their dot carries the colour. */
@@ -115,6 +119,9 @@
   --status-passed: #2f8049;
   --status-blocked: #c2443b;
   --status-done: #2f8049;
+  --branch-pull: #3d69c4;
+  --branch-first: #1f8273;
+  --branch-next: #7d53b8;
   --danger-text: #ab332b;
   --warning-text: #825c0c;
 }

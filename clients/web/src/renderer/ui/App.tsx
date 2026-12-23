@@ -149,9 +149,9 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
       <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
     </StatePanel></PanelPage>;
   }
-  if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
+  if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
-  if (route.view === "workflow") return <WorkflowView key={routeHref(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} now={now} />;
+  if (route.view === "workflow") return <WorkflowView key={routeHref(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });

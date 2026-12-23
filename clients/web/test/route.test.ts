@@ -10,6 +10,7 @@ describe("routes", () => {
     { view: "board", projectId: "proj payments/ü", attentionOnly: true },
     { view: "board", projectId: "p1", attentionOnly: false, layout: "list" },
     { view: "board", projectId: "p1", attentionOnly: true, layout: "list" },
+    { view: "board", projectId: "p1", attentionOnly: false, layout: "list", step: "in dev/ü&attention" },
     { view: "projectSettings", projectId: "proj payments/ü" },
     { view: "workflow", projectId: "proj payments/ü" },
     { view: "workflow", projectId: "p1", ask: "new-agent" },

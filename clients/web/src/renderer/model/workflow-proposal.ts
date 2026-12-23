@@ -96,9 +96,9 @@ function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDt
 }
 
 function stepChanges(before: readonly PlaybookMilestoneDto[], at: number, steps: readonly PlaybookMilestoneDto[], index: number, agents: readonly TeamAgentDto[], agentsThen: ReturnType<typeof agentsAfter>) {
-  // Compared without the numbers of the steps, which also move when a step
-  // before them is added.
-  const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/^(to )?\d+ · /, "$1") });
+  // Compared without the places of steps that share a name, which also move
+  // when a step before them is added.
+  const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/ \(step \d+\)/, "") });
   const changed = differing(numbered(before, at, agents), numbered(steps, index, agentsThen));
   // A step that goes on to whatever comes next did not change itself.
   return before[at]!.onYes || steps[index]!.onYes ? changed : changed.filter((fact) => fact.label !== "If yes");

@@ -9,19 +9,21 @@ import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, Pu
 
 export type BoardLayout = "board" | "list";
 
-export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; layout?: BoardLayout; now: number }) {
-  const { board, attentionOnly, now } = props;
+export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; layout?: BoardLayout; step?: string | undefined; now: number }) {
+  const { attentionOnly, now, step } = props;
+  const board = step === undefined ? props.board : onlyAtStep(props.board, step);
   const layout = props.layout ?? "board";
-  const href = (next: Partial<{ attentionOnly: boolean; layout: BoardLayout }>) => {
+  const href = (next: Partial<{ attentionOnly: boolean; layout: BoardLayout; step: undefined }>) => {
     const nextLayout = next.layout ?? layout;
     return routeHref({
       view: "board",
       projectId: board.projectId,
       attentionOnly: next.attentionOnly ?? attentionOnly,
       ...(nextLayout === "list" ? { layout: "list" as const } : {}),
+      ...(step === undefined || "step" in next ? {} : { step }),
     });
   };
-  const hasChanges = board.pipelineName !== null && board.changeCount > 0;
+  const hasChanges = board.pipelineName !== null && props.board.changeCount > 0;
   return <div className="board-view">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
@@ -35,6 +37,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
         <a href={href({ layout: "list" })} aria-current={layout === "list" ? "true" : undefined}><Glyph name="list" />List</a>
       </nav>
       <div className="view-tools">
+        {step === undefined ? null : <a className="filter-chip on" href={href({ step: undefined })} aria-label="Showing only the changes at one step. Show all">{board.columns.find((column) => column.id === step)?.title ?? "A removed step"} <span className="chip-count" aria-hidden="true">Show all</span></a>}
         <span className="view-count">{board.changeCount} open</span>
         <a className={`filter-chip${attentionOnly ? " on" : ""}`} href={href({ attentionOnly: !attentionOnly })} aria-label={attentionOnly ? "Showing only changes that need a person. Show all" : `Show only the ${board.attentionCount} changes that need a person`}>
           <Glyph name="person" />Needs a person <span className="chip-count">{board.attentionCount}</span>
@@ -47,7 +50,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
       </StatePanel></div>
       : board.changeCount === 0
         ? <div className="page-body"><StatePanel title="No open changes">
-          <p>Pull requests opened against {board.sources.flatMap((source) => source.trackedBranches).join(", ") || "a tracked branch"} appear here.</p>
+          <p>{step === undefined ? null : "At this step. "}Pull requests opened against {board.sources.flatMap((source) => source.trackedBranches).join(", ") || "a tracked branch"} appear here.</p>
         </StatePanel></div>
         : layout === "list"
           ? <ChangeList board={board} attentionOnly={attentionOnly} now={now} />
@@ -63,6 +66,16 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
             })}
           </ol>}
   </div>;
+}
+
+/** The board with only the changes that stand, or stopped, at one step. */
+function onlyAtStep(board: ProjectBoard, step: string): ProjectBoard {
+  const columns = board.columns.map((column) => {
+    const changes = column.changes.filter(({ position }) => "milestoneId" in position && position.milestoneId === step);
+    return { ...column, changes, attentionCount: changes.filter((change) => change.attention).length };
+  });
+  const count = (of: "attentionCount" | "changes") => columns.reduce((sum, column) => sum + (of === "changes" ? column.changes.length : column.attentionCount), 0);
+  return { ...board, columns, changeCount: count("changes"), attentionCount: count("attentionCount") };
 }
 
 function ColumnHead(props: { column: BoardColumn }) {

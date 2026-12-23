@@ -17,6 +17,7 @@ import type {
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
+import type { ChangePathInputs } from "../../model/change-path.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** Builders that turn a compact fixture description into complete generated
@@ -40,6 +41,7 @@ export type MilestoneSpec = Readonly<{
   onNo?: PlaybookMilestoneDto["onNo"];
   onYesActions?: PlaybookMilestoneDto["onYesActions"];
   onNoActions?: PlaybookMilestoneDto["onNoActions"];
+  fixerJob?: PlaybookMilestoneDto["fixerJob"];
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -102,6 +104,8 @@ export type ProjectSpec = Readonly<{
   trackedBranches: readonly string[];
   sourceState?: TaskSourcePullRequestDto["runtimeState"];
   sourceFailure?: TaskSourcePullRequestDto["failureReason"];
+  /** What a server that knows change paths would report. */
+  changePath?: ChangePathInputs;
   /** Its results are written to its pull requests. */
   publishResults?: boolean;
 }>;
@@ -146,6 +150,7 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     agentReport: "off",
     ...(spec.teamAgentId ? { teamAgentId: spec.teamAgentId } : {}),
     ...(spec.fixerTeamAgentId ? { fixerTeamAgentId: spec.fixerTeamAgentId } : {}),
+    ...(spec.fixerJob ? { fixerJob: spec.fixerJob } : {}),
     ...(spec.checkId ? { checkId: spec.checkId } : {}),
     ...(spec.onYes ? { onYes: spec.onYes } : {}),
     ...(spec.onNo ? { onNo: spec.onNo } : {}),
@@ -339,6 +344,7 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     pullRequestSources: [source],
     pullRequestCandidates: candidates,
     changeFacts,
+    ...(project.changePath ? { changePath: project.changePath } : {}),
     sessions: open.flatMap((change) => [
       ...(change.evaluating && !change.evaluationReason ? [fixtureSession(project, change, "evaluator")] : []),
       ...(change.agentAt ? [fixtureSession(project, change, "agent")] : []),

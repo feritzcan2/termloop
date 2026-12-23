@@ -71,9 +71,10 @@ export function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function duration(seconds: number): string {
+/** "10 minutes", or "10 min" where there is little room. */
+export function duration(seconds: number, short = false): string {
   const [value, unit] = seconds % 3_600 === 0 ? [seconds / 3_600, "hour"] : seconds % 60 === 0 ? [seconds / 60, "minute"] : [seconds, "second"];
-  return `${value} ${unit}${value === 1 ? "" : "s"}`;
+  return short ? `${value} ${unit === "hour" ? "h" : unit.slice(0, 3)}` : `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
 const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell" };

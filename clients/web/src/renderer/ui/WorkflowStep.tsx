@@ -1,34 +1,51 @@
-import { useEffect, useRef } from "react";
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
-import { stepKind } from "../model/change-model.js";
-import { stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
+import { stepStory } from "../model/flow-words.js";
+import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { stepLabel } from "../model/workflow-exits.js";
-import { KindBadge } from "./StepKind.js";
 
-/** One step below the flow, to read. Changing it is asked for. */
+/** Facts the story above them tells already. */
+const TOLD: ReadonlySet<string> = new Set(["Needs", "Answered by", "If yes", "Does on no", "If no", "If not fixed"]);
+
+/** One step below the flow: what it does in prose, then what its agents are
+    told in full. Changing it is asked for. */
 export function StepPanel(props: Readonly<{
+  id: string;
   steps: readonly PlaybookMilestoneDto[];
   index: number;
   agents: NamedAgents;
+  /** How often a fixer may try; null while that is not known. */
+  attempts: number | null;
+  /** How often a change may come to one step. */
+  entries: number;
   /** Absent for someone who may only look. */
   onAsk: (() => void) | null;
-  onClose: () => void;
 }>) {
-  const { steps, index } = props;
+  const { steps, index, agents } = props;
   const step = steps[index]!;
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), [step.id]);
-  return <section className="step-panel" aria-label="Selected step">
+  const facts = stepFacts(steps, index, agents).filter((fact) => !TOLD.has(fact.label));
+  const quoted = (fact: Fact) => fact.quoted === true || fact.label === "Told to";
+  return <section id={props.id} className="step-panel" aria-label="Selected step">
     <header>
-      <h3 ref={heading} tabIndex={-1}>{stepLabel(steps, index)}</h3>
-      <KindBadge kind={stepKind(step)} />
-      <span className="step-tools">
-        {props.onAsk ? <button type="button" className="button small" onClick={props.onAsk}>Ask to change this</button> : null}
-        <button type="button" className="button quiet small" onClick={props.onClose}>Close</button>
-      </span>
+      <h3 tabIndex={-1}>{stepLabel(steps, index)}</h3>
+      {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
     </header>
-    <FactList facts={stepFacts(steps, index, props.agents)} />
+    <p className="step-story">{stepStory(steps, index, agents, props.attempts)}</p>
+    {facts.filter(quoted).map((fact) => <section key={fact.label} className="step-told">
+      <h4>{heading(step, fact, agents)}</h4>
+      <p>{fact.text}</p>
+    </section>)}
+    <FactList facts={[...facts.filter((fact) => !quoted(fact)), { label: "At most", text: `A change comes to one step ${props.entries} ${props.entries === 1 ? "time" : "times"}, then it stops and waits for you` }]} />
   </section>;
+}
+
+function heading(step: PlaybookMilestoneDto, fact: Fact, agents: NamedAgents): string {
+  const name = (id: string | null | undefined) => id ? agentName(id, agents) : "the default agent";
+  switch (fact.label) {
+    case "Question": return `What ${name(step.teamAgentId)} is asked`;
+    case "If it cannot be read, asks": return "What an agent is asked if TermLoop cannot read it";
+    case "Told to": return `What ${name(agentDecides(step) ? step.fixerTeamAgentId : undefined)} is told`;
+    default: return fact.label;
+  }
 }
 
 /** Facts with their labels in one column; where `before` is given, what was

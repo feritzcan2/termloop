@@ -36,9 +36,11 @@ export function stepName(step: Pick<PlaybookMilestoneDto, "title">): string {
   return cleanLine(step.title, 120) || "Untitled step";
 }
 
-/** "2 · PR review", as steps are named everywhere on this screen. */
+/** A step among the others: its name, and its place only where another step
+    has the same name. */
 export function stepLabel(steps: Steps, index: number): string {
-  return `${index + 1} · ${stepName(steps[index]!)}`;
+  const name = stepName(steps[index]!);
+  return steps.some((step, at) => at !== index && stepName(step) === name) ? `${name} (step ${index + 1})` : name;
 }
 
 export function targetLabel(steps: Steps, target: ExitTarget): string {
