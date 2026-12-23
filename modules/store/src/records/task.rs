@@ -487,6 +487,9 @@ impl Store {
             .issue_links
             .retain(|link| link.task_id != task_id);
         self.state
+            .task_change_pull_requests
+            .retain(|record| record.task_id != task_id);
+        self.state
             .task_landings
             .retain(|landing| landing.task_id != task_id);
         self.state
@@ -634,6 +637,9 @@ impl Store {
         self.state
             .issue_links
             .retain(|link| link.task_id != task_id);
+        self.state
+            .task_change_pull_requests
+            .retain(|record| record.task_id != task_id);
         self.state
             .task_landings
             .retain(|landing| landing.task_id != task_id);

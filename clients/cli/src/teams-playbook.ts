@@ -1,4 +1,4 @@
-import type { PlaybookMilestoneDraftDto, PlaybookPipelineDraftDto, PlaybookUpdateParams } from "@termloop/contract/current";
+import type { PlaybookChangePath, PlaybookMilestoneDraftDto, PlaybookPipelineDraftDto, PlaybookUpdateParams } from "@termloop/contract/current";
 
 /// The Playbook document an admin keeps in a file: `playbook.update` without
 /// the Project and the revisions, which the CLI reads from the daemon.
@@ -103,6 +103,7 @@ export function playbookDocumentFrom(text: string): PlaybookDocument {
   if ("activeHours" in root) document.activeHours = root.activeHours as NonNullable<PlaybookDocument["activeHours"]> | null;
   if ("watches" in root) document.watches = root.watches as NonNullable<PlaybookDocument["watches"]>;
   if ("maxStepEntries" in root) document.maxStepEntries = root.maxStepEntries as number | null;
+  if ("changePath" in root) document.changePath = root.changePath as NonNullable<PlaybookDocument["changePath"]> | null;
   return document;
 }
 
@@ -112,6 +113,13 @@ function milestoneDraft(value: unknown): PlaybookMilestoneDraftDto {
   for (const key of MILESTONE_KEYS) if (key in source) draft[key] = source[key];
   return draft as unknown as PlaybookMilestoneDraftDto;
 }
+
+/// How a change gets from one tracked branch to the next, in words.
+export const CHANGE_PATHS: Record<PlaybookChangePath, string> = {
+  singleBranch: "a change is done with its own merge",
+  releasePullRequest: "a release pull request carries many changes to the next branch",
+  pullRequestPerChange: "each change has its own pull request to the next branch",
+};
 
 /// Names the rules a Playbook document breaks, as far as the CLI can tell
 /// from the document alone. Used only to explain a daemon refusal: the daemon
@@ -126,6 +134,8 @@ export function playbookProblems(document: PlaybookDocument): string[] {
   if (document.savedPipelines.length > 16) problems.push("at most 16 saved pipelines");
   const entries: unknown = document.maxStepEntries;
   if (entries !== undefined && entries !== null && !(typeof entries === "number" && Number.isInteger(entries) && entries >= 1 && entries <= 10)) problems.push("maxStepEntries must be a whole number from 1 to 10");
+  const path: unknown = document.changePath;
+  if (path !== undefined && path !== null && !(typeof path === "string" && Object.hasOwn(CHANGE_PATHS, path))) problems.push(`changePath must be one of ${Object.keys(CHANGE_PATHS).join(", ")}`);
   const pipelines = [
     { label: "", milestones: document.milestones },
     ...document.savedPipelines.map((pipeline) => ({ label: `saved pipeline ${JSON.stringify(pipeline.name)}: `, milestones: pipeline.milestones })),

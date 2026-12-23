@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod azure_pr_checks;
+mod change_pull_requests;
 mod claude_usage;
 mod commit_checks;
 mod github_accounts;
@@ -83,6 +84,11 @@ pub use repository_pull_requests::{
 pub use tracked_branch_pull_requests::{
     MAX_TRACKED_BASE_BRANCHES, MAX_TRACKED_BRANCH_PULL_REQUESTS, PullRequestAuthorAssociation,
     TrackedBranchPullRequest, TrackedBranchPullRequestList, valid_tracked_base_branch,
+};
+
+pub use change_pull_requests::{
+    ChangeCommit, ChangeDiffOf, ChangePullRequestFacts, MAX_CHANGE_COMMITS, MAX_CHANGE_DIFF_FILES,
+    MAX_CHANGE_DIFF_LINES, MAX_CHANGE_FACTS_PULL_REQUESTS, change_commit_message,
 };
 
 pub use pull_request_landings::{

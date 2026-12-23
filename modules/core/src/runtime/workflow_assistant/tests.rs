@@ -644,3 +644,65 @@ fn a_message_can_be_about_a_step_and_the_agent_reads_which() {
         json!({"kind": "step", "id": step["id"], "name": step["title"]})
     );
 }
+
+#[test]
+fn a_proposal_can_say_how_a_change_gets_to_the_next_branch() {
+    let mut talk = Talk::asked("Every change gets its own pull request to master");
+    let read = talk.read();
+    assert_eq!(read["workflow"]["changePath"], Value::Null);
+    assert_eq!(read["trackedBranches"], json!(["main"]));
+    let proposal = |talk: &Talk, path: Value| {
+        json!({
+            "title": "One pull request per branch",
+            "workflow": {"steps": talk.kept_steps(), "changePath": path},
+        })
+    };
+    // There is no next branch to go to yet.
+    let refused = proposal(&talk, json!("pullRequestPerChange"));
+    let refused = talk.propose(refused);
+    assert_eq!(refused["status"], "refused");
+    assert!(refused["reason"].as_str().unwrap().contains("changePath"));
+
+    let one = proposal(&talk, json!("singleBranch"));
+    assert_eq!(talk.propose(one)["status"], "delivered");
+    let content = &talk.view()["proposal"]["content"]["workflow"];
+    assert_eq!(content["changePath"], "singleBranch");
+    assert!(talk.playbook().get("changePath").is_none());
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["changePath"], "singleBranch");
+
+    // A later proposal that does not mention it leaves it.
+    talk.send("Rename the first step");
+    talk.start();
+    assert_eq!(talk.read()["workflow"]["changePath"], "singleBranch");
+    let mut steps = talk.kept_steps();
+    steps[0]["title"] = json!("Healthy");
+    talk.propose(json!({"title": "Rename", "workflow": {"steps": steps}}));
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["changePath"], "singleBranch");
+
+    // Bringing a version back brings its path back, also that there was none.
+    let project = talk.run.project.clone();
+    let with_path = talk.versions().1["id"].clone();
+    talk.send("Forget how changes travel");
+    talk.start();
+    talk.read();
+    let none = proposal(&talk, Value::Null);
+    assert_eq!(talk.propose(none)["status"], "delivered");
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert!(talk.playbook().get("changePath").is_none());
+    let active = talk.versions().1["id"].clone();
+    assert_ne!(active, with_path);
+    let plan = talk
+        .runtime()
+        .prepare_configuration_version_restore(json!({
+            "projectId": project,
+            "versionId": with_path,
+            "expectedActiveVersionId": active,
+        }))
+        .unwrap();
+    talk.runtime()
+        .apply_owned_configuration_application(plan, crate::AssistantAvailability::Proven, now())
+        .unwrap();
+    assert_eq!(talk.playbook()["changePath"], "singleBranch");
+}

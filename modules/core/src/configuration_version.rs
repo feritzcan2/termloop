@@ -61,6 +61,9 @@ struct PlaybookSnapshot {
     /// Absent in versions that follow the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_step_entries: Option<u32>,
+    /// Absent in versions that said nothing about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    change_path: Option<termloop_domain::PlaybookChangePath>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -273,6 +276,7 @@ impl TryFrom<LegacyPlaybookSnapshot> for PlaybookSnapshot {
             active_hours: None,
             watches: None,
             max_step_entries: None,
+            change_path: None,
         })
     }
 }
@@ -660,6 +664,7 @@ impl CoreRuntime {
                         "activeHours": snapshot.active_hours,
                         "watches": snapshot.watches,
                         "maxStepEntries": snapshot.max_step_entries,
+                        "changePath": snapshot.change_path,
                         "expectedPlaybookRevision": current.map_or(0, |value| value.revision),
                         "expectedRevision": self.store.revision(),
                     }),

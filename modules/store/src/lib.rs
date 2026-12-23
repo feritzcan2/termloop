@@ -6,8 +6,8 @@ mod provider_cache;
 mod records;
 
 pub use records::{
-    AttributedApplication, PlaybookApply, ProjectAssistantReset, PullRequestLandingUpdate,
-    TaskSourceRemoteUpdate,
+    AttributedApplication, ChangePullRequestUpdate, PlaybookApply, ProjectAssistantReset,
+    PullRequestLandingUpdate, TaskSourceRemoteUpdate,
 };
 mod transaction;
 mod validation;
@@ -125,6 +125,12 @@ struct CurrentState {
     task_landings: Vec<termloop_domain::TaskLanding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
+    /// The later pull requests that take changes to the next branch. Omitted
+    /// when empty, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    task_change_pull_requests: Vec<termloop_domain::TaskChangePullRequest>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unmatched_change_pull_requests: Vec<termloop_domain::UnmatchedChangePullRequest>,
     /// What was last published back to each pull-request Task's pull request.
     /// Omitted when empty, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -262,6 +268,8 @@ impl Default for CurrentState {
             task_source_configurations: vec![],
             task_landings: vec![],
             pull_request_carrier_decisions: vec![],
+            task_change_pull_requests: vec![],
+            unmatched_change_pull_requests: vec![],
             pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
             project_run_environments: vec![],

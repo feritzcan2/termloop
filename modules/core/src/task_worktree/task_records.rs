@@ -741,6 +741,9 @@ impl CoreRuntime {
         }) {
             value["pull_request_closed_unmerged"] = json!(true);
         }
+        if let Some(changes) = self.change_pull_requests_json(&task.id) {
+            value["change_pull_requests"] = changes;
+        }
         // Current protocol always emits the durable generation. It remains optional in
         // the schema only so a new client can safely detect an older daemon.
         if let Some(operation) = self

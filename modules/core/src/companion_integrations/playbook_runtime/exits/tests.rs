@@ -589,3 +589,23 @@ fn an_evaluator_reads_what_a_no_means_only_at_a_step_that_takes_one() {
         .unwrap();
     assert_eq!(claim.result["step"]["onNo"]["reportStatus"], "blocked");
 }
+
+#[test]
+fn the_change_path_is_kept_cleared_versioned_and_restored() {
+    let mut walk = Walk::new(branching());
+    assert!(!walk.state().contains("changePath"));
+    let saved = walk
+        .save(branching(), json!({"changePath": "pullRequestPerChange"}))
+        .unwrap();
+    assert_eq!(saved["playbook"]["changePath"], "pullRequestPerChange");
+    // A client that does not know it keeps it, and saves nothing new.
+    let again = walk.save(branching(), json!({})).unwrap();
+    assert_eq!(again["playbook"], saved["playbook"]);
+    assert!(
+        walk.save(branching(), json!({"changePath": "sometimes"}))
+            .is_err()
+    );
+    let cleared = walk.save(branching(), json!({"changePath": null})).unwrap();
+    assert!(cleared["playbook"].get("changePath").is_none());
+    assert!(cleared["playbook"]["revision"].as_u64() > saved["playbook"]["revision"].as_u64());
+}

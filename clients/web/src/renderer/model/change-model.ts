@@ -203,6 +203,7 @@ const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
   multipleMatches: "more than one pull request matches",
   checksUnsupported: "checks are not supported for this repository",
   commitsUnavailable: "commits could not be read",
+  changeComparison: "the code of the change's two pull requests differs",
 };
 
 /** Fallbacks that will not clear without someone changing configuration. */

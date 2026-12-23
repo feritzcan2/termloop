@@ -311,11 +311,15 @@ impl CoreRuntime {
     }
 
     /// The Team agent id the claimed step names, from the claim's assignment.
+    /// None compares two pull requests: it may have written one of them.
     pub(crate) fn assigned_team_agent_id(
         &self,
         project_id: &str,
         assignment: &Value,
     ) -> Option<&str> {
+        if crate::runtime::playbook_evaluation::change_comparison::pair_of(assignment).is_some() {
+            return None;
+        }
         let milestone_id = assignment["step"]["milestoneId"].as_str()?;
         self.store
             .playbook_for_project(project_id)?

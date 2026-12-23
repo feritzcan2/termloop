@@ -95,7 +95,11 @@ impl Watch {
             ..observation
         });
         runtime
-            .apply_task_source_refresh(plan, TaskSourceRefreshOutcome::Observed(observation), now)
+            .apply_task_source_refresh(
+                plan,
+                TaskSourceRefreshOutcome::Observed(Box::new(observation)),
+                now,
+            )
             .unwrap();
     }
 

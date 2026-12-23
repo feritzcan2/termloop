@@ -418,6 +418,9 @@ pub(crate) fn record_playbook_version(
     if let Some(max) = configuration.max_step_entries {
         snapshot["maxStepEntries"] = json!(max);
     }
+    if let Some(path) = configuration.change_path {
+        snapshot["changePath"] = json!(path);
+    }
     let content =
         serde_json::to_string(&snapshot).expect("Playbook configuration snapshot serializes");
     record_version(

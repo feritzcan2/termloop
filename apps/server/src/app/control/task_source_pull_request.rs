@@ -209,7 +209,7 @@ mod tests {
             .unwrap();
         core.apply_task_source_refresh(
             plan,
-            TaskSourceRefreshOutcome::Observed(TaskSourceObservation {
+            TaskSourceRefreshOutcome::Observed(Box::new(TaskSourceObservation {
                 candidates: vec![TaskSourceCandidateSnapshot {
                     external_id: "42".into(),
                     external_ref: "acme/widgets#42".into(),
@@ -239,7 +239,9 @@ mod tests {
                 truncated: false,
                 landings: None,
                 watched: None,
-            }),
+                changes: None,
+                releases: None,
+            })),
             20,
         )
         .unwrap();

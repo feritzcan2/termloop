@@ -106,6 +106,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
         updated_at_epoch_ms: 1,
         watches: Vec::new(),
         max_step_entries: None,
+        change_path: None,
     }
 }
 

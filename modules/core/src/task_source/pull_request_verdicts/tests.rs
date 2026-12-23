@@ -997,12 +997,14 @@ impl Fixture {
         self.runtime
             .apply_task_source_refresh(
                 plan,
-                crate::TaskSourceRefreshOutcome::Observed(crate::TaskSourceObservation {
+                crate::TaskSourceRefreshOutcome::Observed(Box::new(crate::TaskSourceObservation {
                     candidates: vec![],
                     truncated: false,
                     landings: Some(landings),
                     watched: None,
-                }),
+                    changes: None,
+                    releases: None,
+                })),
                 at,
             )
             .unwrap();

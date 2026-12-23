@@ -933,6 +933,7 @@ export function playbookFallbackReasonCopy(
       case "multipleMatches": return "several pull requests match the Task branch";
       case "checksUnsupported": return `${host} does not report build checks for this pull request`;
       case "commitsUnavailable": return "the Task branch's commits could not be counted";
+      case "changeComparison": return "the code of the change's two pull requests differs";
     }
   })();
   return `Fell back to agent routine: ${detail}`;

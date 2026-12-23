@@ -3166,6 +3166,16 @@
                   "minimum": 1,
                   "maximum": 10
                 },
+                "changePath": {
+                  "description": "How a change gets from one tracked branch to the next. Left out: stays. Null: not set.",
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": ["singleBranch", "releasePullRequest", "pullRequestPerChange"]
+                    },
+                    { "type": "null" }
+                  ]
+                },
                 "steps": {
                   "description": "Every step of the changed workflow, in order. A step you leave out is removed. For an existing id only the fields you give change; the others stay.",
                   "type": "array",

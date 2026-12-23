@@ -124,6 +124,13 @@ pub(crate) enum DeterministicDecision {
     /// The host reports a result that waiting does not change. A no at a step
     /// whose no exit leads somewhere, and a wait everywhere else.
     No(String),
+    /// Recorded exactly like this, whatever the step's Routine may do while
+    /// it waits. `answered` is false when a person has to decide.
+    Settled {
+        verdict: PlaybookStepVerdict,
+        evidence: String,
+        answered: bool,
+    },
     Fallback(Fallback),
 }
 
@@ -265,7 +272,16 @@ impl CoreRuntime {
             }
             decision => decision,
         };
+        let mut is_answer = true;
         let (verdict, evidence) = match decision {
+            DeterministicDecision::Settled {
+                verdict,
+                evidence,
+                answered,
+            } => {
+                is_answer = answered;
+                (verdict, evidence)
+            }
             DeterministicDecision::Fallback(reason) => {
                 self.mark_step_evaluation(
                     &capability,
@@ -286,16 +302,16 @@ impl CoreRuntime {
             DeterministicDecision::No(evidence) => (PlaybookStepVerdict::Blocked, evidence),
         };
         self.mark_step_evaluation(&capability, PlaybookStepEvaluator::Deterministic, None);
-        let recorded = self.apply_playbook_step_verdicts(
+        let recorded = self.record_decided_step(
             &capability,
-            vec![StewardStepVerdict {
+            StewardStepVerdict {
                 task_id,
                 verdict,
                 evidence,
                 due_in_seconds: None,
                 waiting_on: None,
-            }],
-            termloop_platform::generate_opaque_id(),
+            },
+            is_answer,
             now_epoch_ms,
         );
         match recorded {
@@ -309,6 +325,21 @@ impl CoreRuntime {
                 self.mark_step_evaluation(&capability, PlaybookStepEvaluator::Routine, None);
                 Err(error)
             }
+        }
+    }
+
+    fn record_decided_step(
+        &mut self,
+        capability: &TrackerCheckCapability,
+        verdict: StewardStepVerdict,
+        answered: bool,
+        now_epoch_ms: u64,
+    ) -> Result<Value, CoreError> {
+        let report_id = termloop_platform::generate_opaque_id();
+        if answered {
+            self.apply_playbook_step_verdicts(capability, vec![verdict], report_id, now_epoch_ms)
+        } else {
+            self.block_unanswered_playbook_step(capability, verdict, report_id, now_epoch_ms)
         }
     }
 }

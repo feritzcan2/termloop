@@ -751,6 +751,8 @@ fn a_failed_refresh_and_a_jira_source_touch_no_landing() {
             truncated: false,
             landings: None,
             watched: None,
+            changes: None,
+            releases: None,
         },
         95,
     );
