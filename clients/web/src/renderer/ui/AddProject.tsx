@@ -43,11 +43,8 @@ export function AddProjectView(props: { setup: ProjectSetupPort; connected: bool
 
   return <>
     <PageHead crumbs={CRUMBS} />
-    <div className="page-body setup">
-      <div className="view-title setup-title">
-        <h2>Add project</h2>
-        <p className="pipeline-name">Clone a GitHub repository on this server and follow its pull requests.</p>
-      </div>
+    <div className="settings-page">
+      <h2 className="visually-hidden">Add project</h2>
       <ReadinessPanel readiness={readiness} onRecheck={check} />
       {finished && project
         ? <SetupDone project={project} finished={finished} onAgain={() => { setProject(null); setFinished(null); }} />
@@ -61,7 +58,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; connected: bool
 function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: () => void }) {
   const { readiness } = props;
   const headingId = useId();
-  return <section className="detail-section setup-section" aria-labelledby={headingId} aria-busy={readiness.kind === "loading" || undefined}>
+  return <section className="detail-section" aria-labelledby={headingId} aria-busy={readiness.kind === "loading" || undefined}>
     <header className="setup-section-head">
       <h3 id={headingId} className="section-title">Server setup</h3>
       <button type="button" className="button setup-small" disabled={readiness.kind === "loading"} onClick={props.onRecheck}>Check again</button>
@@ -75,7 +72,7 @@ function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: (
         {readiness.value.agents.length === 0 ? <CheckRow check={{ ok: false, title: "Agents", detail: "This server offers none.", next: "termloopctl agent install --agent claude, then termloopctl agent login --agent claude" }} /> : null}
       </ul>
       {readinessBlocks(readiness.value)
-        ? <p className="access-notice" role="status">Finish the server setup above, then press Check again. Adding a Project needs GitHub signed in and at least one agent ready to run.</p>
+        ? <p className="access-notice" role="status">A Project needs GitHub signed in and at least one agent ready to run. Fix the above, then press Check again.</p>
         : null}
     </> : null}
   </section>;
@@ -100,7 +97,7 @@ function RepositoryStep(props: { setup: ProjectSetupPort; connected: boolean; bl
       else setError(result.message);
     });
   };
-  return <section className="detail-section setup-section" aria-labelledby={`${inputId}-heading`}>
+  return <section className="detail-section" aria-labelledby={`${inputId}-heading`}>
     <h3 id={`${inputId}-heading`} className="section-title">1. Repository</h3>
     <form className="access-form setup-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <label htmlFor={inputId}>GitHub repository</label>
@@ -116,7 +113,7 @@ function RepositoryStep(props: { setup: ProjectSetupPort; connected: boolean; bl
         aria-describedby={`${hintId}${error ? ` ${errorId}` : ""}`}
         onChange={(event) => setValue(event.target.value)}
       />
-      <p id={hintId} className="field-hint">owner/name or https://github.com/owner/name. The server clones it into a folder it manages and adds it as a Project. A large repository can take a few minutes.</p>
+      <p id={hintId} className="field-hint">The server clones it. A large repository can take a few minutes.</p>
       {error ? <p id={errorId} className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={busy || props.blocked || !props.connected} aria-busy={busy || undefined}>
@@ -180,9 +177,9 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
 
   return <>
     <p className="decide-done" role="status">Added <strong>{cleanLine(project.name, 120)}</strong>.</p>
-    <section className="detail-section setup-section" aria-labelledby={ids.branches}>
+    <section className="detail-section" aria-labelledby={ids.branches}>
       <h3 id={ids.branches} className="section-title">2. Branches to follow</h3>
-      <p className="quiet">Pull requests into the first branch become changes on the board. Each branch is a step that passes once the change reaches it, in this order.</p>
+      <p className="quiet">Pull requests into the first branch are followed. Each branch is a step, in this order.</p>
       {branches.kind === "loading" ? <p className="quiet">Reading the repository's branches…</p> : null}
       {branches.kind === "failed" ? <>
         <p className="access-error" role="alert">{branches.message}</p>
@@ -213,7 +210,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
       </div> : null}
     </section>
 
-    <section className="detail-section setup-section" aria-labelledby={ids.template}>
+    <section className="detail-section" aria-labelledby={ids.template}>
       <h3 id={ids.template} className="section-title">3. Playbook</h3>
       <fieldset className="setup-fieldset">
         <legend className="visually-hidden">Playbook template</legend>
@@ -229,7 +226,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
       {tracked.length ? <p className="field-hint">Steps: {templateSteps(template, tracked).join(" → ")}</p> : null}
     </section>
 
-    <section className="detail-section setup-section" aria-labelledby={`${ids.agent}-heading`}>
+    <section className="detail-section" aria-labelledby={`${ids.agent}-heading`}>
       <h3 id={`${ids.agent}-heading`} className="section-title">4. Agents</h3>
       <TemplateAgents template={template} teamAgents={props.teamAgents} runtimes={props.agents} />
       {props.agents === null ? <p className="quiet">Waiting for the server setup check…</p> : usable.length === 0
@@ -248,7 +245,7 @@ function ConfigureStep(props: { setup: ProjectSetupPort; project: ProjectDto; ag
         </div>}
     </section>
 
-    <section className="detail-section setup-section" aria-labelledby={`${ids.template}-results`}>
+    <section className="detail-section" aria-labelledby={`${ids.template}-results`}>
       <h3 id={`${ids.template}-results`} className="section-title">5. Results</h3>
       <PublishResultsOption checked={publishResults} disabled={busy} onChange={setPublishResults} />
       <p className="field-hint">You can change this later in the Project's settings.</p>

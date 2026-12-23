@@ -30,7 +30,7 @@ export function RunEnvironmentSection(props: { projectId: string; access: RunEnv
   if (!port) return null;
   return <section id={RUN_ENVIRONMENT_SECTION_ID} className="detail-section" tabIndex={-1}>
     <h3 className="section-title">Run environment</h3>
-    <p className="field-hint">Where agents with the "Run commands" permission build and test a change: a container of its own for each run, without any credential, removed afterwards.</p>
+    <p className="field-hint">Agents build and test in a container of its own for each run, without any credential, removed afterwards.</p>
     {status.kind === "loading" ? <p className="quiet" aria-busy="true">Reading the run environment…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
         : <RunEnvironmentSettings key={projectId} status={status.value} access={props.access} onSaved={props.onSaved} />}
@@ -173,7 +173,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
     </label>
     <label htmlFor={`${id}-image`}>Container image</label>
     <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />
-    <p id={`${id}-image-hint`} className="field-hint">With the tools the Project's build and tests need, and a shell. TermLoop never downloads it: pull it on the server first, and again to update it.</p>
+    <p id={`${id}-image-hint`} className="field-hint">TermLoop never downloads it: pull it on the server first, and again to update it.</p>
     <NetworkChoice legend="Network" id={`${id}-network`} value={draft.network} hosts={draft.allowedHosts} allowList={props.allowList} disabled={busy} onChange={(network) => edit({ network })} onHosts={(allowedHosts) => edit({ allowedHosts })} />
     <div className="setup-selects team-selects">
       {number("memoryMb", "Memory (MB)")}
@@ -181,14 +181,14 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
       {number("commandTimeoutSeconds", "Seconds per command")}
       {number("totalSeconds", "Seconds per run")}
     </div>
-    <p className="field-hint">The time per run includes the setup commands, which may use half of it.</p>
+    <p className="field-hint">Setup commands count towards the time per run and may use half of it.</p>
     {draft.workspaceStorage === null || draft.diskMb === null
       ? <p className="field-hint">The copy of the code and everything commands write is kept in this memory.</p>
       : <>
         <fieldset className="setup-fieldset team-permissions">
           <legend>Where a run keeps its files</legend>
           <ul className="setup-options">
-            {([["memory", "In memory", "The copy of the code and everything commands write share the memory above. Fast, for small Projects."], ["disk", "On disk", "In storage the container engine makes for the run and removes with it. The temporary folder stays in memory. Give the run at least 1,024 MB of memory: large writes pass through it."]] as const).map(([value, label, hint]) => <li key={value}>
+            {([["memory", "In memory", "Shares the memory above. Fast, for small Projects."], ["disk", "On disk", "Removed with the run. Give the run at least 1,024 MB of memory: large writes pass through it."]] as const).map(([value, label, hint]) => <li key={value}>
               <label className="setup-option setup-template">
                 <input type="radio" name={`${id}-storage`} checked={draft.workspaceStorage === value} disabled={busy} onChange={() => edit({ workspaceStorage: value })} />
                 <span><strong>{label}</strong><span className="field-hint">{hint}</span></span>
@@ -204,11 +204,11 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
       </>}
     <label htmlFor={`${id}-setup`}>Setup commands</label>
     <textarea id={`${id}-setup`} className="setup-select team-instructions-input" rows={4} spellCheck={false} value={draft.setupCommands} disabled={busy} aria-describedby={`${id}-setup-hint`} onChange={(event) => edit({ setupCommands: event.target.value })} />
-    <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run in the container before the agent starts. The agent sees how they went; a failed one does not stop the run.</p>
+    <p id={`${id}-setup-hint`} className="field-hint">One per line, at most {RUN_ENVIRONMENT_LIMITS.setupCommands}. They run before the agent starts; a failed one does not stop the run.</p>
     {draft.warmUpCommands !== null ? <>
       <label htmlFor={`${id}-warm-up`}>Warm-up commands</label>
       <textarea id={`${id}-warm-up`} className="setup-select team-instructions-input" rows={3} spellCheck={false} value={draft.warmUpCommands} disabled={busy} aria-describedby={`${id}-warm-up-hint`} onChange={(event) => edit({ warmUpCommands: event.target.value })} />
-      <p id={`${id}-warm-up-hint`} className="field-hint">Optional, one per line. They fill a dependency cache at /cache that every run can read and none can change. They run when you warm the cache, on a tracked branch and never on a pull request's code. Removing them removes the cache.</p>
+      <p id={`${id}-warm-up-hint`} className="field-hint">Optional, one per line. They fill /cache, which every run can read and none can change, on a tracked branch and never on a pull request's code. Removing them removes the cache.</p>
       <details>
         <summary>How package managers use it</summary>
         <ul className="team-list">{CACHE_EXAMPLES.map((example) => <li key={example.tool}>
@@ -228,18 +228,18 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
       </> : null}
       {draft.cacheCopy !== null ? <label className="setup-option setup-template">
         <input type="checkbox" checked={draft.cacheCopy && draft.workspaceStorage === "disk"} disabled={busy || draft.workspaceStorage !== "disk"} onChange={(event) => edit({ cacheCopy: event.target.checked })} />
-        <span><strong>Give each run its own writable copy</strong><span className="field-hint">For tools that must write their cache. TermLoop copies /cache to ~/cache in the container before the setup commands. It counts towards the run's disk, and needs files on disk.</span></span>
+        <span><strong>Give each run its own writable copy</strong><span className="field-hint">Copies /cache to ~/cache. Counts towards the run's disk, and needs files on disk.</span></span>
       </label> : null}
     </> : null}
     {draft.fixerAttemptsMax !== null ? <>
       <label htmlFor={`${id}-attempts`}>Fix attempts</label>
       <input id={`${id}-attempts`} inputMode="numeric" autoComplete="off" value={draft.fixerAttemptsMax} disabled={busy} aria-describedby={`${id}-attempts-hint`} onChange={(event) => edit({ fixerAttemptsMax: event.target.value })} />
-      <p id={`${id}-attempts-hint`} className="field-hint">How often an agent with the "Write code" permission may try to fix one blocked step of a change, at most {RUN_ENVIRONMENT_LIMITS.fixerAttemptsMax[1]}. After that the step waits for a person. 0 turns fixing off.</p>
+      <p id={`${id}-attempts-hint`} className="field-hint">For each blocked step, at most {RUN_ENVIRONMENT_LIMITS.fixerAttemptsMax[1]}; then it waits for a person. 0 turns fixing off.</p>
     </> : null}
     {draft.protectedPaths !== null ? <>
       <label htmlFor={`${id}-protected`}>Paths no agent may change</label>
       <textarea id={`${id}-protected`} className="setup-select team-instructions-input" rows={8} spellCheck={false} value={draft.protectedPaths} disabled={busy} aria-describedby={`${id}-protected-hint`} onChange={(event) => edit({ protectedPaths: event.target.value })} />
-      <p id={`${id}-protected-hint`} className="field-hint">One pattern per line, matched without regard to case; ** stands for any folders. A fix that touches one of them is refused as a whole. Files that run in your CI or steer agents belong here.</p>
+      <p id={`${id}-protected-hint`} className="field-hint">One pattern per line, matched without regard to case; ** stands for any folders. A fix that touches one is refused as a whole. Files that run in your CI or steer agents belong here.</p>
     </> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     <div className="access-actions">

@@ -1,0 +1,85 @@
+/* Pages of settings: a section's name on the left, what it holds on the
+   right, hairlines between sections. */
+.settings-page { padding: 0 var(--page-gutter) 3rem; max-width: 68rem; }
+.settings-page > .detail-section:first-of-type { border-top: 0; }
+.settings-page > .detail-section { position: relative; padding-left: 14rem; }
+.settings-page > .detail-section h3.section-title { position: absolute; left: 0; width: 12rem; margin: 0; }
+.settings-page > .detail-section > * + * { margin-top: .7143rem; }
+.settings-page > .detail-section > h3.section-title + * { margin-top: 0; }
+.settings-page > :is(.access-notice, .access-error, .decide-done) { margin-top: 1.1429rem; }
+.settings-page h4.section-title { margin-top: 1.4286rem; padding-top: 1.1429rem; border-top: 1px solid var(--border); }
+.settings-page > .setup-actions { padding: 1.1429rem 0 0 14rem; margin: 0; border-top: 1px solid var(--border); }
+.project-setting > .field-hint { margin-left: 1.6429rem; }
+.project-setting + .project-setting { margin-top: 1.1429rem; }
+.settings-page > .detail-section > .state-panel, .settings-page > .state-panel { margin-top: 12vh; }
+
+.settings-page .access-form > label:first-child, .settings-page .access-form .setup-selects label { margin-top: 0; }
+.settings-page .team-permissions { margin-top: 1.1429rem; }
+.settings-page .setup-selects input { max-width: 8rem; }
+.settings-page .team-list { gap: 0; }
+.settings-page .team-list li { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1rem; padding: .4286rem 0; }
+.settings-page .team-list li > :first-child { color: var(--muted-foreground); }
+.settings-page details > * + * { margin-top: .4286rem; }
+.settings-page ol.github-steps { margin-bottom: 0; padding-left: 1.2rem; display: grid; gap: .2857rem; }
+
+/* Readiness of the server, one line each. */
+.setup-section-head { display: flex; align-items: center; justify-content: space-between; min-height: var(--control-height-small); }
+.setup-section-head .button { margin-left: auto; }
+.setup-checks { list-style: none; margin: 0; padding: 0; }
+.setup-checks > li { padding: .5rem 0; }
+.setup-checks > li + li { border-top: 1px solid var(--border); }
+.setup-check { display: flex; gap: .7143rem; align-items: flex-start; }
+.setup-check p { overflow-wrap: anywhere; }
+.setup-check .setup-dot { margin-top: .5rem; }
+
+.setup-branches { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.7143rem; align-items: start; }
+.setup-order { margin: 0; padding: 0; list-style-position: inside; }
+.setup-order li { padding: .2857rem 0; border-bottom: 1px solid var(--border); }
+.setup-order li > * { vertical-align: middle; }
+.setup-order-name { display: inline-block; max-width: calc(100% - 5.5rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-order-tools { float: right; display: inline-flex; gap: .2857rem; }
+
+/* Which agents a Project's steps use. */
+.step-agents { list-style: none; margin: 0; padding: 0; }
+.step-agents-form > * + * { margin-top: .7143rem; }
+.step-agents > li { padding: .7143rem 0; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
+.step-agents > li:first-child { border-top: 0; padding-top: 0; }
+.step-agents .path-facts, .step-agents .setup-selects { margin-top: .5rem; }
+.step-agents label { color: var(--muted-foreground); }
+.step-agents-warning + .step-agents-warning { margin-top: .5714rem; }
+.step-agents-warning ul { margin: .15rem 0 0; padding-left: 1.1rem; }
+
+/* Where the server's GitHub App works. */
+.github-projects { list-style: none; margin: 0; padding: 0; }
+.github-projects li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: .5714rem 0; border-bottom: 1px solid var(--border); }
+.github-projects .status-chip { align-self: start; }
+
+/* ---------- Work people asked agents for: the requests, the form beside ---------- */
+.work-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 24rem; }
+.work-form { padding: 1.1429rem 1.4286rem 2rem; border-left: 1px solid var(--border); }
+.work-form .detail-section { border: 0; padding: 0; }
+.work-form .setup-selects { grid-template-columns: 6.5rem minmax(0, 1fr); margin-top: .5714rem; }
+.work-form .setup-selects label { margin: 0; font-weight: 400; color: var(--muted-foreground); }
+.work-form .terminal-notice { font-size: var(--text-caption); }
+.work-form .terminal-notice::before { top: 1rem; }
+.work-row { position: relative; display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: 0 .8571rem; padding: .7143rem var(--page-gutter); }
+.work-row > .status-chip { height: 1.3929rem; }
+.work-main { display: grid; gap: .1429rem; min-width: 0; overflow-wrap: anywhere; }
+.work-main .button { justify-self: start; margin-top: .4286rem; }
+.work-main .team-run-evidence { margin: 0; }
+.work-title { font-weight: var(--weight-medium); color: var(--foreground); }
+.work-side { display: flex; gap: 1rem; font-size: var(--text-caption); color: var(--muted-foreground); }
+.work-list > .access-error, .work-list > .quiet { margin: .8571rem var(--page-gutter); }
+
+@media (max-width: 1100px) {
+  .work-layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .work-form { border-left: 0; padding-inline: var(--page-gutter); }
+}
+@media (max-width: 1000px) {
+  .settings-page > .detail-section { padding-left: 0; }
+  .settings-page > .detail-section h3.section-title { position: static; width: auto; }
+  .settings-page > .setup-actions { padding-left: 0; }
+}
+@media (max-width: 40rem) {
+  .setup-branches, .settings-page .team-list li { grid-template-columns: minmax(0, 1fr); gap: .2857rem; }
+}

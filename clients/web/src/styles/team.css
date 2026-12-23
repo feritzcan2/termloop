@@ -19,8 +19,6 @@
 }
 .permission-badge svg { width: .85rem; height: .85rem; color: var(--muted-foreground); }
 
-.setup-selects-hint { grid-column: 1 / -1; }
-
 .team-agent { max-width: 56rem; }
 .team-agent-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .5rem; }
 .team-note { margin-top: .6rem; }
@@ -53,29 +51,3 @@
   .team-agent-main { flex-basis: calc(100% - 3rem); }
   .team-runs li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 }
-
-/* ---------- A Project's settings ---------- */
-.project-settings { max-width: 56rem; }
-.project-setting + .project-setting { margin-top: 1rem; }
-.project-setting > .field-hint { margin-left: 1.9rem; }
-
-/* ---------- Work people asked agents for ---------- */
-.agent-work { max-width: 56rem; }
-
-/* ---------- The server's GitHub App ---------- */
-.github-app { max-width: 56rem; }
-.github-projects { margin: .6rem 0; }
-.github-dot { width: .5rem; height: .5rem; border-radius: var(--radius-full); background: currentColor; }
-.github-dot.status-passed { color: var(--status-passed); }
-.github-dot.status-waiting { color: var(--status-waiting); }
-.github-dot.status-blocked { color: var(--status-blocked); }
-
-/* ---------- Which agents a Project's steps use ---------- */
-.step-agents { list-style: none; margin: .7rem 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
-.step-agents > li { padding: .7rem .9rem; overflow-wrap: anywhere; }
-.step-agents > li + li { border-top: 1px solid var(--border); }
-.step-agents .path-facts { margin-top: .4rem; }
-.step-agents label { font-size: var(--text-label); font-weight: 500; }
-.step-agents select { min-width: 0; }
-.step-agents-warning + .step-agents-warning { margin-top: .5rem; }
-.step-agents-warning ul { margin: .25rem 0 0; padding-left: 1.1rem; }

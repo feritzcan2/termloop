@@ -34,18 +34,17 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
       { label: pr ? pr.ref : "Change" },
     ]} />
     <div className="detail-layout">
+      <header className="detail-head">
+        <h2 id="change-title">{change.title}</h2>
+        {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
+        {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
+        {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
+        {change.closedUnmerged && !change.closed ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
+        {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
+      </header>
       <div className="detail-main">
-        <header className="detail-head">
-          <h2 id="change-title">{change.title}</h2>
-          {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
-          {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
-          {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
-          {change.closedUnmerged && !change.closed ? <p className="quiet">The Task stays open and nothing lands until a person decides what happens to it.</p> : null}
-          {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
-        </header>
-
         <section className="detail-section" aria-labelledby="path-heading">
-          <h3 id="path-heading" className="section-title">Path through the Playbook</h3>
+          <h3 id="path-heading" className="section-title">Path</h3>
           {change.lastManualMove ? <ManualMoveNote move={change.lastManualMove} now={now} /> : null}
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
@@ -66,7 +65,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; decid
           {change.landings.length === 0
             ? <p className="quiet">{change.closedUnmerged
               ? "Not on any tracked branch. Its pull request was closed without merging, so nothing landed."
-              : "Not on any tracked branch yet. It shows here once its pull request merges."}</p>
+              : "Not on any tracked branch yet."}</p>
             : <ol className="path trail" aria-label="Branches the change reached, in order of arrival">
               {change.landings.map((landing, index) => <LandingStop
                 key={`${index}:${landing.branch}`}
@@ -137,7 +136,7 @@ function StoppedNote(props: { stop: StopView; now: number; canMove: boolean }) {
     <p><StatusIcon tone="stopped" /><strong>Stopped: needs a person</strong> <span className="quiet">{formatAgo(stop.atEpochMs, now)}</span></p>
     <p>{stop.reason}</p>
     {stop.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{stop.evidence}</div> : null}
-    <p className="quiet">{props.canMove ? "Nothing happens until someone passes the step, sends the change back or has it checked again below." : "Nothing happens until an admin moves it."}</p>
+    <p className="quiet">{props.canMove ? "Pass the step, send the change back or have it checked again below." : "Nothing happens until an admin moves it."}</p>
   </div>;
 }
 

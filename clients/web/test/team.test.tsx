@@ -23,6 +23,7 @@ import { createFixtureTransport } from "../src/renderer/transport/fixture/fixtur
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
 import { TemplateAgents } from "../src/renderer/ui/AddProject.js";
 import { App, teamAccessFor } from "../src/renderer/ui/App.js";
+import { Shell } from "../src/renderer/ui/Shell.js";
 import { RuntimesList, TeamView } from "../src/renderer/ui/Team.js";
 import { RunList, type TeamAccess } from "../src/renderer/ui/TeamAgent.js";
 import { ControlFailure, FakeAccessServer, ManualTimers } from "./fake-access-server.js";
@@ -220,10 +221,13 @@ describe("members and runtimes", () => {
 describe("the dashboard around it", () => {
   const state: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "reported", identity: ADMIN } };
 
-  it("offers Team in the sidebar and edits only to a full-scope connection", () => {
+  it("offers Team in the rail, its pages in the panel, and edits only to a full-scope connection", () => {
     const source = { getState: () => state, subscribe: () => () => {}, team: PORT };
     const html = renderToStaticMarkup(createElement(App, { source }));
-    for (const view of ["teamAgents", "teamMembers", "teamRuntimes"] as const) expect(html).toContain(routeHref({ view }));
+    expect(html).toContain(routeHref({ view: "teamAgents" }));
+    const team = renderToStaticMarkup(createElement(Shell, { state, route: { view: "teamMembers" }, account: undefined, offers: { addProject: false, addAgent: false }, children: null }));
+    for (const view of ["teamAgents", "teamMembers", "teamRuntimes"] as const) expect(team).toContain(`href="${routeHref({ view })}"`);
+    expect(team).not.toContain(routeHref({ view: "newTeamAgent" }));
     expect(teamAccessFor(source, state)).toMatchObject({ admin: true, connected: true });
     expect(teamAccessFor(source, { ...state, identity: { kind: "reported", identity: VIEWER } }).admin).toBe(false);
     expect(teamAccessFor(source, { ...state, identity: { kind: "unreported" } }).admin).toBe(false);

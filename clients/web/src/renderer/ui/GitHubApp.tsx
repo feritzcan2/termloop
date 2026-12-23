@@ -71,15 +71,11 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
   };
 
   return <>
-    <PageHead crumbs={[{ label: "Server" }, { label: "GitHub" }]} />
-    <div className="page-body github-app">
-      <div className="view-title team-title team-title-tools">
-        <div>
-          <h2>GitHub</h2>
-          <p className="pipeline-name">Who this server is when it reads pull requests and writes results on them.</p>
-        </div>
-        {port ? <button type="button" className="button setup-small" disabled={!connected || finishing || status.kind === "loading"} onClick={() => void check()}>Check again</button> : null}
-      </div>
+    <PageHead crumbs={[{ label: "Server" }, { label: "GitHub" }]}>
+      {port ? <button type="button" className="button" disabled={!connected || finishing || status.kind === "loading"} onClick={() => void check()}><Glyph name="again" />Check again</button> : null}
+    </PageHead>
+    <div className="settings-page">
+      <h2 className="visually-hidden">GitHub</h2>
       {error ? <p className="access-error" role="alert">{error}</p> : null}
       {connected && !admin && returned?.waiting ? <p className="access-notice" role="status">GitHub sent this browser back to finish a new App, but this device can only view. Start again from an admin device.</p> : null}
       {!port ? <StatePanel title="The GitHub connection is not available"><p>This dashboard has no server to ask.</p></StatePanel>
@@ -106,7 +102,7 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
   if (state === "notConfigured" || !app) {
     return <section className="detail-section">
       <h3 className="section-title">Personal login</h3>
-      <p>This server uses the GitHub login of the person who set it up. Results on pull requests appear under that person's name.</p>
+      <p>This server uses the GitHub login of the person who set it up, so results on pull requests appear under that name.</p>
       {admin ? <CreateApp port={props.port} connected={connected} /> : viewerHint}
     </section>;
   }
@@ -116,21 +112,21 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
   return <>
     <section className="detail-section">
       <h3 className="section-title">GitHub App</h3>
-      <p className="team-agent-name">{page ? <a href={page} target="_blank" rel="noopener noreferrer nofollow">{name}</a> : name}</p>
+      <p>{page ? <a href={page} target="_blank" rel="noopener noreferrer nofollow">{name}</a> : name}</p>
       <p className="quiet">Owned by {cleanLine(app.ownerLogin, 100)}. Its key is stored only on this server.</p>
       {install ? <p className="access-actions"><a className="button primary" href={install} target="_blank" rel="noopener noreferrer nofollow">Install on your repositories</a></p> : null}
     </section>
     <section className="detail-section">
       <h3 className="section-title">Projects</h3>
       <p className="field-hint">Where the App is not installed, the server keeps using its personal login.</p>
-      {projects.length === 0 ? <p className="quiet">No Project follows pull requests yet.</p> : <ul className="team-agents github-projects">
+      {projects.length === 0 ? <p className="quiet">No Project follows pull requests yet.</p> : <ul className="github-projects">
         {projects.map((project) => <ProjectRow key={project.projectId} project={project} />)}
       </ul>}
-      <p className="field-hint">After installing it on GitHub, check again here. It can take half a minute to show.</p>
+      <p className="field-hint">A new installation can take half a minute to show.</p>
     </section>
     {projects.some((project) => project.contentsPermission === "readOnly") ? <section className="detail-section">
       <h3 className="section-title">Letting agents push fixes</h3>
-      <p className="field-hint">On some Projects above the App may only read code, because it was created before TermLoop asked for more or its new permission was not accepted there yet. Until that changes, agents with the "Write code" permission do not start there; everything else keeps working.</p>
+      <p className="field-hint">On some Projects above the App may only read code, so agents with the "Write code" permission do not start there.</p>
       <ol className="github-steps">
         <li>On GitHub, open the App's settings{page ? <> from <a href={page} target="_blank" rel="noopener noreferrer nofollow">its page</a></> : null}, then "Permissions &amp; events".</li>
         <li>Under "Repository permissions", set Contents to "Read and write" and save.</li>
@@ -148,15 +144,13 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
 function ProjectRow(props: { project: GitHubAppProject }) {
   const { project } = props;
   const { label, tone } = INSTALLATIONS[project.installation];
-  return <li className="team-agent-row">
-    <span className="team-agent-mark" aria-hidden="true"><Glyph name="project" /></span>
-    <div className="team-agent-main">
-      <p className="team-agent-name">{cleanLine(project.projectName, 120) || "Unnamed Project"}</p>
-      {project.repository ? <p className="quiet team-agent-description">{cleanLine(project.repository, 201)}</p> : null}
+  return <li>
+    <div>
+      <p>{cleanLine(project.projectName, 120) || "Unnamed Project"} {project.repository ? <span className="quiet">{cleanLine(project.repository, 201)}</span> : null}</p>
       {project.reason ? <p className="field-hint">{REASONS[project.reason]}</p> : null}
       {project.contentsPermission ? <p className="field-hint">{project.contentsPermission === "write" ? "Contents: Read and write. Agents that write code can push here." : "Contents: Read-only. Agents that write code cannot push here yet."}</p> : null}
     </div>
-    <span className="permission-badge"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>
+    <span className="status-chip"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>
   </li>;
 }
 
@@ -182,15 +176,15 @@ function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
     else setCreation(result.value);
   };
   return <>
-    <p>With its own GitHub App, the server acts under the App's name, only on the repositories you install it on. GitHub shows you the App before it creates it, then sends you back here.</p>
+    <p>With its own GitHub App, the server acts under the App's name, only on the repositories you install it on.</p>
     <p className="field-hint">It asks for write access to code, so that agents you give the "Write code" permission can push fixes to a pull request's own branch. Nothing else uses it.</p>
     <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
       <label htmlFor={`${id}-organization`}>GitHub organization (optional)</label>
       <input id={`${id}-organization`} value={draft.organization} maxLength={GITHUB_APP_LIMITS.organization} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} aria-describedby={`${id}-organization-hint`} onChange={(event) => setDraft({ ...draft, organization: event.target.value })} />
-      <p id={`${id}-organization-hint`} className="field-hint">The organization that owns your repositories. Empty: the App belongs to your own GitHub account and can be installed only there.</p>
+      <p id={`${id}-organization-hint`} className="field-hint">The organization that owns your repositories. Empty: your own GitHub account, and installable only there.</p>
       <label htmlFor={`${id}-name`}>Name</label>
       <input id={`${id}-name`} value={draft.name} maxLength={GITHUB_APP_LIMITS.name} autoComplete="off" disabled={busy} aria-describedby={`${id}-name-hint`} onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
-      <p id={`${id}-name-hint`} className="field-hint">No other App on GitHub may have this name. If GitHub says it is taken, choose another there, or come back and start again.</p>
+      <p id={`${id}-name-hint`} className="field-hint">Must be unique on GitHub.</p>
       {error ? <p className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={!props.connected || busy} aria-busy={busy || undefined}>{busy ? "Opening GitHub…" : "Create GitHub App"}</button>
