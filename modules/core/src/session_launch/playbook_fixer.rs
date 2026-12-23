@@ -64,6 +64,7 @@ impl CoreRuntime {
         plan.playbook_fixer_context = Some(termloop_invocation::PlaybookFixerContext {
             task,
             finding,
+            job: milestone.fixer_job.clone(),
             protected_paths,
             files_max: CHANGE_FILES_MAX,
             file_max_bytes: CHANGE_FILE_MAX_BYTES,
@@ -91,6 +92,7 @@ impl AgentLaunchPlan {
     pub(super) fn runs_headless(&self) -> bool {
         self.playbook_fixer_context.is_some()
             || self.agent_work_context.is_some()
+            || matches!(self.mcp_role, AgentMcpRole::WorkflowAssistant { .. })
             || self.runs_headless_playbook_evaluator()
     }
 

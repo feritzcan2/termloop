@@ -12,6 +12,8 @@ use termloop_domain::{
 use super::playbook_templates::PR_REVIEW_CRITERIA;
 use crate::{CoreError, CoreRuntime, error::display_name, required_string, store_error};
 
+const TESTS_COVER_CRITERIA: &str = "Automated tests cover the behaviour this pull request adds or changes, its error paths included, and a bug it fixes has a test that fails without the fix. A change that needs no test, such as documentation, comments, or configuration without logic, counts as covered. Name the untested behaviour and its file.";
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum CheckKind {
@@ -43,8 +45,9 @@ struct CheckDelete {
 }
 
 /// Each maps to something TermLoop already does: the review a new Project's
-/// first step asks for, and two of its own pull request reads.
-fn built_in_checks() -> [PlaybookCheck; 3] {
+/// first step asks for, the question missing tests are written after, and two
+/// of its own pull request reads.
+pub(crate) fn built_in_checks() -> [PlaybookCheck; 4] {
     let reads = |id: &str, name: &str, kind| PlaybookCheck {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -61,6 +64,13 @@ fn built_in_checks() -> [PlaybookCheck; 3] {
             name: "PR review".to_owned(),
             content: PlaybookCheckContent::Agent {
                 question: PR_REVIEW_CRITERIA.to_owned(),
+            },
+        },
+        PlaybookCheck {
+            id: "tests-cover-the-change".to_owned(),
+            name: "Tests cover the change?".to_owned(),
+            content: PlaybookCheckContent::Agent {
+                question: TESTS_COVER_CRITERIA.to_owned(),
             },
         },
         reads(
@@ -114,7 +124,9 @@ impl CoreRuntime {
         }
         match &draft.id {
             Some(id) => refuse_built_in(&built_in, id, "changed")?,
-            None if own.len() >= PLAYBOOK_CHECKS_MAX => {
+            None if own.len() + library.map_or(0, |library| library.jobs.len())
+                >= PLAYBOOK_CHECKS_MAX =>
+            {
                 return Err(CoreError::InvalidParams(format!(
                     "a Project has at most {PLAYBOOK_CHECKS_MAX} Checks; delete one first"
                 )));

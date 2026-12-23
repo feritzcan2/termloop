@@ -104,6 +104,7 @@ pub fn agent_work_headless(
             names: &VALUES,
             values,
             team_agent: &context.team_agent,
+            job: None,
             command_timeout_seconds: context.run_environment.command_timeout_seconds,
             label: "Agent work",
         },

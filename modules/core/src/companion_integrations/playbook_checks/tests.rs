@@ -38,12 +38,13 @@ fn built_in_checks_are_offered_and_cannot_change() {
             .collect::<Vec<_>>(),
         [
             ("PR review", true),
+            ("Tests cover the change?", true),
             ("PR is merged", true),
             ("CI is green", true)
         ]
     );
     assert_eq!(checks[0]["question"], PR_REVIEW_CRITERIA);
-    assert_eq!(checks[1]["deterministicCheck"]["kind"], "pullRequestMerged");
+    assert_eq!(checks[2]["deterministicCheck"]["kind"], "pullRequestMerged");
 
     let mut edited = draft(&project, "Mine", 0);
     edited["id"] = json!("pr-review");
@@ -89,7 +90,7 @@ fn a_projects_checks_are_saved_replaced_and_deleted_at_the_expected_revision() {
     let listed = runtime
         .handle("playbookCheck.list", json!({"projectId": project}))
         .unwrap();
-    assert_eq!(listed["checks"].as_array().unwrap().len(), 4);
+    assert_eq!(listed["checks"].as_array().unwrap().len(), 5);
 
     let delete =
         |revision: u64| json!({"projectId": project, "id": id, "expectedRevision": revision});

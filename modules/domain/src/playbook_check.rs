@@ -67,18 +67,30 @@ pub struct PlaybookCheckLibrary {
     pub project_id: String,
     pub revision: u64,
     pub checks: Vec<PlaybookCheck>,
+    /// The Jobs that answer no step. They share the Checks' ids, limit, and
+    /// revision. Omitted when there are none, so a library without any is
+    /// stored exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<crate::PlaybookJob>,
 }
 
 impl PlaybookCheckLibrary {
     pub fn is_valid(&self) -> bool {
         !self.project_id.trim().is_empty()
-            && self.checks.len() <= PLAYBOOK_CHECKS_MAX
-            && self.checks.iter().enumerate().all(|(index, check)| {
-                check.is_valid()
-                    && !self.checks[..index]
-                        .iter()
-                        .any(|earlier| earlier.id == check.id)
-            })
+            && self.checks.len() + self.jobs.len() <= PLAYBOOK_CHECKS_MAX
+            && self.checks.iter().all(PlaybookCheck::is_valid)
+            && self.jobs.iter().all(crate::PlaybookJob::is_valid)
+            && self
+                .ids()
+                .enumerate()
+                .all(|(index, id)| self.ids().take(index).all(|earlier| earlier != id))
+    }
+
+    fn ids(&self) -> impl Iterator<Item = &str> {
+        self.checks
+            .iter()
+            .map(|check| check.id.as_str())
+            .chain(self.jobs.iter().map(|job| job.id.as_str()))
     }
 }
 
@@ -142,6 +154,7 @@ mod tests {
             checks: (0..count)
                 .map(|index| agent(&format!("check-{index}"), "x"))
                 .collect(),
+            jobs: Vec::new(),
         };
         assert!(library(PLAYBOOK_CHECKS_MAX).is_valid());
         assert!(!library(PLAYBOOK_CHECKS_MAX + 1).is_valid());

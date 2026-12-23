@@ -34,7 +34,9 @@ mod terminal_restore;
 mod tracker;
 pub(crate) mod verdict_publication;
 mod workflow;
+pub(crate) mod workflow_assistant;
 
+pub use configuration_version::AttributedApplication;
 pub use playbook::PlaybookApply;
 pub use steward::ProjectAssistantReset;
 pub use task_landing::PullRequestLandingUpdate;

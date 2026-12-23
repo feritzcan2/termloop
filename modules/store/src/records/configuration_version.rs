@@ -1,8 +1,9 @@
 use serde_json::json;
 use termloop_domain::{
-    CONFIGURATION_VERSIONS_PER_TARGET_MAX, ConfigurationVersion, ConfigurationVersionSelection,
-    ImproverSessionTarget, ImproverSessionTargetKind, PlaybookConfiguration, PlaybookMilestone,
-    PlaybookPipeline, RunConfiguration, StewardConfiguration, TrackerConfiguration,
+    CONFIGURATION_HISTORY_MAX, CONFIGURATION_HISTORY_MAX_BYTES, ConfigurationVersion,
+    ConfigurationVersionSelection, ImproverSessionTarget, ImproverSessionTargetKind,
+    PlaybookConfiguration, PlaybookDecisionActor, PlaybookMilestone, PlaybookPipeline,
+    RunConfiguration, StewardConfiguration, TrackerConfiguration,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -182,6 +183,89 @@ impl Store {
         let result = active.clone();
         self.commit_or_restore(previous)?;
         Ok(result)
+    }
+}
+
+/// Who applied a proposed change, and what it was.
+pub struct AttributedApplication {
+    pub applied_by: PlaybookDecisionActor,
+    pub summary: String,
+    pub also_changed: Vec<String>,
+    pub applied_at_epoch_ms: u64,
+}
+
+impl Store {
+    /// Keeps the Project's active workflow version when the next one replaces
+    /// it, so an admin can go back to it.
+    pub fn keep_active_playbook_version(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+    ) -> Result<(), StoreError> {
+        let Some(id) = active_version(&self.state, project_id, &playbook_target())
+            .filter(|version| !version.in_history)
+            .map(|version| version.id.clone())
+        else {
+            return Ok(());
+        };
+        let previous = self.state.clone();
+        for version in &mut self.state.configuration_versions {
+            version.in_history |= version.id == id;
+        }
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Records the workflow as it stands now as the version an admin applied.
+    /// A change that left the workflow alone gets a version of its own too:
+    /// it is what names the change in the history.
+    pub fn attribute_playbook_version(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+        previous_version_id: Option<&str>,
+        application: AttributedApplication,
+    ) -> Result<(), StoreError> {
+        let target = playbook_target();
+        let Some(active) = active_version(&self.state, project_id, &target).cloned() else {
+            // No workflow yet: there is nothing to go back to.
+            return Ok(());
+        };
+        let previous = self.state.clone();
+        let id = if Some(active.id.as_str()) == previous_version_id {
+            let id = termloop_platform::generate_opaque_id();
+            let sequence = newest_version(&self.state, project_id, &target)
+                .map_or(1, |version| version.sequence.saturating_add(1));
+            self.state
+                .configuration_versions
+                .push(ConfigurationVersion {
+                    id: id.clone(),
+                    sequence,
+                    ..active
+                });
+            set_active_version(&mut self.state, project_id, target.clone(), &id);
+            id
+        } else {
+            active.id
+        };
+        for version in &mut self.state.configuration_versions {
+            if version.id == id {
+                version.summary = application.summary.clone();
+                version.source_session_id = None;
+                version.created_at_epoch_ms = application.applied_at_epoch_ms.max(1);
+                version.applied_by = Some(application.applied_by.clone());
+                version.also_changed = application.also_changed.clone();
+                version.in_history = true;
+            }
+        }
+        prune_versions(&mut self.state, project_id, &target);
+        self.commit_or_restore(previous).map(|_| ())
+    }
+}
+
+fn playbook_target() -> ImproverSessionTarget {
+    ImproverSessionTarget {
+        target_kind: ImproverSessionTargetKind::Playbook,
+        target_id: None,
     }
 }
 
@@ -402,6 +486,9 @@ fn playbook_milestone_snapshot(
     if let Some(fixer) = &milestone.fixer_team_agent_id {
         snapshot["fixerTeamAgentId"] = json!(fixer);
     }
+    if let Some(job) = &milestone.fixer_job {
+        snapshot["fixerJob"] = json!(job);
+    }
     if let Some(hours) = &milestone.active_hours {
         snapshot["activeHours"] = json!(hours);
     }
@@ -554,27 +641,44 @@ fn record_version(
         summary: record.summary.to_owned(),
         source_session_id: record.source_session_id,
         created_at_epoch_ms: record.created_at_epoch_ms,
+        applied_by: None,
+        also_changed: Vec::new(),
+        in_history: false,
     };
     state.configuration_versions.push(version.clone());
     set_active_version(state, project_id, target.clone(), &version.id);
-    let mut indices = state
-        .configuration_versions
-        .iter()
-        .enumerate()
-        .filter(|(_, candidate)| candidate.project_id == project_id && candidate.target == target)
-        .map(|(index, candidate)| (index, candidate.sequence))
-        .collect::<Vec<_>>();
-    indices.sort_by_key(|(_, sequence)| *sequence);
-    let total = state
-        .configuration_versions
-        .iter()
-        .filter(|candidate| candidate.project_id == project_id && candidate.target == target)
-        .count();
-    let excess = total.saturating_sub(CONFIGURATION_VERSIONS_PER_TARGET_MAX);
-    for (index, _) in indices.into_iter().take(excess).rev() {
-        state.configuration_versions.remove(index);
-    }
+    prune_versions(state, project_id, &target);
     Some(version)
+}
+
+/// Keeps the active version and the newest ones of the history within its
+/// bounds. The active one counts among them, so a version is never dropped
+/// between saving a restore of it and selecting it.
+fn prune_versions(state: &mut CurrentState, project_id: &str, target: &ImproverSessionTarget) {
+    let active_id = active_version(state, project_id, target).map(|version| version.id.clone());
+    let mut history = state
+        .configuration_versions
+        .iter()
+        .filter(|version| {
+            version.project_id == project_id && &version.target == target && version.in_history
+        })
+        .map(|version| (version.sequence, version.id.clone(), version.content.len()))
+        .collect::<Vec<_>>();
+    history.sort_by_key(|(sequence, ..)| std::cmp::Reverse(*sequence));
+    let mut bytes = 0;
+    let kept = history
+        .into_iter()
+        .take(CONFIGURATION_HISTORY_MAX)
+        .take_while(|(_, _, length)| {
+            bytes += length;
+            bytes <= CONFIGURATION_HISTORY_MAX_BYTES
+        })
+        .map(|(_, id, _)| id)
+        .chain(active_id)
+        .collect::<Vec<_>>();
+    state.configuration_versions.retain(|version| {
+        version.project_id != project_id || &version.target != target || kept.contains(&version.id)
+    });
 }
 
 pub(crate) fn remove_configuration_target_state(

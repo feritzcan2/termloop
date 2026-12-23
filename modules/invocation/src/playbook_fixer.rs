@@ -19,6 +19,13 @@ pub(super) const PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE: PromptTemplate = PromptTemp
     ),
 };
 
+/// Added only for a step whose fixer has a Job of its own.
+pub(super) const PLAYBOOK_FIXER_JOB_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-fixer-job",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.playbook-fixer-job.md"),
+};
+
 /// The only MCP tools a fixer may call. Neither reads or answers a step.
 pub const PLAYBOOK_FIXER_MCP_TOOLS: [&str; 2] = ["playbook_run_command", "playbook_change_submit"];
 
@@ -37,6 +44,8 @@ pub struct PlaybookFixerContext {
     /// As the judge got it, with the fixer's own agent and container.
     pub task: PlaybookEvaluatorTaskContext,
     pub finding: PlaybookFixerFinding,
+    /// The step's own Job for its fixer: Project configuration.
+    pub job: Option<termloop_domain::PlaybookStepFixerJob>,
     /// Project configuration.
     pub protected_paths: Vec<String>,
     pub files_max: usize,
@@ -149,6 +158,7 @@ pub fn playbook_fixer_headless(
             names: &VALUES,
             values,
             team_agent,
+            job: context.job.as_ref(),
             command_timeout_seconds: environment.command_timeout_seconds,
             label: "Task Playbook fix",
         },
@@ -171,6 +181,7 @@ pub(super) struct ChangePrompt<'a> {
     pub(super) names: &'a [&'static str],
     pub(super) values: Vec<(&'static str, String)>,
     pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
+    pub(super) job: Option<&'a termloop_domain::PlaybookStepFixerJob>,
     pub(super) command_timeout_seconds: u32,
     pub(super) label: &'static str,
 }
@@ -212,6 +223,24 @@ pub(super) fn unattended_change_launch(
         &mut bindings,
         &mut delivered,
     )?;
+    let mut source = format!(
+        "resources/prompts/{}.md + resources/prompts/{}.md",
+        template.id, prompt.team_agent_template.id
+    );
+    if let Some(job) = prompt.job {
+        let template = &PLAYBOOK_FIXER_JOB_TEMPLATE;
+        assistant::validate_template_asset(template)?;
+        // The name is quoted, so it cannot pass for a line of the prompt.
+        let name = serde_json::to_string(&job.name).expect("strings serialize");
+        let values = [
+            ("job_name", name.as_str()),
+            ("job_instructions", job.instructions.as_str()),
+        ];
+        delivered.push_str("\n\n");
+        delivered.push_str(bind_ordered(template.body(), &values)?.trim());
+        bindings.extend(values.map(|(name, value)| (name.to_owned(), value.to_owned())));
+        source.push_str(&format!(" + resources/prompts/{}.md", template.id));
+    }
     let mut resolved = playbook_evaluation::resolve_headless_manifest(
         agent_id,
         cwd,
@@ -226,14 +255,7 @@ pub(super) fn unattended_change_launch(
                 .max(SUBMISSION_ANSWER_SECONDS),
         ),
     )?;
-    resolved.positional_message(
-        &delivered,
-        format!(
-            "resources/prompts/{}.md + resources/prompts/{}.md",
-            template.id, prompt.team_agent_template.id
-        ),
-        prompt.label,
-    )?;
+    resolved.positional_message(&delivered, source, prompt.label)?;
     resolved.set_bindings(bindings);
     resolved.add_binding("fixerTemplateRef", template.id);
     resolved.add_binding("fixerTemplateVersion", template.version.to_string());

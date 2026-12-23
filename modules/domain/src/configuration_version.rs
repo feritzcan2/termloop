@@ -7,6 +7,14 @@ pub const CONFIGURATION_VERSION_SUMMARY_MAX_BYTES: usize = 2 * 1024;
 /// whole state file is rewritten on every commit.
 pub const CONFIGURATION_VERSIONS_PER_TARGET_MAX: usize = 1;
 
+/// Snapshots kept for a target an admin changes through the workflow
+/// assistant, and how much they may hold together. The active one is kept
+/// whether or not it is among them.
+pub const CONFIGURATION_HISTORY_MAX: usize = 10;
+pub const CONFIGURATION_HISTORY_MAX_BYTES: usize = 1024 * 1024;
+/// Other things one application changed that a version names.
+pub const CONFIGURATION_VERSION_ALSO_CHANGED_MAX: usize = 40;
+
 /// The accepted configuration snapshot that is active for one target. Each row
 /// contains the complete value; its sequence still advances on every change so
 /// clients can tell a new snapshot apart from the one they last saw.
@@ -23,6 +31,16 @@ pub struct ConfigurationVersion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_session_id: Option<String>,
     pub created_at_epoch_ms: u64,
+    /// The admin who applied it, for a change the workflow assistant proposed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_by: Option<crate::PlaybookDecisionActor>,
+    /// What the same application changed outside this configuration, by
+    /// name. Restoring this version or another never undoes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_changed: Vec<String>,
+    /// Kept after another version became active, within the history bounds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_history: bool,
 }
 
 /// The currently applied snapshot for one versioned configuration target.
@@ -55,6 +73,14 @@ impl ConfigurationVersion {
             && self.summary.len() <= CONFIGURATION_VERSION_SUMMARY_MAX_BYTES
             && self.source_session_id.as_deref().is_none_or(bounded_id)
             && self.created_at_epoch_ms > 0
+            && self
+                .applied_by
+                .as_ref()
+                .is_none_or(crate::PlaybookDecisionActor::is_valid)
+            && self.also_changed.len() <= CONFIGURATION_VERSION_ALSO_CHANGED_MAX
+            && self.also_changed.iter().all(|name| {
+                !name.trim().is_empty() && name.len() <= 512 && !name.chars().any(char::is_control)
+            })
     }
 }
 
@@ -85,6 +111,9 @@ mod tests {
             summary: "Initial version".into(),
             source_session_id: None,
             created_at_epoch_ms: 1,
+            applied_by: None,
+            also_changed: Vec::new(),
+            in_history: false,
         };
         assert!(version.is_well_formed());
         version.content.clear();

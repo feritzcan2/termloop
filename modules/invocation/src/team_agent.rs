@@ -68,7 +68,7 @@ pub fn built_in_team_agents() -> Vec<TeamAgent> {
 }
 
 /// An asset's text below its `## Instructions` heading.
-fn default_instructions(template: &PromptTemplate) -> &'static str {
+pub(super) fn default_instructions(template: &PromptTemplate) -> &'static str {
     template
         .authored_body
         .split_once("## Instructions\n")

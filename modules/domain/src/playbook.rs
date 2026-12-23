@@ -99,6 +99,10 @@ pub struct PlaybookMilestone {
     /// agent blocked it. Never the agent that decides the step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixer_team_agent_id: Option<String>,
+    /// What the fixer does at this step. `None` resolves what the step's own
+    /// agent reported, and only a step with a fixer has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixer_job: Option<crate::PlaybookStepFixerJob>,
     /// The hours this step is checked in, replacing the Playbook's own
     /// window for this step. `None` follows the Playbook.
     #[serde(default)]
@@ -684,6 +688,10 @@ impl PlaybookMilestone {
                 crate::valid_team_agent_id(fixer) && self.team_agent_id.as_deref() != Some(fixer)
             })
             && self
+                .fixer_job
+                .as_ref()
+                .is_none_or(|job| self.fixer_team_agent_id.is_some() && job.is_valid())
+            && self
                 .active_hours
                 .as_ref()
                 .is_none_or(PlaybookActiveHours::is_valid)
@@ -869,6 +877,7 @@ mod tests {
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
+            fixer_job: None,
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
             on_enter: None,
@@ -1221,6 +1230,7 @@ mod tests {
         let with = |codex: Option<&str>, claude: Option<&str>| PlaybookMilestone {
             team_agent_id: None,
             fixer_team_agent_id: None,
+            fixer_job: None,
             evaluator_models: Some(PlaybookStepEvaluatorModels {
                 codex_model: codex.map(str::to_owned),
                 claude_model: claude.map(str::to_owned),

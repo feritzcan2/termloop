@@ -1,4 +1,4 @@
-use termloop_domain::{PlaybookCheck, PlaybookCheckLibrary};
+use termloop_domain::{PlaybookCheck, PlaybookCheckLibrary, PlaybookJob};
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
 
@@ -20,7 +20,8 @@ impl Store {
         check: PlaybookCheck,
         expected_revision: u64,
     ) -> Result<u64, StoreError> {
-        self.change_playbook_checks(project_id, expected_revision, |checks| {
+        self.change_playbook_checks(project_id, expected_revision, |library| {
+            let checks = &mut library.checks;
             match checks.iter_mut().find(|saved| saved.id == check.id) {
                 Some(saved) => *saved = check,
                 None => checks.push(check),
@@ -36,7 +37,8 @@ impl Store {
         id: &str,
         expected_revision: u64,
     ) -> Result<u64, StoreError> {
-        self.change_playbook_checks(project_id, expected_revision, |checks| {
+        self.change_playbook_checks(project_id, expected_revision, |library| {
+            let checks = &mut library.checks;
             let index = checks
                 .iter()
                 .position(|check| check.id == id)
@@ -46,11 +48,46 @@ impl Store {
         })
     }
 
+    /// The same for a Job that answers no step.
+    pub fn save_playbook_job(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+        job: PlaybookJob,
+        expected_revision: u64,
+    ) -> Result<u64, StoreError> {
+        self.change_playbook_checks(project_id, expected_revision, |library| {
+            match library.jobs.iter_mut().find(|saved| saved.id == job.id) {
+                Some(saved) => *saved = job,
+                None => library.jobs.push(job),
+            }
+            Ok(())
+        })
+    }
+
+    pub fn delete_playbook_job(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+        id: &str,
+        expected_revision: u64,
+    ) -> Result<u64, StoreError> {
+        self.change_playbook_checks(project_id, expected_revision, |library| {
+            let index = library
+                .jobs
+                .iter()
+                .position(|job| job.id == id)
+                .ok_or(StoreError::NotFound)?;
+            library.jobs.remove(index);
+            Ok(())
+        })
+    }
+
     fn change_playbook_checks(
         &mut self,
         project_id: &str,
         expected_revision: u64,
-        change: impl FnOnce(&mut Vec<PlaybookCheck>) -> Result<(), StoreError>,
+        change: impl FnOnce(&mut PlaybookCheckLibrary) -> Result<(), StoreError>,
     ) -> Result<u64, StoreError> {
         if !self
             .state
@@ -65,11 +102,12 @@ impl Store {
             project_id: project_id.to_owned(),
             revision: 0,
             checks: Vec::new(),
+            jobs: Vec::new(),
         });
         if library.revision != expected_revision {
             return Err(StoreError::RevisionConflict);
         }
-        change(&mut library.checks)?;
+        change(&mut library)?;
         if current.is_some_and(|current| current == library) {
             return Ok(expected_revision);
         }

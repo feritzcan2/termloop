@@ -163,7 +163,7 @@ impl CoreRuntime {
         self.save_team_agent(id, params, false)
     }
 
-    fn save_team_agent(
+    pub(crate) fn save_team_agent(
         &mut self,
         id: String,
         params: Value,

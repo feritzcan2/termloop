@@ -54,6 +54,7 @@ mod terminal_grids;
 mod terminal_plane;
 mod tracker_runtime;
 mod voice;
+mod workflow_assistant;
 
 use control::{control_upgrade, reconcile_agent_resumes_after_start};
 use core_lock::{CoreProjectionSnapshot, MonitoredMutex};
@@ -231,6 +232,9 @@ fn generated_mcp_tool_catalog()
             }
             if termloop_contract::current::MCP_PLAYBOOK_FIXER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::PlaybookFixer);
+            }
+            if termloop_contract::current::MCP_WORKFLOW_ASSISTANT_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::WorkflowAssistant);
             }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);

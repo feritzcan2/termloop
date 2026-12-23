@@ -1136,6 +1136,29 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Everyone paired reads the Jobs and the conversation with the
+        // workflow assistant; only an admin device takes part in it.
+        for method in ["playbookJob.list", "workflowAssistant.get"] {
+            assert!(scope_allows_method(ClientScope::ReadOnly, method));
+        }
+        for method in [
+            "workflowAssistant.send",
+            "workflowAssistant.cancel",
+            "workflowAssistant.apply",
+            "workflowAssistant.discard",
+            "workflowAssistant.clear",
+            "configuration.versionRestore",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         // Everyone paired sees the work people asked agents for; only an
         // admin device asks for any or cancels it.
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentWork.list"));

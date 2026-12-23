@@ -1,0 +1,128 @@
+//! The workflow assistant. Admins talk to it over the control connection;
+//! its agent answers over MCP, where nothing it can call changes a workflow.
+
+use std::sync::atomic::Ordering;
+
+use serde_json::Value;
+use termloop_contract::current::ProjectionTopic;
+use termloop_core::session_launch::AgentLaunchPlan;
+use termloop_core::{CoreError, PlaybookDecisionActor};
+
+use super::AppState;
+
+/// The only two tools of its agent.
+pub(super) const READ_TOOL: &str = "workflow_assistant_read";
+pub(super) const REPLY_TOOL: &str = "workflow_assistant_reply";
+
+/// `workflowAssistant.*` except `get`, which only reads. `actor` is who the
+/// connection belongs to.
+pub(super) async fn change(
+    method: &str,
+    params: Value,
+    actor: PlaybookDecisionActor,
+    state: &AppState,
+) -> Result<Value, CoreError> {
+    let now = termloop_platform::current_epoch_ms();
+    let mut core = state.core.lock().await;
+    let mut steward_change = None;
+    let answer = match method {
+        "workflowAssistant.send" => core.send_to_workflow_assistant(params, actor, now)?,
+        "workflowAssistant.cancel" => core.cancel_workflow_assistant(params)?,
+        "workflowAssistant.clear" => core.clear_workflow_assistant(params)?,
+        "workflowAssistant.discard" => core.discard_workflow_proposal(params)?,
+        "workflowAssistant.apply" => {
+            let (answer, effects) = core.apply_workflow_proposal(params, actor, now)?;
+            steward_change = effects.steward_change;
+            answer
+        }
+        _ => return Err(CoreError::MethodNotFound),
+    };
+    drop(core);
+    if answer["accepted"] != true {
+        return Ok(answer);
+    }
+    match method {
+        "workflowAssistant.cancel" => {
+            // Its agent is gone, or on its way, when this answers.
+            super::playbook_evaluation::reap_obsolete_evaluators(state).await;
+        }
+        "workflowAssistant.apply" => {
+            // What a step's check may report ended with the old question.
+            let core = state.core.lock().await;
+            if let Ok(mut capabilities) = state.tracker_report_capabilities.lock() {
+                capabilities.retain_current(&core, now);
+            }
+        }
+        _ => {}
+    }
+    invalidate(
+        state,
+        vec![ProjectionTopic::Playbook, ProjectionTopic::Routine],
+    )
+    .await;
+    if let Some(change) = steward_change {
+        super::steward_change::finish_steward_change(state, change).await;
+    }
+    state.tracker_runtime_wake.notify_one();
+    Ok(answer)
+}
+
+/// Ends the answers that are over and starts the ones whose turn it is.
+pub(super) async fn advance(state: &AppState) {
+    let (changed, due) = {
+        let mut core = state.core.lock().await;
+        let now = termloop_platform::current_epoch_ms();
+        let ended = core.end_finished_workflow_assistant(now);
+        let (due, changed) = core.plan_due_workflow_assistant(now);
+        (ended || changed, due)
+    };
+    if changed {
+        invalidate(state, vec![ProjectionTopic::Playbook]).await;
+    }
+    for (turn_id, plan) in due {
+        tokio::spawn(launch(state.clone(), turn_id, plan));
+    }
+}
+
+async fn launch(state: AppState, turn_id: String, plan: Box<AgentLaunchPlan>) {
+    if let Err(error) = super::agent_launch::execute_agent_launch(&state, *plan).await {
+        tracing::warn!(%error, "the workflow assistant could not start");
+        state
+            .core
+            .lock()
+            .await
+            .fail_workflow_assistant_launch(&turn_id);
+        invalidate(&state, vec![ProjectionTopic::Playbook]).await;
+    }
+    state.tracker_runtime_wake.notify_one();
+}
+
+/// Takes its agent's answer as sent. Core reads it itself, so an answer of
+/// the wrong shape counts as a correction and is told what is wrong with it.
+pub(super) async fn reply(
+    token: &str,
+    answer: Value,
+    state: &AppState,
+) -> Result<Value, CoreError> {
+    let result = state.core.lock().await.answer_workflow_assistant(
+        token,
+        answer,
+        termloop_platform::current_epoch_ms(),
+    )?;
+    invalidate(state, vec![ProjectionTopic::Playbook]).await;
+    state.tracker_runtime_wake.notify_one();
+    Ok(result)
+}
+
+async fn invalidate(state: &AppState, topics: Vec<ProjectionTopic>) {
+    let state_revision = state.core.lock().await.state_revision();
+    super::invalidation::queue_invalidation(
+        &state.invalidation_requests,
+        super::invalidation::InvalidationRequest {
+            topics,
+            state_revision,
+            observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
+        },
+    )
+    .await;
+}

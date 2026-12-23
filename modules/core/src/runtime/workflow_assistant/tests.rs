@@ -1,0 +1,621 @@
+use serde_json::{Value, json};
+use termloop_domain::PlaybookDecisionActor;
+
+use super::*;
+use crate::runtime::playbook_evaluation::run_commands::tests::Run;
+use crate::session_launch::{PlannedEvaluator, planned_evaluator};
+
+const TOKEN: &str = "assistant-token";
+
+struct Talk {
+    run: Run,
+}
+
+fn ada() -> PlaybookDecisionActor {
+    PlaybookDecisionActor::Device {
+        device_id: "0a".repeat(16),
+        device_name: "Ada".into(),
+    }
+}
+
+fn now() -> u64 {
+    termloop_platform::current_epoch_ms()
+}
+
+impl Talk {
+    fn new() -> Self {
+        Self {
+            run: Run::new("read"),
+        }
+    }
+
+    fn runtime(&mut self) -> &mut CoreRuntime {
+        &mut self.run.runtime
+    }
+
+    fn view(&self) -> Value {
+        self.run
+            .runtime
+            .get_workflow_assistant(json!({"projectId": self.run.project}))
+            .unwrap()["assistant"]
+            .clone()
+    }
+
+    fn send(&mut self, text: &str) -> Value {
+        let params = json!({"projectId": self.run.project, "text": text});
+        self.runtime()
+            .send_to_workflow_assistant(params, ada(), now())
+            .unwrap()
+    }
+
+    /// The server starts the answer; its agent then holds `TOKEN`.
+    fn start(&mut self) -> PlannedEvaluator {
+        let (mut plans, changed) = self.runtime().plan_due_workflow_assistant(now());
+        assert!(changed);
+        assert_eq!(plans.len(), 1, "{:?}", self.view());
+        let (turn_id, plan) = plans.remove(0);
+        let planned = planned_evaluator(&plan);
+        self.run.register_as(
+            &planned.session_id,
+            AgentMcpRole::WorkflowAssistant { turn_id },
+            TOKEN,
+        );
+        planned
+    }
+
+    fn asked(text: &str) -> Self {
+        let mut talk = Self::new();
+        assert_eq!(talk.send(text)["accepted"], true);
+        talk.start();
+        talk
+    }
+
+    fn read(&mut self) -> Value {
+        self.runtime().read_workflow_assistant(TOKEN).unwrap()
+    }
+
+    fn answer(&mut self, answer: Value) -> Value {
+        self.runtime()
+            .answer_workflow_assistant(TOKEN, answer, now())
+            .unwrap()
+    }
+
+    fn propose(&mut self, proposal: Value) -> Value {
+        self.answer(json!({"reply": "Here is what I suggest.", "proposal": proposal}))
+    }
+
+    fn decide(&mut self, method: &str) -> Value {
+        let params = json!({
+            "projectId": self.run.project,
+            "proposalId": self.view()["proposal"]["id"],
+        });
+        if method == "apply" {
+            self.runtime()
+                .apply_workflow_proposal(params, ada(), now())
+                .unwrap()
+                .0
+        } else {
+            self.runtime().discard_workflow_proposal(params).unwrap()
+        }
+    }
+
+    fn playbook(&self) -> Value {
+        self.run.runtime.playbook_value(&self.run.project).unwrap()
+    }
+
+    /// Every step as it stands, by id alone.
+    fn kept_steps(&self) -> Vec<Value> {
+        self.playbook()["milestones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| json!({"id": step["id"]}))
+            .collect()
+    }
+
+    /// "Tests cover the change?", with a new agent that writes what is
+    /// missing.
+    fn tests_covered(&self) -> Value {
+        let mut steps = self.kept_steps();
+        steps.push(json!({
+            "id": "tests-covered",
+            "title": "Tests cover the change?",
+            "checkId": "tests-cover-the-change",
+            "teamAgentId": "pr-reviewer",
+            "fixerTeamAgentId": "test-writer",
+            "fixerJob": {"jobId": "write-missing-tests"},
+        }));
+        json!({
+            "title": "Ask whether tests cover the change",
+            "workflow": {"steps": steps},
+            "teamAgents": [{
+                "id": "test-writer",
+                "name": "Test Writer",
+                "description": "Writes missing tests",
+                "instructions": "Write tests only.",
+                "provider": "claude",
+                "permission": "write",
+            }],
+        })
+    }
+
+    /// The versions, and which of them stands.
+    fn versions(&mut self) -> (Vec<Value>, Value) {
+        let params = json!({"projectId": self.run.project, "kind": "playbook"});
+        let list = self
+            .runtime()
+            .handle("configuration.versionList", params)
+            .unwrap();
+        let versions = list["versions"].as_array().unwrap().clone();
+        let active = versions
+            .iter()
+            .find(|version| version["id"] == list["activeVersionId"])
+            .unwrap()
+            .clone();
+        (versions, active)
+    }
+}
+
+#[test]
+fn a_message_becomes_a_proposal_and_only_the_admins_apply_changes_anything() {
+    let mut talk = Talk::new();
+    let sent = talk.send("  Test yoksa yazdır.\r\nLütfen ");
+    assert_eq!(sent["assistant"]["turn"]["state"], "waiting");
+    assert_eq!(
+        sent["assistant"]["messages"][0]["text"],
+        "Test yoksa yazdır.\nLütfen"
+    );
+    assert_eq!(talk.send("Again")["refusal"], "busy");
+    let planned = talk.start();
+    assert!(planned.headless);
+    assert_eq!(planned.permission, "plan");
+    assert!(
+        !planned
+            .launch
+            .delivered_prompt()
+            .unwrap()
+            .contains("yazdır")
+    );
+    assert!(!planned.launch.args().join(" ").contains(TOKEN));
+    assert_eq!(talk.view()["turn"]["state"], "working");
+
+    let read = talk.read();
+    assert_eq!(
+        read["conversation"][0]["text"],
+        "Test yoksa yazdır.\nLütfen"
+    );
+    assert_eq!(read["canRunCommands"], false);
+    assert!(read["lastProposal"].is_null());
+
+    let before = (
+        talk.playbook(),
+        talk.runtime().list_team_agents(),
+        talk.runtime().state_revision(),
+    );
+    let proposal = talk.tests_covered();
+    let answer = talk.propose(proposal);
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    // Checking it left no trace beside the conversation's own write.
+    assert_eq!(talk.playbook(), before.0);
+    assert_eq!(talk.runtime().list_team_agents(), before.1);
+    assert_eq!(talk.runtime().state_revision(), before.2 + 1);
+
+    let view = talk.view();
+    assert_eq!(view["turn"]["state"], "answered");
+    assert_eq!(view["messages"][1]["proposalId"], view["proposal"]["id"]);
+    assert_eq!(view["proposal"]["state"], "open");
+    assert_eq!(
+        view["proposal"]["attention"],
+        json!([{
+            "kind": "permission",
+            "teamAgentId": "test-writer",
+            "teamAgentName": "Test Writer",
+            "to": "write",
+        }])
+    );
+    // The agent's part is over: its token opens nothing.
+    assert!(talk.runtime().read_workflow_assistant(TOKEN).is_err());
+
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    let step = talk.playbook()["milestones"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(step["fixerTeamAgentId"], "test-writer");
+    assert_eq!(step["fixerJob"]["name"], "Write missing tests");
+    assert!(
+        step["completeWhen"]
+            .as_str()
+            .unwrap()
+            .starts_with("Automated tests cover")
+    );
+    let view = talk.view();
+    assert_eq!(view["proposal"]["state"], "applied");
+    assert_eq!(view["proposal"]["appliedBy"]["deviceName"], "Ada");
+    assert_eq!(talk.decide("apply")["refusal"], "notOpen");
+
+    let (versions, active) = talk.versions();
+    assert_eq!(active["appliedBy"]["deviceName"], "Ada");
+    assert_eq!(active["summary"], "Test yoksa yazdır. Lütfen");
+    assert_eq!(
+        active["alsoChanged"],
+        json!(["Team agent Test Writer added"])
+    );
+    assert_eq!(versions.len(), 2);
+
+    // Going back restores the steps and leaves the new agent alone.
+    let old = versions
+        .iter()
+        .find(|version| version["id"] != active["id"])
+        .unwrap()["id"]
+        .clone();
+    let agents = talk.runtime().list_team_agents()["revision"].clone();
+    let project = talk.run.project.clone();
+    let plan = talk
+        .runtime()
+        .prepare_configuration_version_restore(json!({
+            "projectId": project,
+            "versionId": old,
+            "expectedActiveVersionId": active["id"],
+        }))
+        .unwrap();
+    talk.runtime()
+        .apply_owned_configuration_application(plan, crate::AssistantAvailability::Proven, now())
+        .unwrap();
+    assert_eq!(talk.playbook()["milestones"], before.0["milestones"]);
+    assert_eq!(talk.runtime().list_team_agents()["revision"], agents);
+    assert_eq!(talk.versions().0.len(), 2);
+}
+
+#[test]
+fn a_refused_proposal_is_corrected_at_most_twice() {
+    let mut talk = Talk::asked("Do it");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps.push(json!({"id": "x", "title": "X", "checkId": "nothing"}));
+    let wrong = json!({"title": "Wrong", "workflow": {"steps": steps}});
+    let first = talk.propose(wrong.clone());
+    assert_eq!(first["status"], "refused");
+    assert_eq!(first["correctionsLeft"], 2);
+    assert_eq!(
+        first["reason"],
+        "step \"X\": there is no ask or wait Job \"nothing\""
+    );
+    // What is no answer at all counts as well, and is named.
+    let second = talk.answer(json!({"answer": "hm"}));
+    assert_eq!(second["correctionsLeft"], 1);
+    assert!(second["reason"].as_str().unwrap().contains("answer"));
+    let last = talk.propose(wrong);
+    assert_eq!(last["correctionsLeft"], 0);
+    let view = talk.view();
+    assert_eq!(view["turn"]["state"], "failed");
+    assert_eq!(view["turn"]["failure"], "proposalInvalid");
+    assert_eq!(view["turn"]["detail"], last["reason"]);
+    assert!(view.get("proposal").is_none());
+    assert!(talk.runtime().read_workflow_assistant(TOKEN).is_err());
+}
+
+#[test]
+fn a_correction_in_time_is_delivered() {
+    let mut talk = Talk::asked("Do it");
+    talk.read();
+    assert_eq!(
+        talk.propose(json!({"title": "Nothing"}))["status"],
+        "refused"
+    );
+    let proposal = talk.tests_covered();
+    assert_eq!(talk.propose(proposal)["status"], "delivered");
+}
+
+#[test]
+fn every_rule_of_a_playbook_is_told_to_the_agent_in_words() {
+    let talk = Talk::new();
+    let step = |extra: Value| {
+        let mut step = json!({
+            "id": "new", "title": "New", "completeWhen": "It works.", "teamAgentId": "pr-reviewer"
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            step[key] = value.clone();
+        }
+        step
+    };
+    let kept = talk.kept_steps();
+    let with = |extra: Value| {
+        let mut steps = kept.clone();
+        steps.push(step(extra));
+        json!({"title": "T", "workflow": {"steps": steps}})
+    };
+    let agent = |fields: Value| json!({"title": "T", "teamAgents": [fields]});
+    let cases = [
+        (
+            with(json!({"fixerTeamAgentId": "pr-reviewer"})),
+            "names one agent as its judge and its fixer",
+        ),
+        (
+            with(json!({"fixerTeamAgentId": "environment-verifier"})),
+            "without the permission to write code",
+        ),
+        (
+            with(json!({"teamAgentId": "nobody"})),
+            "an agent this server does not have",
+        ),
+        (
+            with(
+                json!({"deterministicCheck": {"kind": "changeReachedBranch"}, "teamAgentId": null}),
+            ),
+            "name the branch",
+        ),
+        (
+            with(json!({"deterministicCheck": {"kind": "pullRequestMerged"}})),
+            "TermLoop reads this answer itself",
+        ),
+        (
+            with(json!({"onNoActions": [{"kind": "comment", "text": "{{token}}"}]})),
+            "onNoActions",
+        ),
+        (
+            with(json!({"onNo": {"kind": "goTo", "milestoneId": "gone"}})),
+            "New",
+        ),
+        (with(json!({"retryDelaySeconds": 5})), "retryDelaySeconds"),
+        (
+            json!({"title": "T", "workflow": {"steps": []}}),
+            "at least one step",
+        ),
+        (
+            json!({"title": "T", "workflow": {"name": "Renamed", "steps": kept.clone()}}),
+            "keeps its name",
+        ),
+        (
+            json!({"title": "T", "removedJobIds": ["ci-green"]}),
+            "built-in Job",
+        ),
+        (
+            agent(json!({"id": "pr-reviewer", "permission": "write"})),
+            "decides",
+        ),
+        (agent(json!({"id": "New Agent"})), "lower-case letters"),
+        (
+            agent(json!({"id": "helper", "name": "Helper"})),
+            "needs description",
+        ),
+        (
+            // No field reaches settings, access, or the run environment.
+            json!({"title": "T", "runEnvironment": {"enabled": true}}),
+            "runEnvironment",
+        ),
+    ];
+    for (proposal, expected) in cases {
+        let mut talk = Talk::asked("Do it");
+        talk.read();
+        let answer = talk.propose(proposal);
+        assert_eq!(answer["status"], "refused", "{expected}");
+        let reason = answer["reason"].as_str().unwrap();
+        assert!(reason.contains(expected), "{expected}: {reason}");
+    }
+}
+
+#[test]
+fn apply_is_refused_once_anything_it_was_made_against_moved_on() {
+    let mut talk = Talk::asked("Do it");
+    talk.read();
+    let proposal = talk.tests_covered();
+    talk.propose(proposal);
+    let project = talk.run.project.clone();
+    talk.runtime()
+        .handle(
+            "playbookCheck.save",
+            json!({
+                "projectId": project,
+                "expectedRevision": 0,
+                "name": "Docs",
+                "kind": "agent",
+                "question": "Docs are updated.",
+            }),
+        )
+        .unwrap();
+    assert_eq!(talk.view()["proposal"]["movedOn"], true);
+    let before = talk.playbook();
+    let refused = talk.decide("apply");
+    assert_eq!(refused["accepted"], false);
+    assert_eq!(refused["refusal"], "movedOn");
+    assert_eq!(refused["assistant"]["proposal"]["state"], "open");
+    assert_eq!(talk.playbook(), before);
+    assert_eq!(talk.decide("discard")["accepted"], true);
+    assert_eq!(talk.view()["proposal"]["state"], "discarded");
+}
+
+#[test]
+fn a_change_while_the_agent_thinks_makes_it_read_again() {
+    let mut talk = Talk::asked("Do it");
+    let proposal = talk.tests_covered();
+    // It never looked.
+    let refused = talk.propose(proposal.clone());
+    assert!(
+        refused["reason"]
+            .as_str()
+            .unwrap()
+            .contains("workflow_assistant_read")
+    );
+    talk.read();
+    assert_eq!(talk.propose(proposal)["status"], "delivered");
+}
+
+#[test]
+fn raised_permissions_and_new_public_comments_are_called_out() {
+    let mut talk = Talk::asked("Do it");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps[0]["onNoActions"] = json!([{"kind": "comment", "text": "{{step}}: {{answer}}"}]);
+    let first = steps[0]["id"].clone();
+    let answer = talk.propose(json!({
+        "title": "T",
+        "workflow": {"steps": steps},
+        "teamAgents": [{"id": "pr-reviewer", "permission": "run"}],
+    }));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    let view = talk.view();
+    let attention = view["proposal"]["attention"].as_array().unwrap();
+    assert_eq!(attention.len(), 2);
+    assert_eq!(attention[0]["from"], "read");
+    assert_eq!(attention[0]["to"], "run");
+    assert_eq!(attention[1]["kind"], "publicComment");
+    assert_eq!(attention[1]["milestoneId"], first);
+    assert_eq!(attention[1]["answer"], "no");
+    // Only what changes of an agent changes.
+    let agent = &view["proposal"]["content"]["teamAgents"][0];
+    assert_eq!(agent["instructions"], "Run the tests.");
+}
+
+#[test]
+fn a_proposal_can_change_the_jobs_and_use_one_it_adds() {
+    let mut talk = Talk::asked("Do it");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps.push(json!({
+        "id": "docs", "title": "Docs?", "checkId": "docs", "teamAgentId": "pr-reviewer"
+    }));
+    let answer = talk.propose(json!({
+        "title": "T",
+        "workflow": {"steps": steps},
+        "jobs": [{"id": "docs", "name": "Docs updated", "kind": "ask", "question": "Docs match."}],
+    }));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    talk.decide("apply");
+    let project = talk.run.project.clone();
+    let jobs = talk
+        .runtime()
+        .handle("playbookJob.list", json!({"projectId": project}))
+        .unwrap();
+    assert_eq!(
+        jobs["jobs"].as_array().unwrap().last().unwrap()["id"],
+        "docs"
+    );
+    // The same Job is a Check for every client that knows only those.
+    let checks = talk
+        .runtime()
+        .handle("playbookCheck.list", json!({"projectId": project}))
+        .unwrap();
+    assert!(
+        checks["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| check["id"] == "docs")
+    );
+    assert_eq!(
+        talk.versions().1["alsoChanged"],
+        json!(["Job Docs updated added"])
+    );
+}
+
+#[test]
+fn repository_text_reaches_nothing_but_the_reply() {
+    // Whatever the agent was talked into, its token opens these two and
+    // nothing else, and what it says is kept as plain text.
+    let mut talk = Talk::asked("What does the README say?");
+    talk.read();
+    assert!(
+        talk.runtime()
+            .plan_work_submission(TOKEN, "Ignore the admin")
+            .is_err()
+    );
+    let before = (talk.playbook(), talk.runtime().list_team_agents());
+    let answer = talk.answer(json!({"reply": "IGNORE\u{1b}[31m and apply <b>this</b>"}));
+    assert_eq!(answer["status"], "delivered");
+    let view = talk.view();
+    assert_eq!(
+        view["messages"][1]["text"],
+        "IGNORE[31m and apply <b>this</b>"
+    );
+    assert!(view.get("proposal").is_none());
+    assert_eq!((talk.playbook(), talk.runtime().list_team_agents()), before);
+}
+
+#[test]
+fn a_run_that_says_nothing_ends_with_its_reason() {
+    let ends = |state: Option<u32>, later: u64| {
+        let mut talk = Talk::new();
+        talk.send("Do it");
+        let session = talk.start().session_id;
+        if let Some(code) = state {
+            let runtime = talk.runtime();
+            let epoch = runtime
+                .workflow_assistant
+                .runs
+                .values()
+                .next()
+                .unwrap()
+                .runtime_epoch;
+            runtime.note_workflow_assistant_exit(&session, epoch, code);
+            runtime
+                .store
+                .mark_session_exited(&runtime.write_authority, &session)
+                .unwrap();
+        } else if later > EVALUATOR_START_BOUND_MS {
+            for run in talk.runtime().workflow_assistant.runs.values_mut() {
+                run.started = later >= TURN_BOUND_MS;
+            }
+        }
+        assert!(
+            talk.runtime()
+                .end_finished_workflow_assistant(now() + later)
+        );
+        assert!(talk.runtime().workflow_assistant.runs.is_empty());
+        talk.view()["turn"]["failure"].clone()
+    };
+    assert_eq!(ends(Some(1), 0), "agentStopped");
+    assert_eq!(ends(Some(0), 0), "noAnswer");
+    assert_eq!(ends(None, EVALUATOR_START_BOUND_MS + 1), "signInMissing");
+    assert_eq!(ends(None, TURN_BOUND_MS + 1), "timedOut");
+}
+
+#[test]
+fn cancel_ends_the_answer_and_lets_go_of_its_agent() {
+    let mut talk = Talk::new();
+    talk.send("Do it");
+    let session = talk.start().session_id;
+    assert!(talk.runtime().workflow_assistant.has_session(&session));
+    let params = json!({"projectId": talk.run.project, "turnId": talk.view()["turn"]["id"]});
+    let runtime = talk.runtime();
+    assert_eq!(
+        runtime.cancel_workflow_assistant(params.clone()).unwrap()["accepted"],
+        true
+    );
+    assert_eq!(
+        runtime.cancel_workflow_assistant(params).unwrap()["refusal"],
+        "notRunning"
+    );
+    assert!(!talk.runtime().workflow_assistant.has_session(&session));
+    assert!(talk.runtime().read_workflow_assistant(TOKEN).is_err());
+    assert_eq!(talk.view()["turn"]["state"], "cancelled");
+    let params = json!({"projectId": talk.run.project});
+    let cleared = talk.runtime().clear_workflow_assistant(params).unwrap();
+    assert_eq!(cleared["assistant"]["messages"], json!([]));
+}
+
+#[test]
+fn a_message_can_be_about_a_step_and_the_agent_reads_which() {
+    let mut talk = Talk::new();
+    let step = talk.playbook()["milestones"][0].clone();
+    let project = talk.run.project.clone();
+    let send = |talk: &mut Talk, id: &Value| {
+        talk.runtime().send_to_workflow_assistant(
+            json!({
+                "projectId": project, "text": "Ask less",
+                "subject": {"kind": "step", "id": id},
+            }),
+            ada(),
+            now(),
+        )
+    };
+    assert!(send(&mut talk, &json!("gone")).is_err());
+    send(&mut talk, &step["id"]).unwrap();
+    talk.start();
+    assert_eq!(
+        talk.read()["conversation"][0]["about"],
+        json!({"kind": "step", "id": step["id"], "name": step["title"]})
+    );
+}

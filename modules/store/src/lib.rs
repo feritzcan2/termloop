@@ -6,9 +6,12 @@ mod provider_cache;
 mod records;
 
 pub use records::{
-    PlaybookApply, ProjectAssistantReset, PullRequestLandingUpdate, TaskSourceRemoteUpdate,
+    AttributedApplication, PlaybookApply, ProjectAssistantReset, PullRequestLandingUpdate,
+    TaskSourceRemoteUpdate,
 };
+mod transaction;
 mod validation;
+pub use transaction::StoreTransaction;
 
 pub use provider_cache::{
     CachedPullRequest, ProviderCacheFailure, ProviderCacheHandle, ProviderCacheRow,
@@ -148,6 +151,10 @@ struct CurrentState {
     /// when there was none, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     agent_work: Vec<termloop_domain::AgentWorkRecord>,
+    /// Admins' conversations about their Project's workflow. Omitted when
+    /// there is none, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    workflow_assistant_conversations: Vec<termloop_domain::WorkflowAssistantConversation>,
     #[serde(default)]
     provisioning_operations: Vec<WorktreeProvisioningOperation>,
     #[serde(default)]
@@ -258,6 +265,7 @@ impl Default for CurrentState {
             playbook_fixer_runs: vec![],
             playbook_action_runs: vec![],
             agent_work: vec![],
+            workflow_assistant_conversations: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
             cleanup_operations: vec![],
@@ -301,6 +309,8 @@ pub struct Store {
     path: PathBuf,
     state: CurrentState,
     persisted_bytes: usize,
+    /// Writes stay in memory until `commit_transaction`.
+    in_transaction: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -418,6 +428,7 @@ impl Store {
             path,
             state,
             persisted_bytes,
+            in_transaction: false,
         };
         if migrated {
             store.persisted_bytes =
@@ -564,6 +575,9 @@ impl Store {
             return Err(StoreError::InvalidState { rule });
         }
         self.state.revision += 1;
+        if self.in_transaction {
+            return Ok(self.state.revision);
+        }
         self.persisted_bytes = persist_state(&self.path, &self.state, self.persisted_bytes)?;
         Ok(self.state.revision)
     }

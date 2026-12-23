@@ -1937,6 +1937,20 @@ async fn dispatch_inner(
                 let requested_by = connection_actor(state, remote_device_id);
                 super::super::agent_work::start(request.params, requested_by, state).await
             }
+            "workflowAssistant.send"
+            | "workflowAssistant.cancel"
+            | "workflowAssistant.apply"
+            | "workflowAssistant.discard"
+            | "workflowAssistant.clear" => {
+                let actor = connection_actor(state, remote_device_id);
+                super::super::workflow_assistant::change(
+                    &request.method,
+                    request.params,
+                    actor,
+                    state,
+                )
+                .await
+            }
             "agentWork.cancel" => {
                 super::super::agent_work::cancel(request.params, state).await
             }

@@ -18,6 +18,7 @@ fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMil
         evaluator_models: None,
         team_agent_id: None,
         fixer_team_agent_id: None,
+        fixer_job: None,
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,

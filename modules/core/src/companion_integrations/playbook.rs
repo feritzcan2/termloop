@@ -11,9 +11,9 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use termloop_domain::{
     PlaybookActiveHours, PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookGateKind,
-    PlaybookMilestone, PlaybookPipeline, PlaybookStepAction, PlaybookStepProgress,
-    PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode, StewardConfiguration,
-    TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus, TrackerConfiguration,
+    PlaybookMilestone, PlaybookPipeline, PlaybookStepAction, PlaybookStepFixerJob,
+    PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode,
+    StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus, TrackerConfiguration,
 };
 use termloop_store::PlaybookApply;
 
@@ -66,7 +66,7 @@ fn draft_display_text(draft: &PlaybookUpdateDraft) -> Result<(), CoreError> {
 }
 
 /// Tells a present `null` apart from an absent field.
-fn present_value<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+pub(crate) fn present_value<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
@@ -113,6 +113,13 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent for every step without a fixer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) fixer_team_agent_id: Option<String>,
+    /// Absent keeps the stored step's while it has a fixer; `null` removes it.
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) fixer_job: Option<Option<PlaybookStepFixerJob>>,
     /// Absent for every step that follows the Playbook's hours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) active_hours: Option<PlaybookActiveHours>,
@@ -475,11 +482,14 @@ impl CoreRuntime {
                 draft.expected_revision,
             )
             .map_err(store_error)?;
-        for routine_id in delete_routine_ids {
-            self.tracker_runtime.remove_tracker(&routine_id);
-        }
-        for routine_id in changed_routine_ids {
-            self.tracker_runtime.cancel_tracker_check(&routine_id);
+        // Trying a proposed change leaves the checks that run alone.
+        if !self.workflow_assistant.is_trying() {
+            for routine_id in delete_routine_ids {
+                self.tracker_runtime.remove_tracker(&routine_id);
+            }
+            for routine_id in changed_routine_ids {
+                self.tracker_runtime.cancel_tracker_check(&routine_id);
+            }
         }
         Ok(json!({
             "playbook": playbook_projection(&configuration, self.store.tracker_configurations())?,
@@ -768,7 +778,7 @@ impl CoreRuntime {
         }))
     }
 
-    fn playbook_value(&self, project_id: &str) -> Result<Value, CoreError> {
+    pub(crate) fn playbook_value(&self, project_id: &str) -> Result<Value, CoreError> {
         self.store
             .playbook_for_project(project_id)
             .map(|playbook| playbook_projection(playbook, self.store.tracker_configurations()))
@@ -911,6 +921,11 @@ fn materialize_pipeline(
             evaluator_models: draft.evaluator_models.clone(),
             team_agent_id: draft.team_agent_id.clone(),
             fixer_team_agent_id: draft.fixer_team_agent_id.clone(),
+            fixer_job: match &draft.fixer_job {
+                Some(job) => job.clone(),
+                None => current_milestone.and_then(|step| step.fixer_job.clone()),
+            }
+            .filter(|_| draft.fixer_team_agent_id.is_some()),
             active_hours: draft.active_hours.clone(),
             steward_delivery: draft.steward_delivery,
             on_enter: draft.on_enter.clone(),
@@ -1080,6 +1095,9 @@ fn playbook_projection(
         }
         if let Some(fixer) = &value.fixer_team_agent_id {
             projected["fixerTeamAgentId"] = json!(fixer);
+        }
+        if let Some(job) = &value.fixer_job {
+            projected["fixerJob"] = json!(job);
         }
         // The schema has no null for `onEnter`: a step without one omits it.
         if let Some(on_enter) = &value.on_enter {

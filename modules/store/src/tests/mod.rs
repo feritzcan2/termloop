@@ -178,3 +178,4 @@ mod task_branch;
 mod task_source;
 mod team_agent;
 mod workflow;
+mod workflow_assistant;

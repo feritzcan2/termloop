@@ -97,6 +97,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::agent_work::records_are_invalid,
     ),
     (
+        "workflow assistant",
+        super::records::workflow_assistant::conversations_are_invalid,
+    ),
+    (
         "project run environments",
         super::records::project_run_environment::environments_are_invalid,
     ),
@@ -283,7 +287,9 @@ fn task_and_worktree_records_are_invalid(state: &CurrentState) -> bool {
 }
 
 fn configuration_versions_are_invalid(state: &CurrentState) -> bool {
-    use termloop_domain::{CONFIGURATION_VERSIONS_PER_TARGET_MAX, ImproverSessionTargetKind};
+    use termloop_domain::{
+        CONFIGURATION_HISTORY_MAX, CONFIGURATION_VERSIONS_PER_TARGET_MAX, ImproverSessionTargetKind,
+    };
 
     let target_exists = |project_id: &str, target: &termloop_domain::ImproverSessionTarget| {
         if !state
@@ -347,7 +353,7 @@ fn configuration_versions_are_invalid(state: &CurrentState) -> bool {
                                 && candidate.target == version.target
                         })
                         .count()
-                        > CONFIGURATION_VERSIONS_PER_TARGET_MAX
+                        > CONFIGURATION_VERSIONS_PER_TARGET_MAX + CONFIGURATION_HISTORY_MAX
             });
     let selections_are_invalid = state
         .configuration_version_selections

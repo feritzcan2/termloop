@@ -80,6 +80,7 @@ pub use runtime::playbook_fixer::{
     sweep_fixer_commits,
 };
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
+pub use runtime::workflow_assistant::WorkflowAssistantEffects;
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,
@@ -234,6 +235,7 @@ pub struct CoreRuntime {
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
+    pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
@@ -759,6 +761,9 @@ impl CoreRuntime {
         store
             .settle_agent_work_on_restart(&write_authority, termloop_platform::current_epoch_ms())
             .map_err(store_error)?;
+        store
+            .settle_workflow_assistant_on_restart(&write_authority)
+            .map_err(store_error)?;
         let provider_cache = store.open_provider_cache().map_err(store_error)?;
         let (agent_runtime_sender, agent_runtime_signals) = std::sync::mpsc::channel();
         let (ask_to_requests, ask_to_by_source, ask_to_conversations) =
@@ -772,6 +777,7 @@ impl CoreRuntime {
             playbook_evaluation: Default::default(),
             playbook_fixer: Default::default(),
             agent_work: Default::default(),
+            workflow_assistant: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:
@@ -1003,6 +1009,7 @@ impl CoreRuntime {
         let capability_runtime_epoch = capability.runtime_epoch;
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, capability_runtime_epoch, next.state);
+        self.observe_workflow_assistant_turn(session_id, capability_runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(
                 session_id,
@@ -1352,6 +1359,7 @@ impl CoreRuntime {
         capability.last_notification_type = None;
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, runtime_epoch, next.state);
+        self.observe_workflow_assistant_turn(session_id, runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(session_id, runtime_epoch, next.sequence)?
         } else {

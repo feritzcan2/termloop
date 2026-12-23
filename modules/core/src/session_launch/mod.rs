@@ -7,6 +7,7 @@ pub(crate) mod agent_work;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 mod unattended_playbook_evaluator;
+mod workflow_assistant;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
 mod agent_library;
 mod workflow_creator;
@@ -263,6 +264,11 @@ pub enum AgentMcpRole {
     AgentWork {
         run_id: String,
     },
+    /// Answers one message about a Project's workflow. It can read the
+    /// conversation and answer it, and change nothing.
+    WorkflowAssistant {
+        turn_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -297,6 +303,9 @@ impl AgentMcpRole {
             Self::PlaybookFixer { .. } | Self::AgentWork { .. } => {
                 termloop_invocation::AgentMcpProfile::PlaybookFixer
             }
+            Self::WorkflowAssistant { .. } => {
+                termloop_invocation::AgentMcpProfile::WorkflowAssistant
+            }
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -311,7 +320,8 @@ impl AgentMcpRole {
             | Self::Helper { .. }
             | Self::PlaybookEvaluator { .. }
             | Self::PlaybookFixer { .. }
-            | Self::AgentWork { .. } => AgentResumeLane::Ordinary,
+            | Self::AgentWork { .. }
+            | Self::WorkflowAssistant { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -1872,6 +1882,7 @@ impl CoreRuntime {
         self.revalidate_playbook_evaluator_launch(plan)?;
         self.revalidate_playbook_fixer_launch(plan)?;
         self.revalidate_agent_work_launch(plan)?;
+        self.revalidate_workflow_assistant_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2021,6 +2032,13 @@ impl CoreRuntime {
             )
         } else if matches!(&plan.mcp_role, AgentMcpRole::AgentWork { .. }) {
             agent_work::agent_work_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::WorkflowAssistant { .. }) {
+            workflow_assistant::workflow_assistant_launch(
                 plan,
                 conversation,
                 observation,

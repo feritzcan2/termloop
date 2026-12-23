@@ -29,7 +29,7 @@ impl CoreRuntime {
     /// The agent and launch selection a Project already names for its own
     /// work, in order: its Task automation agent, then its Steward's agent.
     /// The first that can run an evaluator wins; a provider is never guessed.
-    fn unattended_evaluator_agent(
+    pub(crate) fn unattended_evaluator_agent(
         &self,
         project_id: &str,
     ) -> Option<(String, AgentLaunchSelection)> {

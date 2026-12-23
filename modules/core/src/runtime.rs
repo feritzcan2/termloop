@@ -3,6 +3,7 @@
 mod agent_accounts;
 mod agent_attention;
 pub(crate) mod agent_work;
+pub(crate) mod workflow_assistant;
 pub use agent_accounts::AgentAccountSwitchPlan;
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
@@ -126,6 +127,8 @@ impl CoreRuntime {
             "teamAgent.create" => self.create_team_agent(params),
             "teamAgent.update" => self.update_team_agent(params),
             "teamAgent.delete" => self.delete_team_agent(params),
+            "playbookJob.list" => self.list_playbook_jobs(params),
+            "workflowAssistant.get" => self.get_workflow_assistant(params),
             "agentWork.list" => self.list_agent_work(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),

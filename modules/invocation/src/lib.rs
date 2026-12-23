@@ -10,6 +10,7 @@ mod personal_agent;
 mod playbook_evaluation;
 mod playbook_fixer;
 mod profiles;
+mod workflow_assistant;
 pub use agent_work::{AgentWorkContext, agent_work_headless};
 pub use ci_results::{
     PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
@@ -28,6 +29,10 @@ pub use playbook_evaluation::{
 };
 pub use playbook_fixer::{
     PLAYBOOK_FIXER_MCP_TOOLS, PlaybookFixerContext, PlaybookFixerFinding, playbook_fixer_headless,
+};
+pub use workflow_assistant::{
+    BuiltInJobInstructions, WORKFLOW_ASSISTANT_MCP_TOOLS, built_in_job_instructions,
+    workflow_assistant_headless,
 };
 mod project_workflow;
 mod run_environment;
@@ -326,6 +331,10 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
+        playbook_fixer::PLAYBOOK_FIXER_JOB_TEMPLATE,
+        workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
+        workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
+        workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         agent_work::AGENT_WORK_TEMPLATE,
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,

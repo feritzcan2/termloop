@@ -187,6 +187,9 @@ impl Store {
             .agent_work
             .retain(|work| work.project_id != project_id);
         self.state
+            .workflow_assistant_conversations
+            .retain(|conversation| conversation.project_id != project_id);
+        self.state
             .project_task_automation_configurations
             .retain(|configuration| configuration.project_id != project_id);
         self.state

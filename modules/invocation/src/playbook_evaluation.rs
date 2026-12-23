@@ -390,6 +390,38 @@ pub(super) fn resolve_headless_manifest(
     approved_tools: &[&str],
     mcp_tool_timeout_seconds: Option<u32>,
 ) -> Result<ResolvedLaunchManifest, InvocationError> {
+    resolve_headless_manifest_with(
+        termloop_launch::ClaudePrintPolicy {
+            tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
+            allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
+            denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
+        },
+        agent_id,
+        cwd,
+        selection,
+        conversation,
+        observation,
+        mcp,
+        managed_worktree,
+        approved_tools,
+        mcp_tool_timeout_seconds,
+    )
+}
+
+/// The same with a Claude policy of the caller's own.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn resolve_headless_manifest_with(
+    claude_policy: termloop_launch::ClaudePrintPolicy<'_>,
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    managed_worktree: bool,
+    approved_tools: &[&str],
+    mcp_tool_timeout_seconds: Option<u32>,
+) -> Result<ResolvedLaunchManifest, InvocationError> {
     if selection.permission != "plan" {
         return Err(InvocationError::UnsupportedPermission {
             agent_id: agent_id.to_owned(),
@@ -417,11 +449,7 @@ pub(super) fn resolve_headless_manifest(
         "claude" => termloop_launch::resolve(termloop_launch::LaunchRequest {
             permission: &selection.permission,
             observation,
-            claude_print: Some(termloop_launch::ClaudePrintPolicy {
-                tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
-                allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
-                denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
-            }),
+            claude_print: Some(claude_policy),
             ..base
         }),
         // `codex exec` ignores the user's configuration and rules, runs every

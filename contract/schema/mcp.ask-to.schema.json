@@ -729,6 +729,40 @@
         "openWorldHint": true
       }
     },
+    "workflow_assistant_read": {
+      "description": "Read the conversation you answer: the admin's messages, what they are looking at, the Project's current workflow, its Jobs, the server's Team agents, and your last proposal. Read it once before you reply.",
+      "role": "workflowAssistant",
+      "params": {
+        "$ref": "#/$defs/assistantEmptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/assistantTextResult"
+      },
+      "annotations": {
+        "title": "Read the workflow conversation",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
+    },
+    "workflow_assistant_reply": {
+      "description": "Answer the admin once, with at most one proposal. Nothing is applied: the admin sees the proposal on the workflow and applies or discards it. refused means the proposal breaks a rule named in reason; correct it and call again while correctionsLeft allows. After delivered, stop.",
+      "role": "workflowAssistant",
+      "params": {
+        "$ref": "#/$defs/workflowAssistantReplyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/workflowAssistantReplyResult"
+      },
+      "annotations": {
+        "title": "Answer the admin",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
     "playbook_step_read": {
       "description": "Read the delivery Playbook step your Task stands at, when this Session is its Task Agent. Returns the Playbook revision, every step's title, completion criteria, and report policy, the steps your Task already passed, and your latest report. Call it before playbook_step_report and whenever you are unsure what the next step requires. noTaskPlaybook means this Session is not a Task Agent with an active Playbook: do not report.",
       "role": "interactive",
@@ -2758,6 +2792,441 @@
         "outputBytesLeftOut": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "commandsLeft": { "type": "integer", "minimum": 0, "x-rust-type": "u32" },
         "secondsLeft": { "description": "Time this run still has for commands.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "workflowProposalCommentInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "comment"
+          ]
+        },
+        "text": {
+          "description": "Markdown. {{step}} and {{answer}} are filled in; no other {{...}} is allowed.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "workflowProposalStepInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "The existing step's id, or a new short one of letters, digits, - and _.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "checkId": {
+          "description": "An ask or wait Job. A new step takes its question or fact from it unless you give your own. Null: the step's own question.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "completeWhen": {
+          "description": "What must be true for a yes, as a plain condition the answering agent can verify.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 9216
+        },
+        "deterministicCheck": {
+          "description": "The fact TermLoop reads itself; then no agent. Null: an agent answers.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "branchCommitted",
+                "pullRequestMerged",
+                "pullRequestOpen",
+                "pullRequestChecksPassing",
+                "changeReachedBranch"
+              ]
+            },
+            "baseBranch": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 255
+            }
+          }
+        },
+        "teamAgentId": {
+          "description": "The Team agent that answers. Its permission is read or run. Null: the Project's own agent.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "fixerTeamAgentId": {
+          "description": "The Team agent with permission write that works on the pull request after a no. Never teamAgentId. Null: none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 64
+        },
+        "fixerJob": {
+          "description": "What that agent does, from a do Job by jobId or in your own words. Null: it fixes what the answer reported.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "jobId": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "instructions": {
+              "type": "string",
+              "maxLength": 8192
+            }
+          }
+        },
+        "onYes": {
+          "description": "Null or next: the following step, done after the last.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "next",
+                "goTo",
+                "done"
+              ]
+            },
+            "milestoneId": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        },
+        "onNo": {
+          "description": "Null or stay: the step is asked again after a new commit or its delay. stop: a person must look.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "stay",
+                "goTo",
+                "stop"
+              ]
+            },
+            "milestoneId": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        },
+        "onYesActions": {
+          "description": "Public comments on the pull request after a yes; an empty list removes them.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/workflowProposalCommentInput"
+          }
+        },
+        "onNoActions": {
+          "description": "The same after a final no.",
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "$ref": "#/$defs/workflowProposalCommentInput"
+          }
+        },
+        "retryDelaySeconds": {
+          "description": "The pause before the step is asked again.",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        }
+      }
+    },
+    "workflowProposalJobInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "properties": {
+        "id": {
+          "description": "The Project's own Job to replace, or a new id of lower-case letters, digits and -.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "do",
+            "wait",
+            "tell"
+          ]
+        },
+        "question": {
+          "type": "string",
+          "maxLength": 9216
+        },
+        "deterministicCheck": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "baseBranch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "teamAgentId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      }
+    },
+    "workflowProposalTeamAgentInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "description": "An existing Team agent, of which only the fields you give change, or a new id of lower-case letters, digits and -.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "instructions": {
+          "type": "string",
+          "maxLength": 8192
+        },
+        "provider": {
+          "type": "string",
+          "enum": [
+            "claude",
+            "codex"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "reasoning": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 80
+        },
+        "permission": {
+          "description": "read by default. run: also commands in a container. write: may change pull requests, and then never answers a step.",
+          "type": "string",
+          "enum": [
+            "read",
+            "run",
+            "write"
+          ]
+        }
+      }
+    },
+    "workflowAssistantReplyParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantReplyParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reply"
+      ],
+      "properties": {
+        "reply": {
+          "description": "What the admin reads, in the language they wrote in. Plain words, no ids, no JSON.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "proposal": {
+          "description": "The one complete change you propose. Leave it out when you only answer or ask.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "title"
+          ],
+          "properties": {
+            "title": {
+              "description": "One short line that names the change.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "workflow": {
+              "description": "Leave it out when the steps stay as they are.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "steps"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "maxStepEntries": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "maximum": 10
+                },
+                "steps": {
+                  "description": "Every step of the changed workflow, in order. A step you leave out is removed. For an existing id only the fields you give change; the others stay.",
+                  "type": "array",
+                  "maxItems": 24,
+                  "items": {
+                    "$ref": "#/$defs/workflowProposalStepInput"
+                  }
+                }
+              }
+            },
+            "jobs": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "$ref": "#/$defs/workflowProposalJobInput"
+              }
+            },
+            "removedJobIds": {
+              "type": "array",
+              "maxItems": 50,
+              "items": {
+                "type": "string",
+                "maxLength": 64
+              }
+            },
+            "teamAgents": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "$ref": "#/$defs/workflowProposalTeamAgentInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "workflowAssistantReplyResult": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantReplyResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "correctionsLeft"
+      ],
+      "properties": {
+        "status": {
+          "description": "delivered: the admin has it, stop. refused: nothing was delivered.",
+          "type": "string",
+          "enum": [
+            "delivered",
+            "refused"
+          ]
+        },
+        "reason": {
+          "description": "What is wrong with the proposal.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "correctionsLeft": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        }
       }
     },
     "playbookChangeSubmitParams": {

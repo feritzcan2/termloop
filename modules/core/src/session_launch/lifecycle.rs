@@ -486,6 +486,7 @@ impl CoreRuntime {
         }
         self.record_run_exit(session_id, event.exit_code);
         self.note_playbook_evaluator_exit(session_id, event.runtime_epoch, event.exit_code);
+        self.note_workflow_assistant_exit(session_id, event.runtime_epoch, event.exit_code);
         result.exited_session_ids.push(session_id.clone());
         if let Some(cwd) = self.session_cwd(session_id) {
             result.changed_cwds.push(cwd);

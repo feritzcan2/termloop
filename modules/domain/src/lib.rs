@@ -26,8 +26,10 @@ pub use display_text::{
 
 mod configuration_version;
 pub use configuration_version::{
-    CONFIGURATION_VERSION_CONTENT_MAX_BYTES, CONFIGURATION_VERSION_SUMMARY_MAX_BYTES,
-    CONFIGURATION_VERSIONS_PER_TARGET_MAX, ConfigurationVersion, ConfigurationVersionSelection,
+    CONFIGURATION_HISTORY_MAX, CONFIGURATION_HISTORY_MAX_BYTES,
+    CONFIGURATION_VERSION_ALSO_CHANGED_MAX, CONFIGURATION_VERSION_CONTENT_MAX_BYTES,
+    CONFIGURATION_VERSION_SUMMARY_MAX_BYTES, CONFIGURATION_VERSIONS_PER_TARGET_MAX,
+    ConfigurationVersion, ConfigurationVersionSelection,
 };
 
 mod relocation;
@@ -56,6 +58,17 @@ pub use workflow::{
     WorkflowCompletionOutcome, WorkflowConfiguration, WorkflowExecution, WorkflowExecutionPhase,
     WorkflowParticipant, WorkflowReviewRequest, WorkflowStep, WorkflowStepKind, WorkflowStepResult,
     WorkflowStepResultOutcome,
+};
+
+mod workflow_assistant;
+pub use workflow_assistant::{
+    WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
+    WORKFLOW_ASSISTANT_REPLY_MAX_BYTES, WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES,
+    WORKFLOW_ASSISTANT_RUNNING_MAX, WORKFLOW_PROPOSAL_MAX_BYTES, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS,
+    WorkflowAssistantAuthor, WorkflowAssistantConversation, WorkflowAssistantFailure,
+    WorkflowAssistantMessage, WorkflowAssistantSubject, WorkflowAssistantSubjectKind,
+    WorkflowAssistantTurn, WorkflowAssistantTurnState, WorkflowProposal, WorkflowProposalBase,
+    WorkflowProposalState, valid_workflow_assistant_text,
 };
 
 mod agent_work;
@@ -124,6 +137,7 @@ pub use playbook_hand_decision::{
 mod playbook_check;
 mod playbook_evaluation;
 mod playbook_exits;
+mod playbook_job;
 mod playbook_waiting;
 pub use playbook_check::{
     PLAYBOOK_CHECK_NAME_MAX_CHARS, PLAYBOOK_CHECK_QUESTION_MAX_BYTES, PLAYBOOK_CHECKS_MAX,
@@ -142,6 +156,10 @@ pub use playbook_exits::{
     PlaybookRouteStep, PlaybookStepAnswer, PlaybookStepEntries, PlaybookStopReason,
     PlaybookTaskRoute, PlaybookYesExit, playbook_exit_problem, playbook_has_exits,
     playbook_task_position,
+};
+pub use playbook_job::{
+    PLAYBOOK_JOB_INSTRUCTIONS_MAX_BYTES, PlaybookJob, PlaybookJobContent, PlaybookStepFixerJob,
+    valid_playbook_job_instructions,
 };
 pub use playbook_waiting::{
     PLAYBOOK_ON_ENTER_DELAY_MAX_SECONDS, PLAYBOOK_ON_ENTER_INSTRUCTION_MAX_BYTES,
@@ -230,6 +248,10 @@ pub enum McpToolName {
     PlaybookRunCommand,
     #[serde(rename = "playbook_change_submit")]
     PlaybookChangeSubmit,
+    #[serde(rename = "workflow_assistant_read")]
+    WorkflowAssistantRead,
+    #[serde(rename = "workflow_assistant_reply")]
+    WorkflowAssistantReply,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -309,7 +331,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 45] = [
+    pub const ALL: [Self; 47] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -317,6 +339,8 @@ impl McpToolName {
         Self::PlaybookEvaluationComplete,
         Self::PlaybookRunCommand,
         Self::PlaybookChangeSubmit,
+        Self::WorkflowAssistantRead,
+        Self::WorkflowAssistantReply,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -366,6 +390,8 @@ impl McpToolName {
             Self::PlaybookEvaluationComplete => "playbook_evaluation_complete",
             Self::PlaybookRunCommand => "playbook_run_command",
             Self::PlaybookChangeSubmit => "playbook_change_submit",
+            Self::WorkflowAssistantRead => "workflow_assistant_read",
+            Self::WorkflowAssistantReply => "workflow_assistant_reply",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -420,6 +446,8 @@ impl std::str::FromStr for McpToolName {
             "playbook_evaluation_complete" => Ok(Self::PlaybookEvaluationComplete),
             "playbook_run_command" => Ok(Self::PlaybookRunCommand),
             "playbook_change_submit" => Ok(Self::PlaybookChangeSubmit),
+            "workflow_assistant_read" => Ok(Self::WorkflowAssistantRead),
+            "workflow_assistant_reply" => Ok(Self::WorkflowAssistantReply),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1704,6 +1732,8 @@ mod tests {
                 "playbook_evaluation_complete",
                 "playbook_run_command",
                 "playbook_change_submit",
+                "workflow_assistant_read",
+                "workflow_assistant_reply",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

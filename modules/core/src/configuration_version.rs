@@ -220,6 +220,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
+            fixer_job: None,
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
             on_enter: None,
@@ -628,6 +629,12 @@ impl CoreRuntime {
             }
             ImproverSessionTargetKind::Playbook => {
                 let snapshot: PlaybookSnapshot = parse_snapshot(&plan.content)?;
+                // Going back to a version is itself something to go back from.
+                if plan.selected_existing_version_id.is_some() {
+                    self.store
+                        .keep_active_playbook_version(&self.write_authority, &plan.project_id)
+                        .map_err(store_error)?;
+                }
                 let current = self.store.playbook_for_project(&plan.project_id);
                 let before_steward = self.capture_steward_change(&plan.project_id);
                 let routine_capacity = snapshot.milestones.len()
@@ -1012,12 +1019,15 @@ fn parse_new_routine_snapshot(content: &str) -> Result<NewRoutineSnapshot, CoreE
 
 /// A version is the whole Playbook: a step without actions there has none,
 /// where an update that leaves them out would keep the current ones.
-fn naming_actions(mut milestones: Value) -> Value {
+pub(crate) fn naming_actions(mut milestones: Value) -> Value {
     for step in milestones.as_array_mut().into_iter().flatten() {
         for field in ["onYesActions", "onNoActions"] {
             if step.get(field).is_none() {
                 step[field] = json!([]);
             }
+        }
+        if step.get("fixerJob").is_none() {
+            step["fixerJob"] = Value::Null;
         }
     }
     milestones
@@ -1121,7 +1131,7 @@ fn target_value(target: &ImproverSessionTarget) -> Value {
 }
 
 fn version_value(version: &termloop_domain::ConfigurationVersion) -> Value {
-    json!({
+    let mut value = json!({
         "id": version.id,
         "target": target_value(&version.target),
         "sequence": version.sequence,
@@ -1129,7 +1139,14 @@ fn version_value(version: &termloop_domain::ConfigurationVersion) -> Value {
         "summary": version.summary,
         "sourceSessionId": version.source_session_id,
         "createdAtEpochMs": version.created_at_epoch_ms,
-    })
+    });
+    if let Some(actor) = &version.applied_by {
+        value["appliedBy"] = json!(actor);
+    }
+    if !version.also_changed.is_empty() {
+        value["alsoChanged"] = json!(version.also_changed);
+    }
+    value
 }
 
 fn run_candidate(

@@ -1658,6 +1658,7 @@ pub(crate) mod tests {
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
+            fixer_job: None,
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,

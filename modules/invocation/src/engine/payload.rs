@@ -14,6 +14,7 @@ pub enum AgentMcpProfile {
     Helper,
     PlaybookEvaluator,
     PlaybookFixer,
+    WorkflowAssistant,
 }
 
 impl AgentMcpProfile {

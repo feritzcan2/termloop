@@ -37,6 +37,8 @@
       "playbookCheck.list",
       "teamAgent.list",
       "agentWork.list",
+      "playbookJob.list",
+      "workflowAssistant.get",
       "githubApp.status"
     ],
     "control.hook": [
@@ -1727,6 +1729,34 @@
       "params": { "$ref": "#/$defs/agentWorkCancelParams" },
       "result": { "$ref": "#/$defs/agentWorkCancelResult" }
     },
+    "playbookJob.list": {
+      "params": { "$ref": "#/$defs/playbookJobListParams" },
+      "result": { "$ref": "#/$defs/playbookJobListResult" }
+    },
+    "workflowAssistant.get": {
+      "params": { "$ref": "#/$defs/workflowAssistantParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantGetResult" }
+    },
+    "workflowAssistant.send": {
+      "params": { "$ref": "#/$defs/workflowAssistantSendParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
+    "workflowAssistant.cancel": {
+      "params": { "$ref": "#/$defs/workflowAssistantTurnParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
+    "workflowAssistant.apply": {
+      "params": { "$ref": "#/$defs/workflowAssistantProposalParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
+    "workflowAssistant.discard": {
+      "params": { "$ref": "#/$defs/workflowAssistantProposalParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
+    "workflowAssistant.clear": {
+      "params": { "$ref": "#/$defs/workflowAssistantParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
     "workflow.creatorPreview": {
       "params": { "$ref": "#/$defs/workflowCreatorParams" },
       "result": { "$ref": "#/$defs/quickActionPreviewResult" }
@@ -2757,6 +2787,13 @@
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
+        "playbookJob.list",
+        "workflowAssistant.get",
+        "workflowAssistant.send",
+        "workflowAssistant.cancel",
+        "workflowAssistant.apply",
+        "workflowAssistant.discard",
+        "workflowAssistant.clear",
         "workflow.creatorPreview",
         "workflow.creatorLaunch",
         "workflow.creatorDraftGet",
@@ -3152,6 +3189,8 @@
         "playbook_evaluation_complete",
         "playbook_run_command",
         "playbook_change_submit",
+        "workflow_assistant_read",
+        "workflow_assistant_reply",
         "playbook_step_read",
         "playbook_step_report",
         "propose_jira_task"
@@ -3168,7 +3207,8 @@
         "improver",
         "agentCreator",
         "playbookEvaluator",
-        "playbookFixer"
+        "playbookFixer",
+        "workflowAssistant"
       ]
     },
     "mcpToolSettingsDto": {
@@ -3238,7 +3278,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 45,
+          "maxItems": 47,
           "uniqueItems": true
         }
       }
@@ -3963,6 +4003,340 @@
         "evaluationCapacity",
         "containerRuntimeUnavailable"
       ]
+    },
+    "playbookStepFixerJobDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepFixerJobDto",
+      "description": "What a step's fixer does, in place of resolving whatever the step's own agent reported.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "instructions"],
+      "properties": {
+        "jobId": { "description": "The Job (playbookJob.list) it was copied from. It only says where the copy came from.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "instructions": { "description": "What the step's fixer is told to do there, in plain text.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 }
+      }
+    },
+    "playbookJobKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookJobKind",
+      "description": "ask: an agent answers a question and changes nothing. do: an agent changes the pull request and TermLoop pushes it. wait: TermLoop reads the answer itself. tell: TermLoop comments on the pull request. More kinds may follow.",
+      "type": "string",
+      "enum": ["ask", "do", "wait", "tell"]
+    },
+    "playbookJobDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookJobDto",
+      "description": "One thing a workflow step can use, whatever its kind. An ask and a wait are also Checks (playbookCheck.list).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "builtIn"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "kind": { "$ref": "#/$defs/playbookJobKind" },
+        "builtIn": { "type": "boolean" },
+        "question": { "description": "Present exactly for ask.", "type": "string", "minLength": 1, "maxLength": 9216, "x-utf8-max-bytes": 9216 },
+        "deterministicCheck": { "description": "Present exactly for wait. A baseBranch of null with changeReachedBranch means the step names the branch.", "$ref": "#/$defs/playbookDeterministicCheckDto" },
+        "instructions": { "description": "Present exactly for do.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "teamAgentId": { "description": "For do: the Team agent it is meant for, when one is named. It may be gone.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "text": { "description": "Present exactly for tell: the Markdown posted on the pull request, with {{step}} and {{answer}} filled in.", "type": "string", "minLength": 1, "maxLength": 2048, "x-utf8-max-bytes": 2048 }
+      }
+    },
+    "playbookJobListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookJobListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "playbookJobListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookJobListResult",
+      "description": "Built-in Jobs first, then the Project's own (at most 50, its Checks among them). revision is the one of playbookCheck.list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "jobs"],
+      "properties": {
+        "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "jobs": { "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/playbookJobDto"} }
+      }
+    },
+    "workflowAssistantParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "workflowAssistantSubjectKind": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantSubjectKind",
+      "type": "string",
+      "enum": ["step", "teamAgent", "job"]
+    },
+    "workflowAssistantSubjectParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantSubjectParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/workflowAssistantSubjectKind" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "workflowAssistantSubjectDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantSubjectDto",
+      "description": "Named as it was when the message was sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/workflowAssistantSubjectKind" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "workflowAssistantSendParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantSendParams",
+      "description": "Asks the Project's workflow assistant. It answers later and may propose one change; it never applies any.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "text"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "subject": { "description": "The step, Team agent, or Job the message is about.", "$ref": "#/$defs/workflowAssistantSubjectParams" }
+      }
+    },
+    "workflowAssistantTurnParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantTurnParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "turnId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "turnId": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "workflowAssistantProposalParams": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantProposalParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "proposalId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "proposalId": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "workflowAssistantRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantRefusal",
+      "description": "busy: one message is answered at a time. agentUnavailable: no agent on the server can answer. notRunning: that turn is over. notOpen: that proposal was applied, discarded, or replaced. movedOn: the workflow, the Jobs, or the Team agents changed since it was made. invalid: it no longer passes the rules, for the reason in detail.",
+      "type": "string",
+      "enum": ["busy", "agentUnavailable", "notRunning", "notOpen", "movedOn", "invalid"]
+    },
+    "workflowAssistantResult": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "assistant"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/workflowAssistantRefusal" },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "assistant": { "$ref": "#/$defs/workflowAssistantDto" }
+      }
+    },
+    "workflowAssistantGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantGetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assistant"],
+      "properties": { "assistant": {"$ref": "#/$defs/workflowAssistantDto"} }
+    },
+    "workflowAssistantAuthor": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantAuthor",
+      "type": "string",
+      "enum": ["admin", "assistant"]
+    },
+    "workflowAssistantMessageDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantMessageDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "author", "text", "sentAtEpochMs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "author": { "$ref": "#/$defs/workflowAssistantAuthor" },
+        "actor": { "description": "Who sent it. Present exactly for admin.", "$ref": "#/$defs/playbookDecisionActorDto" },
+        "text": { "description": "Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "sentAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "subject": { "$ref": "#/$defs/workflowAssistantSubjectDto" },
+        "proposalId": { "description": "The proposal that came with the answer.", "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "workflowAssistantTurnState": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantTurnState",
+      "type": "string",
+      "enum": ["waiting", "working", "answered", "failed", "cancelled"]
+    },
+    "workflowAssistantWaitReason": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantWaitReason",
+      "description": "serverLimit: the assistant answers in as many other Projects as it can at once.",
+      "type": "string",
+      "enum": ["serverLimit"]
+    },
+    "workflowAssistantFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantFailure",
+      "description": "signInMissing: the agent never began to work, usually because nobody is signed in to its account. agentStopped: it stopped with an error, usually its sign-in or usage limit. proposalInvalid: it could not make a proposal that passes the rules.",
+      "type": "string",
+      "enum": ["agentUnavailable", "agentCouldNotStart", "signInMissing", "agentStopped", "noAnswer", "proposalInvalid", "timedOut", "serverRestarted"]
+    },
+    "workflowAssistantTurnDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantTurnDto",
+      "description": "The newest turn.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "messageId", "state"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "state": { "$ref": "#/$defs/workflowAssistantTurnState" },
+        "waitReason": { "$ref": "#/$defs/workflowAssistantWaitReason" },
+        "detail": { "description": "With proposalInvalid: the rule its last proposal broke.", "type": "string", "minLength": 1, "maxLength": 2048 },
+        "failure": { "description": "Present exactly for failed.", "$ref": "#/$defs/workflowAssistantFailure" },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "workflowProposalState": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalState",
+      "type": "string",
+      "enum": ["open", "applied", "discarded"]
+    },
+    "workflowProposalWorkflowDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalWorkflowDto",
+      "description": "The complete workflow after the change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "maxStepEntries", "steps"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "maxStepEntries": { "description": "Null is the default, 3.", "type": ["integer", "null"], "minimum": 1, "maximum": 10, "x-rust-type": "u32" },
+        "steps": { "type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/playbookMilestoneDraftDto"} }
+      }
+    },
+    "workflowProposalTeamAgentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalTeamAgentDto",
+      "description": "A Team agent as it is after the change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description", "instructions", "provider", "model", "reasoning", "permission"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "instructions": { "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "provider": { "$ref": "#/$defs/stewardAgentId" },
+        "model": { "type": ["string", "null"], "minLength": 1, "maxLength": 80 },
+        "reasoning": { "anyOf": [{"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"]}, {"type": "null"}] },
+        "permission": { "$ref": "#/$defs/teamAgentPermission" }
+      }
+    },
+    "workflowProposalContentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalContentDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "workflow": { "description": "Absent when the workflow stays as it is.", "$ref": "#/$defs/workflowProposalWorkflowDto" },
+        "jobs": { "description": "The Project's Jobs that are added or replaced.", "type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/playbookJobDto"} },
+        "removedJobIds": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" }
+        },
+        "teamAgents": { "description": "The Team agents that are added or replaced.", "type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/workflowProposalTeamAgentDto"} }
+      }
+    },
+    "workflowProposalAttentionKind": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalAttentionKind",
+      "description": "permission: a Team agent gets to run commands or write code. publicComment: TermLoop will post new words on pull requests.",
+      "type": "string",
+      "enum": ["permission", "publicComment"]
+    },
+    "workflowProposalAttentionDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalAttentionDto",
+      "description": "Something in the proposal an admin must notice before applying it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/workflowProposalAttentionKind" },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "from": { "description": "What the agent may do now. Absent for a new agent.", "$ref": "#/$defs/teamAgentPermission" },
+        "to": { "$ref": "#/$defs/teamAgentPermission" },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2048, "x-utf8-max-bytes": 2048 }
+      }
+    },
+    "workflowProposalDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalDto",
+      "description": "The newest change the assistant proposed. Everything it would change is in content.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "state", "movedOn", "attention", "content"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "state": { "$ref": "#/$defs/workflowProposalState" },
+        "appliedBy": { "$ref": "#/$defs/playbookDecisionActorDto" },
+        "movedOn": { "description": "What it was made against changed since, so an open proposal can no longer be applied.", "type": "boolean" },
+        "attention": { "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/workflowProposalAttentionDto"} },
+        "content": { "$ref": "#/$defs/workflowProposalContentDto" }
+      }
+    },
+    "workflowAssistantDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowAssistantDto",
+      "description": "The Project's one conversation, oldest message first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "messages"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "messages": { "type": "array", "maxItems": 60, "items": {"$ref": "#/$defs/workflowAssistantMessageDto"} },
+        "turn": { "$ref": "#/$defs/workflowAssistantTurnDto" },
+        "proposal": { "$ref": "#/$defs/workflowProposalDto" }
+      }
     },
     "agentWorkStartParams": {
       "x-codegen": true,
@@ -15928,6 +16302,8 @@
         "content": { "type": "string", "minLength": 1, "maxLength": 524288, "x-utf8-max-bytes": 524288 },
         "summary": { "type": "string", "maxLength": 2048, "x-utf8-max-bytes": 2048 },
         "sourceSessionId": { "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "appliedBy": { "description": "The admin who applied it from the workflow assistant's proposal.", "$ref": "#/$defs/playbookDecisionActorDto" },
+        "alsoChanged": { "description": "Names of what the same proposal changed outside this configuration. Restoring a version never undoes it.", "type": "array", "maxItems": 40, "items": { "type": "string", "minLength": 1, "maxLength": 512 } },
         "createdAtEpochMs": { "type": "integer", "minimum": 1 }
       }
     },
@@ -18333,6 +18709,7 @@
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
         },
+        "fixerJob": {"description": "What the fixer does at this step. Absent: it resolves what the step's own agent reported.", "$ref": "#/$defs/playbookStepFixerJobDto"},
         "checkId": {
           "description": "The Check (playbookCheck.list) this step's question was copied from. It only says where the copy came from: the step is judged by its own fields, and keeps them when the Check is edited or deleted. Absent for a question of the step's own.",
           "type": "string",
@@ -18480,6 +18857,7 @@
         "stewardDelivery": {
           "$ref": "#/$defs/playbookStewardDelivery"
         },
+        "fixerJob": {"description": "What the fixer does at this step. Absent keeps what the stored step of this id has while it has a fixer; null: the fixer resolves what the step's own agent reported.", "anyOf": [{"$ref": "#/$defs/playbookStepFixerJobDto"}, {"type": "null"}]},
         "checkId": {
           "description": "The Check (playbookCheck.list) this step's question was copied from. It only says where the copy came from: the step is judged by its own fields, and keeps them when the Check is edited or deleted. Absent for a question of the step's own.",
           "type": "string",
