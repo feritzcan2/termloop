@@ -16,8 +16,9 @@
 //! still counts as what it is: old.
 
 use termloop_domain::{
-    IssueLinkProvider, PlaybookConfiguration, PlaybookLine, PlaybookPosition, PlaybookStepProgress,
-    PlaybookStepVerdict, PlaybookTaskRoute, PlaybookWalkedLine, route_without_lines,
+    IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookLine,
+    PlaybookPosition, PlaybookStepProgress, PlaybookStepVerdict, PlaybookTaskRoute,
+    PlaybookWalkedLine, route_without_lines,
 };
 
 use super::{PipelineStanding, PlaybookMilestone};
@@ -180,7 +181,7 @@ impl CoreRuntime {
     }
 
     /// Whether the pull request `task_id` follows merged or closed.
-    fn pull_request_is_over(&self, task_id: &str) -> bool {
+    pub(crate) fn pull_request_is_over(&self, task_id: &str) -> bool {
         self.store.issue_links().iter().any(|link| {
             link.task_id == task_id
                 && link.provider == IssueLinkProvider::PullRequest
@@ -193,7 +194,9 @@ impl CoreRuntime {
         })
     }
 
-    /// How far `line` is for a Task, and whether its step is asked.
+    /// How far `line` is for a Task, and whether its step is asked while the
+    /// change's developer is on, which they are since `on_since`. A branch
+    /// reached before that is not made up for.
     pub(super) fn line_progress(
         &self,
         playbook: &PlaybookConfiguration,
@@ -201,6 +204,7 @@ impl CoreRuntime {
         task_id: &str,
         answers: &[&PlaybookStepProgress],
         route: Option<&PlaybookTaskRoute>,
+        on_since: Option<u64>,
     ) -> (LineProgress, bool) {
         if playbook.independent_lines.is_none() {
             return (LineProgress::Started, true);
@@ -243,10 +247,94 @@ impl CoreRuntime {
         let reached_at = landed_at.or_else(|| self.merged_undecided_change(task_id, branch));
         match reached_at {
             None => (LineProgress::NotStarted, false),
-            Some(at) if at <= since && !walked_since(playbook, line, since, answers, route) => {
+            Some(at)
+                if at <= since.max(on_since.unwrap_or(u64::MAX))
+                    && !walked_since(playbook, line, since, answers, route)
+                    // A check that runs already may still answer.
+                    && (at <= since
+                        || !self
+                            .tracker_runtime
+                            .step_task_is_checked(&start.routine_id, task_id)) =>
+            {
                 (LineProgress::NotFollowed, false)
             }
             Some(_) => (LineProgress::Started, true),
+        }
+    }
+
+    /// Whether a Task in the one chain of a Playbook without independent lines
+    /// still goes on there, after its developer was turned on at `since`. What
+    /// happened to its pull request before that is over: the steps that wait
+    /// for it, or were left because of it, are not asked, unless the Task had
+    /// walked past such an event already.
+    pub(super) fn chain_goes_on(
+        &self,
+        playbook: &PlaybookConfiguration,
+        task_id: &str,
+        position: PlaybookPosition,
+        answers: &[&PlaybookStepProgress],
+        since: u64,
+    ) -> bool {
+        if since == 0 || playbook.independent_lines.is_some() {
+            return true;
+        }
+        let PlaybookPosition::At(index) = position else {
+            return true;
+        };
+        if self
+            .store
+            .issue_links()
+            .iter()
+            .any(|link| link.task_id == task_id && link.pull_request_closed_unmerged)
+        {
+            return false;
+        }
+        let landed = |branch: Option<&str>| {
+            self.store
+                .task_landings()
+                .iter()
+                .filter(|landing| landing.task_id == task_id)
+                .filter(|landing| branch.is_none_or(|branch| landing.branch == branch))
+                .map(|landing| landing.landed_at_epoch_ms)
+                .min()
+        };
+        // When the event such a step waits for happened; `None` for any other
+        // step.
+        let event = |step: &PlaybookMilestone| {
+            let check = step.deterministic_check.as_ref()?;
+            match check.kind {
+                PlaybookDeterministicCheckKind::PullRequestMerged => Some(landed(None)),
+                PlaybookDeterministicCheckKind::ChangeReachedBranch => {
+                    let branch = check.base_branch.as_deref()?;
+                    Some(
+                        landed(Some(branch))
+                            .or_else(|| self.merged_undecided_change(task_id, branch))
+                            .or_else(|| {
+                                self.pull_request_past_branch(task_id, branch)
+                                    .and_then(|_| landed(None))
+                            }),
+                    )
+                }
+                _ => None,
+            }
+        };
+        if let Some(happened) = event(&playbook.milestones[index]) {
+            return happened.is_none_or(|at| at > since);
+        }
+        let walked_past = playbook.milestones.iter().any(|step| {
+            event(step).is_some()
+                && answers.iter().any(|answer| {
+                    answer.milestone_id == step.id && answer.verdict == PlaybookStepVerdict::Passed
+                })
+        });
+        walked_past || landed(None).is_none_or(|at| at > since)
+    }
+
+    /// Adds `offTaskIds` to the runtime view of a Project that works for
+    /// chosen people only.
+    pub(super) fn project_off_changes(&self, project_id: &str, view: &mut serde_json::Value) {
+        if let Some(off) = self.off_task_ids(project_id) {
+            view["offTaskIds"] = off.into();
         }
     }
 

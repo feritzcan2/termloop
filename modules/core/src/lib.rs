@@ -102,7 +102,7 @@ pub use task_source::{
     ChangeHistoryCount, ChangePair, ChangePullRequestObservation, FollowedTaskChange,
     JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver, PLAYBOOK_ACTIONS_PER_ROUND_MAX,
     PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan, PullRequestLandingObservation,
-    PullRequestVerdictHost, PullRequestWatchObservation, ReleasePullRequest,
+    PullRequestOpener, PullRequestVerdictHost, PullRequestWatchObservation, ReleasePullRequest,
     ReleasePullRequestObservation, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceBoardSelection, TaskSourceCandidateSnapshot, TaskSourceCandidateView,
     TaskSourceConfiguration, TaskSourceDelete, TaskSourceFailure, TaskSourceImport,

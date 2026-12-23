@@ -52,6 +52,11 @@ impl CoreRuntime {
                 &evaluation.session_id,
             )));
         }
+        if self.hand_back_off_change(capability) {
+            return Ok(PlaybookEvaluationLaunch::Skipped(
+                serde_json::json!({"status": "idle"}),
+            ));
+        }
         self.playbook_evaluation
             .waiting
             .remove(&(capability.tracker_id.clone(), task_id.clone()));

@@ -15,6 +15,7 @@ pub use termloop_domain::{
 
 mod change_path_watch;
 mod change_pull_requests;
+pub(crate) mod developers;
 mod observer;
 mod projection;
 mod proposal;
@@ -55,6 +56,7 @@ pub use pull_request_verdicts::{
     VerdictPublicationPass, VerdictPublicationView, verdict_publication_failure_wire,
 };
 pub use pull_request_watch::PullRequestWatchObservation;
+pub use termloop_providers::PullRequestOpener;
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -213,6 +215,8 @@ pub struct TaskSourceRefreshApply {
     pub candidate_count: usize,
     pub truncated: bool,
     pub observation_sequence: u64,
+    /// Whether the list of the Project's developers or their changes grew.
+    pub developers_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -223,6 +227,7 @@ pub struct TaskSourceMutation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSourceDelete {
+    pub only_enabled_developers: bool,
     pub source_id: String,
     pub state_revision: u64,
 }
@@ -280,6 +285,7 @@ impl CoreRuntime {
                 .unwrap_or_default(),
             tracked_branches: vec![],
             publish_verdicts: false,
+            only_enabled_developers: false,
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -434,11 +440,17 @@ impl CoreRuntime {
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
         }
+        let only_enabled_developers = source.only_enabled_developers;
         self.store
-            .delete_task_source_configuration(&self.write_authority, source_id)
+            .delete_task_source_configuration(
+                &self.write_authority,
+                source_id,
+                termloop_platform::current_epoch_ms(),
+            )
             .map_err(store_error)?;
         self.task_source_runtime.entries.remove(source_id);
         Ok(TaskSourceDelete {
+            only_enabled_developers,
             source_id: source_id.to_owned(),
             state_revision: self.store.revision(),
         })
@@ -782,6 +794,7 @@ impl CoreRuntime {
                     .collect::<HashSet<_>>()
             })
             .unwrap_or_default();
+        let mut developers_changed = false;
         // A failed refresh observed nothing open, so it clears no marker.
         let refreshed = self
             .task_source_runtime
@@ -799,6 +812,11 @@ impl CoreRuntime {
             if let Some(landings) = landings.as_ref().filter(|seen| seen.failure.is_none()) {
                 self.watch_change_path(&source, &landings.merges, now_epoch_ms)?;
             }
+            let merged = landings
+                .as_mut()
+                .map(|landings| std::mem::take(&mut landings.opened_by))
+                .unwrap_or_default();
+            developers_changed = self.record_seen_developers(&source, sequence, merged)?;
             // What the pass did learn is kept even when part of it failed.
             self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
             // After the landings and new head commits: a merged change is not
@@ -827,6 +845,7 @@ impl CoreRuntime {
             candidate_count,
             truncated,
             observation_sequence: sequence,
+            developers_changed,
         })
     }
 
@@ -1049,6 +1068,7 @@ impl CoreRuntime {
             updated_at_epoch_ms: now_epoch_ms,
         };
         let head_oid = pull_request::candidate_head_oid(&candidate.candidate);
+        let opened = candidate.candidate.pull_request.clone();
         let link = IssueLink {
             task_id: task.id.clone(),
             provider: pull_request::issue_link_provider(source.provider),
@@ -1064,6 +1084,9 @@ impl CoreRuntime {
         self.store
             .insert_task_from_source(&self.write_authority, task.clone(), link)
             .map_err(store_error)?;
+        if let Some(facts) = &opened {
+            self.record_imported_developer(&task.project_id, &task.id, facts)?;
+        }
         Ok(TaskSourceImport {
             task: self.task_projection(&task)?,
             state_revision: self.store.revision(),

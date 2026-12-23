@@ -492,6 +492,7 @@ impl Store {
         self.state
             .task_landings
             .retain(|landing| landing.task_id != task_id);
+        super::project_developer::forget_task(&mut self.state, task_id);
         self.state
             .pull_request_carrier_decisions
             .retain(|decision| decision.task_id != task_id);
@@ -644,6 +645,7 @@ impl Store {
         self.state
             .task_landings
             .retain(|landing| landing.task_id != task_id);
+        super::project_developer::forget_task(&mut self.state, task_id);
         self.state
             .pull_request_carrier_decisions
             .retain(|decision| decision.task_id != task_id);

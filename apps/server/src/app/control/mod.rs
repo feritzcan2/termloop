@@ -649,6 +649,7 @@ fn cancellation_safe_method(method: &str) -> bool {
             | "taskSource.candidateList"
             | "playbook.get"
             | "playbook.runtime"
+            | "developer.list"
             | "playbook.evaluationHistory"
             | "playbook.taskTimeline"
             | "companion.transcriptList"
@@ -1205,7 +1206,13 @@ mod tests {
         // A viewer sees every run of an agent, as an admin does.
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.list"));
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.get"));
-        for method in ["agentWork.start", "agentWork.cancel"] {
+        // A viewer sees whose changes a Project works on; an admin decides it.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "developer.list"));
+        for method in [
+            "agentWork.start",
+            "agentWork.cancel",
+            "developer.setEnabled",
+        ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [
                 ClientScope::ReadOnly,

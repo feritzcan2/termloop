@@ -136,6 +136,10 @@ pub enum CoreError {
         "this Routine evaluates the \"{step}\" step on the {pipeline} pipeline; remove that step from the Playbook first"
     )]
     PlaybookStepRoutineHeld { step: String, pipeline: String },
+    #[error("this change's developer is off; turn them on first")]
+    DeveloperIsOff,
+    #[error("this Project knows no developer with that login")]
+    DeveloperUnknown,
     #[error("Routine check or report is stale")]
     TrackerReportStale,
     #[error("Routine report is invalid")]

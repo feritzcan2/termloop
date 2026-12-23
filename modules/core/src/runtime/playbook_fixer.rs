@@ -227,7 +227,10 @@ impl CoreRuntime {
         evidence: String,
         criteria: &[PlaybookCriterionCheck],
     ) {
-        let Some(head) = self.blocked_head(project_id, task_id, milestone_id) else {
+        let Some(head) = self
+            .blocked_head(project_id, task_id, milestone_id)
+            .filter(|_| self.change_is_on(task_id))
+        else {
             return;
         };
         let attempts = self
@@ -278,7 +281,7 @@ impl CoreRuntime {
         })?;
         if !self.task_is_pull_request_import(task_id)
             || self
-                .askable_step_assignment(&milestone.routine_id, task_id)
+                .playbook_step_assignment_for_task(&milestone.routine_id, task_id)
                 .is_none_or(|assignment| assignment.milestone.id != milestone_id)
             || !self.fixer_may_push_for(task_id, milestone_id)
         {
@@ -480,6 +483,7 @@ impl CoreRuntime {
                 self.blocked_head(&request.project_id, task_id, milestone_id)
                     .as_deref()
                     == Some(request.head.as_str())
+                    && self.change_is_on(task_id)
                     && !self.fixer_ran_for(task_id, milestone_id, &request.head)
                     && self.fixer_attempts_used(task_id, milestone_id)
                         < self
@@ -593,6 +597,7 @@ impl CoreRuntime {
             .as_deref()
             != Some(destination.head.as_str())
             || prepared.workspace.commit != destination.head
+            || !self.change_is_on(task_id)
         {
             return Err(Some(PULL_REQUEST_REFUSED));
         }

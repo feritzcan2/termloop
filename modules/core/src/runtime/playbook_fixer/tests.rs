@@ -663,3 +663,75 @@ fn a_fixer_over_its_disk_budget_ends_with_the_reason() {
     assert!(record.reason.unwrap().contains("more disk"));
     assert!(runtime.run_container_of(FIXER).is_err());
 }
+
+#[test]
+fn no_fixer_starts_for_a_developer_who_is_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let now = termloop_platform::current_epoch_ms;
+    let mut fixing = Fixing::new();
+    let root = fixing.run.root.clone();
+    only_the_author(&mut fixing.run.runtime, &root, 50);
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    // Turned off while its workspace is prepared.
+    let prepared = fixing.preparation().expect("a fixer is due").prepare();
+    switch(&mut fixing.run.runtime, AUTHOR, false, now());
+    let settled = fixing.run.runtime.settle_fixer(prepared).unwrap();
+    assert!(settled.is_none());
+    assert!(fixing.preparation().is_none());
+    assert!(fixing.run.runtime.store.playbook_fixer_runs().is_empty());
+    // On again, the blocked step is judged anew and then fixed.
+    switch(&mut fixing.run.runtime, AUTHOR, true, 70);
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    switch(&mut fixing.run.runtime, AUTHOR, false, now());
+    assert!(fixing.preparation().is_none());
+    switch(&mut fixing.run.runtime, AUTHOR, true, 80);
+    fixing.judge(PlaybookStepVerdict::Blocked);
+    fixing.start();
+}
+
+#[test]
+fn a_judge_does_not_start_for_a_developer_turned_off_after_the_claim() {
+    use crate::session_launch::PlaybookEvaluationLaunch;
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let now = termloop_platform::current_epoch_ms();
+    let mut fixing = Fixing::new();
+    let root = fixing.run.root.clone();
+    only_the_author(&mut fixing.run.runtime, &root, 50);
+    let mut claim = fixing.run.claim("check-1");
+    switch(&mut fixing.run.runtime, AUTHOR, false, now);
+    assert!(matches!(
+        fixing.run.runtime.plan_playbook_evaluation(&claim).unwrap(),
+        PlaybookEvaluationLaunch::Skipped(_)
+    ));
+    switch(&mut fixing.run.runtime, AUTHOR, true, 60);
+    claim = fixing.run.claim("check-2");
+    switch(&mut fixing.run.runtime, AUTHOR, false, now + 1);
+    let compares = fixing.run.runtime.ask_change_comparison(&mut claim);
+    assert!(!compares.unwrap());
+    assert_eq!(claim.result["status"], "idle");
+}
+
+#[test]
+fn a_judge_that_runs_finishes_after_its_developer_was_turned_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixing = Fixing::new();
+    let root = fixing.run.root.clone();
+    only_the_author(&mut fixing.run.runtime, &root, 50);
+    let claim = fixing.run.claim("check-1");
+    let plan = fixing.run.plan(&claim);
+    fixing.run.register(&plan.session_id, "check-1", JUDGE);
+    let runtime = &mut fixing.run.runtime;
+    switch(
+        runtime,
+        AUTHOR,
+        false,
+        termloop_platform::current_epoch_ms(),
+    );
+    assert!(
+        runtime
+            .obsolete_playbook_evaluator_sessions()
+            .unwrap()
+            .is_empty()
+    );
+    runtime.read_playbook_evaluation(JUDGE).unwrap();
+}

@@ -77,11 +77,15 @@ pub(super) async fn create(params: Value, state: &AppState) -> Result<Value, Cor
             params.expected_revision,
             super::super::current_epoch_ms(),
             params.publish_verdicts.unwrap_or(false),
+            params.only_enabled_developers.unwrap_or(false),
         )?;
         let view = core.task_source_view_by_id(&mutation.source.id)?;
         (mutation, view)
     };
     super::task_source::publish(state, mutation.state_revision, view.observation_sequence).await;
+    if params.only_enabled_developers == Some(true) {
+        publish_developers(state, mutation.state_revision, view.observation_sequence).await;
+    }
     Ok(json!({
         "source": task_source_pull_request_view_json(&view),
         "stateRevision": mutation.state_revision,
@@ -107,15 +111,34 @@ pub(super) async fn update(params: Value, state: &AppState) -> Result<Value, Cor
             params.expected_revision,
             super::super::current_epoch_ms(),
             params.publish_verdicts,
+            params.only_enabled_developers,
         )?;
         let view = core.task_source_view_by_id(&mutation.source.id)?;
         (mutation, view)
     };
     super::task_source::publish(state, mutation.state_revision, view.observation_sequence).await;
+    if params.only_enabled_developers.is_some() {
+        publish_developers(state, mutation.state_revision, view.observation_sequence).await;
+    }
     Ok(json!({
         "source": task_source_pull_request_view_json(&view),
         "stateRevision": mutation.state_revision,
     }))
+}
+
+/// Tells clients to read again which changes the Project works on.
+pub(super) async fn publish_developers(
+    state: &AppState,
+    state_revision: u64,
+    observation_sequence: u64,
+) {
+    super::super::invalidation::queue_commit_invalidation(
+        state,
+        super::super::invalidation::CommitImpact::Playbook,
+        state_revision,
+        observation_sequence,
+    )
+    .await;
 }
 
 /// Rejects a Jira-only command (credentials, boards, statuses, ignore) aimed
@@ -194,6 +217,7 @@ mod tests {
                 revision,
                 10,
                 false,
+                false,
             )
             .unwrap();
         let view = core.task_source_view_by_id("pr-source").unwrap();
@@ -233,7 +257,11 @@ mod tests {
                             name: "feature/login".into(),
                         },
                         draft: true,
-                        author: Some("octo-cat".into()),
+                        opened_by: Some(termloop_core::PullRequestOpener {
+                            login: "octo-cat".into(),
+                            bot: false,
+                            opened_at_epoch_ms: Some(1),
+                        }),
                     }),
                 }],
                 truncated: false,
@@ -289,6 +317,7 @@ mod tests {
             core.state_revision(),
             30,
             Some(true),
+            None,
         )
         .unwrap();
         let publishing = core.task_source_view_by_id("pr-source").unwrap();
@@ -302,6 +331,38 @@ mod tests {
                 "stateRevision": core.state_revision(),
             })
         ));
+        // So does one that works for chosen developers only.
+        core.update_pull_request_task_source(
+            "pr-source",
+            "PRs".into(),
+            true,
+            vec!["main".into()],
+            "review",
+            5,
+            300,
+            core.task_source_view_by_id("pr-source")
+                .unwrap()
+                .configuration
+                .generation,
+            core.state_revision(),
+            40,
+            None,
+            Some(true),
+        )
+        .unwrap();
+        let chosen =
+            task_source_pull_request_view_json(&core.task_source_view_by_id("pr-source").unwrap());
+        assert_eq!(chosen["onlyEnabledDevelopers"], true);
+        assert!(protocol::validate_method_result(
+            "taskSource.pullRequestUpdate",
+            &json!({"source": chosen, "stateRevision": core.state_revision()})
+        ));
+        for method in ["developer.list", "playbook.runtime"] {
+            let result = core
+                .handle(method, json!({"projectId": project_id}))
+                .unwrap();
+            assert!(protocol::validate_method_result(method, &result));
+        }
         // A pull-request source never fits the released Jira shape.
         assert!(!protocol::validate_method_result(
             "taskSource.list",

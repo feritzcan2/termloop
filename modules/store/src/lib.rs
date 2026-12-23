@@ -125,6 +125,10 @@ struct CurrentState {
     /// state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     task_landings: Vec<termloop_domain::TaskLanding>,
+    /// Whose changes a Project works on. Omitted when empty, so state without
+    /// any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_developers: Vec<termloop_domain::ProjectDevelopers>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
     /// The later pull requests that take changes to the next branch. Omitted
@@ -283,6 +287,7 @@ impl Default for CurrentState {
             issue_links: vec![],
             task_source_configurations: vec![],
             task_landings: vec![],
+            project_developers: vec![],
             pull_request_carrier_decisions: vec![],
             task_change_pull_requests: vec![],
             unmatched_change_pull_requests: vec![],

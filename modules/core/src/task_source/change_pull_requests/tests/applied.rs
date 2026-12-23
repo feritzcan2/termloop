@@ -93,6 +93,7 @@ impl Walk {
                 revision,
                 10,
                 false,
+                false,
             )
             .unwrap();
         let mut walk = Self {

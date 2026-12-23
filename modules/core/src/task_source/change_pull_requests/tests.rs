@@ -367,6 +367,7 @@ impl PullRequestLandingHost for Hosted {
                 merge_commit_oid,
                 head_oid: it.merged_head.clone()?,
                 merged_at_epoch_ms,
+                opened_by: None,
             })
         };
         let known = self.pull_requests.borrow();
@@ -1013,6 +1014,7 @@ fn a_release_pull_request_lists_the_changes_its_head_contains() {
         head_oid: None,
         landings,
         not_carried: vec![],
+        needs_developer: false,
     };
     let tasks = [
         followed("one", vec![landing("one", "development", &one)]),

@@ -261,6 +261,7 @@ fn archived_task_deletion_frees_its_jira_issue_for_a_fresh_import() {
                 branch_naming: TaskSourceBranchNaming::Title,
                 tracked_branches: vec![],
                 publish_verdicts: false,
+                only_enabled_developers: false,
                 created_at_epoch_ms: 1,
                 updated_at_epoch_ms: 1,
             },

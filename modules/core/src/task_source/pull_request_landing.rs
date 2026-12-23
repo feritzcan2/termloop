@@ -31,7 +31,8 @@ use termloop_domain::{
 };
 use termloop_providers::{
     CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
-    MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, TrackedBranchMerges,
+    MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, PullRequestOpener,
+    TrackedBranchMerges,
 };
 use termloop_store::PullRequestLandingUpdate;
 
@@ -60,6 +61,8 @@ pub struct FollowedTaskChange {
     pub landings: Vec<TaskLanding>,
     /// `(base branch, carrier number)` pairs already answered "not carried".
     pub not_carried: Vec<(String, u64)>,
+    /// Its developer is needed and not known yet.
+    pub needs_developer: bool,
 }
 
 impl FollowedTaskChange {
@@ -84,6 +87,8 @@ pub struct PullRequestLandingObservation {
     pub reopened: Vec<String>,
     /// What merged into the tracked branches lately, as it was listed.
     pub merges: Vec<TrackedMerge>,
+    /// `(task_id, who)` opened a followed pull request that has merged.
+    pub opened_by: Vec<(String, PullRequestOpener)>,
     /// The first provider failure. Whatever it left undecided is asked again
     /// on the next refresh; it never counts as "not carried".
     pub failure: Option<TaskSourceFailure>,
@@ -170,6 +175,21 @@ pub(crate) fn observe_landings(
             base_branch: merged.base_branch.clone(),
             release: carrier(merged, &repository_name, tracked_branches),
             merged_at_epoch_ms: merged.merged_at_epoch_ms,
+        })
+        .collect();
+    let merged = merges.followed.iter().filter_map(|(_, state)| match state {
+        FollowedPullRequestState::Merged(merged) => Some(merged),
+        _ => None,
+    });
+    observation.opened_by = merges
+        .merged
+        .iter()
+        .chain(merged)
+        .flat_map(|merged| {
+            followed
+                .iter()
+                .filter(|task| task.needs_developer && task.number == merged.number)
+                .filter_map(|task| Some((task.task_id.clone(), merged.opened_by.clone()?)))
         })
         .collect();
     let mut landings: HashMap<&str, Vec<TaskLanding>> = followed
@@ -388,6 +408,18 @@ fn followed_window(
     let marked_places = MAX_FOLLOWED_PULL_REQUESTS - unmarked_places;
     let mut window = take(unmarked, unmarked_places);
     window.extend(take(marked, marked_places));
+    // Whose change it is may still be asked after it merged, in the places
+    // nothing else needs.
+    let mut unknown = followed
+        .iter()
+        .filter(|task| task.needs_developer && task.own_landed())
+        .map(|task| task.number)
+        .filter(|number| !window.contains(number) && !open_numbers.contains(number))
+        .collect::<Vec<_>>();
+    unknown.sort_unstable();
+    unknown.dedup();
+    let left = MAX_FOLLOWED_PULL_REQUESTS - window.len();
+    window.extend(take(unknown, left));
     window
 }
 
@@ -450,6 +482,7 @@ impl CoreRuntime {
                         .filter(|decision| decision.task_id == link.task_id)
                         .map(|decision| (decision.base_branch.clone(), decision.carrier_number))
                         .collect(),
+                    needs_developer: self.developer_is_missing(&source.project_id, &link.task_id),
                 })
             })
             .collect()

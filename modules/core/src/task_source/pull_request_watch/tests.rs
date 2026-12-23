@@ -556,6 +556,7 @@ fn more_pull_requests_than_one_request_takes_are_asked_in_turn() {
             head_oid: None,
             landings: vec![],
             not_carried: vec![],
+            needs_developer: false,
         })
         .collect::<Vec<_>>();
     let repository = GitHubRepository::from_slug("acme/widgets").unwrap();

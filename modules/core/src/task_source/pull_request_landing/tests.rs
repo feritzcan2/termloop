@@ -42,6 +42,7 @@ fn merged(
         merge_commit_oid: oid(merge_oid),
         head_oid: oid(head_oid),
         merged_at_epoch_ms: at,
+        opened_by: None,
     }
 }
 
@@ -64,6 +65,7 @@ fn followed(task_id: &str, number: u64, landings: Vec<TaskLanding>) -> FollowedT
         head_oid: None,
         landings,
         not_carried: vec![],
+        needs_developer: false,
     }
 }
 
@@ -1024,4 +1026,41 @@ fn a_pull_request_of_a_workflow_is_followed_until_it_merged() {
         ..FakeHost::default()
     };
     assert!(see(&failing, &known).is_err());
+}
+
+#[test]
+fn whose_change_it_is_is_still_asked_after_it_landed() {
+    let landed = |number| {
+        let task = format!("task-{number}");
+        let own = landing(&task, "main", 'm', number, 1);
+        followed(&task, number, vec![own])
+    };
+    let mut unknown = landed(1);
+    unknown.needs_developer = true;
+    assert_eq!(
+        followed_window(&[&unknown, &landed(2)], &HashSet::new(), 0),
+        [1]
+    );
+    let mut merge = merged(1, "main", "feature/1", 'a', 'm', 1);
+    merge.opened_by = Some(PullRequestOpener {
+        login: "octo-cat".into(),
+        bot: false,
+        opened_at_epoch_ms: None,
+    });
+    let host = FakeHost {
+        followed: vec![(1, FollowedPullRequestState::Merged(merge.clone()))],
+        ..Default::default()
+    };
+    let observed = observe_landings(
+        &host,
+        &repository(),
+        &branches(&["main"]),
+        &[unknown],
+        &HashSet::new(),
+        0,
+    );
+    assert_eq!(
+        observed.opened_by,
+        [("task-1".to_owned(), merge.opened_by.unwrap())]
+    );
 }

@@ -102,12 +102,13 @@ impl Store {
     }
 
     /// Lets an ended agent action wait to be done once more, because a person
-    /// asked for it.
+    /// asked for it. `asked_at` says when, for one that counts as a new one.
     pub fn repeat_playbook_action_run(
         &mut self,
         _authority: &CoreWriteAuthority,
         project_id: &str,
         run_id: &str,
+        asked_at: Option<u64>,
     ) -> Result<(), StoreError> {
         let previous = self.state.clone();
         let current = self
@@ -116,7 +117,11 @@ impl Store {
             .iter_mut()
             .find(|run| run.id == run_id && run.project_id == project_id)
             .ok_or(StoreError::NotFound)?;
-        *current = current.run_again().ok_or(StoreError::ConstraintViolation)?;
+        let again = current.run_again().ok_or(StoreError::ConstraintViolation)?;
+        *current = PlaybookActionRun {
+            created_at_epoch_ms: asked_at.unwrap_or(again.created_at_epoch_ms),
+            ..again
+        };
         self.commit_or_restore(previous).map(|_| ())
     }
 

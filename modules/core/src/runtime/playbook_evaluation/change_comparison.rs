@@ -66,6 +66,10 @@ impl CoreRuntime {
         let Some(capability) = claim.capability.clone() else {
             return Ok(true);
         };
+        if self.hand_back_off_change(&capability) {
+            claim.result = json!({"status": "idle"});
+            return Ok(false);
+        }
         if pair_of(&claim.result).is_some() {
             return Ok(true);
         }

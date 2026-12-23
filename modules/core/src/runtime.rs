@@ -121,6 +121,8 @@ impl CoreRuntime {
             "playbook.get" => self.get_playbook(params),
             "playbook.template" => self.playbook_template(params),
             "playbook.runtime" => self.playbook_runtime(params),
+            "developer.list" => self.list_developers(params),
+            "developer.setEnabled" => self.set_developer_enabled(params),
             "playbookCheck.list" => self.list_playbook_checks(params),
             "playbookCheck.save" => self.save_playbook_check(params),
             "playbookCheck.delete" => self.delete_playbook_check(params),

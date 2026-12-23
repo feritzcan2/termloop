@@ -87,7 +87,8 @@ pub use repository_pull_requests::{
 
 pub use tracked_branch_pull_requests::{
     MAX_TRACKED_BASE_BRANCHES, MAX_TRACKED_BRANCH_PULL_REQUESTS, PullRequestAuthorAssociation,
-    TrackedBranchPullRequest, TrackedBranchPullRequestList, valid_tracked_base_branch,
+    PullRequestOpener, TrackedBranchPullRequest, TrackedBranchPullRequestList,
+    valid_tracked_base_branch,
 };
 
 pub use change_pull_requests::{

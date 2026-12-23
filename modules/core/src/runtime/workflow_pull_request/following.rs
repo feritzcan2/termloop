@@ -10,7 +10,7 @@ use super::*;
 impl CoreRuntime {
     /// A change that waited is asked again at once when what it waited for
     /// changed its commit, else when its step is due.
-    pub(super) fn go_on_after_pull_request(&mut self, task_id: &str, now: u64) {
+    pub(crate) fn go_on_after_pull_request(&mut self, task_id: &str, now: u64) {
         let standings = self.task_line_standings(task_id);
         let going_on = standings
             .iter()

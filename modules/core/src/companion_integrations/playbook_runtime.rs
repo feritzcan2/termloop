@@ -15,7 +15,7 @@ use crate::{CoreError, CoreRuntime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 pub use termloop_domain::PlaybookStepVerdict;
-mod exits;
+pub(crate) mod exits;
 pub(crate) use exits::exit_line;
 #[cfg(test)]
 pub(crate) use exits::tests as exit_tests;
@@ -112,6 +112,9 @@ pub(crate) struct PipelineStanding<'a> {
     pub(crate) progress: LineProgress,
     /// Whether the step it stands at is asked.
     pub(crate) asks: bool,
+    /// The same whoever's change it is: what runs already may finish while
+    /// its developer is off, and nothing new starts.
+    pub(crate) open: bool,
     /// Counted from the first step of the Playbook, whatever the line.
     pub(crate) position: PlaybookPosition,
     /// Of every line.
@@ -236,6 +239,7 @@ impl CoreRuntime {
                 "Task must be open to change its delivery pipeline position".into(),
             ));
         }
+        self.require_change_is_on(task_id)?;
 
         let playbook = self
             .store
@@ -462,9 +466,12 @@ impl CoreRuntime {
             .into_iter()
             .flat_map(|task| {
                 let answers = by_task.remove(task.id.as_str()).unwrap_or_default();
+                let on_since = self.task_on_since(task);
                 lines
                     .iter()
-                    .map(|line| self.line_standing(playbook, *line, task, answers.clone()))
+                    .map(|line| {
+                        self.line_standing(playbook, *line, task, on_since, answers.clone())
+                    })
                     .collect::<Vec<_>>()
             })
             .collect()
@@ -475,22 +482,29 @@ impl CoreRuntime {
         playbook: &PlaybookConfiguration,
         line: PlaybookLine,
         task: &'a TaskRecord,
+        on_since: Option<u64>,
         answers: Vec<&'a PlaybookStepProgress>,
     ) -> PipelineStanding<'a> {
         let route = self
             .store
             .playbook_line_route(&task.id, line.key(&playbook.milestones));
-        let (progress, asks) = self.line_progress(playbook, &line, &task.id, &answers, route);
+        let (progress, open) =
+            self.line_progress(playbook, &line, &task.id, &answers, route, on_since);
+        let position = if progress == LineProgress::Started {
+            line.position(&playbook.milestones, &answers, route)
+        } else {
+            PlaybookPosition::At(line.start)
+        };
         PipelineStanding {
             task,
             line,
             progress,
-            asks,
-            position: if progress == LineProgress::Started {
-                line.position(&playbook.milestones, &answers, route)
-            } else {
-                PlaybookPosition::At(line.start)
-            },
+            asks: open
+                && on_since.is_some_and(|since| {
+                    self.chain_goes_on(playbook, &task.id, position, &answers, since)
+                }),
+            open,
+            position,
             answers,
             route,
         }
@@ -1076,13 +1090,16 @@ impl CoreRuntime {
         // An already-visible proposal owns the decision channel: a finding the
         // Steward has already been shown stays quiet behind it.
         let proposal_pending = self.companion_has_pending_proposal(&configuration.project_id);
+        // Nobody acts on an answer that came in after its developer was
+        // turned off.
+        let acts = self.change_is_on(&task_id);
         let mut wakes = Vec::with_capacity(answers.len());
         for (index, answer) in answers.iter().enumerate() {
             if answer.verdict == PlaybookStepVerdict::Passed {
                 configuration
                     .pending_routine_findings
                     .retain(|finding| !finding.related_task_ids.contains(&answer.task_id));
-                wakes.push(steward_wake(true, PlaybookStewardWakeReason::StepPassed));
+                wakes.push(steward_wake(acts, PlaybookStewardWakeReason::StepPassed));
                 continue;
             }
             // The Task left the step on its no: there is no wait to review.
@@ -1090,7 +1107,7 @@ impl CoreRuntime {
                 configuration
                     .pending_routine_findings
                     .retain(|finding| !finding.related_task_ids.contains(&answer.task_id));
-                wakes.push(steward_wake(true, PlaybookStewardWakeReason::ExitTaken));
+                wakes.push(steward_wake(acts, PlaybookStewardWakeReason::ExitTaken));
                 continue;
             }
             // A finding is the wait's state, never its prose: the verdict,
@@ -1134,7 +1151,7 @@ impl CoreRuntime {
             } else {
                 change
             };
-            if configuration.action_handling == RoutineActionHandling::Off {
+            if !acts || configuration.action_handling == RoutineActionHandling::Off {
                 // A wait can come back to a state seen before, and a repeated
                 // key would have the store refuse the whole answer.
                 if !configuration.recent_source_keys.contains(&source_key) {
@@ -1365,7 +1382,7 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         let Some(playbook) = self.store.playbook_for_project(&project_id) else {
-            return Ok(json!({
+            let mut view = json!({
                 "activePipelineName": "",
                 "processingTaskId": null,
                 "processingTaskIds": [],
@@ -1374,7 +1391,9 @@ impl CoreRuntime {
                 "steps": [],
                 "doneTaskIds": [],
                 "stateRevision": self.store.revision(),
-            }));
+            });
+            self.project_off_changes(&project_id, &mut view);
+            return Ok(view);
         };
         let mut waiting_at = vec![Vec::<String>::new(); playbook.milestones.len()];
         let mut done_task_ids = Vec::new();
@@ -1508,6 +1527,7 @@ impl CoreRuntime {
         }
         self.project_routes(&singles, &mut view);
         self.project_lines(playbook, &every_line, &mut view);
+        self.project_off_changes(&project_id, &mut view);
         self.project_playbook_fixers(&project_id, &mut view);
         self.project_playbook_actions(&project_id, &mut view);
         Ok(view)
@@ -2011,7 +2031,11 @@ pub(crate) mod tests {
                         name: "feature/7".into(),
                     },
                     draft: false,
-                    author: Some("octo-cat".into()),
+                    opened_by: Some(termloop_providers::PullRequestOpener {
+                        login: "octo-cat".into(),
+                        bot: false,
+                        opened_at_epoch_ms: Some(1),
+                    }),
                     head_oid: head_oid.map(str::to_owned),
                 }),
             }],
@@ -2073,6 +2097,7 @@ pub(crate) mod tests {
                 300,
                 revision,
                 10,
+                false,
                 false,
             )
             .unwrap();

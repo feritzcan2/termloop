@@ -329,6 +329,18 @@ impl CoreRuntime {
                 .insert((capability.tracker_id.clone(), task_id), retry_at_epoch_ms);
         }
     }
+
+    /// Hands back a step claim nothing runs for yet when its change's
+    /// developer was turned off meanwhile. Whether it did.
+    pub(crate) fn hand_back_off_change(&mut self, capability: &TrackerCheckCapability) -> bool {
+        let off = self
+            .claimed_step_task_id(capability)
+            .is_some_and(|task_id| !self.change_is_on(&task_id));
+        if off {
+            self.postpone_playbook_step(capability, 0);
+        }
+        off
+    }
 }
 
 #[cfg(test)]
@@ -475,6 +487,7 @@ mod tests {
                 1,
                 revision,
                 NOW + 3,
+                None,
                 None,
             )
             .unwrap();

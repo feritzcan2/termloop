@@ -1001,6 +1001,7 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
             revision,
             10,
             false,
+            false,
         )
         .unwrap();
     let plan = runtime
@@ -1030,7 +1031,11 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
             base_branch: "main".into(),
             head: head.clone(),
             draft: false,
-            author: Some("octo-cat".into()),
+            opened_by: Some(termloop_providers::PullRequestOpener {
+                login: "octo-cat".into(),
+                bot: false,
+                opened_at_epoch_ms: Some(1),
+            }),
         }),
     };
     runtime

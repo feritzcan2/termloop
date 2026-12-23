@@ -172,6 +172,10 @@ pub struct TaskSourceConfiguration {
     /// sources keep their exact shape.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub publish_verdicts: bool,
+    /// Whether the Project works only on changes of the developers an admin
+    /// turned on. Off by default and always off for Jira; omitted when off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_enabled_developers: bool,
     pub created_at_epoch_ms: u64,
     pub updated_at_epoch_ms: u64,
 }
@@ -229,6 +233,7 @@ impl TaskSourceConfiguration {
                 valid_site_base_url_shape(&self.site_base_url)
                     && self.tracked_branches.is_empty()
                     && !self.publish_verdicts
+                    && !self.only_enabled_developers
             }
             TaskSourceProvider::GithubPullRequests => {
                 self.site_base_url == GITHUB_PULL_REQUEST_SITE_BASE_URL
@@ -331,6 +336,7 @@ mod tests {
             branch_naming: TaskSourceBranchNaming::Title,
             tracked_branches: vec![],
             publish_verdicts: false,
+            only_enabled_developers: false,
             created_at_epoch_ms: 1,
             updated_at_epoch_ms: 1,
         }
@@ -396,6 +402,12 @@ mod tests {
         let mut jira_publishing = configuration();
         jira_publishing.publish_verdicts = true;
         assert!(!jira_publishing.is_valid(), "a Jira source never publishes");
+        let mut choosing = pull_request_configuration();
+        choosing.only_enabled_developers = true;
+        assert!(choosing.is_valid());
+        let mut jira_choosing = configuration();
+        jira_choosing.only_enabled_developers = true;
+        assert!(!jira_choosing.is_valid(), "a Jira issue has no author");
     }
 
     #[test]

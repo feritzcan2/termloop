@@ -21,6 +21,7 @@ pub(crate) mod playbook_manual_move;
 pub(crate) mod playbook_route;
 pub(crate) mod playbook_watching;
 mod project;
+pub(crate) mod project_developer;
 pub(crate) mod project_run_cache;
 pub(crate) mod project_run_environment;
 mod project_task_automation;

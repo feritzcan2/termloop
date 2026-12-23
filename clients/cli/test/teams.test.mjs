@@ -43,7 +43,7 @@ test("parses Teams commands into their nested names and maps them to control met
   assert.equal(created.command, "source-create");
   assert.deepEqual(created.params, {
     command: "source-create", projectId: PROJECT, name: "Pull requests", trackedBranches: ["development", "master"],
-    importPolicy: "autoAdd", autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true,
+    importPolicy: "autoAdd", autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true, onlyEnabledDevelopers: true,
   });
   assert.equal(methodFor(created.command), "taskSource.pullRequestCreate");
   assert.equal(methodFor(parseArgs(["source", "update", "--source", "s", "--enable"], {}).command), "taskSource.pullRequestUpdate");
@@ -86,7 +86,7 @@ test("source create reads the state revision, then creates with it", async () =>
   const output = await runTeams(client, parseTeamsArgs("source-create", ["--project", PROJECT, "--branch", "development", "--branch", "master", "--refresh-interval", "120"]), noFile);
   assert.deepEqual(client.calls, [
     { method: "taskSource.list", params: { projectId: PROJECT } },
-    { method: "taskSource.pullRequestCreate", params: { projectId: PROJECT, name: "Pull requests", trackedBranches: ["development", "master"], importPolicy: "autoAdd", autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 120, publishVerdicts: false, expectedRevision: 41 } },
+    { method: "taskSource.pullRequestCreate", params: { projectId: PROJECT, name: "Pull requests", trackedBranches: ["development", "master"], importPolicy: "autoAdd", autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 120, publishVerdicts: false, onlyEnabledDevelopers: true, expectedRevision: 41 } },
   ]);
   assert.match(output.human, /Created pull-request source src-1/);
   assert.match(output.human, /Tracked branches: development, master/);
@@ -591,4 +591,34 @@ test("work commands ask for work from a file, list it, and say why the daemon re
   assert.doesNotMatch(listed.human, /\u001b/);
   await assert.rejects(runTeams(client, { command: "work-cancel", projectId: PROJECT, id: "w1" }, noFile), /alreadyOver/);
   await assert.rejects(runTeams(fakeClient({ "agentWork.start": { accepted: false, refusal: "tooManyOpen" } }), params, async () => "x"), /tooManyOpen/);
+});
+
+test("developers lists whose changes a Project works on and turns one on or off", async () => {
+  assert.equal(methodFor("developers"), "developer.list");
+  assert.throws(() => parseArgs(["developers"], {}), /missing --project/);
+  assert.throws(() => parseArgs(["developers", "--project", PROJECT, "--on"], {}), /missing --on <login>/);
+  assert.throws(() => parseArgs(["developers", "--project", PROJECT, "--on", "dana", "--off", "octo"], {}), /either --on or --off/);
+  const list = (enabled) => ({
+    projectId: PROJECT, onlyEnabled: true,
+    developers: [
+      { login: "Dana", bot: false, enabled, openPullRequests: 1, lastPullRequestAtEpochMs: 0 },
+      { login: "octo-bot", bot: true, enabled: false, openPullRequests: 2 },
+    ],
+  });
+  const client = fakeClient({ "developer.list": list(false), "developer.setEnabled": ({ enabled }) => list(enabled) });
+  const run = (...options) => runTeams(client, parseArgs(["developers", "--project", PROJECT, ...options], {}).params, noFile);
+  const listed = await run();
+  assert.match(listed.human, /off Dana: 1 open pull request, latest 1970-01-01T00:00:00.000Z/);
+  assert.match(listed.human, /off octo-bot \(bot\): 2 open pull requests/);
+  assert.match(listed.human, /Nobody is on/);
+  const switched = await run("--on", "dana");
+  assert.match(switched.human, /^dana is on\./);
+  assert.match(switched.human, /on {2}Dana/);
+  assert.deepEqual(switched.json, list(true));
+  await run("--off", "dana");
+  assert.deepEqual(client.calls, [
+    { method: "developer.list", params: { projectId: PROJECT } },
+    { method: "developer.setEnabled", params: { projectId: PROJECT, login: "dana", enabled: true } },
+    { method: "developer.setEnabled", params: { projectId: PROJECT, login: "dana", enabled: false } },
+  ]);
 });

@@ -208,6 +208,7 @@ pub use playbook_watching::{
     PlaybookWatchReasonKind, PlaybookWatchReturn, PlaybookWatchedConflict, PlaybookWatchedRead,
     watch_reasons_text,
 };
+mod project_developers;
 mod pull_request_verdict_publication;
 mod task_change_pull_request;
 mod task_landing;
@@ -226,6 +227,10 @@ pub use playbook::{
     PlaybookStepEvaluatorModels, PlaybookStepProgress, PlaybookStepRewind, PlaybookStepVerdict,
     PlaybookStewardDelivery, PlaybookStewardRequest, PlaybookStewardRequestKind, PlaybookWeekday,
     pipeline_position,
+};
+pub use project_developers::{
+    DEVELOPER_LOGIN_MAX_BYTES, DEVELOPERS_PER_PROJECT_MAX, DeveloperChange, ProjectDeveloper,
+    ProjectDevelopers, SeenDeveloper,
 };
 pub use pull_request_verdict_publication::{
     EarlierVerdictComment, PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState,

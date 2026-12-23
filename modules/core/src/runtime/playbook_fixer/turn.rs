@@ -55,6 +55,6 @@ impl CoreRuntime {
     /// nothing to push to: only an open pull request takes a commit.
     pub(crate) fn fixer_may_push_for(&self, task_id: &str, milestone_id: &str) -> bool {
         self.task_line_of_step(task_id, milestone_id)
-            .is_some_and(|standing| standing.asks && !standing.line.starts_on_branch)
+            .is_some_and(|standing| standing.open && !standing.line.starts_on_branch)
     }
 }
