@@ -3,7 +3,7 @@ import { cleanLine } from "../model/untrusted.js";
 import type { GitHubAppStatus } from "./github-app.js";
 
 /** Whether the programs this server needs are installed and signed in, and
-    what to run on it when not. "Add project" and Team › Runtimes both show
+    what to run on it when not. "Add project" and Settings › Runtimes both show
     it. */
 
 /** One thing the server needs before a Project can run on its own. `ok` is

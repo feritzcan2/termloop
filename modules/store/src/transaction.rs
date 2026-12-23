@@ -2,7 +2,7 @@
 //! together, or none happened. Each write keeps its own rules inside, so a
 //! change made of several is checked exactly as each part would be alone.
 
-use super::{CoreWriteAuthority, CurrentState, Store, StoreError, persist_state};
+use super::{CoreWriteAuthority, CurrentState, Store, StoreError};
 
 /// The state to return to. Every opened transaction must be ended.
 #[must_use]
@@ -41,11 +41,8 @@ impl Store {
         if self.state.revision == transaction.previous.revision {
             return Ok(self.state.revision);
         }
-        match persist_state(&self.path, &self.state, self.persisted_bytes) {
-            Ok(bytes) => {
-                self.persisted_bytes = bytes;
-                Ok(self.state.revision)
-            }
+        match self.persist() {
+            Ok(()) => Ok(self.state.revision),
             Err(error) => {
                 self.state = transaction.previous;
                 Err(error)

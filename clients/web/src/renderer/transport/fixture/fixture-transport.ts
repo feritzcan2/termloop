@@ -5,6 +5,7 @@ import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.
 import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
+import { fixtureRunsPort } from "./fixture-runs.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam, fixtureTeamAgents } from "./fixture-team.js";
@@ -110,7 +111,6 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   const team = fixtureTeam({
     admin: scenario === "admin",
-    snapshot: () => current,
     now,
     actAgain: (projectId, runId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);
@@ -128,7 +128,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

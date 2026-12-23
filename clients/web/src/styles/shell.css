@@ -93,7 +93,7 @@ main > * { flex: none; }
   .rail { flex-direction: row; justify-content: space-around; padding: .2857rem .5714rem; border: 0; border-top: 1px solid var(--border); }
   .rail-mark { display: none; }
   .rail > nav { flex: 4; }
-  .rail-areas { grid-template-columns: repeat(4, 1fr); justify-items: center; }
+  .rail-areas { grid-template-columns: repeat(5, 1fr); justify-items: center; }
   .rail-foot { flex: 1; display: grid; justify-items: center; margin: 0; }
   .account-menu { left: auto; right: 0; bottom: calc(100% + .8571rem); max-width: calc(100vw - 1.5rem); }
   .panel { position: fixed; z-index: 15; inset: 0 auto 0 0; width: min(20rem, 84vw); box-shadow: var(--menu-shadow); }

@@ -1,0 +1,136 @@
+import { TermLoopControlError, type AgentRunDto, type AgentRunGetResult, type AgentRunOutcome } from "@termloop/contract/current";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { formatDuration } from "../src/renderer/model/duration.js";
+import { runDays, runDetailView, runView } from "../src/renderer/model/run-model.js";
+import { withNewest, withOlder, type RunFilter, type RunsPort } from "../src/renderer/state/runs.js";
+import { daemonRuns, RUN_METHODS } from "../src/renderer/transport/daemon/runs.js";
+import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
+import { RunDetail } from "../src/renderer/ui/Run.js";
+import { RunRows, RunsView } from "../src/renderer/ui/Runs.js";
+import type { ControlConnection } from "../src/renderer/access/access-connection.js";
+import { ControlFailure } from "./fake-access-server.js";
+
+const NOW = Date.UTC(2026, 11, 23, 12, 0);
+const SNAPSHOT = demoSnapshot(NOW);
+const run = (change: Partial<AgentRunDto> = {}): AgentRunDto => ({ id: "r1", kind: "check", projectId: "proj-payments", result: "yes", outcome: "passed", atEpochMs: NOW - 60_000, startedAtEpochMs: NOW - 60_000, finishedAtEpochMs: NOW, ...change });
+const ended = (id: string) => run({ id });
+const none = () => ({ current: [], entries: [] });
+
+describe("the runs of a list", () => {
+  it("keeps the older ones already read when the newest are read again", () => {
+    const first = withNewest(null, { current: [], entries: [ended("c"), ended("b")], nextCursor: "at-b" });
+    const both = withOlder(first, "at-b", { current: [], entries: [ended("b"), ended("a")] });
+    expect(both.entries.map((value) => value.id)).toEqual(["c", "b", "a"]);
+    const again = withNewest(both, { current: [run({ id: "e", outcome: "running" })], entries: [ended("d"), ended("c")], nextCursor: "at-c" });
+    expect(again.entries.map((value) => value.id)).toEqual(["d", "c", "b", "a"]);
+    expect(again.next).toBeNull();
+  });
+
+  it("starts over when more came in than one page holds, and drops a page that was asked for before", () => {
+    const known = withNewest(null, { current: [], entries: [ended("b"), ended("a")], nextCursor: "at-a" });
+    const over = withNewest(known, { current: [], entries: [ended("z"), ended("y")], nextCursor: "at-y" });
+    expect(over.entries.map((value) => value.id)).toEqual(["z", "y"]);
+    expect(withOlder(over, "at-a", { current: [], entries: [ended("0")] })).toBe(over);
+  });
+
+  it("stand by day, with today and yesterday named", () => {
+    const at = (id: string, ago: number) => runView(run({ id, atEpochMs: NOW - ago }), SNAPSHOT, NOW);
+    const days = runDays([at("a", 0), at("b", 11 * 3_600_000), at("c", 13 * 3_600_000), at("d", 40 * 3_600_000)], NOW);
+    expect(days.map((day) => [day.label, day.runs.length])).toEqual([["Today", 2], ["Yesterday", 1], ["2026-12-21", 1]]);
+  });
+});
+
+describe("one run", () => {
+  it("keeps the name it had, and says what is gone instead of guessing", () => {
+    const old = runView(run({ teamAgentId: "gone", agentName: "Night Watch", taskId: "gone", title: "An old change" }), SNAPSHOT, NOW);
+    expect(old).toMatchObject({ agentName: "Night Watch", agentId: null, taskId: null, title: "An old change" });
+    expect(runView(run({ teamAgentId: "gone" }), SNAPSHOT, NOW)).toMatchObject({ agentName: "Deleted agent", title: "Untitled change", pullRequest: null });
+    expect(runView(run({ provider: "codex" }), SNAPSHOT, NOW).agentName).toBe("Codex");
+  });
+
+  it("has words for every outcome", () => {
+    const outcomes: AgentRunOutcome[] = ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed"];
+    const labels = outcomes.map((outcome) => runView(run({ outcome }), SNAPSHOT, NOW).label);
+    expect(new Set(labels).size).toBe(outcomes.length);
+    expect(runView(run({ outcome: "beamedUp" as never }), SNAPSHOT, NOW).label).toBe("beamedUp");
+  });
+
+  it("counts a running one up to now", () => {
+    const { finishedAtEpochMs: _, ...running } = run({ outcome: "running", startedAtEpochMs: NOW - 190_000 });
+    expect(runView(running, SNAPSHOT, NOW)).toMatchObject({ over: false, duration: "3m 10s" });
+    expect([formatDuration(0, 42_900), formatDuration(0, 180_000), formatDuration(0, 3_900_000), formatDuration(9, 0)]).toEqual(["42s", "3m", "1h 5m", "0s"]);
+  });
+
+  const page = (detail: AgentRunGetResult) => renderToStaticMarkup(createElement(RunDetail, { run: runDetailView(detail, SNAPSHOT, NOW) }));
+
+  it("leaves out what was not recorded", () => {
+    const html = page({ run: run({ title: "An old change" }) });
+    expect(html).toContain("Nothing more was kept of this run.");
+    for (const label of ["Commit", "Commands", "Step", "Runs on", "Change", "Pull request", "What was asked"]) expect(html).not.toContain(`>${label}<`);
+  });
+
+  it("shows what an agent wrote as text only", () => {
+    const evil = "<img src=x onerror=alert(1)>\u202e<b>x</b>";
+    const html = page({
+      run: run({ title: evil, agentName: evil, stepTitle: evil, actionName: evil, model: evil }), asked: evil, evidence: evil, detail: evil, branch: evil, baseBranch: evil, commit: evil,
+      criteria: [{ criterion: evil, status: "met", evidence: evil }],
+    });
+    expect(html).not.toMatch(/<img|<b>|\u202e|href="javascript/);
+    const rows = renderToStaticMarkup(createElement(RunRows, { runs: { current: [], entries: [run({ title: evil, agentName: evil, stepTitle: evil })], next: null }, snapshot: SNAPSHOT, now: NOW }));
+    expect(rows).not.toMatch(/<img|<b>|\u202e/);
+  });
+});
+
+describe("the page", () => {
+  const port: RunsPort = { list: async () => ({ ok: true, value: none() }), get: async () => ({ ok: false, message: "x" }) };
+  const page = (filter: RunFilter, canAsk = false) => renderToStaticMarkup(createElement(RunsView, { snapshot: SNAPSHOT, access: { port, connected: true }, filter, canAsk, now: NOW }));
+
+  it("offers giving work only to who may, and keeps a deleted agent in its filter", () => {
+    expect(page({})).not.toContain("#/runs/new");
+    expect(page({}, true)).toContain("#/runs/new");
+    expect(page({ agentId: "gone" })).toContain('<option value="gone" selected="">Deleted agent</option>');
+  });
+});
+
+describe("reading runs from the server", () => {
+  const daemon = (answer: () => unknown) => {
+    const calls: { method: string; params: unknown }[] = [];
+    const connection = {
+      call: async (method: string, params: unknown) => {
+        calls.push({ method, params });
+        const value = answer();
+        if (value instanceof ControlFailure) throw new TermLoopControlError(value.message, value.code, undefined);
+        return value;
+      },
+    } as unknown as ControlConnection;
+    return { calls, runs: daemonRuns(() => ({ connection })) };
+  };
+
+  it("sends the filters and the page, and nothing that changes anything", async () => {
+    const { calls, runs } = daemon(none);
+    expect(await runs.list({ agentId: "a", projectId: "p", taskId: "t", result: "no" }, { limit: 50, cursor: "c" })).toEqual({ ok: true, value: none() });
+    expect(calls.at(-1)).toEqual({ method: "agentRun.list", params: { teamAgentId: "a", projectId: "p", taskId: "t", result: "no", limit: 50, cursor: "c" } });
+    expect(RUN_METHODS).toEqual(["agentRun.list", "agentRun.get"]);
+  });
+
+  it("says when the server is older or has no such run", async () => {
+    expect(await daemon(() => new ControlFailure("methodNotFound", "x")).runs.list({}, { limit: 10 })).toMatchObject({ ok: false, message: expect.stringContaining("older version") });
+    expect(await daemon(() => new ControlFailure("notFound", "x")).runs.get({ projectId: "p", kind: "fix", id: "x" })).toMatchObject({ ok: false, message: expect.stringContaining("no such run") });
+    expect(await daemonRuns(() => null).list({}, { limit: 10 })).toMatchObject({ ok: false });
+  });
+});
+
+describe("the fixture", () => {
+  it("lists every result, pages, and answers a viewer the same", async () => {
+    const runs = createFixtureTransport({ scenario: "viewer" }).runs!;
+    const all = await runs.list({}, { limit: 100 });
+    if (!all.ok) throw new Error(all.message);
+    expect(new Set([...all.value.current, ...all.value.entries].map((value) => value.result))).toEqual(new Set(["running", "yes", "no", "waiting", "failed"]));
+    const first = await runs.list({}, { limit: 3 });
+    expect(first).toMatchObject({ ok: true, value: { nextCursor: "3" } });
+    expect(await runs.list({}, { limit: 3, cursor: "3" })).toMatchObject({ ok: true, value: { current: [], entries: all.value.entries.slice(3, 6) } });
+  });
+});

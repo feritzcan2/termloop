@@ -21,10 +21,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX, AGENT_WORK_OPEN_MAX,
-    AgentLaunchSelection, AgentWorkFailure, AgentWorkFinding, AgentWorkRecord, AgentWorkSource,
-    AgentWorkState, PlaybookDecisionActor, PlaybookRunCommands, ProjectRunEnvironment,
-    TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch, fold_case,
-    may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
+    AgentLaunchSelection, AgentRunNote, AgentWorkFailure, AgentWorkFinding, AgentWorkRecord,
+    AgentWorkSource, AgentWorkState, PlaybookDecisionActor, PlaybookRunCommands,
+    ProjectRunEnvironment, TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch,
+    fold_case, may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
 };
 use termloop_providers::GitHubAppFailure;
 
@@ -480,6 +480,7 @@ impl CoreRuntime {
         prepared: PreparedEvaluation,
     ) -> Result<Box<AgentLaunchPlan>, &'static str> {
         let (agent, environment) = self.agent_work_needs(work)?;
+        let writer = agent.0.clone();
         let run = prepared.run.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
         if *run.container.environment() != environment {
             return Err(FIXER_WORKSPACE_FAILED);
@@ -506,6 +507,8 @@ impl CoreRuntime {
         self.store
             .advance_agent_work(&self.write_authority, working)
             .map_err(|_| FIXER_WORKSPACE_FAILED)?;
+        let note = AgentRunNote::default();
+        self.note_agent_run(&work.project_id, &work.id, None, Some(&writer), note);
         let (session_id, runtime_epoch) = plan.session_identity();
         self.occupy_evaluation_workspace(run_id, &session_id);
         self.agent_work.runs.insert(

@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:e57b05a77ab923429b35431ca030b9c636f4bb9addfa0a83db441906f2c5e474";
+    "sha256:b4533317c5358cb053840c762e893072bf7f4251bd9da9cd7719c3c28dd429ae";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -503,6 +503,8 @@ pub const METHODS: &[&str] = &[
     "agentWork.start",
     "agentWork.list",
     "agentWork.cancel",
+    "agentRun.list",
+    "agentRun.get",
     "playbookJob.list",
     "workflowAssistant.get",
     "workflowAssistant.send",
@@ -574,6 +576,8 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "playbookCheck.list",
     "teamAgent.list",
     "agentWork.list",
+    "agentRun.list",
+    "agentRun.get",
     "playbookJob.list",
     "workflowAssistant.get",
     "githubApp.status",
@@ -2221,6 +2225,190 @@ pub struct WorkflowAssistantDto {
     pub change_history: Option<ChangeHistoryDto>,
     #[serde(rename = "changePathMismatch", skip_serializing_if = "Option::is_none")]
     pub change_path_mismatch: Option<ChangePathMismatchDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentRunKind {
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "fix")]
+    Fix,
+    #[serde(rename = "action")]
+    Action,
+    #[serde(rename = "work")]
+    Work,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentRunResult {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "yes")]
+    Yes,
+    #[serde(rename = "no")]
+    No,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AgentRunOutcome {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "preparing")]
+    Preparing,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "blocked")]
+    Blocked,
+    #[serde(rename = "rewound")]
+    Rewound,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+    #[serde(rename = "pushed")]
+    Pushed,
+    #[serde(rename = "nothingPushed")]
+    NothingPushed,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "unclear")]
+    Unclear,
+    #[serde(rename = "pullRequestOpened")]
+    PullRequestOpened,
+    #[serde(rename = "nothingToSubmit")]
+    NothingToSubmit,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunListParams {
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
+    #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<AgentRunResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunListResult {
+    pub current: Vec<AgentRunDto>,
+    pub entries: Vec<AgentRunDto>,
+    #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunDto {
+    pub id: String,
+    pub kind: AgentRunKind,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub result: AgentRunResult,
+    pub outcome: AgentRunOutcome,
+    #[serde(rename = "atEpochMs")]
+    pub at_epoch_ms: u64,
+    #[serde(rename = "startedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub started_at_epoch_ms: Option<u64>,
+    #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub finished_at_epoch_ms: Option<u64>,
+    #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
+    pub team_agent_id: Option<String>,
+    #[serde(rename = "agentName", skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(rename = "pullRequestNumber", skip_serializing_if = "Option::is_none")]
+    pub pull_request_number: Option<u64>,
+    #[serde(rename = "stepTitle", skip_serializing_if = "Option::is_none")]
+    pub step_title: Option<String>,
+    #[serde(rename = "actionName", skip_serializing_if = "Option::is_none")]
+    pub action_name: Option<String>,
+    #[serde(rename = "workState", skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<AgentWorkState>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunGetParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub kind: AgentRunKind,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunGetResult {
+    pub run: AgentRunDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub criteria: Option<Vec<PlaybookCriterionCheckDto>>,
+    #[serde(rename = "exitTaken", skip_serializing_if = "Option::is_none")]
+    pub exit_taken: Option<PlaybookExitTakenDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PlaybookRunCommandsDto>,
+    #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
+    pub reading_only: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(rename = "pushedCommit", skip_serializing_if = "Option::is_none")]
+    pub pushed_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(rename = "baseBranch", skip_serializing_if = "Option::is_none")]
+    pub base_branch: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<PlaybookStepAnswer>,
+    #[serde(rename = "actionReason", skip_serializing_if = "Option::is_none")]
+    pub action_reason: Option<PlaybookActionReason>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<AgentWorkFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<AgentWorkFinding>,
+    #[serde(rename = "waitReason", skip_serializing_if = "Option::is_none")]
+    pub wait_reason: Option<AgentWorkWaitReason>,
+    #[serde(rename = "requestedBy", skip_serializing_if = "Option::is_none")]
+    pub requested_by: Option<PlaybookDecisionActorDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<AgentWorkSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<AgentWorkWorkflowDto>,
+    #[serde(rename = "askedByTaskId", skip_serializing_if = "Option::is_none")]
+    pub asked_by_task_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13944,6 +14132,8 @@ fn validate_method(value: &Value) -> bool {
             "agentWork.start",
             "agentWork.list",
             "agentWork.cancel",
+            "agentRun.list",
+            "agentRun.get",
             "playbookJob.list",
             "workflowAssistant.get",
             "workflowAssistant.send",
@@ -17432,6 +17622,438 @@ fn validate_workflow_assistant_dto(value: &Value) -> bool {
                     "proposal",
                     "changeHistory",
                     "changePathMismatch",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["check", "fix", "action", "work"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_result(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["running", "yes", "no", "waiting", "failed"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_outcome(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "queued",
+            "preparing",
+            "running",
+            "passed",
+            "waiting",
+            "blocked",
+            "rewound",
+            "interrupted",
+            "pushed",
+            "nothingPushed",
+            "done",
+            "unclear",
+            "pullRequestOpened",
+            "nothingToSubmit",
+            "cancelled",
+            "failed",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_list_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("teamAgentId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("taskId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("result")
+            .is_none_or(|field| validate_agent_run_result(field))
+            && object.get("cursor").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object.get("limit").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                        && (number.as_u64().is_some_and(|number| number <= 100_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "teamAgentId",
+                    "taskId",
+                    "result",
+                    "cursor",
+                    "limit",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("current").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100 && items.iter().all(|item| validate_agent_run_dto(item))
+            })
+        }) && object.get("entries").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100 && items.iter().all(|item| validate_agent_run_dto(item))
+            })
+        }) && object.get("nextCursor").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+        }) && object
+            .keys()
+            .all(|key| ["current", "entries", "nextCursor"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("kind")
+            .is_some_and(|field| validate_agent_run_kind(field))
+            && object.get("projectId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .get("result")
+                .is_some_and(|field| validate_agent_run_result(field))
+            && object
+                .get("outcome")
+                .is_some_and(|field| validate_agent_run_outcome(field))
+            && object.get("atEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("startedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("finishedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("teamAgentId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("agentName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object.get("provider").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["claude", "codex"].contains(&text))
+            })
+            && object.get("model").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+            })
+            && object.get("taskId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("title").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object.get("pullRequestNumber").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object.get("stepTitle").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+            })
+            && object.get("actionName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object
+                .get("workState")
+                .is_none_or(|field| validate_agent_work_state(field))
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "kind",
+                    "projectId",
+                    "result",
+                    "outcome",
+                    "atEpochMs",
+                    "startedAtEpochMs",
+                    "finishedAtEpochMs",
+                    "teamAgentId",
+                    "agentName",
+                    "provider",
+                    "model",
+                    "taskId",
+                    "title",
+                    "pullRequestNumber",
+                    "stepTitle",
+                    "actionName",
+                    "workState",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_get_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("kind")
+            .is_some_and(|field| validate_agent_run_kind(field))
+            && object.get("id").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .keys()
+                .all(|key| ["projectId", "kind", "id"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_get_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("run")
+            .is_some_and(|field| validate_agent_run_dto(field))
+            && object.get("asked").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 8192 && text.len() <= 8192
+                })
+            })
+            && object.get("evidence").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+                })
+            })
+            && object.get("criteria").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 12
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_criterion_check_dto(item))
+                })
+            })
+            && object
+                .get("exitTaken")
+                .is_none_or(|field| validate_playbook_exit_taken_dto(field))
+            && object.get("summary").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 1000 && text.len() <= 1000
+                })
+            })
+            && object.get("detail").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 1000 && text.len() <= 1000
+                })
+            })
+            && object
+                .get("commands")
+                .is_none_or(|field| validate_playbook_run_commands_dto(field))
+            && object
+                .get("readingOnly")
+                .is_none_or(|field| field.is_boolean())
+            && object.get("commit").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("pushedCommit").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("branch").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("baseBranch").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("attempt").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object
+                .get("answer")
+                .is_none_or(|field| validate_playbook_step_answer(field))
+            && object
+                .get("actionReason")
+                .is_none_or(|field| validate_playbook_action_reason(field))
+            && object
+                .get("failure")
+                .is_none_or(|field| validate_agent_work_failure(field))
+            && object
+                .get("finding")
+                .is_none_or(|field| validate_agent_work_finding(field))
+            && object
+                .get("waitReason")
+                .is_none_or(|field| validate_agent_work_wait_reason(field))
+            && object
+                .get("requestedBy")
+                .is_none_or(|field| validate_playbook_decision_actor_dto(field))
+            && object
+                .get("source")
+                .is_none_or(|field| validate_agent_work_source(field))
+            && object
+                .get("workflow")
+                .is_none_or(|field| validate_agent_work_workflow_dto(field))
+            && object.get("askedByTaskId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.keys().all(|key| {
+                [
+                    "run",
+                    "asked",
+                    "evidence",
+                    "criteria",
+                    "exitTaken",
+                    "summary",
+                    "detail",
+                    "commands",
+                    "readingOnly",
+                    "commit",
+                    "pushedCommit",
+                    "branch",
+                    "baseBranch",
+                    "attempt",
+                    "answer",
+                    "actionReason",
+                    "failure",
+                    "finding",
+                    "waitReason",
+                    "requestedBy",
+                    "source",
+                    "workflow",
+                    "askedByTaskId",
                 ]
                 .contains(&key.as_str())
             })
@@ -47997,6 +48619,14 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentWorkCancelParams>(params.clone()).is_ok()
                 && validate_agent_work_cancel_params(params)
         }
+        "agentRun.list" => {
+            serde_json::from_value::<AgentRunListParams>(params.clone()).is_ok()
+                && validate_agent_run_list_params(params)
+        }
+        "agentRun.get" => {
+            serde_json::from_value::<AgentRunGetParams>(params.clone()).is_ok()
+                && validate_agent_run_get_params(params)
+        }
         "playbookJob.list" => {
             serde_json::from_value::<PlaybookJobListParams>(params.clone()).is_ok()
                 && validate_playbook_job_list_params(params)
@@ -49118,6 +49748,14 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agentWork.cancel" => {
             serde_json::from_value::<AgentWorkCancelResult>(result.clone()).is_ok()
                 && validate_agent_work_cancel_result(result)
+        }
+        "agentRun.list" => {
+            serde_json::from_value::<AgentRunListResult>(result.clone()).is_ok()
+                && validate_agent_run_list_result(result)
+        }
+        "agentRun.get" => {
+            serde_json::from_value::<AgentRunGetResult>(result.clone()).is_ok()
+                && validate_agent_run_get_result(result)
         }
         "playbookJob.list" => {
             serde_json::from_value::<PlaybookJobListResult>(result.clone()).is_ok()

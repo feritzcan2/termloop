@@ -1,4 +1,5 @@
 import type { AgentWorkPort } from "../state/agent-work.js";
+import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
@@ -41,7 +42,7 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       decision, and which sends only for a connection the server reported
       as full scope. `setup` ("Add project") is the other: it too sends
       only for a full-scope connection, and the daemon refuses it for any
-      other. `team` reads for the Team pages; its three agent writes, and
+      other. `team` reads for the agent, member and runtime pages; its three agent writes, and
       `settings`, send on the same terms. So do the writes of
       `github`, whose status anyone reads, and the save of
       `runEnvironment`, the two writes of `work` and the three of
@@ -52,6 +53,7 @@ export interface TeamsTransport {
   setup?: ProjectSetupPort;
   settings?: ProjectSettingsPort;
   runEnvironment?: RunEnvironmentPort;
+  runs?: RunsPort;
   work?: AgentWorkPort;
   team?: TeamPort;
   github?: GitHubAppPort;

@@ -512,7 +512,10 @@ fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
     let refused = talk.propose(proposal.clone());
     assert_eq!(refused["status"], "refused");
     assert!(
-        refused["reason"].as_str().unwrap().contains("Team page"),
+        refused["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Outside tools"),
         "{refused}"
     );
     // Nothing it can send allows a tool; an admin's own request does.
@@ -561,7 +564,10 @@ fn a_team_agent_with_outside_tools_is_proposed_only_with_allowed_ones_and_applie
     let refused = talk.propose(proposal.clone());
     assert_eq!(refused["status"], "refused");
     assert!(
-        refused["reason"].as_str().unwrap().contains("Team page"),
+        refused["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Outside tools"),
         "{refused}"
     );
     talk.runtime()

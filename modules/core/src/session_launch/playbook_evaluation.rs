@@ -5,7 +5,9 @@ use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::runtime::playbook_evaluation::change_comparison;
 use crate::runtime::playbook_evaluation::unchanged::AnswerFacts;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
-use termloop_domain::{PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord};
+use termloop_domain::{
+    AgentRunNote, PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord,
+};
 
 pub enum PlaybookEvaluationLaunch {
     Fork {
@@ -394,9 +396,20 @@ impl CoreRuntime {
                 })
                 .map(str::to_owned),
         };
+        let note = AgentRunNote {
+            asked: step["completeWhen"].as_str().map(str::to_owned),
+            commit: self
+                .evaluation_workspace(check_id)
+                .map(|(prepared, _)| prepared.workspace.commit.clone()),
+            ..AgentRunNote::default()
+        };
+        let agent = self.team_agent(record.team_agent_id.as_deref());
+        let (project_id, task_id) = (record.project_id.clone(), record.task_id.clone());
         self.store
             .start_playbook_evaluation(&self.write_authority, record)
-            .map_err(store_error)
+            .map_err(store_error)?;
+        self.note_agent_run(&project_id, check_id, Some(&task_id), agent.as_ref(), note);
+        Ok(())
     }
 
     pub(super) fn revalidate_playbook_evaluator_launch(

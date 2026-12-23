@@ -85,7 +85,7 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
   };
 
   return <>
-    <PageHead crumbs={[{ label: "Server" }, { label: "GitHub" }]}>
+    <PageHead crumbs={[{ label: "Settings" }, { label: "GitHub" }]}>
       {port ? <button type="button" className="button" disabled={!connected || finishing || status.kind === "loading"} onClick={() => void check()}><Glyph name="again" />Check again</button> : null}
     </PageHead>
     <div className="settings-page">

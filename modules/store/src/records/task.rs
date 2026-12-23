@@ -507,6 +507,7 @@ impl Store {
         self.state
             .playbook_pull_request_watches
             .retain(|watch| watch.task_id != task_id);
+        crate::run_history::keep_runs_of_deleted_task(&mut self.state, task_id, &deleted.title);
         self.state
             .playbook_action_runs
             .retain(|run| run.task_id != task_id);
@@ -658,6 +659,7 @@ impl Store {
         self.state
             .playbook_pull_request_watches
             .retain(|watch| watch.task_id != task_id);
+        crate::run_history::keep_runs_of_deleted_task(&mut self.state, task_id, &deleted.title);
         self.state
             .playbook_action_runs
             .retain(|run| run.task_id != task_id);

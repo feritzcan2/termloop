@@ -214,6 +214,7 @@ impl Fixing {
 #[test]
 fn a_blocked_verdict_starts_one_run_with_the_judges_finding() {
     let mut fixing = Fixing::new();
+    fixing.run.runtime.keep_run_history(true);
     fixing.judge(PlaybookStepVerdict::Blocked);
     assert_eq!(fixing.view()["fixerWaits"][0]["headCommit"], HEAD_A);
     let (run_id, plan) = fixing.start();
@@ -247,6 +248,20 @@ fn a_blocked_verdict_starts_one_run_with_the_judges_finding() {
         .obsolete_playbook_evaluator_sessions()
         .unwrap();
     assert!(!swept.contains(&plan.session_id));
+    let project = fixing.run.project.clone();
+    let detail = fixing
+        .run
+        .runtime
+        .handle(
+            "agentRun.get",
+            json!({"projectId": project, "kind": "fix", "id": run_id}),
+        )
+        .unwrap();
+    assert_eq!(detail["asked"], "Login accepts an empty password");
+    assert_eq!(detail["commit"], HEAD_A);
+    assert_eq!(detail["run"]["result"], "running");
+    assert_eq!(detail["run"]["provider"], "claude");
+    assert_eq!(detail["run"]["pullRequestNumber"], 7);
     // The commit gets no second run.
     fixing.judge(PlaybookStepVerdict::Blocked);
     assert!(fixing.preparation().is_none());

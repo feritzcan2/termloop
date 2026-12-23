@@ -283,6 +283,7 @@ impl Store {
         self.state
             .configuration_version_selections
             .retain(|value| value.project_id != project_id);
+        self.state.pending_runs.project_deleted(project_id);
         self.commit_or_restore(previous)?;
         Ok(deleted)
     }

@@ -100,6 +100,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />{change.closedUnmerged ? "Closed, pull request not merged" : "Closed"}</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
           <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>
           <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>
+          <div><dt>Agent runs</dt><dd><a href={routeHref({ view: "runs", filter: { taskId: change.taskId } })}>See its runs</a></dd></div>
           {pr ? <>
             <div><dt>Pull request</dt><dd><PullRequestRef pullRequest={pr} />{pr.draft ? <span className="draft-tag">Draft</span> : null}</dd></div>
             <div><dt>Author</dt><dd>{pr.authorLogin ? `@${pr.authorLogin}` : "unknown"}</dd></div>

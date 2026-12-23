@@ -18,6 +18,16 @@ export function formatElapsed(fromEpochMs: number, nowEpochMs: number): string {
   return hours ? `${days}d ${hours}h` : `${days}d`;
 }
 
+/** How long something took: "42s", "3m 10s", "1h 5m". */
+export function formatDuration(fromEpochMs: number, toEpochMs: number): string {
+  const span = Math.max(0, toEpochMs - fromEpochMs);
+  if (!Number.isFinite(span)) return "";
+  if (span < MINUTE) return `${Math.floor(span / 1_000)}s`;
+  if (span >= HOUR) return formatElapsed(fromEpochMs, toEpochMs);
+  const seconds = Math.floor((span % MINUTE) / 1_000);
+  return `${Math.floor(span / MINUTE)}m${seconds ? ` ${seconds}s` : ""}`;
+}
+
 /** "5m ago", or "just now". */
 export function formatAgo(fromEpochMs: number, nowEpochMs: number): string {
   const elapsed = formatElapsed(fromEpochMs, nowEpochMs);

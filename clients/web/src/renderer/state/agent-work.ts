@@ -5,9 +5,9 @@ export type WorkDraft = Readonly<{ projectId: string; baseBranch: string; title:
 
 export type WorkResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
-/** Everyone reads the list; the daemon refuses the rest for a read-only device. */
+/** The daemon refuses both for a read-only device. What became of the work
+    is read with every other run. */
 export interface AgentWorkPort {
-  list(projectId: string): Promise<WorkResult<readonly AgentWorkDto[]>>;
   /** `requestId` names the attempt: sent twice, it still asks only once. */
   start(requestId: string, draft: WorkDraft): Promise<WorkResult<AgentWorkDto>>;
   /** Cancels it, unless it is no longer in the state the person saw. */

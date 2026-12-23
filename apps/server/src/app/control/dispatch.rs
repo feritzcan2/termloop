@@ -1108,10 +1108,16 @@ async fn dispatch_inner(
                 let params =
                     serde_json::from_value::<protocol::AccessBrowserSetParams>(request.params)
                         .expect("validated access browser params");
-                state
+                let status = state
                     .access_plane
                     .set_browser_access(web_root, params.allowed_origins)
+                    .await;
+                state
+                    .core
+                    .lock()
                     .await
+                    .keep_run_history(state.access_plane.serves_dashboard());
+                status
                     .and_then(|status| {
                         serde_json::to_value(status).map_err(|error| error.to_string())
                     })

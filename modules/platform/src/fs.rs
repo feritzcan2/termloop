@@ -184,6 +184,42 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformError
     Ok(())
 }
 
+/// Adds one line to a private file, which is created when it is missing. A
+/// line an interrupted write left half done stays a line of its own. With
+/// `durable` the line has reached the disk when this returns.
+pub fn append_private_line(path: &Path, line: &[u8], durable: bool) -> Result<(), PlatformError> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let created = !path.exists();
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true).read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    #[cfg(windows)]
+    if created {
+        harden_private_file(path)?;
+    }
+    let mut bytes = Vec::with_capacity(line.len() + 2);
+    if !created && file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0u8];
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            bytes.push(b'\n');
+        }
+    }
+    bytes.extend_from_slice(line);
+    bytes.push(b'\n');
+    file.write_all(&bytes)?;
+    if durable {
+        file.sync_data()?;
+    }
+    Ok(())
+}
+
 /// Writes a file without secrets into a private directory, readable for
 /// whoever is given it there: a container it is mounted into may run as
 /// another user.
@@ -975,6 +1011,31 @@ mod tests {
         let mode = |path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o644);
         assert_eq!(mode(&directory), 0o700);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn an_added_line_stands_alone_after_an_interrupted_one() {
+        let directory = std::env::temp_dir().join(format!(
+            "termloop-append-line-{}",
+            crate::generate_opaque_id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lines");
+        super::append_private_line(&path, b"one", true).unwrap();
+        super::append_private_line(&path, b"two", false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\ntwo\n");
+        std::fs::write(&path, b"one\ntw").unwrap();
+        super::append_private_line(&path, b"three", true).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"one\ntw\nthree\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let fresh = directory.join("fresh");
+            super::append_private_line(&fresh, b"x", false).unwrap();
+            let mode = std::fs::metadata(&fresh).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         std::fs::remove_dir_all(directory).unwrap();
     }
 

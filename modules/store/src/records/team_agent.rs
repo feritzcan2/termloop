@@ -1,4 +1,4 @@
-use termloop_domain::{TeamAgent, TeamAgentLibrary};
+use termloop_domain::{AgentRunNote, TeamAgent, TeamAgentLibrary};
 
 use super::super::{CoreWriteAuthority, Store, StoreError};
 
@@ -26,11 +26,18 @@ impl Store {
 
     pub fn delete_team_agent(
         &mut self,
-        _authority: &CoreWriteAuthority,
+        authority: &CoreWriteAuthority,
         id: &str,
         expected_revision: u64,
     ) -> Result<u64, StoreError> {
-        self.change_team_agents(expected_revision, |library| {
+        let name = self
+            .state
+            .team_agents
+            .agents
+            .iter()
+            .find(|agent| agent.id == id)
+            .map(|agent| agent.name.clone());
+        let revision = self.change_team_agents(expected_revision, |library| {
             if termloop_domain::is_built_in_team_agent(id) {
                 return Err(StoreError::ConstraintViolation);
             }
@@ -41,7 +48,23 @@ impl Store {
                 .ok_or(StoreError::NotFound)?;
             library.agents.remove(index);
             Ok(())
-        })
+        })?;
+        // Its checks only have its id. Every other run knows its name.
+        let checks = self
+            .state
+            .playbook_evaluations
+            .iter()
+            .filter(|run| run.team_agent_id.as_deref() == Some(id))
+            .map(|run| (run.project_id.clone(), run.id.clone()))
+            .collect::<Vec<_>>();
+        for (project_id, run_id) in checks {
+            let note = AgentRunNote {
+                agent_name: name.clone(),
+                ..AgentRunNote::default()
+            };
+            self.note_agent_run(authority, &project_id, &run_id, note);
+        }
+        Ok(revision)
     }
 
     fn change_team_agents(

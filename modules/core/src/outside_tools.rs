@@ -393,7 +393,7 @@ impl CoreRuntime {
             .first_refused(tools)
             .map(|tool| {
                 format!(
-                    "\"{tool}\" is not allowed. An admin allows outside tools on the Team page, under Tools"
+                    "\"{tool}\" is not allowed. An admin allows outside tools under Agents, Outside tools"
                 )
             })
     }

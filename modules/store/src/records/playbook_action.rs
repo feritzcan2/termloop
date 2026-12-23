@@ -1,5 +1,5 @@
 use termloop_domain::{
-    AgentWorkRecord, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionPullRequest,
+    AgentWorkRecord, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PastAgentRun, PlaybookActionPullRequest,
     PlaybookActionPullRequestState, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
     PlaybookStepActionKind,
 };
@@ -56,7 +56,8 @@ pub(crate) fn add_runs(next: &mut CurrentState, runs: Vec<PlaybookActionRun>) {
                 .min_by_key(|(_, known)| known.created_at_epoch_ms)
                 .map(|(index, _)| index);
             let Some(oldest) = oldest else { continue };
-            next.playbook_action_runs.remove(oldest);
+            let past = next.playbook_action_runs.remove(oldest);
+            next.pending_runs.past_run(PastAgentRun::Action(past));
         }
         next.playbook_action_runs.push(run);
     }

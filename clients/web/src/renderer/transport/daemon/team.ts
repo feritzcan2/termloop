@@ -5,16 +5,15 @@ import type { ConnectionIdentity } from "../../state/decision.js";
 import { agentChoices } from "../../state/server-readiness.js";
 import type { TeamPort, TeamResult } from "../../state/team.js";
 
-/** The Team pages' one read open to a viewer. */
+/** The one read of the agent and server pages open to a viewer. */
 export const TEAM_READ_METHODS = ["agent.capabilityList"] as const;
 
-/** The Team pages' other reads and their few writes, kept apart from the
+/** Their other reads and few writes, kept apart from the
     dashboard's own so no list widens another. Only a connection the daemon
     reported as full scope sends any of them, and the daemon refuses every
     one for a read-only device. */
 export const TEAM_ADMIN_METHODS = [
   "agent.authStatusList",
-  "playbook.evaluationHistory",
   "outsideTool.list",
   "outsideTool.update",
   "playbook.actionRunAgain",
@@ -80,11 +79,6 @@ export function daemonTeam(current: () => Live | null): TeamPort {
         signInKnown ? send(live, "agent.authStatusList", {}).catch(() => null) : null,
       ]);
       return { agents: agentChoices(capabilities, auth), signInKnown };
-    }),
-    runs: (projectIds) => attempt("Reading the runs", async (live) => {
-      const entries = [];
-      for (const projectId of projectIds) entries.push(...(await send(live, "playbook.evaluationHistory", { projectId })).entries);
-      return entries.sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
     }),
     outsideTools: (refresh) => attempt("Reading the tools", (live) => send(live, "outsideTool.list", refresh ? { refresh } : {})),
     allowOutsideTools: (allowed, expectedRevision) => attempt("Saving the tools", (live) => send(live, "outsideTool.update", { allowed: [...allowed], expectedRevision })),

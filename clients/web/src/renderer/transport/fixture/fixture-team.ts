@@ -1,5 +1,5 @@
-import type { OutsideToolListResult, PlaybookEvaluationRecordDto, TeamAgentDto, TeamAgentListResult } from "@termloop/contract/current";
-import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snapshot.js";
+import type { OutsideToolListResult, TeamAgentDto, TeamAgentListResult } from "@termloop/contract/current";
+import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamPort, TeamResult } from "../../state/team.js";
 import { fixtureAgents } from "./fixture-setup.js";
 
@@ -42,25 +42,6 @@ export function fixtureTeamAgents(projects: readonly TeamsProjectSnapshot[], age
   };
 }
 
-/** One recorded run for each verdict and each check in progress at a step
-    that names an agent. */
-export function fixtureRuns(projects: readonly TeamsProjectSnapshot[], agents: readonly StoredAgent[], now: number): PlaybookEvaluationRecordDto[] {
-  return projects.flatMap(({ project, playbook, runtime, tasks }) => (playbook?.milestones ?? []).flatMap((milestone) => {
-    const agent = agents.find((value) => value.id === milestone.teamAgentId);
-    const step = runtime?.steps.find((value) => value.milestoneId === milestone.id);
-    if (!agent || !step) return [];
-    const record = (taskId: string, startedAtEpochMs: number, rest: Pick<PlaybookEvaluationRecordDto, "outcome" | "evidence" | "finishedAtEpochMs">): PlaybookEvaluationRecordDto => ({
-      id: `run-${milestone.id}-${taskId}-${rest.outcome}`, projectId: project.id, taskId, taskTitle: tasks.find((task) => task.id === taskId)?.title ?? "Change",
-      milestoneId: milestone.id, milestoneTitle: milestone.title, sourceSessionId: null, sourceName: null, sessionId: `session-${taskId}`,
-      agentId: agent.provider, teamAgentId: agent.id, model: agent.model ?? "default", permission: "plan", startedAtEpochMs, ...rest,
-    });
-    return [
-      ...step.progress.map((progress) => record(progress.taskId, progress.decidedAtEpochMs - 4 * 60_000, { outcome: progress.verdict, evidence: progress.evidence, finishedAtEpochMs: progress.decidedAtEpochMs })),
-      ...(runtime?.evaluations ?? []).filter((evaluation) => evaluation.routineId === milestone.routineId && evaluation.sessionId).map((evaluation) => record(evaluation.taskId, now - 2 * 60_000, { outcome: "inProgress", evidence: "", finishedAtEpochMs: null })),
-    ];
-  })).sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
-}
-
 const chat = (tool: string) => `mcp__claude_ai_Chat__${tool}`;
 export const FIXTURE_SEND = chat("send_message");
 export const FIXTURE_FIND = chat("find_person");
@@ -82,18 +63,14 @@ export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
   ],
 };
 
-/** The Team pages against nothing; a viewer is refused as the server would
+/** The agent and server pages against nothing; a viewer is refused as the server would
     refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => TeamsSnapshot | null; now: () => number; actAgain?: (projectId: string, runId: string) => void }>): TeamPort {
+export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; actAgain?: (projectId: string, runId: string) => void }>): TeamPort {
   let tools = FIXTURE_OUTSIDE_TOOLS;
   const refused = { ok: false, message: "This device can only view." } as const;
   const settle = <T>(value: TeamResult<T>) => new Promise<TeamResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   return {
     runtimes: () => settle({ ok: true, value: { agents: fixtureAgents(options.admin), signInKnown: options.admin } }),
-    runs: () => {
-      const snapshot = options.snapshot();
-      return settle(options.admin ? { ok: true, value: fixtureRuns(snapshot?.projects ?? [], snapshot?.teamAgents?.agents ?? [], options.now()) } : refused);
-    },
     outsideTools: (refresh) => {
       if (refresh) tools = { ...tools, checkedAtEpochMs: options.now() };
       return settle(options.admin ? { ok: true, value: tools } : refused);

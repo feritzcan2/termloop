@@ -1,6 +1,6 @@
 use termloop_domain::{
     AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX, AgentWorkFailure, AgentWorkRecord,
-    AgentWorkState,
+    AgentWorkState, PastAgentRun,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -48,7 +48,8 @@ pub(super) fn push_queued(state: &mut CurrentState, work: AgentWorkRecord) -> bo
         else {
             break;
         };
-        state.agent_work.remove(oldest);
+        let past = state.agent_work.remove(oldest);
+        state.pending_runs.past_run(PastAgentRun::Work(past));
     }
     state.agent_work.push(work);
     true

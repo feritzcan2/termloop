@@ -1,9 +1,9 @@
-import type { OutsideToolListResult, OutsideToolUpdateResult, PlaybookEvaluationRecordDto } from "@termloop/contract/current";
+import type { OutsideToolListResult, OutsideToolUpdateResult } from "@termloop/contract/current";
 import type { SetupAgent } from "./server-readiness.js";
 
-/** What the Team pages ask the server for beyond the snapshot. Everyone
-    reads the agents and which programs are installed; sign-in states and
-    runs need a full-scope connection, and the daemon refuses them for any
+/** What the agent, member and runtime pages ask the server for beyond the snapshot. Everyone
+    reads the agents and which programs are installed; sign-in states
+    need a full-scope connection, and the daemon refuses them for any
     other. Agents are changed through the workflow assistant. */
 
 export type TeamResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
@@ -16,8 +16,6 @@ export type TeamRuntimes = Readonly<{
 
 export interface TeamPort {
   runtimes(): Promise<TeamResult<TeamRuntimes>>;
-  /** The runs the server still keeps for these Projects, newest first. */
-  runs(projectIds: readonly string[]): Promise<TeamResult<readonly PlaybookEvaluationRecordDto[]>>;
   /** What the server's agent account can do outside TermLoop. The server
       answers from its last look unless `refresh` asks for a new one. */
   outsideTools(refresh: boolean): Promise<TeamResult<OutsideToolListResult>>;

@@ -5,6 +5,7 @@ mod agent_attention;
 pub(crate) mod agent_work;
 pub(crate) mod workflow_assistant;
 pub use agent_accounts::AgentAccountSwitchPlan;
+mod agent_run_history;
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
 pub(crate) mod outside_action;
@@ -133,6 +134,8 @@ impl CoreRuntime {
             "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),
+            "agentRun.list" => self.list_agent_runs(params),
+            "agentRun.get" => self.get_agent_run(params),
             "agentWork.list" => self.list_agent_work(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),

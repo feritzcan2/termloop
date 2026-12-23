@@ -4,6 +4,7 @@ import type { GitHubAppPort } from "./github-app.js";
 import type { ProjectSettingsPort } from "./project-settings.js";
 import type { ProjectSetupPort } from "./project-setup.js";
 import type { AgentWorkPort } from "./agent-work.js";
+import type { RunsPort } from "./runs.js";
 import type { RunEnvironmentPort } from "./run-environment.js";
 import type { TeamPort } from "./team.js";
 import type { WorkflowPort } from "./workflow.js";
@@ -79,10 +80,13 @@ export class ProjectionStore {
   /** Present only when the transport serves run environments. */
   readonly runEnvironment: RunEnvironmentPort | undefined;
 
+  /** Present only when the transport lists runs. */
+  readonly runs: RunsPort | undefined;
+
   /** Present only when the transport serves work requests. */
   readonly work: AgentWorkPort | undefined;
 
-  /** Present only when the transport serves the Team pages. */
+  /** Present only when the transport serves the agent, member and runtime pages. */
   readonly team: TeamPort | undefined;
 
   /** Present only when the transport serves the GitHub page. */
@@ -97,6 +101,7 @@ export class ProjectionStore {
     this.setup = transport.setup;
     this.settings = transport.settings;
     this.runEnvironment = transport.runEnvironment;
+    this.runs = transport.runs;
     this.work = transport.work;
     this.team = transport.team;
     this.github = transport.github;

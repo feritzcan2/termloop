@@ -1,4 +1,4 @@
-/* ---------- Team: agents, members, runtimes ---------- */
+/* ---------- Agents, members, runtimes ---------- */
 .agent-row { display: grid; grid-template-columns: 1rem minmax(9rem, 1.1fr) minmax(0, 2fr) minmax(0, 1.8fr) minmax(0, 1.2fr) 7rem; align-items: center; gap: 0 1rem; }
 .agent-row > svg, .member-row > svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .agent-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }

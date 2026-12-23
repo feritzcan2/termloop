@@ -288,6 +288,20 @@ fn a_request_runs_from_the_base_branch_and_ends_as_a_pull_request() {
     assert_eq!(row["commands"]["ran"], 1);
     // The harness imported acme/widgets#7 already.
     assert_eq!(row["taskId"], "pr-task");
+    let project = working.run.project.clone();
+    let detail = working
+        .run
+        .runtime
+        .handle(
+            "agentRun.get",
+            json!({"projectId": project, "kind": "work", "id": id}),
+        )
+        .unwrap();
+    assert_eq!(detail["asked"], "Add it.\nTest it.");
+    assert_eq!(detail["requestedBy"]["deviceName"], "Ada");
+    assert_eq!(detail["run"]["taskId"], "pr-task");
+    assert_eq!(detail["run"]["outcome"], "pullRequestOpened");
+    assert_eq!(detail["commands"]["ran"], 1);
     assert!(working.run.runtime.run_container_of(TOKEN).is_err());
     assert_eq!(working.cancel(&id)["refusal"], ALREADY_OVER);
     assert_eq!(
