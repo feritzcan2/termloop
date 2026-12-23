@@ -1,84 +1,238 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { PlaybookDto, PlaybookMilestoneDto } from "@termloop/contract/current";
-import { awaitedBranch, checkLabel, stepKind, type StepKind } from "../model/change-model.js";
-import { cleanLine, cleanText } from "../model/untrusted.js";
-import { noTarget, stepName, targetLabel, yesTarget } from "../model/workflow-exits.js";
-import { stepComment } from "../model/workflow-actions.js";
-import { agentDecides, agentName, type NamedAgents } from "../model/workflow-facts.js";
-import { flowLayout, flowLinePaths, FLOW_UNITS_PER_REM, ownPoints, type FlowBox, type FlowCounts, type FlowLayout, type FlowLine, type FlowStep } from "../model/workflow-flow.js";
-import { MARK_WORDS, type ChangeMark, type ProposedFlow } from "../model/workflow-proposal.js";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PlaybookDto, PlaybookJobDto } from "@termloop/contract/current";
+import { pathSentence, type ChangePath } from "../model/change-path.js";
+import type { FlowChanges } from "../model/flow-changes.js";
+import { flowPath, type FlowLane } from "../model/flow-path.js";
+import { addRequest, answererName, cardNotes, jobsAfter, mergeWords, noWords, saidOf, yesGoesOn } from "../model/flow-words.js";
+import { stepName } from "../model/workflow-exits.js";
+import type { NamedAgents } from "../model/workflow-facts.js";
+import { DONE_RADIUS, FLOW_UNITS_PER_REM, flowLayout, linePath, type FlowBox, type FlowItem, type FlowLayout, type FlowLine, type FlowPlace } from "../model/workflow-flow.js";
+import type { ProposedFlow } from "../model/workflow-proposal.js";
 import { routeHref } from "../state/route.js";
-import { Glyph, StatusIcon } from "./icons.js";
-import { KindBadge, kindHint, KindMark } from "./StepKind.js";
+import { ADD_WIDTH_REM, AddButton, AddPopover } from "./FlowAdd.js";
+import { ChangeRows, DoneMark, MergeButton, MergeWords, NoBox, releaseLines, StepCard, type StepView } from "./FlowParts.js";
+import { useMediaQuery } from "./hooks.js";
+import type { Loaded } from "./parts.js";
 
 const rem = (units: number) => `${units / FLOW_UNITS_PER_REM}rem`;
 const place = (box: FlowBox) => ({ left: rem(box.x), top: rem(box.y), width: rem(box.width), height: rem(box.height) });
+const ROWS_SHOWN = 3;
+/** Below this width a list is easier to read than a drawing. */
+const PHONE = "(max-width: 640px)";
 
-/** The workflow left to right. The lines are only drawn: where each answer
-    leads is also written on its step for a screen reader. */
-export function WorkflowFlow(props: {
+type FlowProps = Readonly<{
   playbook: PlaybookDto;
   /** Draws this proposal instead, marking what it changes. */
   proposed: ProposedFlow | null;
   agents: NamedAgents;
-  trackedBranches: readonly string[];
-  counts: FlowCounts | null;
+  path: ChangePath;
+  changes: FlowChanges | null;
+  /** Steps whose agent, or whose fixer, is at work now. */
+  working: ReadonlySet<string>;
   selected: string | null;
+  panelId: string;
   onSelect: (id: string) => void;
-  /** Beside the legend, below the flow. */
+  /** Null for someone who cannot ask for a change now. */
+  add: Readonly<{ jobs: Loaded<readonly PlaybookJobDto[]>; onRequest: (request: string) => void }> | null;
+  /** Beside the sentence above the flow. */
   children?: React.ReactNode;
-}) {
-  const { agents, counts, proposed } = props;
+}>;
+
+/** The workflow as branches: a line for each, the steps on the line where a
+    change is at that point, and a curve for every merge. */
+export function WorkflowFlow(props: FlowProps) {
+  const { agents, changes, proposed, path } = props;
   // Where answers lead is said about the steps there will be.
   const { milestones: steps, projectId } = proposed?.playbook ?? props.playbook;
   const drawn = proposed?.drawn ?? steps;
-  const canvas = useRef<HTMLDivElement>(null);
-  const room = useRoom(canvas);
-  const stopped = counts?.stopped ?? 0;
-  const layout = useMemo(() => {
-    const removed = new Set([...proposed?.marks ?? []].flatMap(([id, mark]) => mark === "removed" ? [id] : []));
-    return flowLayout(drawn, room, stopped, removed);
-  }, [drawn, room, stopped, proposed]);
-  const chosen = drawn.findIndex((step) => step.id === props.selected);
-  useScrolledTo(canvas, layout.steps[chosen]);
+  const flow = useMemo(() => flowPath(drawn, path, new Set([...proposed?.marks ?? []].flatMap(([id, mark]) => mark === "removed" ? [id] : []))), [drawn, path, proposed]);
 
-  const list = (attentionOnly: boolean) => routeHref({ view: "board", projectId, attentionOnly, layout: "list" });
+  const views = useMemo(() => drawn.map((step, at): StepView => {
+    const index = steps.findIndex((value) => value.id === step.id);
+    const stop = flow.stops[at]!;
+    const mark = proposed?.marks.get(step.id) ?? null;
+    const merge = stop.kind === "merge" ? index < 0 ? { title: stepName(step), notes: [] } : mergeWords(steps, index, stop, flow.lanes) : null;
+    const here = changes?.at.get(step.id) ?? [];
+    const releases = merge && stop.branch !== null && index >= 0 && stop.from !== stop.lane ? changes?.releases.get(stop.branch) ?? [] : [];
+    const carried = new Set(releases.flatMap((release) => release.carries.map((change) => change.taskId)));
+    const listed = here.filter((change) => change.tone === "needs" || !carried.has(change.taskId));
+    const shown = listed.slice(0, ROWS_SHOWN);
+    const inChips = (change: typeof shown[number]) => merge !== null && change.tone !== "needs";
+    return {
+      step, mark, selected: step.id === props.selected,
+      said: index < 0 ? "Removed by the proposal." : saidOf(steps, index, agents),
+      answerer: answererName(step, agents), title: merge?.title ?? stepName(step),
+      notes: merge?.notes ?? (index < 0 ? [] : cardNotes(steps, index, flow.lanes[stop.lane])),
+      no: merge || index < 0 ? null : noWords(steps, index, agents),
+      freshNo: proposed?.newExits.has(`${step.id}:no`) ?? false,
+      onward: index < 0 || yesGoesOn(steps, index),
+      rows: shown.filter((change) => !inChips(change)), chips: shown.filter(inChips), more: listed.length - shown.length, releases,
+    };
+  }), [drawn, steps, flow, proposed, changes, agents, props.selected]);
+
+  const [adding, setAdding] = useState<Readonly<{ id: string; opener: HTMLButtonElement }> | null>(null);
+  const addAt = props.add && adding ? drawn.findIndex((step) => step.id === adding.id) : -1;
+  // Only behind a step that is there now, and not while a proposal is shown.
+  const canAdd = props.add !== null && proposed === null;
+  const popover = (style?: React.CSSProperties) => canAdd && addAt >= 0 ? <AddPopover
+    key={adding!.id} after={stepName(drawn[addAt]!)} jobs={props.add!.jobs} opener={adding!.opener} {...(style ? { style } : {})}
+    offers={props.add!.jobs.kind === "ready" ? jobsAfter(props.add!.jobs.value, steps, addAt, flow.lanes, flow.stops) : []}
+    onPick={(request) => { setAdding(null); props.add!.onRequest(request ?? addRequest(drawn[addAt]!)); }}
+    onClose={() => setAdding(null)}
+  /> : null;
+  const addButton = (at: number, style?: React.CSSProperties) => canAdd ? <AddButton
+    after={stepName(drawn[at]!)} open={addAt === at} {...(style ? { style } : {})}
+    onToggle={(opener) => setAdding(addAt === at ? null : { id: drawn[at]!.id, opener })}
+  /> : null;
+
+  const drawing: DrawingProps = { ...props, projectId, views, lanes: flow.lanes, stops: flow.stops, popover, addButton, addAt: canAdd ? addAt : -1, onScroll: () => { if (adding) setAdding(null); } };
+  const phone = useMediaQuery(PHONE);
   return <>
-    <div className="flow" ref={canvas} role="group" aria-label={proposed ? "Workflow as proposed" : "Workflow"}>
-      <div className="flow-canvas" style={{ width: rem(layout.width), height: rem(layout.height) }}>
-        <Lines layout={layout} chosen={chosen >= 0 ? chosen : null} change={proposed ? (line) => lineChange(line, drawn, proposed) : null} />
-        <StartNode box={layout.start} branches={props.trackedBranches.map((branch) => cleanLine(branch, 120))} />
-        {drawn.map((step, at) => <StepNode
-          key={step.id}
-          step={step}
-          steps={steps}
-          index={steps.findIndex((value) => value.id === step.id)}
-          at={layout.steps[at]!}
-          mark={proposed?.marks.get(step.id) ?? null}
-          agents={agents}
-          counts={counts}
-          countHref={list(false)}
-          selected={at === chosen}
-          onSelect={() => props.onSelect(step.id)}
-        />)}
-        <EndNode box={layout.done} tone="done" label="Done" count={counts?.done ?? null} href={list(false)} />
-        {layout.stopped ? <EndNode box={layout.stopped} tone="stopped" label="Stopped" hint="needs a person" count={counts?.stopped ?? null} href={list(true)} /> : null}
-      </div>
-    </div>
-    <div className="flow-foot">
+    <div className="flow-top">
+      <p>{pathSentence(path, flow.branches)}{changes?.astray ? <> <a href={routeHref({ view: "board", projectId, attentionOnly: true, layout: "list" })}>{changes.astray} stopped at a step that was removed</a></> : null}</p>
       {props.children}
-      <Legend layout={layout} kinds={KIND_ORDER.filter((kind) => drawn.some((step) => stepKind(step) === kind))} proposed={proposed !== null} />
     </div>
+    {phone ? <FlowList {...drawing} /> : <FlowDrawing {...drawing} />}
   </>;
 }
 
-/** Whether the proposal adds or takes away a line, or leaves it as it is. */
-function lineChange(line: FlowLine, drawn: readonly PlaybookMilestoneDto[], proposed: ProposedFlow): "fresh" | "gone" | "kept" {
-  const mark = (at: number) => proposed.marks.get(drawn[at]?.id ?? "");
-  const to = (line.step ?? -1) + 1;
-  if ((line.step !== null && mark(line.step) === "removed") || (line.kind === "next" && mark(to) === "removed")) return "gone";
-  if (line.step === null) return mark(0) === "added" ? "fresh" : "kept";
-  return proposed.newExits.has(`${drawn[line.step]!.id}:${line.kind === "no" || line.kind === "again" ? "no" : "yes"}`) ? "fresh" : "kept";
+type DrawingProps = FlowProps & Readonly<{
+  projectId: string;
+  views: readonly StepView[];
+  lanes: readonly FlowLane[];
+  stops: ReturnType<typeof flowPath>["stops"];
+  popover: (style?: React.CSSProperties) => React.ReactNode;
+  addButton: (at: number, style?: React.CSSProperties) => React.ReactNode;
+  addAt: number;
+  onScroll: () => void;
+}>;
+
+function FlowDrawing(props: DrawingProps) {
+  const { views, lanes, stops, projectId, proposed } = props;
+  const canvas = useRef<HTMLDivElement>(null);
+  const room = useRoom(canvas);
+  const layout = useMemo(() => flowLayout(views.map((view, at): FlowItem => ({
+    ...stops[at]!, title: view.title, notes: view.notes, no: view.no, rows: view.rows, more: view.more > 0,
+    chips: view.chips.length > 0, releases: view.releases.map(releaseLines), marked: view.mark !== null,
+  })), lanes, room), [views, lanes, stops, room]);
+  const chosen = layout.places[views.findIndex((view) => view.selected)];
+  useScrolledTo(canvas, chosen && (chosen.kind === "card" ? chosen.box : { x: chosen.node.x, width: chosen.beside.width }));
+  const label = proposed ? "Workflow as proposed" : "Workflow";
+  const gap = layout.gaps[props.addAt];
+  return <div className="flow-frame">
+    <div className="flow" ref={canvas} role="group" aria-label={label} onScroll={props.onScroll}>
+      <div className="flow-canvas" style={{ width: rem(layout.width), height: rem(layout.height) }}>
+        <Lines layout={layout} lanes={lanes} views={views} proposed={proposed} />
+        {lanes.map((lane, index) => <p key={lane.key} className={`flow-lane ${lane.kind}`} style={{ left: rem(layout.lanes[index]!.x), top: rem(layout.lanes[index]!.y) }} title={`${lane.name} ${lane.detail}`.trim()}><strong>{lane.name}</strong>{lane.detail ? <span> {lane.detail}</span> : null}</p>)}
+        <ol className="flow-steps">
+          {views.map((view, at) => <li key={view.step.id}>
+            <Placed view={view} at={layout.places[at]!} tone={lanes[stops[at]!.lane]!.tone} flow={props} />
+            {view.mark === "removed" ? null : props.addButton(at, { left: rem(layout.gaps[at]!.x), top: rem(layout.gaps[at]!.y) })}
+          </li>)}
+        </ol>
+        <DoneMark count={props.changes?.done ?? null} projectId={projectId} style={{ left: rem(layout.done.x), top: rem(layout.done.y - DONE_RADIUS) }} />
+      </div>
+    </div>
+    {gap ? props.popover(besideGap(gap.x, gap.y, canvas.current?.scrollLeft ?? 0, room ?? layout.width)) : null}
+  </div>;
+}
+
+/** Under the + it belongs to, and inside the page. */
+function besideGap(x: number, y: number, scrolled: number, room: number): React.CSSProperties {
+  const width = ADD_WIDTH_REM * FLOW_UNITS_PER_REM;
+  const left = x - scrolled / pixelsPerUnit() - 24;
+  return { left: rem(Math.max(0, Math.min(left, room - width))), top: rem(y + 20) };
+}
+
+function Placed(props: { view: StepView; at: FlowPlace; tone: string; flow: DrawingProps }) {
+  const { view, at, flow } = props;
+  const select = () => flow.onSelect(view.step.id);
+  if (at.kind === "merge") return <>
+    <MergeButton view={view} tone={props.tone} panelId={flow.panelId} onSelect={select} style={{ left: rem(at.node.x), top: rem(at.node.y) }} />
+    <MergeWords view={view} projectId={flow.projectId} fitted={at} style={{ left: rem(at.beside.x), top: rem(at.beside.y), width: rem(at.beside.width) }} />
+  </>;
+  return <>
+    <StepCard view={view} fitted={at} compact={at.compact} working={flow.working.has(view.step.id)} panelId={flow.panelId} onSelect={select} style={place(at.box)} />
+    {at.no && view.no ? <NoBox no={view.no} fresh={view.freshNo} lineCounts={at.no.lineCounts} style={place(at.no.box)} /> : null}
+    {at.rows ? <ChangeRows view={view} projectId={flow.projectId} lineCounts={at.rowLines} style={{ left: rem(at.rows.x), top: rem(at.rows.y), width: rem(at.rows.width) }} /> : null}
+  </>;
+}
+
+/** Whether the proposal adds or takes away a stretch, or leaves it. */
+function lineChange(line: FlowLine, views: readonly StepView[], proposed: ProposedFlow | null): string {
+  if (!proposed) return "";
+  const mark = (at: number) => views[at]?.mark;
+  if (mark(line.after) === "removed" || mark(line.after + 1) === "removed") return " gone";
+  return (line.after < 0 ? mark(0) === "added" : proposed.newExits.has(`${views[line.after]!.step.id}:yes`)) ? " fresh" : "";
+}
+
+/** Only drawn: where each answer leads is also written on its step. */
+function Lines(props: { layout: FlowLayout; lanes: readonly FlowLane[]; views: readonly StepView[]; proposed: ProposedFlow | null }) {
+  const { layout, lanes, views, proposed } = props;
+  return <div className="flow-lines" aria-hidden="true">
+    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ width: rem(layout.width), height: rem(layout.height) }}>
+      {lanes.map((lane, index) => lane.kind === "branch" ? <path key={lane.key} className={`flow-line lane tone-${lane.tone}`} d={`M${layout.lanes[index]!.line} ${layout.lanes[index]!.y}H${layout.lanes[index]!.y === layout.done.y ? layout.done.x : layout.width - 2}`} /> : null)}
+      {layout.lines.map((line, index) => <path key={index} className={`flow-line tone-${lanes[line.lane]!.tone}${line.dotted ? " dotted" : ""}${line.after >= 0 && !views[line.after]!.onward ? " passed" : ""}${lineChange(line, views, proposed)}`} d={linePath(line)} />)}
+      {layout.places.map((at, index) => at.kind === "card" && at.no ? <g key={at.id} className={views[index]!.freshNo ? "fresh" : undefined}>
+        <path className="flow-arrow no" d={arrow(at.no.down, at.box.y + at.box.height + 3, at.no.box.y - 3)} />
+        {at.no.up === null ? null : <path className="flow-arrow back" d={arrow(at.no.up, at.no.box.y - 3, at.box.y + at.box.height + 3)} />}
+      </g> : null)}
+    </svg>
+    {layout.places.map((at, index) => {
+      if (at.kind !== "card" || views[index]!.mark === "removed") return null;
+      const middle = (at.box.y + at.box.height + (at.no?.box.y ?? 0)) / 2;
+      return <Fragment key={at.id}>
+        {views[index]!.onward ? <span className="flow-word yes" style={{ left: rem(layout.gaps[index]!.x), top: rem(layout.gaps[index]!.y - 21) }}>yes</span> : null}
+        {at.no ? <span className="flow-word no" style={{ left: rem(at.no.down + 17), top: rem(middle) }}>no</span> : null}
+        {at.no?.up ? <span className="flow-word back" style={{ left: rem(at.no.up - 38), top: rem(middle) }}>asks again</span> : null}
+      </Fragment>;
+    })}
+  </div>;
+}
+
+function arrow(x: number, from: number, to: number): string {
+  const head = Math.sign(from - to) * 5;
+  return `M${x} ${from}V${to}M${x - 4} ${to + head}L${x} ${to}L${x + 4} ${to + head}`;
+}
+
+/** The same, one below the other, for a phone. */
+function FlowList(props: DrawingProps) {
+  const { views, lanes, stops, projectId } = props;
+  return <div className="flow-list" role="group" aria-label={props.proposed ? "Workflow as proposed" : "Workflow"}>
+    {views.length ? <LaneHead lane={lanes[0]!} /> : null}
+    <ol>
+      {views.map((view, at) => {
+        const stop = stops[at]!;
+        const lane = lanes[stop.lane]!;
+        const second = stop.via !== null ? lanes[stop.via]! : lane.kind === "second" && stop.from !== stop.lane ? lane : null;
+        const select = () => props.onSelect(view.step.id);
+        return <li key={view.step.id}>
+          {second ? <LaneHead lane={second} /> : null}
+          {stop.kind === "merge" ? <>
+            <div className="flow-list-merge">
+              <MergeButton view={view} tone={lane.tone} panelId={props.panelId} onSelect={select} />
+              <MergeWords view={view} projectId={projectId} />
+            </div>
+            {stop.from !== stop.lane ? <LaneHead lane={lane} /> : null}
+          </> : <>
+            <StepCard view={view} working={props.working.has(view.step.id)} panelId={props.panelId} onSelect={select} />
+            {view.no ? <div className="flow-list-no"><span className="flow-word no" aria-hidden="true">no</span><NoBox no={view.no} fresh={view.freshNo} />{view.no.back ? <span className="flow-word back" aria-hidden="true">asks again</span> : null}</div> : null}
+            <ChangeRows view={view} projectId={projectId} />
+          </>}
+          <div className="flow-list-next">
+            {view.mark === "removed" ? null : props.addButton(at)}
+            {stop.kind === "card" && view.onward && view.mark !== "removed" ? <span className="flow-word yes" aria-hidden="true">yes</span> : null}
+          </div>
+          {props.addAt === at ? props.popover() : null}
+        </li>;
+      })}
+    </ol>
+    <DoneMark count={props.changes?.done ?? null} projectId={projectId} />
+  </div>;
+}
+
+function LaneHead(props: { lane: FlowLane }) {
+  return <p className={`flow-list-lane tone-${props.lane.tone}`}><strong>{props.lane.name}</strong>{props.lane.detail ? <span> {props.lane.detail}</span> : null}</p>;
 }
 
 function pixelsPerUnit(): number {
@@ -102,161 +256,16 @@ function useRoom(canvas: React.RefObject<HTMLDivElement | null>): number | null 
 }
 
 /** Keeps the selected step in view, by moving only the flow sideways. */
-function useScrolledTo(canvas: React.RefObject<HTMLDivElement | null>, box: FlowBox | undefined) {
+function useScrolledTo(canvas: React.RefObject<HTMLDivElement | null>, box: Pick<FlowBox, "x" | "width"> | undefined) {
   const [x, width] = [box?.x, box?.width];
   useEffect(() => {
     const element = canvas.current;
     if (!element || x === undefined || width === undefined) return;
     const unit = pixelsPerUnit();
-    const margin = 72;
-    const left = (x - margin) * unit;
+    const margin = 48;
+    const left = Math.max(0, x - margin) * unit;
     const right = (x + width + margin) * unit - element.clientWidth;
     if (element.scrollLeft > left) element.scrollLeft = left;
     else if (element.scrollLeft < right) element.scrollLeft = right;
   }, [canvas, x, width]);
-}
-
-function Lines(props: { layout: FlowLayout; chosen: number | null; change: ((line: FlowLine) => string) | null }) {
-  const { layout, chosen } = props;
-  // A proposal marks its lines; the selected step's stand out otherwise.
-  const className = (line: FlowLine) => `${line.kind} ${props.change?.(line) ?? (chosen === null ? "" : line.step === chosen ? "own" : "other")}`;
-  // The selected step's own lines lie over the ones they cross.
-  const lines = [...layout.lines].sort((left, right) => Number(left.step === chosen) - Number(right.step === chosen));
-  return <div className="flow-lines" aria-hidden="true">
-    <svg viewBox={`0 0 ${layout.width} ${layout.height}`} style={{ width: rem(layout.width), height: rem(layout.height) }}>
-      {lines.map((line) => {
-        // Lines that share a lane are drawn once there, or their dashes blur.
-        const joins = line.joins && line.step !== chosen;
-        const paths = flowLinePaths(joins ? ownPoints(line) : line.points);
-        return <g key={`${line.step}:${line.kind}:${line.label?.text}`} className={`flow-line ${className(line)}`}><path className="flow-stroke" d={paths.line} />{joins ? null : <path className="flow-head" d={paths.arrow} />}</g>;
-      })}
-    </svg>
-    {lines.map((line) => line.label
-      ? <span key={`${line.step}:${line.kind}:${line.label.text}`} className={`flow-label ${className(line)}`} style={{ left: rem(line.label.x), top: rem(line.label.y) }}>{line.label.text}</span>
-      : null)}
-  </div>;
-}
-
-const BRANCHES_SHOWN = 2;
-
-function StartNode(props: { box: FlowBox; branches: readonly string[] }) {
-  const { branches } = props;
-  const all = branches.length ? `Starts when a PR opens against ${branches.join(", ")}` : "This Project follows no pull requests yet, so nothing starts here";
-  const shown = branches.length > BRANCHES_SHOWN ? [branches[0]!, `+${branches.length - 1} more`] : branches;
-  return <div className="flow-end start" style={place(props.box)} title={all}>
-    <span className="visually-hidden">{all}</span>
-    <strong aria-hidden="true"><Glyph name="pullRequest" />PR opened</strong>
-    {shown.length
-      ? shown.map((branch) => <span key={branch} className="flow-branch" aria-hidden="true">{branch}</span>)
-      : <span className="flow-branch" aria-hidden="true">no branch yet</span>}
-  </div>;
-}
-
-function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
-  const check = checkLabel(step);
-  if (check) return `${check}: TermLoop reads it, no agent.`;
-  const agent = step.teamAgentId ? agentName(step.teamAgentId, agents) : "the Project's default agent";
-  return `${step.gate === "human" ? `Needs the approval of ${cleanLine(step.approver, 80) || "a person"}. ` : ""}Answered by ${agent}.`;
-}
-
-/** Whose answer it is, in the line a node has for it. */
-function answererName(step: PlaybookMilestoneDto, agents: NamedAgents): string {
-  if (step.gate === "human") return cleanLine(step.approver, 80) || "A person";
-  return step.teamAgentId ? agentName(step.teamAgentId, agents) : "Default agent";
-}
-
-function StepNode(props: {
-  step: PlaybookMilestoneDto;
-  /** The steps there are, or will be. A removed one is not among them, and
-      its index is -1. */
-  steps: readonly PlaybookMilestoneDto[];
-  index: number;
-  at: FlowStep;
-  mark: ChangeMark | null;
-  agents: NamedAgents;
-  counts: FlowCounts | null;
-  countHref: string;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const { step, steps, index, at, agents, counts, mark } = props;
-  const removed = index < 0;
-  const id = useId();
-  const kind = stepKind(step);
-  const branch = awaitedBranch(step);
-  const count = counts?.steps.get(step.id) ?? null;
-  const working = step.deterministicCheck === null && Boolean(counts?.answering.has(step.id));
-  const fixer = agentDecides(step) && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
-  const comments = { yes: stepComment(step, "yes"), no: stepComment(step, "no") };
-  const answered = answeredBy(step, agents);
-  const onNo = `${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comments.no === null ? "" : "posts a comment on the pull request, then "}`;
-  return <>
-    <article className={`flow-node kind-${kind}${props.selected ? " selected" : ""}${mark ? ` is-${mark}` : ""}`} style={place(at)}>
-      <header>
-        <KindBadge kind={kind} working={working} />
-        {mark ? <MarkWord mark={mark} /> : count === null ? null : <Count count={count} href={props.countHref} short />}
-      </header>
-      <h3><button type="button" className="flow-open stretched" aria-pressed={props.selected} aria-describedby={id} title={branch === null ? stepName(step) : `${stepName(step)}\nWaits for the change to reach ${branch}`} onClick={props.onSelect}>
-        {removed ? null : <span className="path-index">{index + 1} · </span>}{stepName(step)}{branch === null ? null : <span className="visually-hidden">. Branch step, waits for the change to reach {branch}</span>}
-      </button></h3>
-      {branch === null ? null : <p className="flow-branch flow-awaited" aria-hidden="true">{branch}</p>}
-      {step.deterministicCheck ? null : <p className="flow-by" title={answered} aria-hidden="true">{answererName(step, agents)}</p>}
-      <p id={id} className="visually-hidden">
-        {answered}{removed ? null : <> If yes: {comments.yes === null ? "" : "posts a comment on the pull request, then "}{targetLabel(steps, yesTarget(steps, index))}. If no: {onNo}{targetLabel(steps, noTarget(steps, index))}.</>}
-      </p>
-      {at.no.kind === "stay" && !at.action && !removed ? <span className="flow-again" title="If no: wait, ask again"><Glyph name="again" /></span> : null}
-    </article>
-    {at.yesAction ? <aside className="flow-action" style={place(at.yesAction)} aria-label={`Action on yes of step ${index + 1}`}><CommentRow text={comments.yes ?? ""} /></aside> : null}
-    {at.action ? <aside className={`flow-action${fixer ? " by-agent" : ""}`} style={place(at.action)} aria-label={`Action on no of step ${index + 1}`}>
-      {fixer ? <p className="flow-fix" title={`${fixer} pushes a commit, then the question is asked again`}><KindMark kind="automatic" working={counts?.fixing.has(step.id) ?? false} /><span><strong>{fixer}</strong><span>{counts?.fixing.has(step.id) ? "is working now" : cleanLine(step.fixerJob?.name, 80) || "Fix the problem"}</span></span></p> : null}
-      {comments.no === null ? null : <CommentRow text={comments.no} unlessFixed={fixer !== null} />}
-    </aside> : null}
-  </>;
-}
-
-/** A comment TermLoop posts: no agent is in it, so it does not look like one. */
-function CommentRow(props: { text: string; unlessFixed?: boolean }) {
-  return <p className="flow-comment" title={`${props.unlessFixed ? "If it is still no, posts" : "Posts"} on the pull request:\n${cleanText(props.text, 2_100)}`}><Glyph name="comment" /><span>{props.unlessFixed ? "else comments" : "Posts a comment"}</span></p>;
-}
-
-/** What the proposal does to a step, in a sign and a word. */
-export function MarkWord(props: { mark: ChangeMark }) {
-  return <span className={`mark-word is-${props.mark}`}><span aria-hidden="true">{{ added: "+", changed: "~", removed: "−" }[props.mark]}</span>{MARK_WORDS[props.mark]}</span>;
-}
-
-/** Shown when there is something to look at; zero is only read out. */
-function Count(props: { count: number; href: string; short?: boolean }) {
-  const { count } = props;
-  const what = count === 1 ? " change" : " changes";
-  return count ? <a className="flow-count" href={props.href} title={props.short ? `${count}${what} here` : undefined}>{count}{props.short ? <span className="visually-hidden">{what}</span> : what}</a> : <span className="visually-hidden">0 changes</span>;
-}
-
-function EndNode(props: { box: FlowBox; tone: "done" | "stopped"; label: string; hint?: string; count: number | null; href: string }) {
-  return <div className={`flow-end ${props.tone}`} style={place(props.box)} title={props.hint ? `${props.label}: ${props.hint}` : undefined}>
-    <strong><StatusIcon tone={props.tone} />{props.label}{props.hint ? <span className="visually-hidden">, {props.hint}</span> : null}</strong>
-    {props.count === null ? null : <Count count={props.count} href={props.href} />}
-  </div>;
-}
-
-const KIND_ORDER: readonly StepKind[] = ["automatic", "branch", "deterministic", "human"];
-
-/** Explains only what this flow has, when somebody asks. */
-function Legend(props: { layout: FlowLayout; kinds: readonly StepKind[]; proposed: boolean }) {
-  const { steps, lines } = props.layout;
-  const has = (kind: FlowLine["kind"]) => lines.some((line) => line.kind === kind);
-  const sample = (kind: string) => {
-    const paths = flowLinePaths([{ x: 0, y: 5 }, { x: 26, y: 5 }]);
-    return <svg className={`flow-line ${kind}`} viewBox="0 0 26 10" aria-hidden="true"><path className="flow-stroke" d={paths.line} /><path className="flow-head" d={paths.arrow} /></svg>;
-  };
-  return <details className="flow-legend">
-    <summary>Legend</summary>
-    <ul>
-      {props.kinds.map((kind) => <li key={kind}><KindMark kind={kind} />{kindHint(kind)}</li>)}
-      <li>{sample("next")}yes, on to the next step</li>
-      {has("yes") ? <li>{sample("yes")}yes, to another place</li> : null}
-      {has("no") ? <li>{sample("no")}no</li> : null}
-      {steps.some((step) => step.no.kind === "stay" && !step.action) ? <li><span className="flow-again"><Glyph name="again" /></span>no: waits and asks again</li> : null}
-      {props.proposed ? <><li>{sample("next fresh")}new in the proposal</li><li>{sample("next gone")}removed by it</li></> : null}
-    </ul>
-  </details>;
 }

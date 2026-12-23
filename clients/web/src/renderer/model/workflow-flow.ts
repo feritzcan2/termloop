@@ -1,312 +1,262 @@
-import type { PlaybookMilestoneDto, PlaybookRuntimeResult, PlaybookStepAnswer } from "@termloop/contract/current";
-import { stepKind, type StepKind } from "./change-model.js";
-import { stepComment } from "./workflow-actions.js";
-import { noTarget, yesTarget, type ExitTarget } from "./workflow-exits.js";
+import type { FlowLane, FlowStop } from "./flow-path.js";
 
-/** The workflow drawn left to right: Start, the steps and Done on one rail,
-    every other exit as a line that leaves the rail. All numbers are units of
-    1/14 rem, so the drawing grows with the text in it. */
+/** Where everything on the flow goes: one line per lane, top to bottom, and
+    the steps left to right. Every step has columns of its own, so nothing on
+    one lane is ever above or below something it could touch. All numbers are
+    units of 1/14 rem, so the drawing grows with the text in it. */
 
 export const FLOW_UNITS_PER_REM = 14;
 
-export type FlowPoint = Readonly<{ x: number; y: number }>;
 export type FlowBox = Readonly<{ x: number; y: number; width: number; height: number }>;
+export type FlowPoint = Readonly<{ x: number; y: number }>;
 
-/** `next` is the rail itself; `act` leads to what a step does on a yes, and
-    `again` from what it does on a no back to the question. */
-export type FlowLineKind = "next" | PlaybookStepAnswer | "act" | "again";
-
-export type FlowLine = Readonly<{
-  kind: FlowLineKind;
-  /** The step it is a way out of; null for the line from Start. */
-  step: number | null;
-  /** Its corners in order. The last one touches what it leads to. */
-  points: readonly FlowPoint[];
-  /** From its third corner on it runs along a line drawn from further away. */
-  joins: boolean;
-  /** Centred on its x and y. */
-  label: Readonly<{ text: string } & FlowBox> | null;
+/** What a step needs room for. Its texts are set in the lines counted here. */
+export type FlowContent = Readonly<{
+  title: string;
+  /** Said in the card's lower half; for a merge, beside its curve. */
+  notes: readonly string[];
+  /** Below a card: what happens on a no. */
+  no: Readonly<{ lines: readonly string[]; back: boolean }> | null;
+  /** The changes under it, and whether a link to more follows. */
+  rows: readonly Readonly<{ label: string; text: string }>[];
+  more: boolean;
+  /** A row of plain numbers beside a curve. */
+  chips: boolean;
+  /** The lines each release pull request beside a curve carries. */
+  releases: readonly number[];
+  /** A proposal's word above the title. */
+  marked: boolean;
 }>;
 
-export type FlowStep = FlowBox & Readonly<{
-  yes: ExitTarget;
-  no: ExitTarget;
-  /** Below the step: what it does on a no, before the exit. */
-  action: FlowBox | null;
-  /** Above the step: what it does on a yes. */
-  yesAction: FlowBox | null;
+export type FlowItem = Pick<FlowStop, "id" | "kind" | "lane" | "from" | "via"> & FlowContent;
+
+export type FlowCard = Readonly<{
+  kind: "card"; id: string; box: FlowBox;
+  /** Too narrow for the mark beside the title. */
+  compact: boolean;
+  titleLines: number;
+  noteLines: readonly number[];
+  rowLines: readonly number[];
+  no: Readonly<{ box: FlowBox; lineCounts: readonly number[]; down: number; up: number | null }> | null;
+  rows: FlowBox | null;
+}>;
+export type FlowMerge = Readonly<{ kind: "merge"; id: string; node: FlowPoint; beside: FlowBox; titleLines: number; noteLines: readonly number[]; rowLines: readonly number[] }>;
+export type FlowPlace = FlowCard | FlowMerge;
+
+/** A stretch of the way, coloured as the lane it leaves. */
+export type FlowLine = Readonly<{
+  /** The step it leads out of; -1 for the start. */
+  after: number;
+  lane: number;
+  dotted: boolean;
+  from: FlowPoint;
+  to: FlowPoint;
 }>;
 
 export type FlowLayout = Readonly<{
   width: number;
   height: number;
-  start: FlowBox;
-  steps: readonly FlowStep[];
-  done: FlowBox;
-  /** Only when a step can lead there or a change is there. */
-  stopped: FlowBox | null;
+  /** `x` is where a lane's name starts, `line` where its line does. */
+  lanes: readonly Readonly<{ y: number; x: number; line: number }>[];
+  places: readonly FlowPlace[];
   lines: readonly FlowLine[];
+  /** Behind each step: where the next one could be added. */
+  gaps: readonly FlowPoint[];
+  done: FlowPoint;
 }>;
 
-const EDGE = 4;
-const START_WIDTH = 100;
-const START_HEIGHT = 60;
-const END_WIDTH = 84;
-const END_HEIGHT = 44;
-/** A step somebody answers, and one TermLoop reads itself: a
-    checkpoint, with one more line where that is about a branch. */
-const HEIGHTS: Record<StepKind, number> = { automatic: 86, human: 86, branch: 79, deterministic: 60 };
-/** Smallest and largest; in between they take the room there is. */
-const STEP_WIDTH = [141, 208] as const;
-const ACTING_WIDTH = [150, 208] as const;
-const CHECKPOINT_WIDTH = [116, 146] as const;
-const GAP = [36, 56] as const;
-/** Where the smallest does not fit either, the flow scrolls at this size. */
-const SCROLLING = 0.6;
+const NAMES_WIDTH = 112;
+const LEAD = 18;
+/** What gives way, all at once, where there is little room: from the least
+    to the most that a card, the way between two steps, a curve and the words
+    beside it take. */
+const CARD = [144, 220] as const;
+const GAP = [36, 40] as const;
+const CURVE = [58, 84] as const;
+const BESIDE = [156, 208] as const;
+/** Where the least does not fit either, the flow scrolls at this size. */
+const SCROLLING = .7;
+const NODE_RADIUS = 6;
+export const DONE_RADIUS = 18;
+const DONE_ROOM = 58;
+/** A curve bends away before anything beside it starts. */
+const BESIDE_INSET = 14;
+const BESIDE_TOP = 14;
+const COMPACT_BELOW = 184;
 
-const LANE = 24;
-const LANE_CLEARANCE = 28;
-const ACTION_INSET = 18;
-const FIX_HEIGHT = 38;
-const COMMENT_HEIGHT = 24;
-const YES_ACTION_GAP = 32;
-/** Room for the mark that hangs from a step that asks again. */
-const HANGING = 10;
-const ACTION_GAP = 46;
-const ACTION_CLEARANCE = 38;
-const LABEL_HEIGHT = 16;
-const LABEL_WIDTHS = { yes: 26, no: 24, "asks again": 62, "not fixed": 54, then: 30 } as const;
+const CARD_ABOVE = 28;
+const CARD_SMALLEST = 56;
+const PADDING = 11;
+const LINE = 18;
+const NO_ARROW = 34;
+const BOX_PADDING = 8;
+const ROW_HEIGHT = 28;
+/** What a row takes beside its text: its edges and the dot. */
+const ROW_FRAME = 33;
+const ROW_GAP = 6;
+const LANE_ABOVE = 40;
+const SECOND_ABOVE = 26;
+const LANE_BELOW = 22;
+const LANE_SMALLEST = 34;
+const RELEASE = { head: 42, foot: 10 } as const;
 
-/** One or more exits with the same answer to the same place: one line that
-    the others join. `left` and `right` are in columns, a quarter column off
-    the middle where the line leaves or arrives. */
-type Route = Readonly<{ to: number; answer: PlaybookStepAnswer; from: readonly number[]; left: number; right: number }>;
-type Laned = Route & Readonly<{ lane: number }>;
+const NARROW = new Set("iljtfrI.,:;'|!()[] ");
+const WIDE = new Set("mwMW@%&");
 
-/** Lines that would overlap get lanes of their own, the shortest closest to
-    the rail. */
-function assignLanes(routes: readonly Route[]): Laned[] {
-  const taken: Route[][] = [];
-  return [...routes].sort((a, b) => (a.right - a.left) - (b.right - b.left) || a.left - b.left).map((route) => {
-    const free = taken.findIndex((lane) => lane.every((other) => other.right < route.left || other.left > route.right));
-    const lane = free >= 0 ? free : taken.length;
-    (taken[lane] ??= []).push(route);
-    return { ...route, lane };
-  });
+/** A cautious guess, never less than what a system font takes. */
+function textWidth(text: string, size: number): number {
+  let width = 0;
+  for (const char of text) {
+    width += NARROW.has(char) ? .34 : WIDE.has(char) ? .93 : char >= "A" && char <= "Z" ? .69 : char <= "\u024f" ? .57 : 1.05;
+  }
+  return width * size;
 }
 
-function grow(range: readonly [number, number], by: number): number {
-  return range[0] + (range[1] - range[0]) * by;
+/** How many lines a text gets, `most` at the most. */
+function textLines(text: string, width: number, size: number, most: number): number {
+  let lines = 1;
+  let taken = 0;
+  for (const word of text.split(" ")) {
+    const needs = textWidth(word, size);
+    const before = taken ? taken + textWidth(" ", size) : 0;
+    if (before + needs <= width) { taken = before + needs; continue; }
+    if (taken) lines += 1;
+    lines += Math.ceil(needs / width) - 1;
+    taken = needs % width;
+  }
+  return Math.min(lines, most);
 }
 
-const NONE: ReadonlySet<string> = new Set();
+const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-/** `room` is the width to fit into, or null while it is not known. A step in
-    `removed` keeps its place on the rail, with the line that led to it. */
-export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number | null, stoppedChanges = 0, removed: ReadonlySet<string> = NONE): FlowLayout {
-  const count = steps.length;
-  const done = count;
-  const stop = count + 1;
-  const exits = steps.map((step, index) => {
-    const fixes = step.deterministicCheck === null && Boolean(step.fixerTeamAgentId);
-    const comments = { yes: stepComment(step, "yes") !== null, no: stepComment(step, "no") !== null };
-    const checkpoint = step.deterministicCheck !== null;
-    return {
-      yes: yesTarget(steps, index), no: noTarget(steps, index), fixes, commentsYes: comments.yes, acts: fixes || comments.no,
-      actionHeight: (fixes ? FIX_HEIGHT : 0) + (comments.no ? COMMENT_HEIGHT : 0),
-      height: HEIGHTS[stepKind(step)],
-      range: fixes || comments.yes || comments.no ? ACTING_WIDTH : checkpoint ? CHECKPOINT_WIDTH : STEP_WIDTH,
-    };
-  });
-  const total = (at: 0 | 1) => 2 * EDGE + START_WIDTH + END_WIDTH + (count + 1) * GAP[at] + exits.reduce((sum, exit) => sum + exit.range[at], 0);
-  const [smallest, largest] = [total(0), total(1)];
-  const size = room === null || room < smallest ? SCROLLING : Math.min(1, (room - smallest) / (largest - smallest));
-  const gap = grow(GAP, size);
+type Sized = Readonly<{ rowLines: readonly number[]; rowsHeight: number; titleLines: number; noteLines: readonly number[]; height: number; noLines: readonly number[]; noHeight: number; hangs: number }>;
 
-  const above = new Map<string, Route>();
-  const below = new Map<string, Route>();
-  exits.forEach((exit, from) => {
-    for (const answer of ["yes", "no"] as const) {
-      const target = exit[answer];
-      const to = target.kind === "step" ? target.index : target.kind === "done" ? done : target.kind === "stopped" ? stop : from;
-      if (to === from || (answer === "yes" && to === from + 1)) continue;
-      const side = to > from && to !== stop ? above : below;
-      const key = `${answer}:${to}`;
-      const known = side.get(key);
-      const span = to > from ? [from + .25, to === stop ? to : to - .25] as const : [to - .25, from + .25] as const;
-      side.set(key, {
-        to, answer, from: [...known?.from ?? [], from],
-        left: Math.min(known?.left ?? Infinity, span[0]), right: Math.max(known?.right ?? -Infinity, span[1]),
-      });
+/** The lines each change's state gets, and what the rows take in all. */
+function sizeRows(item: FlowItem, width: number): Pick<Sized, "rowLines" | "rowsHeight"> {
+  const rowLines = item.rows.map((row) => textLines(`${row.label}  ${row.text}`, width - ROW_FRAME, 12, 3));
+  return { rowLines, rowsHeight: sum(rowLines.map((lines) => ROW_HEIGHT + (lines - 1) * LINE + ROW_GAP)) + (item.more ? ROW_HEIGHT + ROW_GAP : 0) };
+}
+
+function sizeCard(item: FlowItem, width: number): Sized {
+  const inner = width - 2 * PADDING - 2;
+  const titleLines = textLines(item.title, width < COMPACT_BELOW ? inner : inner - 40, 13, 3);
+  const noteLines = item.notes.map((note) => textLines(note, inner, 12, 2));
+  const height = Math.max(CARD_SMALLEST, 2 * PADDING - 2 + (item.marked ? LINE : 0) + (titleLines + 1) * LINE)
+    + (noteLines.length ? 13 + sum(noteLines) * LINE : 0);
+  const noLines = item.no?.lines.map((line) => textLines(line, inner, 12, 2)) ?? [];
+  const noHeight = item.no ? 2 * BOX_PADDING + sum(noLines) * LINE : 0;
+  const rows = sizeRows(item, width);
+  return { ...rows, titleLines, noteLines, height, noLines, noHeight, hangs: height - CARD_ABOVE + (item.no ? NO_ARROW + noHeight : 0) + rows.rowsHeight };
+}
+
+function sizeBeside(item: FlowItem, width: number): Sized {
+  const titleLines = textLines(item.title, width, 13, 3);
+  const noteLines = item.notes.map((note) => textLines(note, width, 12, 2));
+  const rows = sizeRows(item, width);
+  const height = (item.marked ? LINE : 0) + (titleLines + sum(noteLines)) * LINE
+    + sum(item.releases.map((lines) => RELEASE.head + lines * LINE + RELEASE.foot + ROW_GAP))
+    + (item.chips ? ROW_HEIGHT + ROW_GAP : 0) + rows.rowsHeight;
+  return { ...rows, titleLines, noteLines, height, noLines: [], noHeight: 0, hangs: BESIDE_TOP + height };
+}
+
+const STEPS = 19;
+
+const grown = ([least, most]: readonly [number, number], by: number) => Math.round(least + (most - least) * by);
+
+/** `room` is the width to fit into, or null while it is not known. */
+export function flowLayout(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kind">[], room: number | null): FlowLayout {
+  if (room !== null) {
+    for (let step = STEPS; step >= 0; step -= 1) {
+      const fits = arrange(items, lanes, step / STEPS);
+      if (fits.width <= room) return fits;
     }
+  }
+  return arrange(items, lanes, SCROLLING);
+}
+
+function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kind">[], size: number): FlowLayout {
+  const [cardWidth, step, curve, besideWidth] = [grown(CARD, size), grown(GAP, size), grown(CURVE, size), grown(BESIDE, size)];
+  const sizes = items.map((item) => item.kind === "card" ? sizeCard(item, cardWidth) : sizeBeside(item, besideWidth));
+
+  // Heights first: a lane is as high as the most that hangs from it. What
+  // waits for a merge stands on the lane it has to leave.
+  const below = lanes.map((lane, index) => Math.max(LANE_SMALLEST, index === (items.at(-1)?.lane ?? 0) ? DONE_ROOM : 0,
+    ...items.map((item, at) => (item.kind === "card" ? item.lane : item.via ?? item.from) === index ? sizes[at]!.hangs : 0)));
+  const ys: number[] = [];
+  let bottom = 0;
+  lanes.forEach((lane, index) => {
+    ys.push(bottom + LANE_ABOVE + (lane.kind === "second" ? SECOND_ABOVE : 0));
+    bottom = ys[index]! + below[index]! + LANE_BELOW;
   });
-  const upper = assignLanes([...above.values()]);
-  const lower = assignLanes([...below.values()]);
-  const lanes = (routes: readonly Laned[]) => Math.max(0, ...routes.map((route) => route.lane + 1));
 
-  // Everything is centred on the rail, so its height follows from the tallest.
-  const over = Math.max(START_HEIGHT / 2, ...exits.map((exit) => exit.height / 2 + (exit.commentsYes ? YES_ACTION_GAP + COMMENT_HEIGHT : 0)));
-  const rail = EDGE + (upper.length ? LANE_CLEARANCE + (lanes(upper) - 1) * LANE + LABEL_HEIGHT / 2 : 0) + over;
-
-  const start: FlowBox = { x: EDGE, y: rail - START_HEIGHT / 2, width: START_WIDTH, height: START_HEIGHT };
-  let endX = EDGE + START_WIDTH + gap;
-  const placed = exits.map((exit): FlowStep => {
-    const [x, y, width] = [endX, rail - exit.height / 2, grow(exit.range, size)];
-    endX += width + gap;
-    const beside = { x: x + ACTION_INSET, width: width - 2 * ACTION_INSET };
-    return {
-      yes: exit.yes, no: exit.no, x, y, width, height: exit.height,
-      action: exit.acts ? { ...beside, y: y + exit.height + ACTION_GAP, height: exit.actionHeight } : null,
-      yesAction: exit.commentsYes ? { ...beside, y: y - YES_ACTION_GAP - COMMENT_HEIGHT, height: COMMENT_HEIGHT } : null,
-    };
-  });
-  const lowEdge = (box: FlowBox) => box.y + box.height;
-  const bottom = Math.max(rail + START_HEIGHT / 2, ...placed.map(lowEdge));
-  const firstLower = Math.max(bottom + LANE_CLEARANCE, ...placed.flatMap((step) => step.action ? [lowEdge(step.action) + ACTION_CLEARANCE] : []));
-  const upperY = (lane: number) => rail - over - LANE_CLEARANCE - lane * LANE;
-  const lowerY = (lane: number) => firstLower + lane * LANE;
-
-  const doneBox: FlowBox = { x: endX, y: rail - END_HEIGHT / 2, width: END_WIDTH, height: END_HEIGHT };
-  const stopRoute = lower.find((route) => route.to === stop);
-  const stopped: FlowBox | null = stopRoute || stoppedChanges > 0
-    ? { x: endX, y: lowerY(stopRoute?.lane ?? 0) - END_HEIGHT / 2, width: END_WIDTH, height: END_HEIGHT } : null;
-
-  /** Where lines meet the top or bottom of a step: arrivals on its left,
-      departures on its right, an Action's own lines between them. */
-  const port = (step: FlowStep, side: "in" | "out", at: number, of: number, narrow: boolean) => {
-    const slots = narrow ? (of > 1 ? [7, 14.5] : [10]) : (of > 1 ? [step.width * .2, step.width * .34] : [step.width * .25]);
-    return step.x + (side === "in" ? slots[at]! : step.width - slots[of - 1 - at]!);
-  };
-  const beside = (step: FlowStep, outer: boolean) => outer ? step.yesAction : step.action;
-  /** Lines that nest do not cross: above, the outer one leaves first and
-      arrives last; below it is the other way round, and a stop leaves last. */
-  const departure = (routes: readonly Laned[], route: Laned, from: number) => {
-    const outer = routes === upper;
-    const order = routes.filter((other) => other.from.includes(from) && !(other.answer === "no" && !outer && placed[from]!.action))
-      .sort((a, b) => outer ? b.lane - a.lane : Number(a.to === stop) - Number(b.to === stop) || a.lane - b.lane);
-    return port(placed[from]!, "out", order.indexOf(route), order.length, beside(placed[from]!, outer) !== null);
-  };
-  const arrival = (routes: readonly Laned[], route: Laned) => {
-    const outer = routes === upper;
-    const order = routes.filter((other) => other.to === route.to).sort((a, b) => outer ? a.lane - b.lane : b.lane - a.lane);
-    return port(placed[route.to]!, "in", order.indexOf(route), order.length, beside(placed[route.to]!, outer) !== null);
-  };
-  const label = (text: keyof typeof LABEL_WIDTHS, x: number, y: number) => ({ text, x, y, width: LABEL_WIDTHS[text], height: LABEL_HEIGHT });
-
+  // Then left to right. `used` is how far right each lane is taken.
+  const used = lanes.map(() => NAMES_WIDTH);
+  const starts = lanes.map(() => NAMES_WIDTH);
   const lines: FlowLine[] = [];
-  const next = (step: number | null, left: FlowBox, right: FlowBox) =>
-    lines.push({ kind: "next", step, points: [{ x: left.x + left.width, y: rail }, { x: right.x, y: rail }], joins: false, label: null });
-  next(null, start, placed[0] ?? doneBox);
-  exits.forEach(({ yes }, index) => {
-    const beforeRemoved = index + 1 < count && removed.has(steps[index + 1]!.id);
-    if (beforeRemoved || (yes.kind === "done" ? index === count - 1 : yes.kind === "step" && yes.index === index + 1)) next(index, placed[index]!, placed[index + 1] ?? doneBox);
-  });
-  placed.forEach((step, index) => {
-    const middle = step.x + step.width / 2;
-    if (step.yesAction) {
-      const from = lowEdge(step.yesAction);
-      lines.push({ kind: "act", step: index, points: [{ x: middle, y: step.y }, { x: middle, y: from }], joins: false, label: label("yes", middle, (step.y + from) / 2 + 2) });
+  const gaps: FlowPoint[] = [];
+  let x = NAMES_WIDTH;
+  const claim = (lane: number, to: number) => { used[lane] = Math.max(used[lane]!, to); };
+  const straight = (after: number, lane: number, to: number) => { lines.push({ after, lane, dotted: false, from: { x, y: ys[lane]! }, to: { x: to, y: ys[lane]! } }); x = to; };
+  /** To another lane, right of everything on the lanes it passes. */
+  const bend = (after: number, from: number, to: number, dotted: boolean, gap: number) => {
+    const passed = used.filter((_, lane) => lane >= Math.min(from, to) && lane <= Math.max(from, to) && lane !== from);
+    straight(after, from, Math.max(x + gap, used[from]! + 8, ...passed.map((taken) => taken + 8)));
+    lines.push({ after, lane: dotted ? to : from, dotted, from: { x, y: ys[from]! }, to: { x: x + curve, y: ys[to]! } });
+    x += curve;
+    if (lanes[to]!.kind === "second") {
+      starts[to] = x;
+      claim(to, x);
     }
-    if (!step.action) return;
-    const from = lowEdge(step);
-    const labelY = from + ACTION_GAP / 2 - 1;
-    // A comment is no new answer: it is asked again only where the no waits.
-    const asksAgain = exits[index]!.fixes || step.no.kind === "stay";
-    const x = asksAgain ? middle - 32 : middle;
-    lines.push({ kind: "no", step: index, points: [{ x, y: from }, { x, y: step.action.y }], joins: false, label: label("no", x, labelY - 2) });
-    if (asksAgain) lines.push({ kind: "again", step: index, points: [{ x: middle + 14, y: step.action.y }, { x: middle + 14, y: from }], joins: false, label: label("asks again", middle + 14, labelY + 2) });
-  });
-  for (const route of upper) {
-    const y = upperY(route.lane);
-    const target = placed[route.to];
-    const end = target ? { x: arrival(upper, route), y: target.y } : { x: doneBox.x + doneBox.width / 2, y: doneBox.y };
-    for (const from of route.from) {
-      const x = departure(upper, route, from);
-      lines.push({ kind: route.answer, step: from, points: [{ x, y: placed[from]!.y }, { x, y }, { x: end.x, y }, end], joins: from !== Math.min(...route.from), label: label(route.answer, x + 12 + LABEL_WIDTHS[route.answer] / 2, y) });
-    }
-  }
-  for (const route of lower) {
-    const y = lowerY(route.lane);
-    const tail = route.to === stop ? [{ x: endX, y }] : [{ x: arrival(lower, route), y }, { x: arrival(lower, route), y: lowEdge(placed[route.to]!) }];
-    for (const from of route.from) {
-      // After an Action the exit leaves from it.
-      const action = route.answer === "no" ? placed[from]!.action : null;
-      const x = action ? action.x + action.width / 2 : departure(lower, route, from);
-      const y0 = lowEdge(action ?? placed[from]!);
-      const away = 12 + LABEL_WIDTHS[route.answer] / 2;
-      lines.push({
-        kind: route.answer, step: from, points: [{ x, y: y0 }, { x, y }, ...tail],
-        joins: from !== (route.to === stop ? Math.min(...route.from) : Math.max(...route.from)),
-        label: action ? label(exits[from]!.fixes ? "not fixed" : "then", x, y0 + 15) : label(route.answer, route.to === stop ? x + away : x - away, y),
-      });
-    }
-  }
+  };
 
-  const lowest = Math.max(
-    bottom + HANGING,
-    ...placed.flatMap((step) => step.action ? [lowEdge(step.action)] : []),
-    lower.length ? lowerY(lanes(lower) - 1) + LABEL_HEIGHT / 2 : 0,
-    stopped ? stopped.y + stopped.height : 0,
-  );
+  const places = items.map((item, index): FlowPlace => {
+    const after = index - 1;
+    const gap = index ? step : LEAD;
+    if (index) gaps.push({ x: x + step / 2, y: ys[item.from]! });
+    const size = sizes[index]!;
+    if (item.kind === "merge") {
+      let from = item.from;
+      if (item.via !== null) {
+        bend(after, from, item.via, true, gap);
+        from = item.via;
+        bend(after, from, item.lane, false, LEAD);
+      } else if (from !== item.lane) bend(after, from, item.lane, false, gap);
+      else straight(after, from, Math.max(x + gap, used[from]! + 8) + NODE_RADIUS);
+      const node = { x, y: ys[item.lane]! };
+      const beside: FlowBox = { x: from === item.lane ? x - NODE_RADIUS : x - BESIDE_INSET, y: ys[from]! + BESIDE_TOP, width: besideWidth, height: size.height };
+      claim(from, beside.x + beside.width);
+      x += NODE_RADIUS;
+      claim(item.lane, x);
+      return { kind: "merge", id: item.id, node, beside, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines };
+    }
+    if (item.from !== item.lane) { bend(after, item.from, item.lane, true, gap); straight(after, item.lane, x + LEAD); }
+    else straight(after, item.lane, Math.max(x + gap, index ? used[item.lane]! + 8 : 0));
+    const box: FlowBox = { x, y: ys[item.lane]! - CARD_ABOVE, width: cardWidth, height: size.height };
+    x += cardWidth;
+    claim(item.lane, x);
+    const edge = box.y + box.height;
+    const noBox = item.no ? { x: box.x, y: edge + NO_ARROW, width: cardWidth, height: size.noHeight } : null;
+    return {
+      kind: "card", id: item.id, box, compact: cardWidth < COMPACT_BELOW, titleLines: size.titleLines, noteLines: size.noteLines, rowLines: size.rowLines,
+      no: noBox && { box: noBox, lineCounts: size.noLines, down: box.x + (cardWidth < COMPACT_BELOW ? 18 : 26), up: item.no!.back ? box.x + cardWidth - 20 : null },
+      rows: size.rowsHeight ? { x: box.x, y: (noBox ? noBox.y + noBox.height : edge) + ROW_GAP, width: cardWidth, height: size.rowsHeight - ROW_GAP } : null,
+    };
+  });
+
+  const last = items.at(-1)?.lane ?? 0;
+  if (items.length) gaps.push({ x: x + step / 2, y: ys[last]! });
+  straight(items.length - 1, last, Math.max(x + step, used[last]! + 8));
+  const done = { x: x + DONE_RADIUS, y: ys[last]! };
   return {
-    width: endX + END_WIDTH + EDGE, height: lowest + EDGE, start, steps: placed, done: doneBox, stopped, lines,
+    width: Math.max(done.x + DONE_RADIUS, ...used) + 6, height: bottom, places, lines, gaps, done,
+    lanes: lanes.map((lane, index) => lane.kind === "second" ? { y: ys[index]!, x: starts[index]!, line: starts[index]! } : { y: ys[index]!, x: 0, line: NAMES_WIDTH }),
   };
 }
 
-const JOINED = 14;
+const at = (value: number) => Math.round(value * 10) / 10;
 
-/** The part of a line that is its own: up to just past where it joins. */
-export function ownPoints(line: FlowLine): readonly FlowPoint[] {
-  const [first, corner, along] = line.points;
-  return line.joins ? [first!, corner!, toward(corner!, along!, JOINED)] : line.points;
-}
-
-const CORNER = 8;
-const ARROW = { length: 7, half: 4 } as const;
-
-function toward(from: FlowPoint, to: FlowPoint, by: number): FlowPoint {
-  const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-  return { x: from.x + (to.x - from.x) * by / length, y: from.y + (to.y - from.y) * by / length };
-}
-
-/** A line as SVG paths: its corners rounded, and an arrowhead whose tip is
-    its last point. */
-export function flowLinePaths(points: readonly FlowPoint[]): Readonly<{ line: string; arrow: string }> {
-  const at = (point: FlowPoint) => `${Math.round(point.x * 10) / 10} ${Math.round(point.y * 10) / 10}`;
-  const tip = points.at(-1)!;
-  const before = points.at(-2)!;
-  const base = toward(tip, before, ARROW.length);
-  const along = toward({ x: 0, y: 0 }, { x: tip.x - before.x, y: tip.y - before.y }, ARROW.half);
-  const drawn = [...points.slice(0, -1), base];
-  const line = drawn.map((point, index) => {
-    if (index === 0) return `M${at(point)}`;
-    if (index === drawn.length - 1) return `L${at(point)}`;
-    const [previous, following] = [drawn[index - 1]!, drawn[index + 1]!];
-    const radius = Math.min(CORNER, ...[previous, following].map((other) => Math.hypot(other.x - point.x, other.y - point.y) / 2));
-    return `L${at(toward(point, previous, radius))}Q${at(point)} ${at(toward(point, following, radius))}`;
-  }).join("");
-  return { line, arrow: `M${at(tip)}L${at({ x: base.x - along.y, y: base.y + along.x })}L${at({ x: base.x + along.y, y: base.y - along.x })}Z` };
-}
-
-/** How many open changes stand at each step, are done, and are stopped. Null
-    when the server's view of the Project could not be read. */
-export type FlowCounts = Readonly<{
-  steps: ReadonlyMap<string, number>;
-  done: number;
-  stopped: number;
-  /** Steps an agent is answering now, and steps whose fixer is at work. */
-  answering: ReadonlySet<string>;
-  fixing: ReadonlySet<string>;
-}>;
-
-export function flowCounts(runtime: PlaybookRuntimeResult | null): FlowCounts | null {
-  return runtime && {
-    steps: new Map(runtime.steps.map((step) => [step.milestoneId, step.waitingTaskIds.length])),
-    done: runtime.doneTaskIds.length,
-    stopped: runtime.stoppedTasks?.length ?? 0,
-    answering: new Set(runtime.steps
-      .filter((step) => runtime.evaluations.some((run) => run.routineId === step.routineId && run.sessionId !== null && !run.reason))
-      .map((step) => step.milestoneId)),
-    fixing: new Set((runtime.fixerRuns ?? []).filter((run) => run.outcome === "inProgress").map((run) => run.milestoneId)),
-  };
+export function linePath({ from, to }: Pick<FlowLine, "from" | "to">): string {
+  if (from.y === to.y) return `M${at(from.x)} ${at(from.y)}H${at(to.x)}`;
+  const lean = (to.x - from.x) * .62;
+  return `M${at(from.x)} ${at(from.y)}C${at(from.x + lean)} ${at(from.y)} ${at(to.x - lean)} ${at(to.y)} ${at(to.x)} ${at(to.y)}`;
 }

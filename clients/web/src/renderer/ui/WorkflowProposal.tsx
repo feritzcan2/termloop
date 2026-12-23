@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { WorkflowProposalDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import { attentionLabel, proposalChanges, type ProposalBase } from "../model/workflow-proposal.js";
-import { MarkWord } from "./WorkflowFlow.js";
+import { MarkWord } from "./FlowParts.js";
 import { FactList } from "./WorkflowStep.js";
 
 export type ProposalControls = Readonly<{
