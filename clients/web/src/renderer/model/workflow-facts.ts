@@ -1,8 +1,9 @@
 import type { PlaybookJobDto, PlaybookJobKind, PlaybookMilestoneDto, TeamAgentDto } from "@termloop/contract/current";
 import { checkLabel, deterministicCheckLabel } from "./change-model.js";
+import { toolsLabel } from "./outside-tools.js";
 import { engineLabel, permissionLabel } from "./team-model.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { stepComment } from "./workflow-actions.js";
+import { actionName, stepAgentAction, stepComment } from "./workflow-actions.js";
 import { noTarget, stepLabel, targetLabel, yesTarget } from "./workflow-exits.js";
 
 /** What a step, a Job or an agent does, as one list of facts. The read-only
@@ -54,12 +55,29 @@ export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number,
       : { label: "Told to", text: "Resolve what the answering agent reported, and nothing else" }),
     ...optional(no !== null, { label: fixer ? "Comments if not fixed" : "Comments on no", text: cleanText(no, 2_100), quoted: true }),
     { label: fixer ? "If not fixed" : "If no", text: leadsTo(steps, noTarget(steps, index)) },
+    ...actionFacts(step, "yes", agents), ...actionFacts(step, "no", agents),
     ...optional(step.keepWatching, { label: "Keeps watching", text: "Comes back here if CI fails, a conflict appears or a reviewer objects before the merge" }),
     ...optional(rewind, { label: "May send back", text: `to ${back >= 0 ? stepLabel(steps, back) : "a step that was removed"}, when: ${cleanLine(rewind?.when, 600)}` }),
     ...optional(step.retryDelaySeconds !== RETRY_DEFAULT_SECONDS, { label: "Asks again after", text: duration(step.retryDelaySeconds) }),
     ...optional(step.whileWaiting.mode !== "off", { label: "While waiting", text: cleanText(step.whileWaiting.instructions, TEXT_MAX), quoted: true }),
     ...optional(step.evaluatorModels, { label: "Models", text: "its own choice for this step" }),
   ];
+}
+
+/** What an agent does outside TermLoop after one answer. */
+function actionFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agents: NamedAgents): Fact[] {
+  const action = stepAgentAction(step, answer);
+  if (!action) return [];
+  return [
+    { label: `Acts outside TermLoop on ${answer}`, text: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"}: ${actionName(action)}` },
+    { label: `May use on ${answer}`, text: toolsLabel(action.tools ?? []) },
+    told(`Told to on ${answer}`, action.instructions),
+  ];
+}
+
+/** A device that only views is not sent what an agent is told to do. */
+function told(label: string, instructions: string | undefined): Fact {
+  return instructions === undefined ? { label, text: "Only an admin can read this" } : { label, text: cleanText(instructions, TEXT_MAX), quoted: true };
 }
 
 function leadsTo(...where: Parameters<typeof targetLabel>): string {
@@ -77,11 +95,12 @@ export function duration(seconds: number, short = false): string {
   return short ? `${value} ${unit === "hour" ? "h" : unit.slice(0, 3)}` : `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
-const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell" };
+const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell", act: "Act outside TermLoop" };
 
 /** What a Job says, in its own words. */
 function jobText(job: PlaybookJobDto): string {
   if (job.kind === "wait" && job.deterministicCheck) return `${deterministicCheckLabel(job.deterministicCheck)}.`;
+  if (job.kind === "act" && job.instructions === undefined) return "Only an admin can read this";
   return cleanText(job.question ?? job.instructions ?? job.text, TEXT_MAX);
 }
 
@@ -89,6 +108,7 @@ export function jobFacts(job: PlaybookJobDto, agents: NamedAgents): Fact[] {
   return [
     { label: "Kind", text: JOB_KINDS[job.kind] },
     { label: job.kind === "ask" ? "Question" : job.kind === "wait" ? "Reads" : job.kind === "tell" ? "Comment" : "Told to", text: jobText(job), quoted: true },
+    ...optional(job.kind === "act", { label: "May use", text: toolsLabel(job.tools ?? []) }),
     ...optional(job.teamAgentId, { label: "Agent", text: agentName(job.teamAgentId ?? "", agents) }),
   ];
 }

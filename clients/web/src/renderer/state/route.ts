@@ -19,6 +19,7 @@ import { repositoryInputProblem } from "./project-setup.js";
     - `#/team/agents`                        the server's Team agents
     - `#/team/agents/<agentId>`              one agent
     - `#/team/members`                       who has access
+    - `#/team/tools`                         what agent actions may use outside
     - `#/team/runtimes`                      the agent programs on the server
     - `#/github`                             the server's GitHub connection */
 export type Route =
@@ -45,14 +46,16 @@ export type TeamRoute =
   | Readonly<{ view: "teamAgents" }>
   | Readonly<{ view: "teamAgent"; agentId: string }>
   | Readonly<{ view: "teamMembers" }>
+  | Readonly<{ view: "teamTools" }>
   | Readonly<{ view: "teamRuntimes" }>;
 
 export function isTeamRoute(route: Route): route is TeamRoute {
-  return route.view === "teamAgents" || route.view === "teamAgent" || route.view === "teamMembers" || route.view === "teamRuntimes";
+  return route.view === "teamAgents" || route.view === "teamAgent" || route.view === "teamMembers" || route.view === "teamTools" || route.view === "teamRuntimes";
 }
 
 function parseTeamRoute(segments: readonly string[]): TeamRoute {
   if (segments[1] === "members") return { view: "teamMembers" };
+  if (segments[1] === "tools") return { view: "teamTools" };
   if (segments[1] === "runtimes") return { view: "teamRuntimes" };
   const agentId = segments[1] === "agents" && segments[2] && segments.length === 3 ? decode(segments[2]) : null;
   return agentId ? { view: "teamAgent", agentId } : { view: "teamAgents" };
@@ -127,6 +130,8 @@ export function routeHref(route: Route): string {
       return `#/team/agents/${encodeURIComponent(route.agentId)}`;
     case "teamMembers":
       return "#/team/members";
+    case "teamTools":
+      return "#/team/tools";
     case "teamRuntimes":
       return "#/team/runtimes";
     case "board": {

@@ -12,10 +12,12 @@ import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 import { CheckRow } from "./readiness.js";
 import { TeamAgentView, type TeamAccess } from "./TeamAgent.js";
+import { TeamToolsView } from "./TeamTools.js";
 
 export function TeamView(props: { route: TeamRoute; snapshot: TeamsSnapshot; identity: IdentityState; access: TeamAccess; now: number }) {
   const { route, snapshot, access } = props;
   if (route.view === "teamMembers") return <MembersView identity={props.identity} />;
+  if (route.view === "teamTools") return <TeamToolsView access={access} />;
   if (route.view === "teamRuntimes") return <RuntimesView access={access} />;
   const list = snapshot.teamAgents;
   if (!list) {
@@ -43,7 +45,9 @@ function TeamPage(props: { crumb: string; tools?: React.ReactNode; children: Rea
 
 function attachedTo(agent: TeamAgentDto): string {
   const active = agent.attachments.filter((attachment) => attachment.active);
-  return active.map((attachment) => `${cleanLine(attachment.projectName, 80)}: ${cleanLine(attachment.milestoneTitle, 80)}`).join(", ");
+  const acts = active.length > 0 && active.every((attachment) => attachment.role === "acts");
+  const at = active.map((attachment) => `${cleanLine(attachment.projectName, 80)}: ${cleanLine(attachment.milestoneTitle, 80)}`).join(", ");
+  return at ? `${agent.permission === "write" ? "Works after" : acts ? "Acts after" : "Answers"} ${at}` : "In no step yet";
 }
 
 /** `askHref` leads to the assistant, which adds an agent when asked. */
@@ -60,7 +64,7 @@ function AgentsView(props: { agents: readonly TeamAgentDto[]; askHref: string | 
           <Glyph name="agent" />
           <p className="agent-row-name"><a className="stretched" href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a></p>
           <p className="row-fact" title={cleanLine(agent.description, 240)}>{cleanLine(agent.description, 240)}</p>
-          <p className="row-fact" title={attached}>{attached ? `${agent.permission === "write" ? "Works after" : "Answers"} ${attached}` : "In no step yet"}</p>
+          <p className="row-fact" title={attached}>{attached}</p>
           <p className="row-fact">{engineLabel(agent)}</p>
           <p className={`agent-permission${agent.permission === "write" ? " writes" : ""}`}>{permissionLabel(agent.permission)}</p>
         </div></li>;

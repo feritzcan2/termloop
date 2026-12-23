@@ -193,16 +193,31 @@ function actionProblems(milestone: PlaybookMilestoneDraftDto): string[] {
       problems.push(`${field} must be a list`);
       continue;
     }
-    if (actions.length > 1) problems.push(`${field}: only one comment per answer is possible`);
+    for (const kind of ["comment", "agent"]) {
+      if (actions.filter((action) => isRecord(action) && action.kind === kind).length > 1) problems.push(`${field}: only one ${kind === "agent" ? "agent action" : "comment"} per answer is possible`);
+    }
     for (const action of actions as unknown[]) {
-      if (!isRecord(action) || action.kind !== "comment") {
-        problems.push(`${field}.kind must be "comment"${isRecord(action) && action.kind === "fix" ? "; a fix is the step's fixerTeamAgentId" : ""}`);
+      if (isRecord(action) && action.kind === "agent") {
+        problems.push(...agentActionProblems(field, action));
+      } else if (!isRecord(action) || action.kind !== "comment") {
+        problems.push(`${field}.kind must be "comment" or "agent"${isRecord(action) && action.kind === "fix" ? "; a fix is the step's fixerTeamAgentId" : ""}`);
       } else if (typeof action.text !== "string" || !action.text.trim() || bytes(action.text) > 2_048) {
         problems.push(`${field}.text must be 1-2048 bytes of text`);
       } else if (action.text.replace(/\{\{(?:step|answer)\}\}/g, "").includes("{{")) {
         problems.push(`${field}.text can only fill in {{step}} and {{answer}}`);
       }
     }
+  }
+  return problems;
+}
+
+/// The daemon also refuses a tool an admin has not allowed.
+function agentActionProblems(field: string, action: Record<string, unknown>): string[] {
+  const problems: string[] = [];
+  if (typeof action.name !== "string" || !action.name.trim()) problems.push(`${field}.name must be text`);
+  if (typeof action.instructions !== "string" || !action.instructions.trim() || bytes(action.instructions) > 4_096) problems.push(`${field}.instructions must be 1-4096 bytes of text`);
+  if (!Array.isArray(action.tools) || !action.tools.length || !action.tools.every((tool) => typeof tool === "string" && tool.startsWith("mcp__"))) {
+    problems.push(`${field}.tools must name at least one outside tool, such as "mcp__<service>__<tool>"`);
   }
   return problems;
 }

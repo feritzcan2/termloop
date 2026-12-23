@@ -66,6 +66,13 @@ pub use change_history::{
     ChangeHistory, ChangeHistoryBranch, ChangeHistoryClass, ChangeHistoryExample,
     ChangeHistoryFailure, ChangeHistoryHop, ChangePathWatch, ProjectChangeHistory,
 };
+mod outside_action;
+pub use outside_action::{
+    OUTSIDE_ACTION_INSTRUCTIONS_MAX_BYTES, OUTSIDE_ACTION_MESSAGE_MAX_BYTES,
+    OUTSIDE_ACTION_TOOLS_MAX, OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, OutsideToolSettings,
+    PlaybookAgentAction, outside_action_message, valid_outside_action_instructions,
+    valid_outside_tool,
+};
 mod workflow_assistant;
 pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
@@ -271,6 +278,8 @@ pub enum McpToolName {
     WorkflowAssistantRead,
     #[serde(rename = "workflow_assistant_reply")]
     WorkflowAssistantReply,
+    #[serde(rename = "outside_action_report")]
+    OutsideActionReport,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -350,7 +359,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 47] = [
+    pub const ALL: [Self; 48] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -360,6 +369,7 @@ impl McpToolName {
         Self::PlaybookChangeSubmit,
         Self::WorkflowAssistantRead,
         Self::WorkflowAssistantReply,
+        Self::OutsideActionReport,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -411,6 +421,7 @@ impl McpToolName {
             Self::PlaybookChangeSubmit => "playbook_change_submit",
             Self::WorkflowAssistantRead => "workflow_assistant_read",
             Self::WorkflowAssistantReply => "workflow_assistant_reply",
+            Self::OutsideActionReport => "outside_action_report",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -467,6 +478,7 @@ impl std::str::FromStr for McpToolName {
             "playbook_change_submit" => Ok(Self::PlaybookChangeSubmit),
             "workflow_assistant_read" => Ok(Self::WorkflowAssistantRead),
             "workflow_assistant_reply" => Ok(Self::WorkflowAssistantReply),
+            "outside_action_report" => Ok(Self::OutsideActionReport),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1753,6 +1765,7 @@ mod tests {
                 "playbook_change_submit",
                 "workflow_assistant_read",
                 "workflow_assistant_reply",
+                "outside_action_report",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

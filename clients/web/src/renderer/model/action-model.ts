@@ -1,7 +1,8 @@
 import type { PlaybookActionReason, PlaybookActionRunDto } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
-import { cleanLine, shortCommit } from "./untrusted.js";
+import { actionName } from "./workflow-actions.js";
+import { cleanLine, cleanText, shortCommit } from "./untrusted.js";
 
 /** One thing a step did, or has to do, about an answer of one change. */
 export type ActionRunView = Readonly<{
@@ -13,6 +14,10 @@ export type ActionRunView = Readonly<{
   headCommit: string | null;
   /** Why it waits or failed; empty when there is nothing to say. */
   reason: string;
+  /** What the acting agent said about it, its own words. */
+  message: string;
+  /** Its name for asking once more; null when that is not possible. */
+  repeatId: string | null;
   commentUrl: string | null;
   atEpochMs: number;
 }>;
@@ -21,6 +26,16 @@ const STATES: Record<PlaybookActionRunDto["state"], Readonly<{ label: string; to
   waiting: { label: "Waiting", tone: "waiting" },
   done: { label: "Posted", tone: "passed" },
   failed: { label: "Not posted", tone: "blocked" },
+  running: { label: "Posting", tone: "evaluating" },
+  unclear: { label: "Unclear", tone: "notRecorded" },
+};
+
+const ACTING: typeof STATES = {
+  waiting: { label: "Waiting", tone: "waiting" },
+  running: { label: "Running", tone: "evaluating" },
+  done: { label: "Done", tone: "passed" },
+  failed: { label: "Failed", tone: "blocked" },
+  unclear: { label: "Unclear", tone: "notRecorded" },
 };
 
 const REASONS: Record<PlaybookActionReason, string> = {
@@ -37,6 +52,14 @@ const REASONS: Record<PlaybookActionReason, string> = {
   headMoved: "The pull request got a new commit first.",
   actionRemoved: "The step no longer posts this comment.",
   pullRequestUnavailable: "The pull request is not one this Project follows now.",
+  toolNotAllowed: "It needs a tool that is not allowed. An admin allows it on the Team page under Tools.",
+  agentUnavailable: "Its agent cannot run on this server now.",
+  providerUnsupported: "Its agent uses Codex, and only Claude can act outside TermLoop.",
+  agentCouldNotStart: "Its agent could not be started. Nothing was done.",
+  agentReportedFailure: "Its agent said that it did not work.",
+  noReport: "Its agent ended without saying whether it did it, so it may have happened.",
+  timedOut: "Its agent took too long and was stopped, so it may have happened.",
+  serverStopped: "The server stopped while the agent was at work, so it may have happened.",
 };
 
 export function actionReasonLabel(reason: PlaybookActionReason): string {
@@ -48,14 +71,17 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
   return (snapshot.runtime?.actionRuns ?? [])
     .filter((run) => run.taskId === taskId && run.milestoneId === milestoneId)
     .map((run, index) => {
-      const state = STATES[run.state] ?? { label: cleanLine(run.state, 40), tone: "notRecorded" as const };
+      const acts = run.kind === "agent";
+      const state = (acts ? ACTING : STATES)[run.state] ?? { label: cleanLine(run.state, 40), tone: "notRecorded" as const };
       return {
-        key: `${index}:${run.createdAtEpochMs}`,
+        key: run.id ?? `${index}:${run.createdAtEpochMs}`,
         label: state.label,
         tone: state.tone,
-        on: run.answer === "yes" ? "Comment on yes" : "Comment on no",
+        on: acts ? `${actionName(run)}, on ${run.answer}` : run.answer === "yes" ? "Comment on yes" : "Comment on no",
         headCommit: shortCommit(run.headCommit),
-        reason: run.reason ? actionReasonLabel(run.reason) : run.state === "waiting" ? "It is posted soon." : "",
+        reason: acts && run.reason === "actionRemoved" ? "The step no longer does this." : run.reason ? actionReasonLabel(run.reason) : run.state === "waiting" ? acts ? "An agent does it soon." : "It is posted soon." : "",
+        message: cleanText(run.message, 600),
+        repeatId: acts && run.id && (run.state === "failed" || run.state === "unclear") ? run.id : null,
         commentUrl: pullRequestUrl && run.commentId ? `${pullRequestUrl}#issuecomment-${run.commentId}` : null,
         atEpochMs: run.finishedAtEpochMs ?? run.createdAtEpochMs,
       };

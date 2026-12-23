@@ -392,7 +392,7 @@ test("playbook show and apply carry a step's actions", async () => {
     { ...merged, onYesActions: text("é".repeat(1025)), onNoActions: [...text("a"), ...text("b")] },
   ] }).join("\n");
   assert.match(problems, /step 1 .*: onYesActions\.text can only fill in/);
-  assert.match(problems, /step 1 .*: onNoActions\.kind must be "comment"; a fix is the step's fixerTeamAgentId/);
+  assert.match(problems, /step 1 .*: onNoActions\.kind must be "comment" or "agent"; a fix is the step's fixerTeamAgentId/);
   assert.match(problems, /step 2 .*: onYesActions\.text must be 1-2048 bytes/);
   assert.match(problems, /step 2 .*: onNoActions: only one comment/);
 
@@ -401,6 +401,20 @@ test("playbook show and apply carry a step's actions", async () => {
   const [, first, second] = shown.human.split("\n");
   assert.match(first, /, comments on no$/);
   assert.doesNotMatch(second, /comments/);
+});
+
+test("playbook show and apply carry an agent action", async () => {
+  const [review] = EXAMPLE_PLAYBOOK.milestones;
+  const act = { kind: "agent", name: "Tell Dana", instructions: "Write Dana.", tools: ["mcp__chat__send_message"] };
+  const acting = { ...EXAMPLE_PLAYBOOK, milestones: [{ ...review, onYesActions: [{ kind: "comment", text: "Done." }, act] }] };
+  assert.deepEqual(playbookProblems(acting), []);
+  const problems = playbookProblems({ ...acting, milestones: [{ ...review, onYesActions: [act, act], onNoActions: [{ kind: "agent", name: "", tools: [] }] }] }).join("\n");
+  assert.match(problems, /onYesActions: only one agent action per answer/);
+  assert.match(problems, /onNoActions\.instructions must be/);
+  assert.match(problems, /onNoActions\.tools must name at least one outside tool/);
+  const playbook = { ...acting, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
+  const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
+  assert.match(shown.human, /, comments on yes, on yes an agent does "Tell Dana" outside TermLoop with mcp__chat__send_message\n/);
 });
 
 test("playbook show, apply and runtime know a step's exits", async () => {

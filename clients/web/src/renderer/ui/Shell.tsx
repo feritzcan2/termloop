@@ -190,6 +190,7 @@ function TeamRows({ state, route }: Omit<RowsProps, "model">) {
     <ul className="nav-list">
       <NavRow href={routeHref({ view: "teamAgents" })} glyph="people" label="All agents" current={route.view === "teamAgents"} count={state.snapshot?.teamAgents ? agents.length : undefined} />
       {agents.map((agent) => <NavRow key={agent.id} href={routeHref({ view: "teamAgent", agentId: agent.id })} glyph="agent" label={cleanLine(agent.name, 80) || "Unnamed agent"} current={route.view === "teamAgent" && route.agentId === agent.id} />)}
+      <NavRow href={routeHref({ view: "teamTools" })} glyph="outside" label="Tools" current={route.view === "teamTools"} />
     </ul>
     <h3 className="nav-section">People and server</h3>
     <ul className="nav-list">

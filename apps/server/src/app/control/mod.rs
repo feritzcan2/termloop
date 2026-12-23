@@ -1182,6 +1182,23 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Which outside tools the server's agent has, and which of them agent
+        // actions may use, is for an admin alone; so is acting once more.
+        for method in [
+            "outsideTool.list",
+            "outsideTool.update",
+            "playbook.actionRunAgain",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         // Everyone paired sees the work people asked agents for; only an
         // admin device asks for any or cancels it.
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentWork.list"));

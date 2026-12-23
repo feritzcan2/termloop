@@ -30,6 +30,26 @@
 .team-run-main { min-width: 0; overflow-wrap: anywhere; }
 .team-run-evidence { margin-top: .2rem; color: var(--muted-foreground); white-space: pre-line; }
 
+/* What agent actions may use outside TermLoop. */
+.tool-service { border-top: 1px solid var(--border); }
+.tool-service:first-of-type { margin-top: .8rem; }
+.tool-service-head { display: grid; grid-template-columns: minmax(0, 1fr) 9rem 9rem; align-items: center; gap: .3rem .75rem; min-height: var(--row-height); font-size: var(--text-label); }
+summary.tool-service-head { color: var(--foreground); }
+.tool-service-head strong { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+summary.tool-service-head strong::before { content: "\203a"; display: inline-block; width: .6rem; margin-right: .4rem; text-align: center; color: var(--muted-foreground); }
+details[open] > summary.tool-service-head strong::before { transform: rotate(90deg); }
+p.tool-service-head strong { padding-left: 1rem; }
+.tool-count { font-size: var(--text-caption); color: var(--muted-foreground); text-align: right; }
+.tool-list { list-style: none; margin: 0 0 0 1rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .1rem .75rem; }
+.tool-list label { display: flex; align-items: center; gap: .5rem; min-height: 1.8rem; font-size: var(--text-caption); overflow-wrap: anywhere; }
+details[open].tool-service { padding-bottom: .8rem; }
+.tool-missing { border-top: 1px solid var(--border); padding-top: .7rem; }
+.skill-list { list-style: none; margin: .6rem 0 0; padding: 0; font-size: var(--text-label); }
+.skill-list li { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr); gap: .1rem 1rem; padding: .45rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.skill-list strong { font-weight: var(--weight-medium); }
+.skill-list span { color: var(--muted-foreground); }
+.act-again { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; margin-top: .4rem; }
+
 @media (max-width: 1100px) {
   .agent-row { grid-template-columns: 1rem minmax(0, 1fr) minmax(0, 1fr) 7rem; }
   .agent-row > .row-fact:nth-child(3), .agent-row > .row-fact:nth-child(5) { display: none; }
@@ -38,4 +58,8 @@
   .agent-row { grid-template-columns: 1rem minmax(0, 1fr) auto; row-gap: .1429rem; padding-block: .5714rem; }
   .agent-row > .row-fact:nth-child(4) { grid-row: 2; grid-column: 2 / -1; }
   .team-runs li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
+  .tool-service-head { grid-template-columns: minmax(0, 1fr) auto; padding-block: .4rem; }
+  .tool-count:not(:empty) { grid-column: 1 / -1; padding-left: 1rem; text-align: left; }
+  .tool-count:empty { display: none; }
+  .skill-list li { grid-template-columns: minmax(0, 1fr); }
 }

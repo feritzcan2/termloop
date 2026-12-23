@@ -1,0 +1,184 @@
+//! The launch of an agent that does something outside TermLoop once a
+//! Playbook step is answered, and the one that only shows which tools its
+//! account has.
+//!
+//! It is the one unattended launch that loads the services of its own
+//! account. In exchange it has nothing else: no files, no shell, no
+//! repository, one TermLoop tool that ends it, and of the services exactly
+//! the tools its action names.
+
+use super::*;
+
+pub(super) const OUTSIDE_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.outside-action",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.outside-action.md"),
+};
+
+pub(super) const OUTSIDE_TOOL_READING_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.outside-tool-reading",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.outside-tool-reading.md"),
+};
+
+/// The only TermLoop tool such an agent has.
+pub const OUTSIDE_ACTION_REPORT_TOOL: &str = "outside_action_report";
+
+/// The only built-in tool: it loads the others.
+const TOOL_SEARCH: &str = "ToolSearch";
+
+/// What the agent is told. Nobody outside can write prose into any of it: the
+/// instructions, the Project's name, and the step's title are an admin's, and
+/// every other fact has a strict form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutsideActionContext {
+    pub instructions: String,
+    /// Exact names, `mcp__<service>__<tool>`.
+    pub tools: Vec<String>,
+    pub project: String,
+    pub step: String,
+    /// `yes` or `no`.
+    pub answer: &'static str,
+    pub number: u64,
+    /// Built by TermLoop.
+    pub url: String,
+    pub target_branch: Option<String>,
+    pub head_commit: String,
+    pub author: Option<String>,
+    pub tickets: Vec<String>,
+}
+
+const EVERY_FRESH_RUN: AgentConversationLaunch<'static> =
+    AgentConversationLaunch::Fresh { resume_ref: None };
+
+pub fn outside_action_headless(
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    context: &OutsideActionContext,
+) -> Result<LaunchPayload, InvocationError> {
+    if !termloop_domain::valid_outside_action_instructions(&context.instructions)
+        || context.tools.is_empty()
+        || context.tools.len() > termloop_domain::OUTSIDE_ACTION_TOOLS_MAX
+        || !context
+            .tools
+            .iter()
+            .all(|tool| termloop_domain::valid_outside_tool(tool))
+        || !termloop_domain::valid_commit_oid(&context.head_commit)
+    {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
+    let template = &OUTSIDE_ACTION_TEMPLATE;
+    assistant::validate_template_asset(template)?;
+    // One line of JSON: nothing in it can end the block it stands in.
+    let facts = serde_json::json!({
+        "project": context.project,
+        "step": context.step,
+        "answer": context.answer,
+        "pullRequestNumber": context.number,
+        "pullRequestUrl": context.url,
+        "targetBranch": context.target_branch,
+        "headCommit": context.head_commit,
+        "author": context.author,
+        "tickets": context.tickets,
+    })
+    .to_string();
+    let tools = context
+        .tools
+        .iter()
+        .map(|tool| format!("`{tool}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let delivered = bind_ordered(
+        template.body(),
+        &[
+            ("instructions", context.instructions.as_str()),
+            ("facts", facts.as_str()),
+            ("tools", tools.as_str()),
+        ],
+    )?
+    .trim_end()
+    .to_owned();
+    let external = context.tools.iter().map(String::as_str).collect::<Vec<_>>();
+    // Core knows and removes such a Session by the evaluator's template.
+    let base = termloop_launch::LaunchRequest {
+        observation,
+        mcp: Some(mcp.connection()),
+        approved_tools: &[OUTSIDE_ACTION_REPORT_TOOL],
+        approved_external_tools: &external,
+        ..account_services_launch(
+            agent_id,
+            cwd,
+            &playbook_evaluation::PLAYBOOK_EVALUATOR_TEMPLATE,
+            selection,
+            conversation,
+        )?
+    };
+    let mut resolved = termloop_launch::resolve(base)?;
+    resolved.positional_message(
+        &delivered,
+        format!("resources/prompts/{}.md", template.id),
+        "Outside action",
+    )?;
+    resolved.add_binding("outsideActionTemplateRef", template.id);
+    resolved.add_binding("outsideActionTemplateVersion", template.version.to_string());
+    resolved.set_provenance_content(&delivered);
+    Ok(resolved.into_payload())
+}
+
+/// The same launch without anything it may call. Its first line of output
+/// names every service and tool of the account; whoever reads it stops it
+/// there.
+pub fn outside_tool_reading(
+    agent_id: &str,
+    cwd: &str,
+    account: Option<&termloop_agents::AgentAccountContext>,
+) -> Result<LaunchPayload, InvocationError> {
+    let template = &OUTSIDE_TOOL_READING_TEMPLATE;
+    assistant::validate_template_asset(template)?;
+    let selection = termloop_domain::AgentLaunchSelection {
+        permission: "plan".into(),
+        ..Default::default()
+    };
+    let mut resolved = termloop_launch::resolve(account_services_launch(
+        agent_id,
+        cwd,
+        template,
+        &selection,
+        EVERY_FRESH_RUN.in_account(account),
+    )?)?;
+    resolved.positional_message(
+        template.body().trim_end(),
+        format!("resources/prompts/{}.md", template.id),
+        "Outside tool reading",
+    )?;
+    Ok(resolved.into_payload())
+}
+
+fn account_services_launch<'a>(
+    agent_id: &'a str,
+    cwd: &'a str,
+    template: &'a PromptTemplate,
+    selection: &'a termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'a>,
+) -> Result<termloop_launch::LaunchRequest<'a>, InvocationError> {
+    if agent_id != "claude" {
+        return Err(InvocationError::UnsupportedAgent(agent_id.to_owned()));
+    }
+    Ok(termloop_launch::LaunchRequest {
+        model: &selection.model,
+        permission: &selection.permission,
+        reasoning: &selection.reasoning,
+        conversation,
+        claude_print: Some(termloop_launch::ClaudePrintPolicy {
+            tools: &[TOOL_SEARCH],
+            allowed_rules: &[TOOL_SEARCH],
+            denied_rules: &[],
+        }),
+        claude_account_services: true,
+        ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)
+    })
+}

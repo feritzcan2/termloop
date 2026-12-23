@@ -11,6 +11,7 @@ mod deleted_session;
 pub(crate) mod issue_link;
 mod keep_awake;
 mod mcp_settings;
+pub(crate) mod outside_tool;
 pub(crate) mod playbook;
 pub(crate) mod playbook_action;
 pub(crate) mod playbook_check;

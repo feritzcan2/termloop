@@ -4,6 +4,7 @@ mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
 pub(crate) mod agent_work;
+mod outside_action;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 mod unattended_playbook_evaluator;
@@ -166,6 +167,7 @@ pub struct AgentLaunchPlan {
     playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
     agent_work_context: Option<termloop_invocation::AgentWorkContext>,
+    outside_action_context: Option<termloop_invocation::OutsideActionContext>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -269,6 +271,11 @@ pub enum AgentMcpRole {
     WorkflowAssistant {
         turn_id: String,
     },
+    /// Does one thing outside TermLoop with the tools its action names. Here
+    /// it can only say what came of it, once.
+    OutsideAction {
+        run_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -306,6 +313,7 @@ impl AgentMcpRole {
             Self::WorkflowAssistant { .. } => {
                 termloop_invocation::AgentMcpProfile::WorkflowAssistant
             }
+            Self::OutsideAction { .. } => termloop_invocation::AgentMcpProfile::OutsideAction,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -321,7 +329,8 @@ impl AgentMcpRole {
             | Self::PlaybookEvaluator { .. }
             | Self::PlaybookFixer { .. }
             | Self::AgentWork { .. }
-            | Self::WorkflowAssistant { .. } => AgentResumeLane::Ordinary,
+            | Self::WorkflowAssistant { .. }
+            | Self::OutsideAction { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -760,6 +769,7 @@ impl CoreRuntime {
             playbook_evaluator_context: None,
             playbook_fixer_context: None,
             agent_work_context: None,
+            outside_action_context: None,
         })
     }
 
@@ -1900,6 +1910,7 @@ impl CoreRuntime {
         self.revalidate_playbook_fixer_launch(plan)?;
         self.revalidate_agent_work_launch(plan)?;
         self.revalidate_workflow_assistant_launch(plan)?;
+        self.revalidate_outside_action_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2061,6 +2072,13 @@ impl CoreRuntime {
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
             )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::OutsideAction { .. }) {
+            outside_action::outside_action_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
         } else if let Some((request_id, message)) = plan.helper_prompt.as_ref() {
             let mcp = mcp.ok_or(CoreError::AgentUnsupported)?;
             let selection = plan.interactive_options.clone().unwrap_or_default();
@@ -2178,6 +2196,10 @@ impl CoreRuntime {
             self.agent_observations.remove(&session.id);
             self.mcp_authorizer.remove(&session.id);
             return Err(terminal_error(error));
+        }
+        // From here on it may do what it was told, whatever fails below.
+        if let AgentMcpRole::OutsideAction { run_id } = &plan.mcp_role {
+            self.outside_actions.note_started(run_id, &plan.session_id);
         }
         let remember_launch_selection = matches!(
             plan.mcp_role,

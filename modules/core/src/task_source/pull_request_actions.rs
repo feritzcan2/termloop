@@ -1,6 +1,7 @@
 //! Carrying out what a Playbook step does once it is answered.
 //!
-//! The one kind is a comment an admin wrote, posted on the Task's own pull
+//! What an agent does outside TermLoop is `runtime/outside_action.rs`; its run
+//! is recorded here with every other. A comment an admin wrote is posted on the Task's own pull
 //! request by the server's GitHub App or with the access token an admin
 //! stored for the repository's owner, never by the server's own login. It asks
 //! for the same source, repository, and pull request that publishing verdicts
@@ -18,15 +19,17 @@
 //! it is not there.
 
 use termloop_domain::{
-    IssueLinkProvider, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
-    PlaybookStepAction, PlaybookStepAnswer, PlaybookStepProgress, TaskSourceProvider,
-    github_pull_request_repository, playbook_action_comment, valid_commit_oid,
+    IssueLink, IssueLinkProvider, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
+    PlaybookMilestone, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
+    PlaybookStepProgress, TaskSourceProvider, github_pull_request_repository,
+    playbook_action_comment, valid_commit_oid,
 };
 use termloop_providers::{
     GitHubActor, GitHubClient, GitHubRepository, GitHubWriteFailure, ProviderFailure,
     pull_request_action_marker,
 };
 
+use super::pull_request::TaskSourcePullRequestFacts;
 use super::pull_request_verdicts::{
     VERDICT_PUBLICATION_ATTEMPTS_MAX, VerdictPublicationFailure, link_pull_request,
     publication_failure, retry_delay_ms,
@@ -195,7 +198,7 @@ fn action_reason(failure: VerdictPublicationFailure) -> PlaybookActionReason {
 
 /// When a waiting run is tried next. Its record alone decides, so a restart
 /// neither hurries nor forgets it.
-fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
+pub(crate) fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
     let Some(last) = run.last_attempt_at_epoch_ms else {
         return 0;
     };
@@ -209,7 +212,11 @@ fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
 }
 
 /// The run once nothing more is tried for it.
-fn given_up(run: PlaybookActionRun, reason: PlaybookActionReason, now: u64) -> PlaybookActionRun {
+pub(crate) fn given_up(
+    run: PlaybookActionRun,
+    reason: PlaybookActionReason,
+    now: u64,
+) -> PlaybookActionRun {
     PlaybookActionRun {
         state: PlaybookActionState::Failed,
         reason: Some(if run.unconfirmed {
@@ -223,7 +230,7 @@ fn given_up(run: PlaybookActionRun, reason: PlaybookActionReason, now: u64) -> P
 }
 
 /// The run while it waits for something a person must set up.
-fn waiting_for(
+pub(crate) fn waiting_for(
     run: PlaybookActionRun,
     reason: PlaybookActionReason,
     now: u64,
@@ -237,10 +244,41 @@ fn waiting_for(
     }
 }
 
+/// Tickets an agent is told at most, and the letters one may have: more would
+/// be room for words.
+const TICKETS_MAX: usize = 5;
+const TICKET_LETTERS_MAX: usize = 10;
+
+/// The tickets that names somebody chose mention, in their strict form only.
+pub(crate) fn outside_action_tickets(names: &[&str]) -> Vec<String> {
+    let mut tickets = names
+        .iter()
+        .flat_map(|name| super::change_pull_requests::tickets_in(name))
+        .filter(|ticket| {
+            ticket
+                .split_once('-')
+                .is_some_and(|(project, _)| project.len() <= TICKET_LETTERS_MAX)
+        })
+        .collect::<Vec<_>>();
+    tickets.sort();
+    tickets.dedup();
+    tickets.truncate(TICKETS_MAX);
+    tickets
+}
+
 /// Why a run cannot be tried now, or ever.
-enum Obstacle {
+pub(crate) enum Obstacle {
     Wait(PlaybookActionReason),
     Final(PlaybookActionReason),
+}
+
+/// What a run is about, as it stands now.
+pub(crate) struct ActionSubject<'a> {
+    pub(crate) link: &'a IssueLink,
+    pub(crate) repository: GitHubRepository,
+    pub(crate) number: u64,
+    pub(crate) step: &'a PlaybookMilestone,
+    pub(crate) action: &'a PlaybookStepAction,
 }
 
 impl CoreRuntime {
@@ -300,11 +338,16 @@ impl CoreRuntime {
                 unconfirmed: false,
                 comment_id: None,
                 finished_at_epoch_ms: None,
+                name: match action {
+                    PlaybookStepAction::Comment { .. } => None,
+                    PlaybookStepAction::Agent(action) => Some(action.name.clone()),
+                },
+                message: None,
             })
             .collect()
     }
 
-    /// The next action to carry out, its attempt recorded. Actions that can
+    /// The next comment to post, its attempt recorded. Actions that can
     /// no longer be carried out are given up, those that lack something say
     /// what.
     pub fn plan_next_playbook_action(&mut self, now_epoch_ms: u64) -> Option<PlaybookActionPlan> {
@@ -313,7 +356,9 @@ impl CoreRuntime {
             .playbook_action_runs()
             .iter()
             .filter(|run| {
-                run.state == PlaybookActionState::Waiting && due_at_epoch_ms(run) <= now_epoch_ms
+                run.kind == PlaybookStepActionKind::Comment
+                    && run.state == PlaybookActionState::Waiting
+                    && due_at_epoch_ms(run) <= now_epoch_ms
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -361,14 +406,13 @@ impl CoreRuntime {
         None
     }
 
-    /// Where the comment goes and what it says now, checked against current
+    /// The pull request and the action of a run, checked against current
     /// state: an admin may have changed or removed it since the answer.
-    fn action_target(
+    pub(crate) fn action_subject(
         &self,
         run: &PlaybookActionRun,
-    ) -> Result<(GitHubRepository, u64, String), Obstacle> {
-        let unavailable = PlaybookActionReason::PullRequestUnavailable;
-        let gone = || Obstacle::Final(unavailable);
+    ) -> Result<ActionSubject<'_>, Obstacle> {
+        let gone = || Obstacle::Final(PlaybookActionReason::PullRequestUnavailable);
         self.store
             .tasks()
             .iter()
@@ -412,7 +456,30 @@ impl CoreRuntime {
             .find(|action| action.kind() == run.kind)
             .map(|action| (step, action))
         });
-        let Some((step, PlaybookStepAction::Comment { text })) = action else {
+        let (step, action) = action.ok_or(Obstacle::Final(PlaybookActionReason::ActionRemoved))?;
+        Ok(ActionSubject {
+            link,
+            repository,
+            number,
+            step,
+            action,
+        })
+    }
+
+    /// Where the comment goes and what it says now.
+    fn action_target(
+        &self,
+        run: &PlaybookActionRun,
+    ) -> Result<(GitHubRepository, u64, String), Obstacle> {
+        let unavailable = PlaybookActionReason::PullRequestUnavailable;
+        let ActionSubject {
+            link,
+            repository,
+            number,
+            step,
+            action,
+        } = self.action_subject(run)?;
+        let PlaybookStepAction::Comment { text } = action else {
             return Err(Obstacle::Final(PlaybookActionReason::ActionRemoved));
         };
         let source = self
@@ -435,6 +502,29 @@ impl CoreRuntime {
             number,
             playbook_action_comment(text, &step.title, run.answer),
         ))
+    }
+
+    /// What the source of `link` last saw of its pull request. A merged one is
+    /// no longer listed after a restart, and then nothing is known.
+    pub(crate) fn pull_request_facts(
+        &self,
+        link: &IssueLink,
+        repository: &GitHubRepository,
+        number: u64,
+    ) -> Option<&TaskSourcePullRequestFacts> {
+        self.task_source_runtime
+            .entries
+            .get(link.source_id.as_deref()?)?
+            .candidates
+            .iter()
+            .filter_map(|observation| observation.candidate.pull_request.as_ref())
+            .find(|facts| {
+                facts.number == number
+                    && facts
+                        .repository_owner
+                        .eq_ignore_ascii_case(&repository.owner)
+                    && facts.repository_name.eq_ignore_ascii_case(&repository.name)
+            })
     }
 
     /// Whether `repository` is the one this source reads its pull requests
@@ -505,7 +595,7 @@ impl CoreRuntime {
         self.keep_action_run(next);
     }
 
-    fn keep_action_run(&mut self, run: PlaybookActionRun) -> bool {
+    pub(crate) fn keep_action_run(&mut self, run: PlaybookActionRun) -> bool {
         self.store
             .update_playbook_action_run(&self.write_authority, run)
             .map_err(store_error)
@@ -544,6 +634,13 @@ impl CoreRuntime {
                 }
                 if let Some(id) = run.comment_id {
                     row["commentId"] = serde_json::json!(id);
+                }
+                if run.kind == PlaybookStepActionKind::Agent {
+                    row["id"] = serde_json::json!(run.id);
+                    row["name"] = serde_json::json!(run.name);
+                }
+                if let Some(message) = &run.message {
+                    row["message"] = serde_json::json!(message);
                 }
                 row
             })

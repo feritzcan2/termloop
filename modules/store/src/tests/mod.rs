@@ -161,6 +161,7 @@ mod issue_link;
 mod keep_awake;
 mod mcp_settings;
 mod migration;
+mod outside_action;
 mod playbook;
 mod playbook_evaluation;
 mod playbook_fixer;

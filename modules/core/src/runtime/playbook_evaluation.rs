@@ -936,6 +936,7 @@ impl CoreRuntime {
             || self.playbook_fixer.has_session(session_id)
             || self.agent_work.has_session(session_id)
             || self.workflow_assistant.has_session(session_id)
+            || self.outside_actions.has_session(session_id)
             || self
                 .terminal
                 .contains_session(session_id)
@@ -1075,6 +1076,7 @@ impl CoreRuntime {
                     && !self.playbook_fixer.has_session(&s.id)
                     && !self.agent_work.has_session(&s.id)
                     && !self.workflow_assistant.has_session(&s.id)
+                    && !self.outside_actions.has_session(&s.id)
             })
             .map(|s| s.id.clone())
             .collect())

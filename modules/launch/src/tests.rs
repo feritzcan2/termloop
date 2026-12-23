@@ -1148,6 +1148,38 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
             "Edit,Bash(git *--ou*)",
         ]
     );
+    let waits_for_services = |payload: &LaunchPayload| {
+        payload
+            .environment()
+            .entries()
+            .any(|(key, _)| key == "MCP_CONNECTION_NONBLOCKING")
+    };
+    assert!(!waits_for_services(&payload));
+    // The account's services load only when asked for: one flag less, and
+    // nothing else approved.
+    let services = resolve(LaunchRequest {
+        claude_account_services: true,
+        ..request("claude")
+    })
+    .unwrap()
+    .into_payload();
+    assert!(waits_for_services(&services));
+    assert_eq!(
+        services.args(),
+        payload
+            .args()
+            .iter()
+            .filter(|argument| *argument != "--strict-mcp-config")
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        resolve(LaunchRequest {
+            claude_account_services: true,
+            ..LaunchRequest::interactive("claude", "/tmp/example", &template)
+        })
+        .is_err()
+    );
     // Never another provider, a wider permission, a resumed or forked
     // conversation, or the Codex execution policy at the same time.
     assert!(resolve(request("codex")).is_err());

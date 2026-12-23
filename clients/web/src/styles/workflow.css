@@ -81,6 +81,10 @@
 .flow-notes { margin: .4286rem -.7857rem 0; padding: .4286rem .7857rem 0; border-top: 1px solid var(--border); }
 .flow-notes p, .flow-no p, .flow-beside p { font-size: var(--text-caption); line-height: 1.2857rem; }
 .flow-notes p { color: var(--muted-foreground); }
+/* An agent that acts outside TermLoop; it judges nothing. */
+:is(.flow-notes, .flow-no, .flow-beside) p.flow-acts { display: flex; gap: .3571rem; color: var(--link); }
+.flow-acts > svg { flex: none; width: .9286rem; height: 1.2857rem; }
+.flow-acts > span { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; }
 
 /* A part of the way, not a step: no solid edge, nothing to press. */
 .flow-check { padding: .7143rem .7857rem; background: var(--page-canvas); border: 1px dashed var(--border-strong); border-radius: var(--radius-xl); }

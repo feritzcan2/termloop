@@ -41,12 +41,18 @@ pub struct LaunchRequest<'a> {
     /// permission selection with exactly this policy. Claude only, fresh,
     /// with the read-only `plan` selection.
     pub claude_print: Option<ClaudePrintPolicy<'a>>,
+    /// Lets a Claude print-mode run also load the services connected to its
+    /// own account, beside the launch's own MCP server. What it may call of
+    /// them stays with `approved_external_tools`. Only with `claude_print`.
+    pub claude_account_services: bool,
 }
 
 /// What a Claude print-mode run may do. Nothing else is available or
 /// approved: a call no rule allows is denied without asking, and no settings
 /// file or MCP configuration in the folder or the user's account can widen
-/// it. The launch's own MCP tools are approved through `approved_tools`.
+/// it: the account's services load only with `claude_account_services`, and
+/// even then only an approved tool of theirs runs. The launch's own MCP tools
+/// are approved through `approved_tools`.
 #[derive(Clone, Copy)]
 pub struct ClaudePrintPolicy<'a> {
     /// The built-in tools the run has at all.
@@ -86,6 +92,7 @@ impl<'a> LaunchRequest<'a> {
             read_only_workspace: false,
             auto_compaction: None,
             claude_print: None,
+            claude_account_services: false,
         }
     }
 }

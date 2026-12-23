@@ -57,7 +57,8 @@ fn tool_approval_pairs<'a>(
 /// user's own allow rules nor a `.claude/settings.json` in a checked-out pull
 /// request can widen the policy or add hooks; the launch's `--settings`
 /// still applies. `--strict-mcp-config` loads only the launch's own MCP
-/// server, never one from the folder's `.mcp.json` or the user's account.
+/// server, never one from the folder's `.mcp.json` or the user's account; a
+/// run that is to use its account's services goes without it.
 /// The run streams its messages as JSON lines so its terminal shows the
 /// work as it happens rather than only the final answer.
 fn apply_claude_print_policy(
@@ -66,6 +67,7 @@ fn apply_claude_print_policy(
     server: Option<&str>,
     tools: &[&str],
     external_tools: &[&str],
+    account_services: bool,
 ) -> Result<(), InvocationError> {
     let approvals = match server {
         Some(server) => tool_approval_pairs(server, tools, external_tools)?,
@@ -109,7 +111,10 @@ fn apply_claude_print_policy(
         "--permission-prompts",
         "none",
         "--tools",
-    ] {
+    ]
+    .into_iter()
+    .filter(|argument| !(account_services && *argument == "--strict-mcp-config"))
+    {
         arguments.push(ResolvedArgument::exact(argument, "unattended print-mode policy"));
     }
     arguments.push(ResolvedArgument::exact(

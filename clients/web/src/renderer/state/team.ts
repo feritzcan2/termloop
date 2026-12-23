@@ -1,4 +1,4 @@
-import type { PlaybookEvaluationRecordDto } from "@termloop/contract/current";
+import type { OutsideToolListResult, OutsideToolUpdateResult, PlaybookEvaluationRecordDto } from "@termloop/contract/current";
 import type { SetupAgent } from "./server-readiness.js";
 
 /** What the Team pages ask the server for beyond the snapshot. Everyone
@@ -18,6 +18,13 @@ export interface TeamPort {
   runtimes(): Promise<TeamResult<TeamRuntimes>>;
   /** The runs the server still keeps for these Projects, newest first. */
   runs(projectIds: readonly string[]): Promise<TeamResult<readonly PlaybookEvaluationRecordDto[]>>;
+  /** What the server's agent account can do outside TermLoop. The server
+      answers from its last look unless `refresh` asks for a new one. */
+  outsideTools(refresh: boolean): Promise<TeamResult<OutsideToolListResult>>;
+  /** Replaces the tools agent actions may use. */
+  allowOutsideTools(allowed: readonly string[], expectedRevision: number): Promise<TeamResult<OutsideToolUpdateResult>>;
+  /** Has an ended agent action run once more. */
+  actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;
 }
 
 /** The levels an agent may have. */

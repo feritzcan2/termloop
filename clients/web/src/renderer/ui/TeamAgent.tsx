@@ -50,9 +50,9 @@ function Attachments(props: { agent: TeamAgentDto }) {
   return <section className="detail-section">
     <h3 className="section-title">Steps</h3>
     {agent.attachments.length ? <ul className="team-list">
-      {agent.attachments.map((attachment) => <li key={`${attachment.projectId}:${attachment.pipelineName}:${attachment.milestoneId}`}>
+      {agent.attachments.map((attachment) => <li key={`${attachment.projectId}:${attachment.pipelineName}:${attachment.milestoneId}:${attachment.role ?? ""}`}>
         <a href={routeHref({ view: "workflow", projectId: attachment.projectId })}>{cleanLine(attachment.projectName, 120)}</a>
-        <span>{attachment.role === "fixes" ? "Works after a no at " : "Answers "}{cleanLine(attachment.milestoneTitle, 120)}</span>
+        <span>{attachment.role === "fixes" ? "Works after a no at " : attachment.role === "acts" ? "Acts outside TermLoop after " : "Answers "}{cleanLine(attachment.milestoneTitle, 120)}</span>
         {attachment.active ? null : <span className="quiet">In {cleanLine(attachment.pipelineName, 80)}, not in use</span>}
       </li>)}
     </ul> : <p className="quiet">No step uses this agent yet.</p>}

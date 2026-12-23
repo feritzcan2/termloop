@@ -1,4 +1,5 @@
 import type { ChangeComparisonDto, ChangeComparisonResult, TaskChangePullRequestDto } from "@termloop/contract/current";
+import { FIXTURE_FIND, FIXTURE_SEND } from "./fixture-team.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snapshot.js";
 import { projectSnapshot, type MilestoneSpec, type ProjectSpec } from "./fixture-builders.js";
 import { fixtureTeamAgents } from "./fixture-team.js";
@@ -423,7 +424,7 @@ function mobile(now: number): ProjectSpec {
     pipelineName: "Change to TestFlight",
     milestones: [
       { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", onNo: { kind: "stop" }, onNoActions: [{ kind: "comment", text: "{{step}} answered {{answer}}. @acme/mobile, please take a look." }] },
-      { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" }, onYesActions: [{ kind: "comment", text: "On its way to TestFlight." }] },
+      { id: "merged-main", title: "Merged to main", check: { kind: "pullRequestMerged", baseBranch: "main" }, onYesActions: [{ kind: "comment", text: "On its way to TestFlight." }, { kind: "agent", jobId: "tell-dana", name: "Tell Dana in Chat", instructions: "Write Dana Kaya in Chat that the change reached main. Name the ticket or the pull request, and add its link.", tools: [FIXTURE_FIND, FIXTURE_SEND] }] },
       { id: "testflight", title: "Shipped to TestFlight", completeWhen: "A TestFlight build containing the change is processed.", onNo: { kind: "goTo", milestoneId: "pr-review" } },
     ],
     trackedBranches: ["main"],
@@ -441,6 +442,7 @@ function mobile(now: number): ProjectSpec {
         landings: [{ branch: "main", commit_oid: OID.pushMain, pull_request_number: 233, landed_at_epoch_ms: now - 2 * D }],
         actionRuns: [
           { milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "comment", answer: "yes", headCommit: OID.pushHead, state: "failed", reason: "githubAppNotInstalled", createdAtEpochMs: now - 2 * D, finishedAtEpochMs: now - D },
+          { id: "act-push", name: "Tell Dana in Chat", milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "agent", answer: "yes", headCommit: OID.pushHead, state: "unclear", reason: "timedOut", createdAtEpochMs: now - 2 * D, finishedAtEpochMs: now - 2 * D + 4 * M },
         ],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Route parsing covered by unit tests; unknown routes fall back to Home.", decidedAtEpochMs: now - 3 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.pushHead, pullRequestNumber: 233 },
@@ -463,6 +465,9 @@ function mobile(now: number): ProjectSpec {
         headOid: OID.darkHead,
         pullRequest: { ...repo, number: 219, headBranch: "fix/android-dark-mode", baseBranch: "main", author: "kai" },
         landings: [{ branch: "main", commit_oid: OID.darkMain, pull_request_number: 219, landed_at_epoch_ms: now - 6 * D }],
+        actionRuns: [
+          { id: "act-dark", name: "Tell Dana in Chat", milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "agent", answer: "yes", headCommit: OID.darkHead, state: "done", message: "Wrote Dana Kaya a direct message with the link to #219.", createdAtEpochMs: now - 6 * D, finishedAtEpochMs: now - 6 * D + M },
+        ],
         answers: {
           "pr-review": { verdict: "passed", evidence: "Theme now reads Configuration.UI_MODE_NIGHT_MASK at startup and on change.", decidedAtEpochMs: now - 7 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.darkHead, pullRequestNumber: 219 },
           "merged-main": { verdict: "passed", evidence: "Pull request #219 merged into main.", decidedAtEpochMs: now - 6 * D, nextAttemptAtEpochMs: null, reviewedHeadOid: OID.darkHead, pullRequestNumber: 219 },

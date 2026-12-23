@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PlaybookDto, WorkflowProposalContentDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { stepFacts } from "../src/renderer/model/workflow-facts.js";
 import { attentionLabel, proposalChanges, proposedFlow, type ProposalBase } from "../src/renderer/model/workflow-proposal.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { FIXTURE_JOBS, fixtureProposal } from "../src/renderer/transport/fixture/fixture-workflow.js";
@@ -94,5 +95,27 @@ describe("what must not be overlooked", () => {
     expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", from: "read", to: "write" })).toBe("Mender may now write code and have it pushed to pull requests. Before: Read only.");
     expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", to: "run" })).toBe("New agent Mender may run commands on a pull request's code.");
     expect(attentionLabel({ kind: "publicComment", milestoneId: "a", milestoneTitle: "Review", answer: "no", text: "x" })).toBe("Comments in public on the pull request when \"Review\" is answered no.");
+  });
+});
+
+describe("an agent action", () => {
+  const SEND = "mcp__claude_ai_Chat__send_message";
+  const action = { kind: "agent" as const, name: "Tell Dana", instructions: "Write Dana.\nNobody else.", tools: [SEND] };
+  const value = workflow([{ ...REVIEW!, onYesActions: [action] }, ...DRAFTS.slice(1)]);
+
+  it("is told in full: who acts, with what, and every word of its instructions", () => {
+    const facts = proposalChanges(value, BASE)[0]!.facts;
+    expect(facts).toContainEqual({ label: "Acts outside TermLoop on yes", text: "Claude: Tell Dana" });
+    expect(facts).toContainEqual({ label: "May use on yes", text: "Chat: send_message" });
+    expect(facts).toContainEqual({ label: "Told to on yes", text: "Write Dana.\nNobody else.", quoted: true });
+    expect(proposedFlow(value, BASE)!.newExits.has(`${REVIEW!.id}:yes`)).toBe(true);
+    const attention = { kind: "outsideAction" as const, milestoneTitle: "PR review", answer: "yes" as const, actionName: "Tell Dana", instructions: action.instructions, tools: [SEND] };
+    expect(attentionLabel(attention)).toBe('Acts outside TermLoop when "PR review" is answered yes: Claude does "Tell Dana" with Chat: send_message.');
+  });
+
+  it("does not pretend to know the instructions a viewer is not sent", () => {
+    const { instructions: _hidden, ...seen } = action;
+    const facts = stepFacts([{ ...PLAYBOOK.milestones[0]!, onYesActions: [seen] }], 0, []);
+    expect(facts.find((fact) => fact.label === "Told to on yes")!.text).toBe("Only an admin can read this");
   });
 });

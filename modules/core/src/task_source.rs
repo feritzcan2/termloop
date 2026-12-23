@@ -19,7 +19,7 @@ mod observer;
 mod projection;
 mod proposal;
 mod pull_request;
-mod pull_request_actions;
+pub(crate) mod pull_request_actions;
 mod pull_request_landing;
 mod pull_request_verdicts;
 mod pull_request_watch;
@@ -44,6 +44,7 @@ pub use pull_request::{
     TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
     TaskSourceRefreshRequest,
 };
+pub(crate) use pull_request_actions::outside_action_tickets;
 pub use pull_request_actions::{
     PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan,
 };

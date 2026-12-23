@@ -438,6 +438,7 @@ pub(super) fn fallback_mutation_impact(method: &str) -> Option<CommitImpact> {
     } else if method.starts_with("playbook.")
         || method.starts_with("playbookCheck.")
         || method.starts_with("teamAgent.")
+        || method.starts_with("outsideTool.")
     {
         Some(CommitImpact::Playbook)
     } else if method.starts_with("companion.transcript") {
@@ -599,6 +600,8 @@ mod tests {
             "teamAgent.create",
             "teamAgent.update",
             "teamAgent.delete",
+            "outsideTool.update",
+            "playbook.actionRunAgain",
         ] {
             assert_eq!(
                 fallback_mutation_impact(method),

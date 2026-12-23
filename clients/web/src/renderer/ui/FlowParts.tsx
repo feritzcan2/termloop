@@ -5,6 +5,7 @@ import type { FlowChange, FlowRelease, FlowUnmatched } from "../model/flow-chang
 import { UNMATCHED_NEEDS } from "../model/later-pull-request.js";
 import type { NoWords } from "../model/flow-words.js";
 import { MARK_WORDS, type ChangeMark } from "../model/workflow-proposal.js";
+import { ACTS } from "../model/workflow-actions.js";
 import { stepName } from "../model/workflow-exits.js";
 import { routeHref } from "../state/route.js";
 import { Glyph } from "./icons.js";
@@ -44,6 +45,14 @@ export function MarkWord(props: { mark: ChangeMark }) {
   return <span className={`mark-word is-${props.mark}`}><span aria-hidden="true">{{ added: "+", changed: "~", removed: "−" }[props.mark]}</span>{MARK_WORDS[props.mark]}</span>;
 }
 
+/** One line of a card or box; what an agent does outside TermLoop is a chip
+    of its own, apart from the one who answers. */
+function Line(props: { text: string; lines: number | undefined; className?: string }) {
+  return ACTS.test(props.text)
+    ? <p title={props.text} className="flow-acts"><Glyph name="outside" /><span style={clamped(props.lines)}>{props.text}</span></p>
+    : <p title={props.text} className={props.className} style={clamped(props.lines)}>{props.text}</p>;
+}
+
 type Fitted = Readonly<{ titleLines?: number; noteLines?: readonly number[]; rowLines?: readonly number[] }>;
 
 export function StepCard(props: { view: StepView; fitted?: Fitted; compact?: boolean; working: boolean; panelId: string; onSelect: () => void; style?: React.CSSProperties }) {
@@ -59,7 +68,7 @@ export function StepCard(props: { view: StepView; fitted?: Fitted; compact?: boo
         <p className="flow-by" title={view.answerer}>{props.compact ? mark : null}<span>{view.answerer}</span>{props.working ? <span className="visually-hidden">, at work now</span> : null}</p>
       </div>
     </div>
-    {view.notes.length ? <div className="flow-notes">{view.notes.map((note, index) => <p key={note} title={note} style={clamped(fitted?.noteLines?.[index])}>{note}</p>)}</div> : null}
+    {view.notes.length ? <div className="flow-notes">{view.notes.map((note, index) => <Line key={note} text={note} lines={fitted?.noteLines?.[index]} />)}</div> : null}
     <p id={id} className="visually-hidden">{view.said}</p>
   </article>;
 }
@@ -82,7 +91,7 @@ export function MergeWords(props: { view: StepView; projectId: string; fitted?: 
   return <div className={`flow-beside${view.mark ? ` is-${view.mark}` : ""}`} style={props.style}>
     {view.mark ? <MarkWord mark={view.mark} /> : null}
     <p className="flow-beside-title" title={view.title} style={clamped(fitted?.titleLines)}>{view.title}</p>
-    {view.notes.map((note, index) => <p key={note} title={note} className="flow-beside-note" style={clamped(fitted?.noteLines?.[index])}>{note}</p>)}
+    {view.notes.map((note, index) => <Line key={note} text={note} className="flow-beside-note" lines={fitted?.noteLines?.[index]} />)}
     {view.releases.map((release) => <ReleaseCard key={release.number} release={release} projectId={projectId} />)}
     {view.chips.length ? <ul className="flow-chips" aria-label="Waiting">{view.chips.map((change) => <li key={change.taskId}><a href={routeHref({ view: "change", projectId, taskId: change.taskId })} title={`${change.title}\n${change.text}`}>{change.label}<span className="visually-hidden">, {change.title}, {change.text}</span></a></li>)}</ul> : null}
     {view.check ? null : <ChangeRows view={view} projectId={projectId} {...(fitted?.rowLines ? { lineCounts: fitted.rowLines } : {})} />}
@@ -97,7 +106,7 @@ export function CheckCard(props: { view: StepView; fitted?: Fitted; style?: Reac
   return <div className="flow-check" role="note" aria-label={`Built in, part of ${stepName(step)}`} style={props.style}>
     <p className="flow-check-title" title={check.title} style={clamped(fitted?.titleLines)}>{check.title}</p>
     <p className="flow-by"><span>Built in, not a step</span></p>
-    <div className="flow-notes">{check.notes.map((note, index) => <p key={note} title={note} style={clamped(fitted?.noteLines?.[index])}>{note}</p>)}</div>
+    <div className="flow-notes">{check.notes.map((note, index) => <Line key={note} text={note} lines={fitted?.noteLines?.[index]} />)}</div>
   </div>;
 }
 
@@ -132,7 +141,7 @@ export function ChangeRows(props: { view: StepView; projectId: string; lineCount
 
 export function NoBox(props: { no: NoWords; fresh: boolean; lineCounts?: readonly number[]; style?: React.CSSProperties }) {
   return <div className={`flow-no${props.no.stops ? " stops" : ""}${props.fresh ? " fresh" : ""}`} style={props.style} aria-hidden="true">
-    {props.no.lines.map((line, index) => <p key={line} title={line} style={clamped(props.lineCounts?.[index])}>{line}</p>)}
+    {props.no.lines.map((line, index) => <Line key={line} text={line} lines={props.lineCounts?.[index]} />)}
   </div>;
 }
 

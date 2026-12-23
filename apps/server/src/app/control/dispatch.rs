@@ -1039,6 +1039,7 @@ async fn dispatch_inner(
                     }
                 }
             }
+            "outsideTool.list" => super::super::outside_action::list(request.params, state).await,
             "skill.catalogGet" => get_skill_catalog(request.params, state).await,
             "skill.deploymentSet" => set_skill_deployment(request.params, state).await,
             "skill.definitionGet" => get_skill_definition(request.params, state).await,
@@ -2026,6 +2027,15 @@ async fn dispatch_inner(
                 capabilities.retain_current(&core, current_epoch_ms());
             }
         }
+        if result.is_ok() && request.method == "playbook.actionRunAgain" {
+            state.tracker_runtime_wake.notify_one();
+        }
+        // What an agent is told to do outside TermLoop is for admins.
+        let result = if scope == Some(ClientScope::Full) {
+            result
+        } else {
+            result.map(|value| termloop_core::without_outside_instructions(&request.method, value))
+        };
         if result.is_ok()
             && request.method == "project.delete"
             && let Some(project_id) = requested_project_id.as_deref()

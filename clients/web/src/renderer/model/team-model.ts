@@ -114,7 +114,7 @@ export function fixerRuns(snapshot: TeamsSnapshot, agentId: string): readonly Ag
 /** What a device without access to the recorded runs can still see: the
     latest verdict each change has at a step that names this agent now. */
 export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): readonly AgentRunView[] {
-  return agent.attachments.filter((attachment) => attachment.active && attachment.role !== "fixes").flatMap((attachment) => {
+  return agent.attachments.filter((attachment) => attachment.active && attachment.role !== "fixes" && attachment.role !== "acts").flatMap((attachment) => {
     const step = snapshot.projects.find((value) => value.project.id === attachment.projectId)?.runtime?.steps.find((value) => value.milestoneId === attachment.milestoneId);
     return (step?.progress ?? []).filter((progress) => progress.evaluator === "routine").map((progress): AgentRunView => {
       const facts = changeFacts(snapshot, attachment.projectId, progress.taskId);

@@ -5,8 +5,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentLaunchSelection, PlaybookMilestone, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES, TEAM_AGENTS_MAX,
-    TeamAgent, TeamAgentPermission, is_built_in_team_agent,
+    AgentLaunchSelection, PlaybookMilestone, PlaybookStepAction, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES,
+    TEAM_AGENTS_MAX, TeamAgent, TeamAgentPermission, is_built_in_team_agent,
 };
 
 use crate::{CoreError, CoreRuntime, error::display_name, store_error};
@@ -18,6 +18,8 @@ pub(crate) const TEAM_AGENT_UNAVAILABLE: &str = "teamAgentUnavailable";
 
 /// Read-only: the selection every unattended check runs under.
 const READ_PERMISSION: &str = "plan";
+const DECIDES: &str = "decides";
+const FIXES: &str = "fixes";
 /// Steps a refused deletion names before it only counts the rest.
 const NAMED_ATTACHMENTS_MAX: usize = 5;
 
@@ -52,9 +54,16 @@ struct Attachment<'a> {
 }
 
 impl Attachment<'_> {
-    /// A step never names one agent in both roles.
-    fn decides(&self, id: &str) -> bool {
-        self.milestone.team_agent_id.as_deref() == Some(id)
+    /// A step never names one agent as its judge and its fixer. Whether it
+    /// also acts once the step is answered tells only of one that is neither.
+    fn role(&self, id: &str) -> &'static str {
+        if self.milestone.team_agent_id.as_deref() == Some(id) {
+            DECIDES
+        } else if self.milestone.fixer_team_agent_id.as_deref() == Some(id) {
+            FIXES
+        } else {
+            "acts"
+        }
     }
 }
 
@@ -100,6 +109,14 @@ impl CoreRuntime {
                             [&milestone.team_agent_id, &milestone.fixer_team_agent_id]
                                 .into_iter()
                                 .any(|named| named.as_deref() == Some(id))
+                                || milestone
+                                    .on_yes_actions
+                                    .iter()
+                                    .chain(&milestone.on_no_actions)
+                                    .any(|action| {
+                                        matches!(action, PlaybookStepAction::Agent(action)
+                                            if action.team_agent_id.as_deref() == Some(id))
+                                    })
                         })
                         .map(move |milestone| Attachment {
                             project_id: &project.id,
@@ -132,7 +149,7 @@ impl CoreRuntime {
                     "milestoneTitle": attachment.milestone.title,
                     "pipelineName": attachment.pipeline_name,
                     "active": attachment.active,
-                    "role": if attachment.decides(&agent.id) { "decides" } else { "fixes" },
+                    "role": attachment.role(&agent.id),
                 }))
                 .collect::<Vec<_>>(),
         })
@@ -197,14 +214,15 @@ impl CoreRuntime {
         // The two roles never mix: what decides a step cannot change it, and
         // what changes a pull request does not decide about it.
         let writes = agent.permission == TeamAgentPermission::Write;
+        let refused = if writes { DECIDES } else { FIXES };
         if let Some(attachment) = self
             .team_agent_attachments(&agent.id)
-            .find(|attachment| attachment.decides(&agent.id) == writes)
+            .find(|attachment| attachment.role(&agent.id) == refused)
         {
             return Err(CoreError::InvalidParams(format!(
                 "permission: \"{}\" {} \"{}\" in {}. {}",
                 agent.name,
-                if writes { "decides" } else { "fixes" },
+                refused,
                 attachment.milestone.title,
                 attachment.project_name,
                 if writes {

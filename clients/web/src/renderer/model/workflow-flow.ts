@@ -1,3 +1,4 @@
+import { ACTS } from "./workflow-actions.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
 
 /** Where everything on the flow goes: one line per lane, top to bottom, and
@@ -129,6 +130,10 @@ function textLines(text: string, width: number, size: number, most: number): num
   return Math.min(lines, most);
 }
 
+/** A line drawn as a chip has a sign before it. */
+const CHIP_SIGN = 18;
+const lineOf = (text: string, width: number, most: number) => textLines(text, ACTS.test(text) ? width - CHIP_SIGN : width, 12, most);
+
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
 type Sized = Readonly<{ rowLines: readonly number[]; rowsHeight: number; titleLines: number; noteLines: readonly number[]; height: number; noLines: readonly number[]; noHeight: number; hangs: number }>;
@@ -142,10 +147,10 @@ function sizeRows(item: FlowItem, width: number): Pick<Sized, "rowLines" | "rows
 function sizeCard(item: FlowItem, width: number, compact: boolean, mostLines = 2): Sized {
   const inner = width - 2 * PADDING - 2;
   const titleLines = textLines(item.title, compact ? inner : inner - 40, 13, 3);
-  const noteLines = item.notes.map((note) => textLines(note, inner, 12, mostLines));
+  const noteLines = item.notes.map((note) => lineOf(note, inner, mostLines));
   const height = Math.max(CARD_SMALLEST, 2 * PADDING - 2 + (item.marked ? LINE : 0) + (titleLines + 1) * LINE)
     + (noteLines.length ? 13 + sum(noteLines) * LINE : 0);
-  const noLines = item.no?.lines.map((line) => textLines(line, inner, 12, 2)) ?? [];
+  const noLines = item.no?.lines.map((line) => lineOf(line, inner, 2)) ?? [];
   const noHeight = item.no ? 2 * BOX_PADDING + sum(noLines) * LINE : 0;
   const rows = sizeRows(item, width);
   return { ...rows, titleLines, noteLines, height, noLines, noHeight, hangs: height - CARD_ABOVE + (item.no ? NO_ARROW + noHeight : 0) + rows.rowsHeight };
@@ -153,7 +158,7 @@ function sizeCard(item: FlowItem, width: number, compact: boolean, mostLines = 2
 
 function sizeBeside(item: FlowItem, width: number): Sized {
   const titleLines = textLines(item.title, width, 13, 3);
-  const noteLines = item.notes.map((note) => textLines(note, width, 12, 2));
+  const noteLines = item.notes.map((note) => lineOf(note, width, 2));
   const rows = item.check ? { rowLines: [], rowsHeight: 0 } : sizeRows(item, width);
   const height = (item.marked ? LINE : 0) + (titleLines + sum(noteLines)) * LINE
     + sum(item.releases.map((lines) => RELEASE.head + lines * LINE + RELEASE.foot + ROW_GAP))

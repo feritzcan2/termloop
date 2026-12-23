@@ -495,6 +495,50 @@ fn raised_permissions_and_new_public_comments_are_called_out() {
 }
 
 #[test]
+fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
+    const SEND: &str = "mcp__claude_ai_Chat__send_message";
+    let mut talk = Talk::asked("When it reached development, write Dana in Chat");
+    assert_eq!(talk.read()["allowedOutsideTools"], json!([]));
+    let mut steps = talk.kept_steps();
+    steps[0]["onYesActions"] = json!([{"kind": "agent", "jobId": "tell-dana"}]);
+    let proposal = json!({
+        "title": "Tell Dana",
+        "workflow": {"steps": steps},
+        "jobs": [{
+            "id": "tell-dana", "name": "Tell Dana", "kind": "act",
+            "instructions": "Write Dana in Chat.", "tools": [SEND],
+        }],
+    });
+    let refused = talk.propose(proposal.clone());
+    assert_eq!(refused["status"], "refused");
+    assert!(
+        refused["reason"].as_str().unwrap().contains("Team page"),
+        "{refused}"
+    );
+    // Nothing it can send allows a tool; an admin's own request does.
+    talk.runtime()
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [SEND], "expectedRevision": 0}),
+        )
+        .unwrap();
+    assert_eq!(talk.read()["allowedOutsideTools"], json!([SEND]));
+    let answer = talk.propose(proposal);
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    let view = talk.view();
+    let attention = &view["proposal"]["attention"][0];
+    assert_eq!(attention["kind"], "outsideAction");
+    assert_eq!(attention["actionName"], "Tell Dana");
+    assert_eq!(attention["instructions"], "Write Dana in Chat.");
+    assert_eq!(attention["tools"], json!([SEND]));
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    // The step has its own copy of the Job.
+    let action = talk.playbook()["milestones"][0]["onYesActions"][0].clone();
+    assert_eq!(action["jobId"], "tell-dana");
+    assert_eq!(action["instructions"], "Write Dana in Chat.");
+}
+
+#[test]
 fn a_proposal_can_change_the_jobs_and_use_one_it_adds() {
     let mut talk = Talk::asked("Do it");
     talk.read();

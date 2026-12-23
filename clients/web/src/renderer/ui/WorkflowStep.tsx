@@ -46,6 +46,8 @@ function heading(step: PlaybookMilestoneDto, fact: Fact, agents: NamedAgents): s
     case "Question": return `What ${name(step.teamAgentId)} is asked`;
     case "If it cannot be read, asks": return "What an agent is asked if TermLoop cannot read it";
     case "Told to": return `What ${name(agentDecides(step) ? step.fixerTeamAgentId : undefined)} is told`;
+    case "Told to on yes": return "What the agent that acts on yes is told";
+    case "Told to on no": return "What the agent that acts on no is told";
     default: return fact.label;
   }
 }

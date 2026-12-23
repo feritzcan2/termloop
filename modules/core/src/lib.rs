@@ -8,6 +8,7 @@ mod error;
 pub mod github_app;
 mod keep_awake;
 pub mod mcp_settings;
+mod outside_tools;
 pub mod project;
 mod project_run_environment;
 mod run_configuration;
@@ -15,6 +16,10 @@ mod settings_improvement;
 mod skills;
 mod source_control;
 mod task_source;
+pub use outside_tools::{
+    OutsideToolReading, OutsideToolReadingFailure, OutsideToolReadingPlan,
+    without_outside_instructions,
+};
 mod team_agents;
 mod workflow;
 mod workspace_files;
@@ -239,6 +244,7 @@ pub struct CoreRuntime {
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
     pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
+    pub(crate) outside_actions: runtime::outside_action::OutsideActionRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
@@ -767,6 +773,13 @@ impl CoreRuntime {
         store
             .settle_workflow_assistant_on_restart(&write_authority)
             .map_err(store_error)?;
+        store
+            .settle_outside_actions_on_restart(
+                &write_authority,
+                termloop_platform::current_epoch_ms(),
+            )
+            .map_err(store_error)?;
+        runtime::outside_action::sweep_leftover_directories(store.state_directory());
         let provider_cache = store.open_provider_cache().map_err(store_error)?;
         let (agent_runtime_sender, agent_runtime_signals) = std::sync::mpsc::channel();
         let (ask_to_requests, ask_to_by_source, ask_to_conversations) =
@@ -781,6 +794,7 @@ impl CoreRuntime {
             playbook_fixer: Default::default(),
             agent_work: Default::default(),
             workflow_assistant: Default::default(),
+            outside_actions: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:
