@@ -7,10 +7,10 @@ import type { GitHubAppPort, GitHubAppResult } from "../../state/github-app.js";
 /** The GitHub page's one read, open to a viewer. */
 export const GITHUB_APP_READ_METHODS = ["githubApp.status"] as const;
 
-/** The GitHub page's writes, kept apart from the dashboard's other lists so
+/** What only an admin's GitHub page and Add project send, kept apart from the dashboard's other lists so
     none widens another. Only a full-scope connection sends any of them, and
     the daemon refuses every one for a read-only device. */
-export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove", "githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.choiceCancel", "githubToken.check", "githubToken.remove"] as const;
+export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove", "githubApp.repositories", "githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.choiceCancel", "githubToken.check", "githubToken.remove"] as const;
 
 export type GitHubAppMethod = (typeof GITHUB_APP_READ_METHODS)[number] | (typeof GITHUB_APP_ADMIN_METHODS)[number];
 
@@ -46,6 +46,7 @@ export function daemonGitHubApp(current: () => Live | null): GitHubAppPort {
   const done = (result: GitHubAppResult<unknown>): GitHubAppResult<null> => result.ok ? { ok: true, value: null } : result;
   return {
     status: () => send("Reading the GitHub connection", "githubApp.status", {}),
+    repositories: () => send("Reading the repositories", "githubApp.repositories", {}),
     begin: (returnUrl, draft) => {
       const organization = draft.organization.trim();
       return send("Creating the GitHub App", "githubApp.begin", { returnUrl, name: draft.name.trim(), ...(organization ? { organization } : {}) });

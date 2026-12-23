@@ -1593,6 +1593,14 @@
         "$ref": "#/$defs/githubAppRemoveResult"
       }
     },
+    "githubApp.repositories": {
+      "params": {
+        "$ref": "#/$defs/emptyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubRepositoryListResult"
+      }
+    },
     "githubToken.set": {
       "params": {
         "$ref": "#/$defs/githubTokenSetParams"
@@ -2817,6 +2825,7 @@
         "githubApp.begin",
         "githubApp.complete",
         "githubApp.remove",
+        "githubApp.repositories",
         "githubToken.set",
         "githubToken.discover",
         "githubToken.choose",
@@ -22591,6 +22600,10 @@
           "maxLength": 201,
           "description": "owner/name."
         },
+        "public": {
+          "type": "boolean",
+          "description": "true: known to be public, so a read that works there proves no access."
+        },
         "permissions": {
           "type": "array",
           "maxItems": 20,
@@ -22642,6 +22655,118 @@
             "$ref": "#/$defs/githubTokenRepositoryDto"
           },
           "description": "What is known of the token on each repository it was checked against or used on. A read-only device sees only those that are Projects."
+        },
+        "onlyPublicRepositories": {
+          "type": "boolean",
+          "description": "true: GitHub shows this fine-grained token no private repository of the owner. There may be none, they may not be selected, or an organization still has to approve the token."
+        }
+      }
+    },
+    "githubListedRepositoryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubListedRepositoryDto",
+      "description": "A repository the server's App or a stored token sees. The name comes from GitHub.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "private"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 201,
+          "description": "owner/name."
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string",
+          "description": "The Project that already is this repository."
+        }
+      }
+    },
+    "githubListedOwnerDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubListedOwnerDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "repositories"],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "repositories": {
+          "type": "array",
+          "maxItems": 2000,
+          "items": {
+            "$ref": "#/$defs/githubListedRepositoryDto"
+          }
+        },
+        "onlyPublicRepositories": {
+          "type": "boolean",
+          "description": "true: the owner's stored token sees no private repository of theirs, and neither does the App. See githubTokenDto."
+        }
+      }
+    },
+    "githubRepositorySource": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubRepositorySource",
+      "type": "string",
+      "enum": ["app", "token"]
+    },
+    "githubRepositoryFailureDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubRepositoryFailureDto",
+      "description": "A part of the list that could not be read, or not to its end.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "reason"],
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/githubRepositorySource"
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Whose repositories; absent when it is about the whole source."
+        },
+        "reason": {
+          "$ref": "#/$defs/githubAppUnknownReason"
+        }
+      }
+    },
+    "githubRepositoryListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubRepositoryListResult",
+      "description": "What the server's App and stored tokens see on GitHub now, each repository once. It names private repositories, so only a full-scope caller gets it. The server's own gh login is not asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connected", "owners", "failures"],
+      "properties": {
+        "connected": {
+          "type": "boolean",
+          "description": "false: there is neither an App nor a stored token to ask with."
+        },
+        "owners": {
+          "type": "array",
+          "maxItems": 2200,
+          "items": {
+            "$ref": "#/$defs/githubListedOwnerDto"
+          }
+        },
+        "failures": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/githubRepositoryFailureDto"
+          }
+        },
+        "more": {
+          "type": "boolean",
+          "description": "true: the list was cut."
         }
       }
     },

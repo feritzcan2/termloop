@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { cleanLine } from "../model/untrusted.js";
 import type { GitHubAppPort } from "../state/github-app.js";
-import { visibleRepositoryAccess, type GitHubTokenListing, type GitHubVisibleRepository } from "../state/github-token.js";
+import { onlyPublicNotice, visibleRepositoryAccess, type GitHubTokenListing, type GitHubVisibleRepository } from "../state/github-token.js";
 import { routeHref } from "../state/route.js";
 
 /** Rows shown before the rest is asked for. */
@@ -21,6 +21,7 @@ export function TokenListing(props: { listing: GitHubTokenListing; port: GitHubA
     {choice === undefined
       ? <>
         <p>GitHub shows the token of {cleanLine(listing.accountLogin, 100)} these repositories.</p>
+        {listing.tokens?.filter((token) => token.onlyPublicRepositories).map((token) => <p key={token.owner} className="access-notice" role="status">{onlyPublicNotice(cleanLine(token.owner, 100))}</p>)}
         <Hints listing={listing} />
         {listing.owners.map((entry) => <OwnerRepositories key={entry.owner} owner={entry.owner} repositories={entry.repositories} links />)}
         <div className="access-actions"><button type="button" className="button" onClick={props.onClose}>Close</button></div>

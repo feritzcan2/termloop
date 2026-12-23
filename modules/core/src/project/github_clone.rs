@@ -195,7 +195,7 @@ impl std::fmt::Display for ProjectCloneRefusal {
             ),
             Self::TokenCannotRead { repository } => write!(
                 formatter,
-                "GitHub has no repository {repository}, or the access token stored for its owner cannot read it. On GitHub, select the repository for the token and give it \"Contents: Read and write\", or add another token"
+                "GitHub has no repository {repository}, or the access token stored for its owner cannot read it. On GitHub, select the repository for the token and give it \"Contents\", at least read-only (read and write only if agents should push). An organization may have to approve the token before it sees private repositories. You can also add another token"
             ),
             Self::TokenRejected { owner } => write!(
                 formatter,

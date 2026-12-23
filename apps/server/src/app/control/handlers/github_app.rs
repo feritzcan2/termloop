@@ -41,6 +41,10 @@ pub(in crate::app::control) async fn github_app(
             let removal = state.core.lock().await.plan_github_app_removal()?;
             blocking(move || removal.execute()).await
         }
+        "githubApp.repositories" => {
+            let list = state.core.lock().await.plan_github_repository_list();
+            blocking(move || Ok(list.execute())).await
+        }
         _ => {
             let status = state.core.lock().await.plan_github_app_status();
             blocking(move || {

@@ -21,7 +21,7 @@ import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 
 export type GitHubAppAccess = Readonly<{ port: GitHubAppPort | null; admin: boolean; connected: boolean }>;
 
-const REASONS: Record<NonNullable<GitHubAppProject["reason"]>, string> = {
+export const GITHUB_REASONS: Record<NonNullable<GitHubAppProject["reason"]>, string> = {
   repositoryUnknown: "The Project's folder has no github.com remote the server could read.",
   credentialsInvalid: "GitHub no longer accepts the App's key. The App may have been deleted on GitHub.",
   refused: "GitHub refused to answer.",
@@ -197,7 +197,7 @@ function ProjectRow(props: { project: GitHubAppProject; app: boolean }) {
     <div>
       <p>{cleanLine(project.projectName, 120) || "Unnamed Project"} {project.repository ? <span className="quiet">{cleanLine(project.repository, 201)}</span> : null}</p>
       {byToken && props.app ? <p className="field-hint">The App is not installed here, so the server uses the owner's access token.</p> : null}
-      {project.reason ? <p className="field-hint">{REASONS[project.reason]}</p> : null}
+      {project.reason ? <p className="field-hint">{GITHUB_REASONS[project.reason]}</p> : null}
       {project.contentsPermission ? <p className="field-hint">{project.contentsPermission === "write" ? "Contents: Read and write. Agents that write code can push here." : "Contents: Read-only. Agents that write code cannot push here yet."}</p> : null}
     </div>
     <span className="status-chip"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>

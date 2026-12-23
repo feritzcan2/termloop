@@ -67,6 +67,7 @@ describe("the GitHub methods", () => {
     expect(await github.chooseTokenOwners("id", ["acme"])).toEqual(refused);
     expect(await github.cancelTokenChoice("id")).toEqual(refused);
     expect(await github.checkToken("acme")).toEqual(refused);
+    expect(await github.repositories()).toEqual(refused);
     expect(await github.removeToken("acme")).toEqual(refused);
     expect(sent).toEqual([]);
     expect(await github.status()).toEqual({ ok: true, value: NONE });
@@ -212,7 +213,7 @@ describe("access tokens", () => {
 
   it("says which permissions to tick and what using a token means", () => {
     const html = renderToStaticMarkup(createElement(TokenGuide));
-    for (const text of ["https://github.com/settings/personal-access-tokens/new", "Contents: Read and write", "Pull requests: Read and write", "Commit statuses: Read and write", "Checks: Read-only", "Actions: Read-only", "only if agents should change workflow files", "appears under the token&#x27;s account", "approve its own pull requests"]) expect(html).toContain(text);
+    for (const text of ["https://github.com/settings/personal-access-tokens/new", "Contents: Read and write", "Pull requests: Read and write", "Commit statuses: Read and write", "Checks: Read-only", "Actions: Read-only", "only if agents should change workflow files", "appears under the token&#x27;s account", "approve its own pull requests", "enough to follow and review pull requests", "must stay off"]) expect(html).toContain(text);
   });
 
   it("offers both ways to an admin, the App first, and neither to a viewer", () => {
@@ -230,6 +231,18 @@ describe("access tokens", () => {
     const viewer = render(withToken(), false);
     expect(viewer).toContain("ayse-demir");
     expect(viewer).not.toMatch(/<button|<input|<form/);
+  });
+
+  it("does not call a token accepted that sees only public repositories", () => {
+    const seen = fixtureToken("acme/website", "github_pat_public", 0);
+    const html = render(withToken(seen), true);
+    for (const text of ["Sees only public repositories", "may still have to approve the token", "does not show that the token was given access: Contents: Read-only"]) expect(html).toContain(text);
+    expect(html).not.toContain(">Accepted<");
+    expect(html).not.toContain("Works:");
+    // One public repository among private ones: only its reads prove nothing.
+    const { onlyPublicRepositories: _, ...some } = seen;
+    expect(render(withToken(some), true)).toContain("Accepted");
+    expect(render(withToken(some), true)).not.toContain("Works:");
   });
 
   it("says that a rejected token stops the work, and that unreadable ones must go", () => {

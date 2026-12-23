@@ -8,17 +8,14 @@ use std::time::Duration;
 use serde_json::Value;
 use termloop_platform::{MonotonicDeadline, SecureSecret};
 
+use super::repository_listing::{TokenView, listed_repository};
 use super::stored_token::valid_token;
-use super::token_check::{TokenIdentity, account_may_push, body, writing_scopes};
+use super::token_check::{TokenIdentity, account_may_push, writing_scopes};
 use super::{
     GitHubAppConnection, GitHubPermissionState, GitHubStoredToken, GitHubTokenCheckFailure,
     GitHubTokenKind,
 };
 use crate::GitHubRepository;
-use crate::pull_request_verdicts::valid_repository;
-
-const PAGE_REPOSITORIES: usize = 50;
-const PAGES_MAX: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubDiscoveredRepository {
@@ -70,7 +67,7 @@ impl GitHubDiscoveredToken {
 
 impl GitHubAppConnection {
     /// Asks GitHub whose `token` is and which repositories it sees, at most
-    /// `PAGES_MAX` pages of them. Blocking; never call under the core lock.
+    /// ten pages of them. Blocking; never call under the core lock.
     pub fn discover_token(
         &self,
         token: Vec<u8>,
@@ -84,50 +81,20 @@ impl GitHubAppConnection {
         let secret = Arc::new(SecureSecret::new(token.to_vec()).ok_or(Failure::Malformed)?);
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| Failure::Unreachable)?;
         let identity = self.identify(&secret, deadline)?;
-        let mut repositories = Vec::new();
-        let mut more = true;
-        for page in 1..=PAGES_MAX {
-            let listed = match self.repository_page(&secret, page, deadline) {
-                Ok(listed) => listed,
-                Err(Failure::Rejected) => return Err(Failure::Rejected),
-                // What was read before stands, as an incomplete list.
-                Err(failure) if page == 1 => return Err(failure),
-                Err(_) => break,
-            };
-            repositories.extend(
-                listed
-                    .iter()
-                    .filter_map(|facts| discovered(facts, &identity)),
-            );
-            if listed.len() < PAGE_REPOSITORIES {
-                more = false;
-                break;
-            }
+        let pages = self.pages_seen_by(&secret, deadline)?;
+        if pages.cut_by == Some(Failure::Rejected) {
+            return Err(Failure::Rejected);
         }
         Ok(GitHubDiscoveredToken {
+            repositories: pages
+                .items
+                .iter()
+                .filter_map(|facts| discovered(facts, &identity))
+                .collect(),
+            more: pages.more,
             secret,
             identity,
-            repositories,
-            more,
         })
-    }
-
-    fn repository_page(
-        &self,
-        secret: &SecureSecret,
-        page: usize,
-        deadline: MonotonicDeadline,
-    ) -> Result<Vec<Value>, GitHubTokenCheckFailure> {
-        let path = format!("/user/repos?sort=full_name&per_page={PAGE_REPOSITORIES}&page={page}");
-        let answer = self.ask(secret, path, deadline)?;
-        match answer.status {
-            200 => match body(&answer)? {
-                Value::Array(listed) => Ok(listed),
-                _ => Err(GitHubTokenCheckFailure::Unexpected),
-            },
-            403 => Err(GitHubTokenCheckFailure::Refused),
-            _ => Err(GitHubTokenCheckFailure::Unexpected),
-        }
     }
 
     /// `token` for `owner`, checked against `repository` when one is named.
@@ -150,7 +117,7 @@ impl GitHubAppConnection {
                         token.identity.scopes.as_deref(),
                         deadline,
                     )
-                    .map(|permissions| {
+                    .map(|(permissions, _)| {
                         (
                             format!("{}/{}", repository.owner, repository.name),
                             permissions,
@@ -163,14 +130,18 @@ impl GitHubAppConnection {
             Some(Err(failure @ (Failure::Rejected | Failure::Refused))) => return Err(failure),
             Some(Err(_)) => None,
         };
+        let seen = token
+            .repositories
+            .iter()
+            .map(|seen| (&seen.repository, seen.private));
         self.checked_token(owner, &token.identity, token.secret.clone(), checked, None)
+            .map(|stored| stored.with_view(TokenView::of(owner, seen, token.more)))
     }
 }
 
 /// `None` for anything that is not a repository GitHub could have.
 fn discovered(facts: &Value, identity: &TokenIdentity) -> Option<GitHubDiscoveredRepository> {
-    let repository =
-        GitHubRepository::from_slug(facts["full_name"].as_str()?).filter(valid_repository)?;
+    let listed = listed_repository(facts)?;
     let write = match &identity.scopes {
         _ if !account_may_push(facts) => GitHubPermissionState::Missing,
         // GitHub tells the account's rights, not the fine-grained token's.
@@ -187,8 +158,8 @@ fn discovered(facts: &Value, identity: &TokenIdentity) -> Option<GitHubDiscovere
         }
     };
     Some(GitHubDiscoveredRepository {
-        repository,
-        private: facts["private"] != false,
+        repository: listed.repository,
+        private: listed.private,
         write,
     })
 }

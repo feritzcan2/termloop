@@ -351,7 +351,7 @@ fn telling_repository<'a>(
         .map(|seen| &seen.repository)
 }
 
-fn project_of<'a>(
+pub(in crate::github_app) fn project_of<'a>(
     projects: &[(&'a str, GitHubRepository)],
     repository: &GitHubRepository,
 ) -> Option<&'a str> {

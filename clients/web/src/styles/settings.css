@@ -47,6 +47,24 @@
 .github-projects li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: .5714rem 0; border-bottom: 1px solid var(--border); }
 .github-projects .status-chip { align-self: start; }
 
+/* A repository to choose from a list, or to type. */
+.repository-field { position: relative; display: grid; gap: .3571rem; }
+.access-form .repository-field input[role="combobox"] { padding-right: 2.2857rem; }
+.repository-toggle {
+  position: absolute; top: 0; right: 0; width: 2.2857rem; height: var(--control-height); padding: 0; border: 0; cursor: pointer;
+  background: linear-gradient(45deg, transparent 50%, var(--muted-foreground) 50%) right .9286rem center / .2857rem .2857rem no-repeat, linear-gradient(-45deg, transparent 50%, var(--muted-foreground) 50%) right .6429rem center / .2857rem .2857rem no-repeat;
+}
+.repository-toggle:disabled { opacity: .6; cursor: default; }
+.repository-options { position: absolute; z-index: 5; top: calc(var(--control-height) + .2857rem); left: 0; right: 0; max-height: min(22rem, 50vh); overflow-y: auto; overscroll-behavior: contain; padding: .2857rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--menu-shadow); }
+.repository-owner { padding: .4286rem .5714rem .2143rem; font-size: var(--text-caption); color: var(--muted-foreground); }
+.repository-option { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: .4286rem .5714rem; border-radius: var(--radius-md); font-size: var(--text-label); cursor: pointer; }
+.repository-option > * { min-width: 0; overflow-wrap: anywhere; }
+.repository-option > .quiet { font-size: var(--text-caption); }
+.repository-option:hover { background: var(--surface-hover); }
+.repository-option[aria-selected="true"] { background: var(--surface-selected); }
+.repository-option[aria-disabled="true"] { background: none; color: var(--muted-foreground); cursor: default; }
+.repository-failures { margin: .15rem 0 0; padding-left: 1.1rem; }
+
 /* The access tokens stored for repository owners. */
 .github-choice > * + * { margin-top: .5714rem; }
 .github-owner { margin-top: .8571rem; }
@@ -59,7 +77,7 @@
 .github-tokens > li > .access-form { margin-top: .8571rem; }
 .github-token-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .github-token-head p, .github-permissions { min-width: 0; overflow-wrap: anywhere; }
-.github-permissions { margin-top: .5714rem; }
+.github-permissions, .github-tokens .access-notice { margin-top: .5714rem; }
 .github-permissions ul { margin: .15rem 0; padding-left: 1.1rem; list-style: disc; }
 .github-tokens + .github-token-add { margin-top: .8571rem; }
 

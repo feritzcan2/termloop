@@ -36,9 +36,9 @@ fn check(app: &GitHubAppConnection) -> Result<GitHubStoredToken, GitHubTokenChec
 fn states(app: &GitHubAppConnection) -> Vec<(GitHubTokenPermission, &'static str)> {
     app.use_stored_token(check(app).unwrap());
     let status = app.stored_token_statuses().remove(0);
-    let (repository, permissions) = &status.repositories[0];
-    assert_eq!(repository, "acme/widgets");
-    permissions
+    let seen = &status.repositories[0];
+    assert_eq!(seen.repository, "acme/widgets");
+    seen.permissions
         .iter()
         .map(|row| {
             let word = match (row.access, row.state) {
