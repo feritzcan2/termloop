@@ -67,12 +67,13 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   }));
   const playbook: PlaybookDto = {
     ...unsaid(base.playbook) ?? { projectId: base.projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: 0 },
-    activePipelineName: workflow.name, milestones: steps, ...(workflow.maxStepEntries === null ? {} : { maxStepEntries: workflow.maxStepEntries }), ...(workflow.changePath ? { changePath: workflow.changePath } : {}),
+    activePipelineName: workflow.name, milestones: steps, ...(workflow.maxStepEntries === null ? {} : { maxStepEntries: workflow.maxStepEntries }), ...(workflow.changePath ? { changePath: workflow.changePath } : {}), ...(workflow.independentLines ? { independentLines: true } : {}),
   };
 
   const agents = agentsAfter(proposal, base.agents);
+  const [aloneBefore, alone] = [base.playbook?.independentLines ?? false, workflow.independentLines ?? false];
   const drawn: PlaybookMilestoneDto[] = steps.map((step, index) => {
-    const yes = yesTarget(steps, index);
+    const yes = yesTarget(steps, index, alone);
     return { ...step, onYes: yes.kind === "step" ? { kind: "goTo", milestoneId: steps[yes.index]!.id } : step.onYes ?? { kind: "done" } };
   });
   const marks = new Map<string, ChangeMark>();
@@ -93,7 +94,7 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
       const still = (list: readonly PlaybookMilestoneDto[]) => list.map(({ onYesActions: _yes, onNoActions: _no, ...rest }): PlaybookMilestoneDto => rest);
       if (before[at]!.title === step.title && !stepChanges(still(before), at, still(steps), index, base.agents, agents).length) onlyActs.add(step.id);
     }
-    if (leadsTo(before, at) !== leadsTo(steps, index)) newExits.add(`${step.id}:yes`);
+    if (leadsTo(before, at, aloneBefore) !== leadsTo(steps, index, alone)) newExits.add(`${step.id}:yes`);
     const old = before[at]!;
     const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null]);
     if (did(old) !== did(step)) newExits.add(`${step.id}:no`);
@@ -113,15 +114,15 @@ function changedActions(old: PlaybookMilestoneDto, step: PlaybookMilestoneDto): 
 
 /** The playbook without what a proposal says anew: absent there means not
     set. */
-function unsaid(playbook: PlaybookDto | null): Omit<PlaybookDto, "changePath" | "maxStepEntries"> | null {
+function unsaid(playbook: PlaybookDto | null): Omit<PlaybookDto, "changePath" | "maxStepEntries" | "independentLines"> | null {
   if (!playbook) return null;
-  const { changePath: _path, maxStepEntries: _entries, ...rest } = playbook;
+  const { changePath: _path, maxStepEntries: _entries, independentLines: _lines, ...rest } = playbook;
   return rest;
 }
 
 /** Which step a yes leads to, by id, so a mere renumbering is no change. */
-function leadsTo(steps: readonly PlaybookMilestoneDto[], index: number): string {
-  const target = yesTarget(steps, index);
+function leadsTo(steps: readonly PlaybookMilestoneDto[], index: number, independent: boolean): string {
+  const target = yesTarget(steps, index, independent);
   return target.kind === "step" ? steps[target.index]!.id : target.kind;
 }
 
@@ -152,7 +153,7 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
     if (!mark) continue;
     const steps = flow!.playbook.milestones;
     const [at, index] = [before.findIndex((old) => old.id === step.id), steps.findIndex((other) => other.id === step.id)];
-    const facts = mark === "added" ? [{ label: "Comes", text: index ? `after ${stepName(steps[index - 1]!)}` : "first" }, ...stepFacts(steps, index, names)] : mark === "removed" ? [] : stepChanges(before, at, steps, index, base.agents, names);
+    const facts = mark === "added" ? [{ label: "Comes", text: index ? `after ${stepName(steps[index - 1]!)}` : "first" }, ...stepFacts(steps, index, names, workflow?.independentLines)] : mark === "removed" ? [] : stepChanges(before, at, steps, index, base.agents, names);
     // The title is no fact of its own.
     const renamed = mark === "changed" && before[at]!.title !== step.title;
     put("Step", step.id, stepName(step), mark, renamed ? [{ label: "Name", text: stepName(step), before: stepName(before[at]!) }, ...facts] : facts);
@@ -163,6 +164,8 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
     if (was !== is) facts.push({ label: "A step is entered at most", text: times(is), before: times(was) });
     const [pathWas, pathIs] = [pathWords(base.playbook?.changePath), pathWords(workflow.changePath)];
     if (pathWas !== pathIs) facts.push({ label: "How changes reach the next branch", text: pathIs, ...(base.playbook ? { before: pathWas } : {}) });
+    const [aloneWas, aloneIs] = [base.playbook?.independentLines ?? false, workflow.independentLines ?? false];
+    if (aloneWas !== aloneIs) facts.push({ label: "Lines", text: linesWords(aloneIs), ...(base.playbook ? { before: linesWords(aloneWas) } : {}) });
     const common = (steps: readonly PlaybookMilestoneDto[], others: readonly PlaybookMilestoneDto[]) => steps.filter((step) => others.some((other) => other.id === step.id));
     const [order, now] = [common(before, flow.playbook.milestones), common(flow.playbook.milestones, before)];
     if (order.some((step, index) => step.id !== now[index]!.id)) facts.push({ label: "Order", text: now.map(stepName).join(", "), before: order.map(stepName).join(", ") });
@@ -181,6 +184,10 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
   }
   for (const id of removedJobIds) put("Job", id, cleanLine(base.jobs.find((job) => job.id === id)?.name ?? id, 80), "removed", []);
   return changes;
+}
+
+function linesWords(independent: boolean): string {
+  return independent ? "Each starts by itself and waits for no other" : "One chain, each waits for the one before";
 }
 
 function times(count: number): string {

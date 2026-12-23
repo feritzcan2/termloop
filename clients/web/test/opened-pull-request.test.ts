@@ -78,7 +78,7 @@ describe("a pull request a step opened", () => {
     const action = { kind: "pullRequest" as const, name: "Writes the documentation", teamAgentId: "writer", instructions: "Describe it.", waits: false };
     const step: PlaybookMilestoneDto = { ...base, onYesActions: [action], onNoActions: [{ ...action, name: "Opens a fix pull request", waits: true }] };
     const agents = [{ id: "writer", name: "Writer", provider: "codex" as const }];
-    expect(sideActions(step, "no", agents, null)).toMatchObject([{ form: "agent", sign: "codex", title: "Opens a fix pull request", lines: ["Writer", "Opens a PR, the change waits"], back: "opens a new pull request" }]);
+    expect(sideActions(step, "no", agents, null)).toMatchObject([{ sign: "codex", title: "Opens a fix pull request", lines: ["Writer", "Opens a PR, the change waits"] }]);
     expect(saidOf([step], 0, agents)).toContain('After a yes, Writer does "Writes the documentation" and TermLoop opens a pull request with it; the change does not wait for it.');
     expect(stepFacts([step], 0, agents)).toContainEqual({ label: "Opens a pull request on no", text: "Writer: Opens a fix pull request" });
     const told = attentionLabel({ kind: "opensPullRequest", milestoneTitle: "It works", answer: "no", teamAgentName: "Writer", actionName: "Opens a fix pull request", waits: true, needs: ["runEnvironment", "githubConnection"] });

@@ -36,7 +36,7 @@ function optional(shown: unknown, fact: Fact): Fact[] {
   return shown ? [fact] : [];
 }
 
-export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents): Fact[] {
+export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, independent = false): Fact[] {
   const step = steps[index]!;
   const decides = agentDecides(step);
   const fixer = decides && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
@@ -49,7 +49,7 @@ export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number,
     ...optional(step.gate === "human", { label: "Needs", text: `the approval of ${cleanLine(step.approver, 80) || "a person"}` }),
     { label: "Answered by", text: decides ? step.teamAgentId ? agentName(step.teamAgentId, agents) : DEFAULT_AGENT : "TermLoop, no agent" },
     ...optional(yes !== null, { label: "Comments on yes", text: cleanText(yes, 2_100), quoted: true }),
-    { label: "If yes", text: leadsTo(steps, yesTarget(steps, index)) },
+    { label: "If yes", text: leadsTo(steps, yesTarget(steps, index, independent)) },
     ...optional(fixer, { label: "Does on no", text: `${fixer}: ${cleanLine(step.fixerJob?.name, 80) || "Fix the problem"}, then it is asked again` }),
     ...optional(fixer, step.fixerJob ? { label: "Told to", text: cleanText(step.fixerJob.instructions, TEXT_MAX), quoted: true }
       : { label: "Told to", text: "Resolve what the answering agent reported, and nothing else" }),

@@ -38,8 +38,8 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   const now = useNow();
   const mainRef = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
-  // Another filter is the same place: its control keeps the focus.
-  const placeKey = route.view === "runs" ? route.view : routeKey;
+  // Another filter or another change to follow is the same place: its control keeps the focus.
+  const placeKey = route.view === "runs" ? route.view : route.view === "workflow" ? workflowPlace(route) : routeKey;
   const firstRoute = useRef(true);
 
   // Move focus to the content on navigation so keyboard and screen-reader
@@ -49,13 +49,14 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [placeKey]);
 
-  // Escape walks back up: change, workflow or settings → board → overview, agent → agents, run → runs.
+  // Escape walks back up: a followed change → all, change, workflow or settings → board → overview, agent → agents, run → runs.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref({ view: "runs", filter: {} });
       else if (route.view === "addProject" || route.view === "github" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
+      else if (route.view === "workflow" && route.taskId) window.location.hash = workflowPlace(route);
       else if (route.view === "change" || route.view === "projectSettings" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
@@ -84,6 +85,11 @@ function PanelPage(props: { crumbs: readonly Crumb[]; children: ReactNode }) {
     <PageHead crumbs={props.crumbs} />
     <div className="page-body">{props.children}</div>
   </>;
+}
+
+/** The Workflow page, whichever change it follows. */
+function workflowPlace({ taskId: _taskId, ...route }: Extract<Route, { view: "workflow" }>): string {
+  return routeHref(route);
 }
 
 const OVERVIEW_CRUMBS: readonly Crumb[] = [{ label: "Overview" }];
@@ -160,7 +166,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
-  if (route.view === "workflow") return <WorkflowView key={routeHref(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} runEnvironment={props.runEnvironment} now={now} />;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });

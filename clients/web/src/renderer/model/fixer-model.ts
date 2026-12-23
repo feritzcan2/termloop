@@ -108,6 +108,16 @@ function taskRuns(taskId: string, snapshot: TeamsProjectSnapshot): PlaybookFixer
     .sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
 }
 
+/** Waits of a fixer that end by themselves. */
+export const WAITS_ALONE: ReadonlySet<string | undefined> = new Set([undefined, "evaluationCapacity", "githubUnavailable"]);
+
+/** Whether a step's no is being fixed, or will be without a person. */
+export function fixes(taskId: string, milestoneId: string, { runtime }: TeamsProjectSnapshot): boolean {
+  const here = (value: Readonly<{ taskId: string; milestoneId: string }>) => value.taskId === taskId && value.milestoneId === milestoneId;
+  const wait = runtime?.fixerWaits?.find(here);
+  return Boolean(runtime?.fixerRuns?.some((run) => here(run) && run.outcome === "inProgress") || wait && WAITS_ALONE.has(wait.reason));
+}
+
 /** A fixer at work now, else the last fix pushed, at whichever step. */
 export function changeFix(taskId: string, snapshot: TeamsProjectSnapshot): ChangeFixView | null {
   const runs = taskRuns(taskId, snapshot);

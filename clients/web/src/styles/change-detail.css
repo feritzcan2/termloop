@@ -27,10 +27,16 @@
 .path-marker .status-icon { width: 1.1429rem; height: 1.1429rem; }
 .path-body { display: grid; gap: .5rem; min-width: 0; }
 .path-head { display: flex; flex-wrap: wrap; align-items: center; gap: .1429rem .8571rem; min-height: 1.4286rem; }
-.path-head h4 { font-size: var(--text-label); font-weight: var(--weight-strong); overflow-wrap: anywhere; }
+.path-head :is(h4, h5) { font-size: var(--text-label); font-weight: var(--weight-strong); overflow-wrap: anywhere; }
 .path-index { color: var(--faint-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
-.state-notReached :is(h4, .kind-badge) { color: var(--muted-foreground); }
-.state-notReached h4 { font-weight: 400; }
+.state-notReached :is(h4, h5, .kind-badge) { color: var(--muted-foreground); }
+.state-notReached :is(h4, h5) { font-weight: 400; }
+/* The steps of one line of the workflow. */
+.path-line + .path-line { margin-top: var(--space-5); }
+.path-line > h4 { font-size: var(--text-heading); font-weight: var(--weight-strong); }
+.path-line > h4 span { font-weight: 400; color: var(--muted-foreground); }
+.path-line > .line-state { margin: .1429rem 0 .8571rem; color: var(--muted-foreground); }
+.properties .line-states { display: grid; }
 /* The rail's marker already shows the icon beside the word. */
 .path-head > .status-chip { font-size: var(--text-caption); color: var(--muted-foreground); }
 .path-head > .status-chip svg { display: none; }

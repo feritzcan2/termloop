@@ -10,6 +10,8 @@ export type ActionRunView = Readonly<{
   key: string;
   label: string;
   tone: StatusTone;
+  kind: PlaybookActionRunDto["kind"];
+  answer: PlaybookActionRunDto["answer"];
   /** Which answer it follows. */
   on: string;
   headCommit: string | null;
@@ -30,6 +32,9 @@ export type OpenedPullRequest = Readonly<{
   /** "Fix: #12", or "Pull request: #12" for anything else. */
   label: string;
   url: string | null;
+  /** Where it stands, for a small card. */
+  short: string;
+  tone: StatusTone;
   /** Where it stands and what this change does meanwhile. */
   standing: string;
   taskId: string | null;
@@ -120,6 +125,9 @@ function openedPullRequest(run: PlaybookActionRunDto): OpenedPullRequest | null 
   return {
     label: `${isFix(run) ? "Fix" : "Pull request"}: #${pull.number}`,
     url: httpsUrl(pull.url),
+    ...pull.state === "merged" ? { short: `#${pull.number} is merged`, tone: "passed" as const }
+      : pull.state === "closedUnmerged" ? { short: `#${pull.number} was closed without merging`, tone: "blocked" as const }
+      : { short: `#${pull.number} is open`, tone: "waiting" as const },
     standing: `${standing}${pull.shared ? " It was opened for another change that failed on the same branch." : ""}`,
     taskId: pull.taskId ?? null,
   };
@@ -127,12 +135,12 @@ function openedPullRequest(run: PlaybookActionRunDto): OpenedPullRequest | null 
 
 /** Whether somebody has to do something before the pull request a change
     waits for can land; null when the change waits for none. */
-export function heldForPerson(taskId: string, snapshot: TeamsProjectSnapshot): Readonly<{ name: string; person: boolean }> | null {
+export function heldForPerson(taskId: string, snapshot: TeamsProjectSnapshot): Readonly<{ milestoneId: string; name: string; person: boolean }> | null {
   const run = snapshot.runtime?.actionRuns?.find((value) => value.taskId === taskId && value.holds);
   if (!run) return null;
   const onItsWay = run.pullRequest ? run.pullRequest.state === "open"
     : run.state === "running" || run.state === "waiting" && (!run.reason || run.reason === "tooManyAtOnce" || run.reason === "dailyLimit" || run.reason === "behindAnother");
-  return { name: actionName(run), person: !onItsWay };
+  return { milestoneId: run.milestoneId, name: actionName(run), person: !onItsWay };
 }
 
 /** For a pull request a workflow opened: the change and the step it is for. */
@@ -163,6 +171,8 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         key: run.id ?? `${index}:${run.createdAtEpochMs}`,
         label: state.label,
         tone: state.tone,
+        kind: run.kind,
+        answer: run.answer,
         on: acts ? `${actionName(run)}, on ${run.answer}` : run.answer === "yes" ? "Comment on yes" : "Comment on no",
         headCommit: shortCommit(run.headCommit),
         reason: waits,

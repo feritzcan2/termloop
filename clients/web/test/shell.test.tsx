@@ -36,7 +36,8 @@ describe("the shell", () => {
       expect(areaOf(route)).toBe(area);
       const html = shell(route);
       expect(html).toContain(`href="${routeHref(route)}" aria-current="page"`);
-      expect(html.match(/aria-current="true"/g)).toHaveLength(1);
+      // The changes to follow under the workflow mark their own choice.
+      expect(html.replace(/<a class="follow-item[^>]*>/g, "").match(/aria-current="true"/g)).toHaveLength(1);
     }
   });
 

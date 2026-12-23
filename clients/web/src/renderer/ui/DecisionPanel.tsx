@@ -59,6 +59,7 @@ export function DecisionPanel(props: { change: ChangeView; controls: DecisionCon
     openerRef.current?.focus();
   }, [restoreFocus]);
 
+  const here = change.steps[change.decisionBasis?.passedMilestoneCount ?? -1]?.title;
   const anything = choices.pass || choices.recheck || choices.sendBackTargets.length > 0;
   if (!anything) return null;
 
@@ -81,7 +82,7 @@ export function DecisionPanel(props: { change: ChangeView; controls: DecisionCon
 
   return <section className="detail-section decide" aria-labelledby={headingId}>
     <h3 id={headingId} className="section-title">Decide by hand</h3>
-    <p className="quiet decide-intro">Recorded with your name and reason, for everyone who can see this change.{controls.connected ? "" : " Not connected to the server right now."}</p>
+    <p className="quiet decide-intro">Recorded with your name and reason, for everyone who can see this change.{change.independent && here ? ` This is about "${here}".` : ""}{controls.connected ? "" : " Not connected to the server right now."}</p>
     <div className="decide-actions">
       {choices.pass ? <button type="button" className="button" disabled={disabled} onClick={(event) => open("pass", event.currentTarget)}>
         Pass this step…

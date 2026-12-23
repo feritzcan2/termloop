@@ -3,6 +3,7 @@
 /* ---------- One change as a row. Columns line up down the whole list. ---------- */
 .change-row { display: grid; grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 13rem 6rem 18rem 4rem; align-items: center; gap: 0 1rem; }
 .change-row.with-project { grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 11.5rem 19rem 8rem 4rem; }
+.change-row:has(.row-lines) { grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 17rem 6rem 16rem 4rem; }
 .change-row > * { min-width: 0; }
 .row-id { position: relative; z-index: 1; font-size: var(--text-caption); color: var(--muted-foreground); }
 .row-main { display: flex; align-items: center; gap: .8571rem; }
@@ -88,6 +89,7 @@
 @media (max-width: 1240px) {
   .change-row { grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 14rem 4rem; }
   .change-row.with-project { grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 14rem 8.5rem 4rem; }
+  .change-row:has(.row-lines) { grid-template-columns: 1rem 3.2857rem minmax(0, 1fr) 17rem 12rem 4rem; }
   .change-row > .row-minor { display: none; }
   .source-status:not(.warn) { display: none; }
   .project-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -95,6 +97,8 @@
 }
 @media (max-width: 820px) {
   .change-row, .change-row.with-project { grid-template-columns: 1rem 2.8571rem minmax(0, 1fr) auto; row-gap: .1429rem; padding-block: .5714rem; }
+  .change-row:has(.row-lines) { grid-template-columns: 1rem 2.8571rem minmax(0, 1fr) auto; }
+  .change-row > .row-lines { grid-row: 3; grid-column: 3 / -1; }
   .change-row > :is(.row-project, .row-step) { display: none; }
   .change-row > .elapsed { grid-row: 1; grid-column: 4; }
   .change-row > .next-actor { grid-row: 2; grid-column: 3 / -1; }

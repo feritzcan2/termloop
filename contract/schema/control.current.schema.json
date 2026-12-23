@@ -4354,6 +4354,7 @@
             }
           ]
         },
+        "independentLines": { "description": "Absent is false.", "type": "boolean" },
         "steps": { "type": "array", "maxItems": 24, "items": {"$ref": "#/$defs/playbookMilestoneDraftDto"} }
       }
     },
@@ -19700,6 +19701,38 @@
         "lastExit": { "$ref": "#/$defs/playbookExitTakenDto" }
       }
     },
+    "playbookTaskLineState": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLineState",
+      "description": "notFollowed: the change reached that branch before lines were turned on, so its steps are not asked and its actions not run.",
+      "type": "string",
+      "enum": ["notStarted", "at", "done", "stopped", "notFollowed"]
+    },
+    "playbookTaskLineDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLineDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startMilestoneId", "state"],
+      "properties": {
+        "startMilestoneId": { "description": "The changeReachedBranch step that starts the line. Null for the pull-request line.", "type": ["string", "null"], "minLength": 1, "maxLength": 128 },
+        "state": { "$ref": "#/$defs/playbookTaskLineState" },
+        "milestoneId": { "description": "The step it stands at (at) or stopped on (stopped).", "type": "string", "minLength": 1, "maxLength": 128 },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTaskLinesDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTaskLinesDto",
+      "description": "One Task's state on every line of its Playbook, in the lines' order.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskId", "lines"],
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "lines": { "type": "array", "maxItems": 25, "items": { "$ref": "#/$defs/playbookTaskLineDto" } }
+      }
+    },
     "playbookPipelineDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookPipelineDto",
@@ -19794,6 +19827,10 @@
         },
         "changePath": {
           "$ref": "#/$defs/playbookChangePath"
+        },
+        "independentLines": {
+          "description": "The pull request and each branch a changeReachedBranch step waits for start their own line of steps; none waits for another. Absent is false: one chain.",
+          "type": "boolean"
         },
         "updatedAtEpochMs": {
           "type": "integer",
@@ -20535,6 +20572,12 @@
           "maxItems": 512,
           "items": { "$ref": "#/$defs/playbookTaskRouteDto" }
         },
+        "taskLines": {
+          "description": "Where each Task stands on every line. Present only when the Playbook has independentLines.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "$ref": "#/$defs/playbookTaskLinesDto" }
+        },
         "lastManualMoves": {
           "description": "The last time a person set each of this Project's Tasks' position by hand, one entry per Task that has one. Omitted when no Task was moved by hand.",
           "type": "array",
@@ -20684,6 +20727,10 @@
               "type": "null"
             }
           ]
+        },
+        "independentLines": {
+          "description": "Absent keeps the current choice.",
+          "type": "boolean"
         },
         "expectedPlaybookRevision": {
           "type": "integer",

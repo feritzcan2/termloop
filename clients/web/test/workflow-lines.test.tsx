@@ -1,0 +1,271 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { validateMethodResult, type WorkflowAssistantDto } from "@termloop/contract/current";
+import { LINES_REQUEST } from "../src/renderer/model/assistant-model.js";
+import { findChange } from "../src/renderer/model/board-model.js";
+import { NOT_FOLLOWED } from "../src/renderer/model/change-lines.js";
+import { decisionChoices, planDecision } from "../src/renderer/model/decision-plan.js";
+import { changeNote, changesToFollow, lineCounts } from "../src/renderer/model/line-changes.js";
+import { projectChanges, type ChangeView } from "../src/renderer/model/change-model.js";
+import { workflowLines } from "../src/renderer/model/workflow-lines.js";
+import { proposedFlow } from "../src/renderer/model/workflow-proposal.js";
+import { ProjectionStore } from "../src/renderer/state/projection-store.js";
+import { parseRoute, routeHref } from "../src/renderer/state/route.js";
+import type { TeamsProjectSnapshot, TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
+import type { WorkflowPort } from "../src/renderer/state/workflow.js";
+import { milestone } from "../src/renderer/transport/fixture/fixture-builders.js";
+import { demoSnapshot, FIXTURE_ADMIN } from "../src/renderer/transport/fixture/fixture-data.js";
+import { applyFixtureDecision } from "../src/renderer/transport/fixture/fixture-decide.js";
+import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
+import { fixtureLinesProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { App } from "../src/renderer/ui/App.js";
+import { FollowChanges } from "../src/renderer/ui/FollowChanges.js";
+import { WorkflowView } from "../src/renderer/ui/Workflow.js";
+
+const NOW = Date.UTC(2026, 11, 22, 12, 0);
+const SNAPSHOT = demoSnapshot(NOW);
+const project = (id: string, from: TeamsSnapshot = SNAPSHOT) => from.projects.find((value) => value.project.id === id)!;
+const ORDERS = project("proj-orders");
+const change = (taskId: string, from: TeamsProjectSnapshot = ORDERS): ChangeView => findChange({ ...SNAPSHOT, projects: [from] }, from.project.id, taskId)!;
+const words = (value: ChangeView) => value.lines.map((line) => [line.line.short, line.word]);
+const on = (id: string, baseBranch: string) => milestone({ id, title: id, check: { kind: "changeReachedBranch", baseBranch } });
+const step = (id: string) => milestone({ id, title: id });
+const path = { kind: null, tracked: ["development", "master"] };
+
+/** The same Project as a server that knows no lines reports it. */
+function older({ runtime, ...rest }: TeamsProjectSnapshot): TeamsProjectSnapshot {
+  const { taskLines: _unknown, ...known } = runtime!;
+  return { ...rest, runtime: known };
+}
+
+describe("the lines of a workflow", () => {
+  const shape = (...steps: ReturnType<typeof step>[]) => workflowLines(steps, path).map((line) => [line.name, line.detail, line.start, line.first, line.end]);
+
+  it("begin at the pull request and at each branch a step waits for", () => {
+    expect(shape(step("a"), on("dev", "development"), step("b"), step("c"), on("live", "master"))).toEqual([
+      ["PR opened", "to development", null, 0, 1], ["Merged", "to development", "dev", 1, 4], ["On master", "merged or picked", "live", 4, 5],
+    ]);
+    // Nothing to do for an open pull request: it has no line.
+    expect(shape(on("dev", "development"), step("b"))).toEqual([["Merged", "to development", "dev", 0, 2]]);
+    expect(shape()).toEqual([]);
+  });
+
+  it("do not begin at another check, and not at a step a proposal removes", () => {
+    const merged = milestone({ id: "merged", title: "merged", check: { kind: "pullRequestMerged", baseBranch: "development" } });
+    expect(shape(step("a"), merged, step("b"))).toHaveLength(1);
+    expect(workflowLines([step("a"), on("dev", "development"), step("b")], path, new Set(["dev"]))).toHaveLength(1);
+  });
+});
+
+describe("one change on every line", () => {
+  it("has a state on each, however the others stand", () => {
+    // Merged although the review said no: both are told.
+    expect(words(change("task-orders-limit"))).toEqual([["PR", "Stopped, needs you"], ["development", "Running now"], ["master", "Has not happened yet"]]);
+    expect(changeNote(change("task-orders-limit"))).toBe('Merged although "PR review" said no. The development line started anyway.');
+    // On master while development still says no.
+    expect(words(change("task-orders-refund")).map(([, word]) => word)).toEqual(["Finished", expect.stringMatching(/no/), "Reached"]);
+    expect(words(change("task-orders-index")).map(([, word]) => word)).toEqual(["Finished", "Finished", "Reached"]);
+    expect(words(change("task-orders-currency"))[1]).toEqual(["development", NOT_FOLLOWED]);
+    expect(NOT_FOLLOWED).toBe("Reached before lines were turned on, not checked");
+    expect(words(change("task-orders-note"))[0]).toEqual(["PR", "Answered no, being fixed"]);
+  });
+
+  it("is what the server reports, and the contract knows it", () => {
+    for (const { runtime } of SNAPSHOT.projects) if (runtime) expect(validateMethodResult("playbook.runtime", runtime)).toBe(true);
+  });
+
+  it("falls back to its one position where the server reports no lines", () => {
+    const old = older(ORDERS);
+    for (const task of old.tasks) expect(change(task.id, old).lines).toHaveLength(3);
+    expect(words(change("task-orders-export", old))[0]).toEqual(["PR", "Running now"]);
+    expect(words(change("task-orders-index", old)).map(([, word]) => word)).toEqual(["Finished", "Finished", "Reached"]);
+  });
+
+  it("is told line by line in a chain too, from where it stands", () => {
+    const billing = project("proj-billing");
+    const live = projectChanges(billing).filter((value) => value.position.kind === "done" || value.lines[1]!.state !== "notStarted");
+    expect(live.length).toBeGreaterThan(0);
+    // Nothing on a later line begins before the earlier one is through.
+    for (const value of live) expect(value.lines[0]!.state).toBe("done");
+  });
+
+  it("counts for all changes at each step and each line", () => {
+    const { steps, reached, needs } = lineCounts(projectChanges(ORDERS));
+    expect(reached).toEqual([6, 4, 2]);
+    expect(needs[0]).toBe(1);
+    expect(steps.get("pr-review")).toEqual({ passed: 4, no: 1, waiting: 0, checking: 1 });
+    expect(steps.get("release-note")).toEqual({ passed: 3, no: 1, waiting: 0, checking: 0 });
+  });
+
+  it("is found by its title, number, author or branch, those that need a person first", () => {
+    const found = (search: string) => changesToFollow(ORDERS, { kind: null }, search).map(({ change: value }) => value.pullRequest!.number);
+    expect(found("")).toHaveLength(6);
+    expect(found("")[0]).toBe(312);
+    expect(found("#301")).toEqual([301]);
+    expect(found("MIRA limit")).toEqual([312]);
+    expect(found("ord-80")).toEqual([309]);
+    expect(found("nothing like it")).toEqual([]);
+  });
+});
+
+describe("a decision by hand", () => {
+  it("never crosses a line, and moves no other", () => {
+    const limit = change("task-orders-limit");
+    expect(limit.decisionBasis!.passedMilestoneCount).toBe(3);
+    // Not back into the line before.
+    expect(decisionChoices(limit)).toEqual({ pass: true, recheck: true, sendBackTargets: [] });
+    const plan = planDecision(limit, "pass")!;
+    expect([plan.title, plan.to]).toEqual(["Pass 4. Works on development?", "Finished"]);
+    const { outcome, project: after } = applyFixtureDecision(ORDERS, {
+      projectId: "proj-orders", taskId: limit.taskId, kind: "pass", fromPassedMilestoneCount: 3, toPassedMilestoneCount: 4, expectedPlaybookRevision: plan.playbookRevision, reason: "Tried it by hand.",
+    }, FIXTURE_ADMIN, NOW);
+    expect(outcome.kind).toBe("recorded");
+    expect(words(change(limit.taskId, after)).slice(1)).toEqual([["development", "Finished"], ["master", "Has not happened yet"]]);
+  });
+});
+
+describe("the address", () => {
+  it("names the change that is followed", () => {
+    const route = { view: "workflow", projectId: "proj-orders", taskId: "task / 1" } as const;
+    expect(routeHref(route)).toContain("change=");
+    expect(parseRoute(routeHref(route))).toEqual(route);
+    expect(parseRoute("#/projects/proj-orders/workflow")).toEqual({ view: "workflow", projectId: "proj-orders" });
+  });
+});
+
+describe("the page", () => {
+  let host: HTMLElement;
+  let root: Root;
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    window.location.hash = "";
+  });
+  const show = (of: TeamsProjectSnapshot, more: Readonly<{ admin?: boolean; taskId?: string; port?: Partial<WorkflowPort> }> = {}) => {
+    const port: WorkflowPort = { ...fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => of.playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 }), ...more.port };
+    return act(async () => root.render(createElement(WorkflowView, { project: of, agents: SNAPSHOT.teamAgents!.agents, access: { port, admin: more.admin ?? true, connected: true }, taskId: more.taskId, now: NOW })));
+  };
+  const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
+  const all = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)].map((value) => value.textContent!);
+  const button = (text: string) => [...host.querySelectorAll("button")].find((value) => value.textContent === text)!;
+  const talk = (more: Partial<WorkflowAssistantDto>): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-orders", messages: [], ...more } }) });
+
+  it("shows one change with its answers, and which line it has not reached", async () => {
+    await show(ORDERS, { taskId: "task-orders-limit" });
+    expect(all(".lines-head h3")).toEqual(["Limit order size per customer"]);
+    expect(all(".line-answer strong")).toEqual(["No", "Not asked", "Checking now"]);
+    expect(lines().map((line) => line.classList.contains("off"))).toEqual([false, false, true]);
+    expect(host.textContent).toContain("Merged although");
+    await show(ORDERS, { taskId: "task-orders-currency" });
+    expect(lines()[1]!.textContent).toContain(NOT_FOLLOWED);
+    expect(all(".line-answer strong")).toEqual(["Yes", "Yes", "Not checked"]);
+    await show(ORDERS, { taskId: "gone" });
+    expect(host.querySelector(".lines-head")!.textContent).toContain("no change with that link");
+  });
+
+  it("starts a sentence for an empty line, and sends nothing", async () => {
+    const send = vi.fn();
+    await show(ORDERS, { port: { send } });
+    expect(lines()[2]!.textContent).toContain("Nothing happens here yet. Say what should be checked once a change is on master.");
+    await act(async () => lines()[2]!.querySelector<HTMLElement>(".line-empty button")!.click());
+    expect(host.querySelector("textarea")!.value).toBe("Once a change is on master, ");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("gives a viewer everything to read and nothing to ask", async () => {
+    await show(ORDERS, { admin: false });
+    expect(lines()).toHaveLength(3);
+    expect(lines()[2]!.querySelectorAll(".line-end button")).toHaveLength(0);
+    await show(project("proj-billing"), { admin: false });
+    expect(button("Ask to let each start by itself")).toBeUndefined();
+  });
+
+  it("asks through the assistant for lines that start by themselves", async () => {
+    const send = vi.fn(async () => ({ ok: false as const, message: "" }));
+    await show(project("proj-billing"), { port: { send } });
+    expect(host.querySelector(".lines-head")!.textContent).toContain("These lines are one chain");
+    expect(all(".line-finish")).toEqual(["then waits until development is reached", "then waits until master is reached", "Done"]);
+    await act(async () => button("Ask to let each start by itself").click());
+    expect(send).toHaveBeenCalledWith("proj-billing", LINES_REQUEST, null);
+  });
+
+  it("draws a proposal in the rows, and keeps the lines a proposal does not mention", async () => {
+    await show(ORDERS, { port: talk({ proposal: fixtureProposal(ORDERS.playbook) }) });
+    expect(lines().map((line) => line.querySelectorAll("article").length)).toEqual([3, 1, 0]);
+    expect(all(".lines .mark-word")).toEqual(["+Added"]);
+    expect(all(".line-finish")).toEqual(["Finished", "Finished"]);
+    const billing = project("proj-billing");
+    const flow = proposedFlow(fixtureLinesProposal(billing.playbook!), { projectId: "proj-billing", playbook: billing.playbook, agents: [], jobs: [] })!;
+    expect(flow.playbook.independentLines).toBe(true);
+    await act(async () => root.render(null));
+    await show(billing, { port: talk({ proposal: fixtureLinesProposal(billing.playbook!) }) });
+    expect(all(".line-finish")).toEqual(["Finished", "Finished", "Finished"]);
+    await act(async () => button("Current").click());
+    expect(all(".line-finish")[0]).toContain("then waits");
+  });
+
+  it("shows many changes a part at a time, and never hides the one that is followed", async () => {
+    const checkout = project("proj-checkout");
+    const tasks = Array.from({ length: 70 }, (_, at) => ({ ...checkout.tasks[0]!, id: `many-${at}`, title: `Change ${at}` }));
+    const many = { ...checkout, tasks, pullRequestCandidates: [] };
+    const last = changesToFollow(many, { kind: null }, "").at(-1)!.change.taskId;
+    const list = (taskId?: string) => act(async () => root.render(createElement(FollowChanges, { project: many, taskId })));
+    const items = () => all(".follow-item:not(.all)").length;
+    await list();
+    expect(items()).toBe(30);
+    await act(async () => button("Show more, 40 left").click());
+    expect(items()).toBe(60);
+    await act(async () => root.render(null));
+    await list(last);
+    expect(items()).toBe(31);
+    expect(host.querySelector('[aria-current="true"]')!.getAttribute("href")).toContain(last);
+  });
+
+  it("works with a server that reports no lines", async () => {
+    await show(older(ORDERS));
+    expect(lines()).toHaveLength(3);
+    await show(older(ORDERS), { taskId: "task-orders-limit" });
+    expect(all(".lines-head h3")).toEqual(["Limit order size per customer"]);
+  });
+
+  it("follows a change from the panel, by its address, and finds one among many", async () => {
+    const store = new ProjectionStore(createFixtureTransport({ scenario: "viewer", latencyMs: 0 }));
+    const go = (hash: string) => act(async () => { window.location.hash = hash; window.dispatchEvent(new Event("hashchange")); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    window.location.hash = "#/projects/proj-orders/workflow";
+    store.start();
+    try {
+      await act(async () => root.render(createElement(App, { source: store })));
+      await go("#/projects/proj-orders/workflow");
+      const chosen = () => host.querySelector('.follow-item[aria-current="true"]')!;
+      expect(chosen().textContent).toContain("All changes");
+      const refund = [...host.querySelectorAll<HTMLAnchorElement>(".follow-item")].find((link) => link.textContent!.includes("refund id"))!;
+      // Its state on every line, in words as well.
+      expect(refund.textContent).toMatch(/PR: Finished.*development: .*no.*master: Reached/);
+      await go(refund.getAttribute("href")!);
+      expect(chosen().textContent).toContain("refund id");
+      expect(host.querySelector(".lines-head h3")!.textContent).toBe("Return the refund id with every order");
+      await go("#/projects/proj-checkout/workflow");
+      const listed = () => host.querySelectorAll(".follow-item:not(.all)").length;
+      const total = Number(/^\d+/.exec(host.querySelector(".follow-item.all .nav-count")!.textContent!)![0]);
+      expect(listed()).toBe(Math.min(30, total));
+      const search = host.querySelector<HTMLInputElement>(".follow-search")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, "no change is called this");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect([listed(), host.querySelector(".follow [role=status]")!.textContent]).toEqual([0, "No change matches"]);
+      await go("#/projects/proj-storefront/workflow");
+      expect(host.querySelector(".lines-head h3")).toBeNull();
+    } finally {
+      store.stop();
+    }
+  });
+});

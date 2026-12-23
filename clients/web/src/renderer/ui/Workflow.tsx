@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
-import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
+import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, LINES_REQUEST, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
 import { awaitedBranch, readsOnlyHere } from "../model/change-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
-import { flowScene } from "../model/flow-view.js";
-import { jobsAfter, noRequest } from "../model/flow-words.js";
+import { jobsAfter } from "../model/flow-words.js";
+import { changeAnswer, changeNote, lineCounts } from "../model/line-changes.js";
+import { lineRows } from "../model/line-view.js";
+import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { proposedFlow } from "../model/workflow-proposal.js";
@@ -15,13 +17,14 @@ import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } 
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
-import { ZOOM } from "./FlowCanvas.js";
+import { ChangePicker } from "./FollowChanges.js";
 import { Glyph } from "./icons.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
-import { WorkflowFlow } from "./WorkflowFlow.js";
+import { usePanelBeside } from "./Shell.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
+import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
 import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
 import { StepPanel } from "./WorkflowStep.js";
 
@@ -82,13 +85,13 @@ function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefi
 const PANEL_ID = "workflow-details";
 const NONE: PathFacts = { history: null, mismatch: null, counting: false, failure: null };
 
-/** What stands beside the flow: a step, how changes travel, or everything a
+/** What stands beside the lines: a step, how changes travel, or everything a
     proposal would change. */
 type Details = Readonly<{ kind: "step"; id: string }> | Readonly<{ kind: "start" | "changes" }>;
 
-/** One Project's steps, where each answer leads, and the assistant that
+/** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
-export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; ask?: WorkflowAsk | undefined; runEnvironment?: RunEnvironmentAccess | undefined; now: number }) {
+export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; now: number }) {
   const { agents, access, now } = props;
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
@@ -100,8 +103,6 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [talking, setTalking] = useState(!playbook);
-  const [zoom, setZoom] = useState<number | null>(null);
-  const scale = useRef(1);
 
   const port = access.admin ? access.port : null;
   const knownJobs = useMemo(() => jobs.kind === "ready" ? jobs.value : [], [jobs]);
@@ -149,7 +150,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   // A step a proposal removes is told as it is now.
   const found = (id: string) => [drawn, playbook].flatMap((from) => {
     const index = from?.milestones.findIndex((step) => step.id === id) ?? -1;
-    return from && index >= 0 ? [{ steps: from.milestones, index, entries: from.maxStepEntries ?? STEP_ENTRIES_DEFAULT }] : [];
+    return from && index >= 0 ? [{ steps: from.milestones, index, entries: from.maxStepEntries ?? STEP_ENTRIES_DEFAULT, independent: from.independentLines ?? false }] : [];
   })[0];
   const step = details?.kind === "step" ? found(details.id) : undefined;
   const selected = step?.steps[step.index];
@@ -162,7 +163,14 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
   const working = useMemo(() => atWork(props.project), [props.project]);
   const enabled = environment?.enabled ?? false;
-  const scene = useMemo(() => drawn && flowScene({ steps: drawn.milestones, proposed: shown, agents: names, path, changes, selected: selected?.id ?? null, environment: enabled }), [drawn, shown, names, path, changes, selected?.id, enabled]);
+  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled }), [drawn, shown, names, path, enabled]);
+  const all = useMemo(() => projectChanges(props.project), [props.project]);
+  const counts = useMemo(() => lineCounts(all), [all]);
+  const followed = useMemo(() => {
+    const task = props.taskId === undefined ? undefined : props.project.tasks.find((value) => value.id === props.taskId);
+    return task ? changeView(task, props.project, candidatesByTask(props.project.pullRequestCandidates).get(task.id), agents) : null;
+  }, [props.project, props.taskId, agents]);
+  const beside = usePanelBeside();
 
   const side = useRef<HTMLElement>(null);
   const open = (next: Details) => {
@@ -174,36 +182,38 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     });
   };
   const canAsk = port !== null && access.connected;
-  const afterNo = (id: string) => { const at = playbook?.milestones.find((value) => value.id === id); if (at) request(noRequest(at)); };
   // Known about the workflow as it is, not about an agent a proposal names.
   const standing = playbook?.milestones.find((value) => value.id === selected?.id);
   const readingOnly = selected !== undefined && readsOnlyHere(props.project, selected) && standing?.teamAgentId === selected.teamAgentId;
-  const pathProps = { facts, path, now: standingPath.kind, branches: scene?.branches ?? path.tracked, onFind: findPath };
+  const branches = [...new Set(drawn?.milestones.flatMap((value) => awaitedBranch(value) ?? []) ?? path.tracked)];
+  const chained = playbook !== null && !playbook.independentLines && !proposal && (rows?.length ?? 0) > 1;
+  const pathProps = { facts, path, now: standingPath.kind, branches, onFind: findPath };
 
   const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
-  const zoomBy = (by: number) => setZoom(Math.min(ZOOM.most, Math.max(ZOOM.least, Math.round((scale.current + by) * 100) / 100)));
   return <>
     <PageHead crumbs={[
       { label: "Overview", href: routeHref({ view: "overview" }) },
       { label: cleanLine(project.name, 120) || "Unnamed Project", href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
       { label: "Workflow" },
     ]}>
-      {drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} in the flow{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}
-      {drawn ? <span className="flow-zoom" role="group" aria-label="Zoom">
-        <button type="button" className="button" aria-label="Zoom out" onClick={() => zoomBy(-ZOOM.step)}><Glyph name="less" /></button>
-        <button type="button" className="button" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Fit</button>
-        <button type="button" className="button" aria-label="Zoom in" onClick={() => zoomBy(ZOOM.step)}><Glyph name="add" /></button>
-      </span> : null}
+      {drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} under way{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}
     </PageHead>
     <h2 className="visually-hidden">Workflow</h2>
     <div className="workflow">
-      {scene ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
+      {rows ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
       <div className="workflow-stage">
-        {scene ? <WorkflowFlow
-          scene={scene} label={shown ? "Workflow as proposed" : "Workflow"} zoom={zoom} scale={scale} panelId={PANEL_ID} projectId={project.id} working={working} done={changes?.done ?? null}
-          onSelect={(id) => open({ kind: "step", id })} onStart={() => open({ kind: "start" })} startOpen={details?.kind === "start"}
-          onAfterNo={canAsk && !shown ? afterNo : null}
-        /> : <div className="workflow-none">
+        {rows ? <div className="workflow-lines">
+          {beside ? null : <ChangePicker project={props.project} taskId={props.taskId} title={followed?.title ?? "All changes"} />}
+          {followed ? <FollowedChange change={followed} note={changeNote(followed)} />
+            : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p>
+            : drawn?.independentLines && rows.length > 1 ? <p className="lines-head quiet">Each line starts by itself. None waits for another.</p>
+            : chained && canAsk ? <p className="lines-head"><span className="quiet">These lines are one chain: each waits until the one before is finished.</span> <button type="button" className="button small" disabled={busy || turnRuns(assistant?.turn)} onClick={() => send(LINES_REQUEST, null)}>Ask to let each start by itself</button></p> : null}
+          <WorkflowLines
+            rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} working={working} now={now}
+            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onStart={() => open({ kind: "start" })}
+            onAdd={canAsk && !shown ? request : null}
+          />
+        </div> : <div className="workflow-none">
           <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
           <FlowNotices {...pathProps} changes={null} projectId={project.id} />
           <PathStory {...pathProps} />
@@ -218,9 +228,10 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
           </header>
           {step ? <StepPanel
             {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
+            followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
             here={changes?.at.get(selected!.id) ?? []} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
-            add={canAsk && !shown && scene ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index, scene.lanes, scene.stops) : [] } : null}
+            add={canAsk && !shown ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index) : [] } : null}
           /> : details.kind === "changes" ? <>
             {jobs.kind === "failed" && (proposal?.content.jobs?.length || proposal?.content.removedJobIds?.length) ? <p className="access-error" role="alert">{jobs.message}</p> : null}
             <ProposalChanges proposal={proposal!} base={base} />

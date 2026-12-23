@@ -13,7 +13,7 @@ body {
   background: var(--app-shell); color: var(--foreground);
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }
-h1, h2, h3, h4, p { margin: 0; }
+h1, h2, h3, h4, h5, p { margin: 0; }
 a { color: var(--link); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 strong { font-weight: var(--weight-medium); }

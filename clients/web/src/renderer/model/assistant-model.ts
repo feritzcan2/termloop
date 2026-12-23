@@ -15,6 +15,8 @@ export const FIRST_WORKFLOW_REQUESTS: readonly string[] = [
   "Look after each pull request until it is merged: CI, conflicts and review comments.",
   "Review each pull request, wait for green CI, then follow it until it is merged.",
 ];
+/** Asked for by a button, and answered with a proposal like anything else. */
+export const LINES_REQUEST = "Let the lines of this workflow run independently: what follows once a change reaches a branch starts by itself and waits for nothing before it.";
 export const NEW_AGENT_REQUEST = "Add an agent that ";
 export const REDO_REQUEST = "The workflow changed since your last proposal. Make the same proposal again for the workflow as it is now.";
 

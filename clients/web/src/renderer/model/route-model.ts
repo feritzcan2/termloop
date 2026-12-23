@@ -68,13 +68,14 @@ export function changeRoute(route: PlaybookTaskRouteDto | null, walked: readonly
   };
 }
 
-export function stopView(stopped: PlaybookStoppedTaskDto): StopView {
+/** `line`: only its line ends; the others go on. */
+export function stopView(stopped: PlaybookStoppedTaskDto, line = false): StopView {
   const stepTitle = title(stopped.milestoneTitle);
   return {
     stepTitle,
     reason: stopped.reason === "stepEntryLimitReached"
       ? `It would go to ${title(stopped.limitedMilestoneTitle)} again, but was already there as often as the workflow allows.`
-      : `${stepTitle} was answered no, and the workflow ends there.`,
+      : `${stepTitle} was answered no, and ${line ? "its line" : "the workflow"} ends there.`,
     evidence: cleanText(stopped.evidence),
     atEpochMs: stopped.stoppedAtEpochMs,
   };

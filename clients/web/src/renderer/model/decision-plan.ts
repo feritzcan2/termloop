@@ -1,5 +1,6 @@
 import type { DecisionKind, PositionDecision } from "../state/decision.js";
 import type { ChangeView } from "./change-model.js";
+import { firstStep, type WorkflowLine } from "./workflow-lines.js";
 
 /** One hand-given decision, spelled out before it is sent: which change,
     where it is, where it goes, and what the server will do. Every string is
@@ -37,16 +38,25 @@ function stepLabel(change: ChangeView, passed: number): string {
   return step ? `${passed + 1}. ${step.title || "Untitled step"}` : "Done";
 }
 
+/** The line of the step a decision is about. */
+function ownLine(change: ChangeView, passed: number): WorkflowLine | undefined {
+  return change.lines.find(({ line }) => passed < line.end)?.line ?? change.lines.at(-1)?.line;
+}
+
 export function decisionChoices(change: ChangeView): DecisionChoices {
   const basis = change.decisionBasis;
   if (!basis || change.closed || change.steps.length === 0) return NONE;
   const atStep = basis.passedMilestoneCount < change.steps.length;
+  const line = ownLine(change, basis.passedMilestoneCount);
+  // Nobody says by hand that a merge happened, and no decision crosses a line.
+  if (change.independent && line?.start === change.steps[basis.passedMilestoneCount]?.milestoneId) return NONE;
+  const first = change.independent && line ? firstStep(line) : 0;
   return {
     pass: atStep,
     recheck: atStep,
-    sendBackTargets: Array.from({ length: basis.passedMilestoneCount }, (_, index) => ({
-      passedMilestoneCount: index,
-      label: stepLabel(change, index),
+    sendBackTargets: Array.from({ length: basis.passedMilestoneCount - first }, (_, at) => ({
+      passedMilestoneCount: first + at,
+      label: stepLabel(change, first + at),
     })),
   };
 }
@@ -63,7 +73,8 @@ export function planDecision(change: ChangeView, kind: DecisionKind, sendBackTo?
   switch (kind) {
     case "pass": {
       if (!choices.pass) return null;
-      const next = stepLabel(change, from + 1);
+      const ends = change.independent && ownLine(change, from)?.end === from + 1;
+      const next = ends ? "Finished" : stepLabel(change, from + 1);
       return {
         ...common,
         title: `Pass ${here}`,
@@ -71,7 +82,7 @@ export function planDecision(change: ChangeView, kind: DecisionKind, sendBackTo?
         to: next,
         effects: [
           `Step ${here} is recorded as passed, by you, with your reason.`,
-          from + 1 >= change.steps.length ? "The change is then done with its Playbook." : `The change moves on to ${next}, which is checked as usual.`,
+          ends ? "This line is then finished. The others go on by themselves." : from + 1 >= change.steps.length ? "The change is then done with its Playbook." : `The change moves on to ${next}, which is checked as usual.`,
         ],
         confirmLabel: `Pass ${here}`,
         tone: "primary",
@@ -88,7 +99,7 @@ export function planDecision(change: ChangeView, kind: DecisionKind, sendBackTo?
         to: target.label,
         effects: [
           `The change goes back from ${here} to ${target.label}.`,
-          `${target.label} and every step after it lose their answers and are checked again.`,
+          `${target.label} and every step after it${change.independent ? " in this line" : ""} lose their answers and are checked again.`,
         ],
         confirmLabel: `Send back to ${target.label}`,
         tone: "danger",

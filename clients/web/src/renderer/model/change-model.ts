@@ -16,7 +16,8 @@ import type {
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { heldForPerson, openedFor, stepActionRuns, type ActionRunView, type OpenedFor, type OpenedPullRequest } from "./action-model.js";
-import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
+import { chainPlaces, changeLine, leading, reportedPlaces, type ChangeLine, type Standing } from "./change-lines.js";
+import { changeFix, fixes, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
@@ -135,8 +136,15 @@ export type ChangeView = Readonly<{
   /** False when the source carries no head commit (the daemon does not yet),
       so `headCommit` is only the last reviewed one. */
   headCommitReported: boolean;
+  /** With independent lines, the step of `standings` that matters most. */
   position: ChangePosition;
   positionTitle: string;
+  /** Its state on every line of the workflow, in the lines' order. */
+  lines: readonly ChangeLine[];
+  /** The lines start by themselves, and the server says where it is on each. */
+  independent: boolean;
+  /** Every step it stands at: at most one, unless lines are independent. */
+  standings: readonly Standing[];
   verdict: CurrentVerdict;
   /** When the change arrived at (or was last re-asked at) its current step. */
   sinceEpochMs: number;
@@ -409,6 +417,12 @@ export function landingViews(
     }));
 }
 
+/** For a line that stopped where the server kept no record of its own. */
+function stopWithout(milestone: PlaybookMilestoneDto | undefined, progress: PlaybookStepProgressDto | undefined, atEpochMs: number): StopView {
+  const stepTitle = cleanLine(milestone?.title, 120) || "a removed step";
+  return { stepTitle, reason: `${stepTitle} was answered no, and its line ends there.`, evidence: cleanText(progress?.evidence ?? ""), atEpochMs };
+}
+
 /** One change (a pull-request Task) as the dashboard shows it. Closed Tasks
     are not changes on the board; callers filter them out first. */
 export function changeView(
@@ -422,20 +436,66 @@ export function changeView(
   const facts = snapshot.changeFacts?.[task.id];
   const headOid = facts?.headOid ?? null;
   const repository = candidate ? { owner: candidate.repositoryOwner, name: candidate.repositoryName } : null;
-  const position = positionOf(task.id, snapshot);
-  const currentIndex = position.kind === "step" || position.kind === "stopped" ? position.index : position.kind === "done" ? milestones.length : -1;
+  const placed = positionOf(task.id, snapshot);
+  const placedIndex = placed.kind === "step" || placed.kind === "stopped" ? placed.index : placed.kind === "done" ? milestones.length : -1;
+  const reported = reportedPlaces(task.id, snapshot);
+  const places = reported ?? chainPlaces(task.id, snapshot, placed);
+  const placeOf = (index: number) => places.find(({ line }) => index >= line.first && index < line.end);
 
   const route = taskRoute(task.id, snapshot);
-  const path = route ? walkedSteps(route, milestones[currentIndex]?.id) : [];
-  const stopped = position.kind === "stopped" ? stoppedTask(task.id, snapshot) : null;
-  const stop = stopped && stopView(stopped);
+  const path = route ? reported ? route.path : walkedSteps(route, milestones[placedIndex]?.id) : [];
+  const closed = task.status === "closed" || task.archived_at_epoch_ms !== null;
+  const closedUnmerged = task.pull_request_closed_unmerged === true;
+  const later = (task.change_pull_requests ?? []).map(laterPullRequest).sort((left, right) => right.number - left.number);
+  const held = heldForPerson(task.id, snapshot);
+  const evaluations = snapshot.runtime?.evaluations.filter((value) => value.taskId === task.id) ?? [];
+  const processing = Boolean(snapshot.runtime?.processingTaskIds.includes(task.id));
+
+  const standingAt = (index: number, stoppedAt: number | null): Standing => {
+    const milestone = milestones[index];
+    const progress = milestone && progressFor(snapshot, milestone.id, task.id);
+    const evaluation = reported ? evaluations.find((value) => value.routineId === milestone?.routineId) : evaluations[0];
+    const evaluating = processing && (evaluation ? !evaluation.reason : !reported);
+    const awaited = milestone && awaitedBranch(milestone);
+    const takenBack = awaited ? decidingPullRequest(later, awaited) : null;
+    const waits = held && (!reported || held.milestoneId === milestone?.id) ? held : null;
+    return {
+      milestoneId: milestone?.id ?? "", index, stopped: stoppedAt !== null,
+      verdict: stoppedAt !== null ? "stopped" : progress?.verdict === "blocked" ? "blocked" : evaluating ? "evaluating" : progress?.verdict ?? "pending",
+      attention: stoppedAt !== null ? closed ? null : { kind: "stopped", label: `Stopped at ${cleanLine(milestone?.title, 120) || "a removed step"}` }
+        : waits ? waits.person ? { kind: "blocked", label: `"${waits.name}" did not get merged. A person decides how this change goes on` } : null
+        : milestone ? attentionFor(milestone, progress, evaluation) ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
+        : null,
+      fixing: milestone !== undefined && fixes(task.id, milestone.id, snapshot),
+      sinceEpochMs: stoppedAt ?? progress?.waitingSinceEpochMs ?? progress?.decidedAtEpochMs ?? task.created_at_epoch_ms,
+    };
+  };
+  const stoppedTasks = snapshot.runtime?.stoppedTasks?.filter((value) => value.taskId === task.id) ?? [];
+  const standings: readonly Standing[] = reported
+    ? reported.flatMap((place) => place.index === null || (place.state === "at" && place.index < 0) ? [] : [standingAt(place.index, place.state === "stopped"
+      ? stoppedTasks.find((value) => value.milestoneId === milestones[place.index!]?.id)?.stoppedAtEpochMs ?? place.startedAtEpochMs ?? task.updated_at_epoch_ms : null)])
+    : placed.kind === "step" ? [standingAt(placed.index, null)] : placed.kind === "stopped" ? [standingAt(placed.index, stoppedTasks[0]!.stoppedAtEpochMs)] : [];
+  const lead = leading(standings);
+  // Between two lines a change waits for the next branch.
+  const next = reported?.find((place) => place.state === "notStarted" && place.line.start !== null);
+  const position: ChangePosition = !reported ? placed
+    : lead ? { kind: lead.stopped ? "stopped" : "step", milestoneId: lead.milestoneId, index: lead.index }
+    : next ? { kind: "step", milestoneId: next.line.start!, index: next.line.first } : { kind: "done" };
+  const stopped = lead?.stopped ? stoppedTasks.find((value) => !reported || value.milestoneId === lead.milestoneId) : undefined;
+  const stop: StopView | null = stopped ? stopView(stopped, reported !== null) : lead?.stopped ? stopWithout(milestones[lead.index], progressFor(snapshot, lead.milestoneId, task.id), lead.sinceEpochMs) : null;
 
   const steps: StepView[] = milestones.map((milestone, index) => {
     const progress = progressFor(snapshot, milestone.id, task.id);
     const walked = route ? path.includes(milestone.id) : null;
-    const isCurrent = index === currentIndex;
-    const reached = isCurrent || (walked ?? index <= currentIndex);
-    const state: StepState = !reached ? "notReached" : progress ? progress.verdict : isCurrent ? "waiting" : "notRecorded";
+    const isCurrent = standings.some((standing) => standing.index === index);
+    const place = placeOf(index);
+    const begins = place?.line.start === milestone.id;
+    const reached = isCurrent || (!reported ? walked ?? index <= placedIndex
+      : place?.state === "done" ? progress !== undefined || begins || (walked ?? true)
+      : place?.state === "at" || place?.state === "stopped" ? progress !== undefined || index < place.index! && (walked ?? true)
+      : place?.state === "notFollowed" && begins);
+    // What starts an independent line is no question: it happened.
+    const state: StepState = !reached ? "notReached" : progress ? progress.verdict : isCurrent ? "waiting" : reported && begins ? "passed" : "notRecorded";
     const reviewed = progress?.reviewedHeadOid ?? null;
     return {
       milestoneId: milestone.id,
@@ -455,7 +515,7 @@ export function changeView(
       nextAttemptAtEpochMs: progress?.nextAttemptAtEpochMs ?? null,
       waitingOn: progress?.verdict === "passed" ? null : waitingOnLabel(progress?.waitingOn, watches),
       fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
-      readingOnly: progress?.readingOnly ? ANSWERED_READING_ONLY : isCurrent && position.kind === "step" && readsOnlyHere(snapshot, milestone) ? READS_ONLY_HERE : null,
+      readingOnly: progress?.readingOnly ? ANSWERED_READING_ONLY : isCurrent && !lead?.stopped && readsOnlyHere(snapshot, milestone) ? READS_ONLY_HERE : null,
       rewindCount: progress?.rewindCount ?? 0,
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),
@@ -465,33 +525,13 @@ export function changeView(
     };
   });
 
-  const current = position.kind === "step" || position.kind === "stopped" ? steps[position.index] : undefined;
-  const currentMilestone = position.kind === "step" ? milestones[position.index] : undefined;
-  const currentProgress = currentMilestone ? progressFor(snapshot, currentMilestone.id, task.id) : undefined;
-  const evaluation = snapshot.runtime?.evaluations.find((value) => value.taskId === task.id);
-  const evaluating = Boolean(snapshot.runtime?.processingTaskIds.includes(task.id)) && !evaluation?.reason;
-
-  const closed = task.status === "closed" || task.archived_at_epoch_ms !== null;
-  const closedUnmerged = task.pull_request_closed_unmerged === true;
-  const later = (task.change_pull_requests ?? []).map(laterPullRequest).sort((left, right) => right.number - left.number);
-  const awaited = currentMilestone && awaitedBranch(currentMilestone);
-  const takenBack = awaited ? decidingPullRequest(later, awaited) : null;
+  const current = lead && steps[lead.index];
   const landings = landingViews(task.pull_request_landings, candidate?.number ?? null, later.map((pull) => pull.number));
-  const held = heldForPerson(task.id, snapshot);
   const manualMove = snapshot.runtime?.lastManualMoves?.find((move) => move.taskId === task.id);
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
-    : position.kind === "done" ? "done"
-    : stop ? "stopped"
-    : currentProgress?.verdict === "blocked" ? "blocked"
-    : evaluating ? "evaluating"
-    : currentProgress ? currentProgress.verdict
-    : "pending";
-
-  const sinceEpochMs = position.kind === "done"
-    ? Math.max(task.updated_at_epoch_ms, ...steps.map((step) => step.decidedAtEpochMs ?? 0))
-    : stop ? stop.atEpochMs
-    : currentProgress?.waitingSinceEpochMs ?? currentProgress?.decidedAtEpochMs ?? task.created_at_epoch_ms;
+    : position.kind === "done" ? "done" : lead?.verdict ?? (next ? "waiting" : "pending");
+  const lastAnswer = Math.max(task.updated_at_epoch_ms, ...steps.map((step) => step.decidedAtEpochMs ?? 0));
 
   return {
     projectId: snapshot.project.id,
@@ -503,15 +543,14 @@ export function changeView(
     headCommit: shortCommit(headOid) ?? current?.reviewedCommit ?? null,
     headCommitReported: shortCommit(headOid) !== null,
     position,
-    positionTitle: position.kind === "step" ? current?.title ?? "" : position.kind === "done" ? "Done" : stop ? `Stopped at ${stop.stepTitle}` : "Not placed yet",
+    positionTitle: position.kind === "step" ? steps[position.index]?.title ?? "" : position.kind === "done" ? "Done" : stop ? `Stopped at ${stop.stepTitle}` : "Not placed yet",
+    lines: places.map((place) => changeLine(place, standings.find((standing) => standing.index === place.index))),
+    independent: reported !== null,
+    standings,
     verdict,
-    sinceEpochMs,
+    sinceEpochMs: lead?.sinceEpochMs ?? (position.kind === "unplaced" ? task.created_at_epoch_ms : lastAnswer),
     attention: closedUnmerged && !closed ? CLOSED_UNMERGED_ATTENTION
-      : stop && !closed ? { kind: "stopped", label: `Stopped at ${stop.stepTitle}` }
-      : held ? held.person ? { kind: "blocked", label: `"${held.name}" did not get merged. A person decides how this change goes on` } : null
-      : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation)
-        ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
-      : null,
+      : lead?.attention ?? null,
     verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
     steps,
     route: changeRoute(route, path, milestones),
@@ -526,8 +565,8 @@ export function changeView(
     later,
     closedUnmerged,
     lastManualMove: manualMove ? manualMoveView(manualMove, milestones, snapshot.playbook?.revision ?? null) : null,
-    decisionBasis: snapshot.playbook && snapshot.runtime && currentIndex >= 0
-      ? { playbookRevision: snapshot.playbook.revision, passedMilestoneCount: currentIndex }
+    decisionBasis: snapshot.playbook && snapshot.runtime && placedIndex >= 0
+      ? { playbookRevision: snapshot.playbook.revision, passedMilestoneCount: placedIndex }
       : null,
     sessions: changeSessions(snapshot, task.id),
   };

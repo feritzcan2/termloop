@@ -5,6 +5,7 @@ import { formatAgo } from "../model/duration.js";
 import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
+import { LineStates } from "./LineStates.js";
 import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
 export type BoardLayout = "board" | "list";
@@ -104,7 +105,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     </h4>
     {change.attention ? <AttentionNote attention={change.attention} /> : null}
     <div className="card-chips">
-      <VerdictBadge verdict={change.verdict} />
+      {change.lines.length > 1 && !change.closedUnmerged ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} />}
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </div>
     <div className="card-foot">
@@ -135,7 +136,7 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
 
 /** One change as a row of an aligned list; the title link covers the whole
     row. With `showProject` the list mixes Projects, so the row names its
-    Project and step instead of its branch and author. */
+    Project instead of its branch and author. */
 export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean }) {
   const { change, now } = props;
   const pr = change.pullRequest;
@@ -148,9 +149,9 @@ export function ChangeRow(props: { change: ChangeView; now: number; showProject?
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </span>
     {props.showProject
-      ? <span className="row-fact row-minor row-step" title={change.positionTitle}>{change.positionTitle}</span>
+      ? <span className="row-fact row-minor row-step" title={change.positionTitle}>{change.lines.length > 1 ? <LineStates lines={change.lines} /> : change.positionTitle}</span>
       : <>
-        <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>
+        {change.lines.length > 1 ? <span className="row-fact row-lines"><LineStates lines={change.lines} /></span> : <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>}
         <span className="row-fact row-minor">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
       </>}
     <NextActorCell actor={nextActor(change)} />

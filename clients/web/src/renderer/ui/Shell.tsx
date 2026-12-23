@@ -6,6 +6,7 @@ import { routeHref, type Route } from "../state/route.js";
 import type { AccountInfo } from "./AccountPanel.js";
 import { AccountMenu } from "./AccountMenu.js";
 import type { RunFilter } from "../state/runs.js";
+import { FollowChanges } from "./FollowChanges.js";
 import { useMediaQuery } from "./hooks.js";
 import { Glyph, type GlyphName } from "./icons.js";
 
@@ -38,7 +39,7 @@ const AREAS: readonly Readonly<{ id: Area; label: string; glyph: GlyphName }>[] 
 /** What the signed-in person may be offered in the navigation. */
 export type ShellOffers = Readonly<{ addProject: boolean; addAgent: boolean; giveWork: boolean }>;
 
-type PanelControl = Readonly<{ open: boolean; toggle: () => void }>;
+type PanelControl = Readonly<{ open: boolean; narrow: boolean; toggle: () => void }>;
 const PanelContext = createContext<PanelControl | null>(null);
 const PANEL_ID = "area-panel";
 const PANEL_KEY = "termloop-teams.panel";
@@ -55,6 +56,12 @@ export function PanelToggle() {
   return <button type="button" className="icon-button" aria-label={label} title={label} aria-expanded={panel.open} aria-controls={PANEL_ID} onClick={panel.toggle}>
     <Glyph name="panel" />
   </button>;
+}
+
+/** Whether the panel stands beside the page now. A drawer does not. */
+export function usePanelBeside(): boolean {
+  const panel = useContext(PanelContext);
+  return panel !== null && panel.open && !panel.narrow;
 }
 
 function readPanel(): boolean {
@@ -80,7 +87,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
   useEffect(() => { if (narrow && open) panelRef.current?.querySelector<HTMLElement>("a, button")?.focus(); }, [narrow, open]);
 
   const control = useMemo<PanelControl>(() => ({
-    open,
+    open, narrow,
     toggle: () => {
       if (narrow) { setDrawerRoute(open ? null : routeKey); return; }
       setPanelOpen(!open);
@@ -129,7 +136,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
         id={PANEL_ID} ref={panelRef} className="panel" hidden={!open} aria-labelledby={`${PANEL_ID}-title`}
         onKeyDown={(event) => { if (narrow && event.key === "Escape") { event.preventDefault(); setDrawerRoute(null); } }}
       >
-        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} workflowProject={workflowProject?.projectId} />
+        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} narrow={narrow} workflowProject={workflowProject?.projectId} />
       </aside>
       {narrow && open ? <div className="panel-scrim" onClick={control.toggle} /> : null}
       {props.children}
@@ -137,7 +144,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
   </PanelContext.Provider>;
 }
 
-type PanelProps = Readonly<{ area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers; workflowProject: string | undefined }>;
+type PanelProps = Readonly<{ area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers; narrow: boolean; workflowProject: string | undefined }>;
 
 /** What the plus sign at the top of the panel adds, for those who may. */
 function panelOffer({ area, route, offers, workflowProject }: PanelProps): Readonly<{ href: string; label: string; current: boolean }> | null {
@@ -165,7 +172,7 @@ function AreaPanel(props: PanelProps) {
     </header>
     <nav className="side-nav" aria-label={title}>
       {area === "changes" ? <ChangesRows state={state} route={route} model={model} />
-        : area === "workflow" ? <WorkflowRows state={state} route={route} model={model} />
+        : area === "workflow" ? <WorkflowRows state={state} route={route} model={model} follow={!props.narrow} />
           : area === "agents" ? <AgentsRows state={state} route={route} />
             : area === "runs" ? <RunsRows state={state} route={route} model={model} />
               : <SettingsRows state={state} route={route} model={model} />}
@@ -197,14 +204,19 @@ function ChangesRows({ state, route, model }: RowsProps) {
   </>;
 }
 
-function WorkflowRows({ state, route, model }: RowsProps) {
+/** The Projects, and under the open one its changes to follow. In a drawer
+    they are left out: the page has them above the lines. */
+function WorkflowRows({ state, route, model, follow }: RowsProps & Readonly<{ follow: boolean }>) {
+  const open = follow && route.view === "workflow" ? state.snapshot?.projects.find((project) => project.project.id === route.projectId) : undefined;
   const steps = new Map(state.snapshot?.projects.map((project) => [project.project.id, project.playbook?.milestones.length ?? 0]));
   return <>
     <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "workflow", projectId: project.projectId })} glyph="workflow" label={project.name}
       current={currentProject(route) === project.projectId} count={steps.get(project.projectId)} countOf="steps"
-    />}</ProjectRows>
+    >
+      {open?.playbook?.milestones.length && open.project.id === project.projectId ? <FollowChanges key={project.projectId} project={open} taskId={route.view === "workflow" ? route.taskId : undefined} /> : null}
+    </NavRow>}</ProjectRows>
   </>;
 }
 

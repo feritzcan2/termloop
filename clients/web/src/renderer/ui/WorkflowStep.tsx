@@ -1,7 +1,8 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { READS_ONLY_HERE } from "../model/change-model.js";
+import type { CardAnswer } from "../model/line-changes.js";
 import type { FlowChange, FlowRelease } from "../model/flow-changes.js";
-import { addRequest, stepStory, type AddOffer } from "../model/flow-words.js";
+import { addRequest, noRequest, stepStory, type AddOffer } from "../model/flow-words.js";
 import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { routeHref } from "../state/route.js";
@@ -23,6 +24,10 @@ export function StepPanel(props: Readonly<{
   attempts: number | null;
   path: ChangePath;
   projectId: string;
+  /** The change that is followed, and what it got here. */
+  followed: Readonly<{ taskId: string; label: string; answer: CardAnswer }> | null;
+  /** Its line starts by itself. */
+  independent: boolean;
   /** The changes that stand here now. */
   here: readonly FlowChange[];
   /** The release pull requests that lead to the branch it waits for. */
@@ -38,9 +43,11 @@ export function StepPanel(props: Readonly<{
 }>) {
   const { steps, index, agents } = props;
   const step = steps[index]!;
-  const story = stepStory(steps, index, agents, props.attempts, props.path);
-  const facts = stepFacts(steps, index, agents).filter((fact) => !TOLD.has(fact.label));
+  const story = stepStory(steps, index, agents, props.attempts, props.path, props.independent);
+  const facts = stepFacts(steps, index, agents, props.independent).filter((fact) => !TOLD.has(fact.label));
   const quoted = (fact: Fact) => fact.quoted === true || fact.label === "Told to";
+  // What it stands at here is said once, in the list below.
+  const listed = props.here.slice(0, NAMED).some((change) => change.taskId === props.followed?.taskId);
   return <div className="step-panel">
     <p className="step-story">{story.who}</p>
     {props.readingOnly ? <p className="step-note">{READS_ONLY_HERE}</p> : null}
@@ -49,6 +56,11 @@ export function StepPanel(props: Readonly<{
       <div className="no"><dt>{story.unclear === null ? "No" : "Work is missing"}</dt><dd>{story.no}</dd></div>
       {story.unclear === null ? null : <div><dt>The agent cannot tell</dt><dd>{story.unclear}</dd></div>}
     </dl>
+    {props.followed ? <section className="step-followed">
+      <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>: {props.followed.answer.word}</h4>
+      {listed ? null : <>{props.followed.answer.now ? <p>{props.followed.answer.now}</p> : null}
+      {props.followed.answer.text ? <p className="quiet">{props.followed.answer.text}</p> : null}</>}
+    </section> : null}
     <ChangesHere here={props.here} stepId={step.id} projectId={props.projectId} />
     {props.releases.map((release) => <ReleaseCarries key={release.number} release={release} projectId={props.projectId} />)}
     {props.onAsk || props.add ? <div className="step-asks">
@@ -92,11 +104,12 @@ function AddAfter(props: { step: PlaybookMilestoneDto; offers: readonly AddOffer
     <ul>
       {props.offers.map((offer) => <li key={offer.id}><button type="button" onClick={() => props.onRequest(offer.request)}><strong>{offer.name}</strong><span>{offer.hint}</span></button></li>)}
       <li><button type="button" onClick={() => props.onRequest(addRequest(props.step))}>Something else</button></li>
+      <li><button type="button" onClick={() => props.onRequest(noRequest(props.step))}>Something else, after a no</button></li>
     </ul>
   </details>;
 }
 
-/** Every change a release pull request carries; the flow only counts them. */
+/** Every change a release pull request carries; the lines only count them. */
 function ReleaseCarries(props: { release: FlowRelease; projectId: string }) {
   const { release } = props;
   return <section className="step-release">

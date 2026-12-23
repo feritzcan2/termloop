@@ -10,6 +10,7 @@ import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
 import { Unmatched } from "./FlowParts.js";
+import { LineStates } from "./LineStates.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { TerminalsSection } from "./TerminalPanel.js";
@@ -42,7 +43,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         <h2 id="change-title">{change.title}</h2>
         {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
         {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
-        {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
+        {change.stop && !change.closed ? <StoppedNote stop={change.stop} independent={change.independent} now={now} canMove={Boolean(props.decide && change.decisionBasis && change.steps[change.decisionBasis.passedMilestoneCount]?.milestoneId === change.standings.find((standing) => standing.stopped)?.milestoneId)} /> : null}
         {change.closedUnmerged && !change.closed ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
         {change.opened.map((pull) => <p key={pull.label}><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">{pull.label}</a> : pull.label}</strong> <span className="quiet">{pull.standing}</span>{pull.taskId ? <> <a href={routeHref({ view: "change", projectId: change.projectId, taskId: pull.taskId })}>See it here</a></> : null}</p>)}
         {change.openedFor.map((origin) => <p key={`${origin.taskId}:${origin.step}`}>{origin.fix ? "Fixes" : "Follows from"} <a href={routeHref({ view: "change", projectId: change.projectId, taskId: origin.taskId })}>{origin.title}</a> <span className="quiet">at {origin.step}</span></p>)}
@@ -62,7 +63,12 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook steps.</p>
-            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} working={change.verdict === "evaluating" && step.isCurrent && step.gate !== "deterministic"} now={now} onActAgain={props.onActAgain ?? null} />)}</ol>}
+            : change.lines.length < 2 ? <Steps change={change} first={0} end={change.steps.length} now={now} onActAgain={props.onActAgain ?? null} />
+              : change.lines.map(({ line, tone, word }) => <section key={line.key} className="path-line" aria-labelledby={`line-${line.key}`}>
+                <h4 id={`line-${line.key}`}>{line.name} <span>{line.detail}</span></h4>
+                <p className={`line-state tone-${tone}`}><StatusIcon tone={tone} /><span>{word}</span></p>
+                <Steps change={change} first={line.first} end={line.end} now={now} onActAgain={props.onActAgain ?? null} />
+              </section>)}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
             {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
@@ -98,8 +104,8 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         <h3 id="properties-heading" className="properties-title">Properties</h3>
         <dl>
           <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />{change.closedUnmerged ? "Closed, pull request not merged" : "Closed"}</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
-          <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>
-          <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>
+          {change.lines.length > 1 ? <div><dt>Lines</dt><dd><LineStates lines={change.lines} words /></dd></div> : <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>}
+          {change.standings.length > 1 ? null : <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>}
           <div><dt>Agent runs</dt><dd><a href={routeHref({ view: "runs", filter: { taskId: change.taskId } })}>See its runs</a></dd></div>
           {pr ? <>
             <div><dt>Pull request</dt><dd><PullRequestRef pullRequest={pr} />{pr.draft ? <span className="draft-tag">Draft</span> : null}</dd></div>
@@ -165,13 +171,13 @@ const VERDICT_WORDS: Partial<Record<StepView["state"], string>> = { passed: "Pas
 
 /** The walk ended before Done. The reason and evidence are the server's
     record; evidence is untrusted and renders as text. */
-function StoppedNote(props: { stop: StopView; now: number; canMove: boolean }) {
+function StoppedNote(props: { stop: StopView; /** Its other lines go on. */ independent: boolean; now: number; canMove: boolean }) {
   const { stop, now } = props;
   return <div className="stopped-note" role="note" aria-label="Stopped: needs a person">
     <p><StatusIcon tone="stopped" /><strong>Stopped: needs a person</strong> <span className="quiet">{formatAgo(stop.atEpochMs, now)}</span></p>
     <p>{stop.reason}</p>
     {stop.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{stop.evidence}</div> : null}
-    <p className="quiet">{props.canMove ? "Pass the step, send the change back or have it checked again below." : "Nothing happens until an admin moves it."}</p>
+    <p className="quiet">{props.canMove ? "Pass the step, send the change back or have it checked again below." : props.independent ? "Its other lines go on by themselves." : "Nothing happens until an admin moves it."}</p>
   </div>;
 }
 
@@ -202,13 +208,23 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
   </div>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number; onActAgain: ActAgain | null }) {
+/** The steps from `first` up to but not including `end`. */
+function Steps(props: { change: ChangeView; first: number; end: number; now: number; onActAgain: ActAgain | null }) {
+  const { change, first } = props;
+  return <ol className="path" start={first + 1}>{change.steps.slice(first, props.end).map((step, at) => {
+    const standing = change.standings.find((value) => value.index === first + at);
+    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} nested={change.lines.length > 1} />;
+  })}</ol>;
+}
+
+function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Under a line's own heading. */ nested: boolean }) {
   const { step, now } = props;
+  const Heading = props.nested ? "h5" : "h4";
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
     <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
     <div className="path-body">
       <header className="path-head">
-        <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
+        <Heading><span className="path-index">{props.index + 1}.</span> {step.title}</Heading>
         <StepStateBadge state={step.state} />
         <KindBadge kind={step.kind} working={props.working} />
         {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}

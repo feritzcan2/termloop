@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:b4533317c5358cb053840c762e893072bf7f4251bd9da9cd7719c3c28dd429ae";
+    "sha256:26b6fa6aef410669008065dac13b61e793b3a0aa2e089c746338423938c516e4";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2001,6 +2001,8 @@ pub struct WorkflowProposalWorkflowDto {
     pub max_step_entries: Option<u32>,
     #[serde(rename = "changePath", skip_serializing_if = "Option::is_none")]
     pub change_path: Option<PlaybookChangePath>,
+    #[serde(rename = "independentLines", skip_serializing_if = "Option::is_none")]
+    pub independent_lines: Option<bool>,
     pub steps: Vec<PlaybookMilestoneDraftDto>,
 }
 
@@ -9878,6 +9880,43 @@ pub struct PlaybookTaskRouteDto {
     pub last_exit: Option<PlaybookExitTakenDto>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookTaskLineState {
+    #[serde(rename = "notStarted")]
+    NotStarted,
+    #[serde(rename = "at")]
+    At,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "notFollowed")]
+    NotFollowed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTaskLineDto {
+    #[serde(
+        rename = "startMilestoneId",
+        deserialize_with = "deserialize_required_nullable"
+    )]
+    pub start_milestone_id: Option<String>,
+    pub state: PlaybookTaskLineState,
+    #[serde(rename = "milestoneId", skip_serializing_if = "Option::is_none")]
+    pub milestone_id: Option<String>,
+    #[serde(rename = "startedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub started_at_epoch_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTaskLinesDto {
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    pub lines: Vec<PlaybookTaskLineDto>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaybookPipelineDto {
@@ -9904,6 +9943,8 @@ pub struct PlaybookDto {
     pub max_step_entries: Option<u32>,
     #[serde(rename = "changePath", skip_serializing_if = "Option::is_none")]
     pub change_path: Option<PlaybookChangePath>,
+    #[serde(rename = "independentLines", skip_serializing_if = "Option::is_none")]
+    pub independent_lines: Option<bool>,
     #[serde(rename = "updatedAtEpochMs")]
     pub updated_at_epoch_ms: u64,
 }
@@ -10456,6 +10497,8 @@ pub struct PlaybookRuntimeResult {
     pub stopped_tasks: Option<Vec<PlaybookStoppedTaskDto>>,
     #[serde(rename = "taskRoutes", skip_serializing_if = "Option::is_none")]
     pub task_routes: Option<Vec<PlaybookTaskRouteDto>>,
+    #[serde(rename = "taskLines", skip_serializing_if = "Option::is_none")]
+    pub task_lines: Option<Vec<PlaybookTaskLinesDto>>,
     #[serde(rename = "lastManualMoves", skip_serializing_if = "Option::is_none")]
     pub last_manual_moves: Option<Vec<PlaybookManualMoveDto>>,
     #[serde(rename = "stateRevision")]
@@ -10515,6 +10558,8 @@ pub struct PlaybookUpdateParams {
     pub max_step_entries: Option<u32>,
     #[serde(rename = "changePath", skip_serializing_if = "Option::is_none")]
     pub change_path: Option<PlaybookChangePath>,
+    #[serde(rename = "independentLines", skip_serializing_if = "Option::is_none")]
+    pub independent_lines: Option<bool>,
     #[serde(rename = "expectedPlaybookRevision")]
     pub expected_playbook_revision: u64,
     #[serde(rename = "expectedRevision")]
@@ -16928,6 +16973,9 @@ fn validate_workflow_proposal_workflow_dto(value: &Value) -> bool {
         }) && object
             .get("changePath")
             .is_none_or(|field| (validate_playbook_change_path(field) || field.is_null()))
+            && object
+                .get("independentLines")
+                .is_none_or(|field| field.is_boolean())
             && object.get("steps").is_some_and(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 24
@@ -16937,7 +16985,14 @@ fn validate_workflow_proposal_workflow_dto(value: &Value) -> bool {
                 })
             })
             && object.keys().all(|key| {
-                ["name", "maxStepEntries", "changePath", "steps"].contains(&key.as_str())
+                [
+                    "name",
+                    "maxStepEntries",
+                    "changePath",
+                    "independentLines",
+                    "steps",
+                ]
+                .contains(&key.as_str())
             })
     })
 }
@@ -38141,6 +38196,91 @@ fn validate_playbook_task_route_dto(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_task_line_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["notStarted", "at", "done", "stopped", "notFollowed"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_task_line_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("startMilestoneId").is_some_and(|field| {
+            (field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+                || field.is_null())
+        }) && object
+            .get("state")
+            .is_some_and(|field| validate_playbook_task_line_state(field))
+            && object.get("milestoneId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("startedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "startMilestoneId",
+                    "state",
+                    "milestoneId",
+                    "startedAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_task_lines_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("lines").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 25
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_task_line_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["taskId", "lines"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_pipeline_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("name").is_some_and(|field| {
@@ -38219,6 +38359,9 @@ fn validate_playbook_dto(value: &Value) -> bool {
             && object
                 .get("changePath")
                 .is_none_or(|field| validate_playbook_change_path(field))
+            && object
+                .get("independentLines")
+                .is_none_or(|field| field.is_boolean())
             && object.get("updatedAtEpochMs").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -38236,6 +38379,7 @@ fn validate_playbook_dto(value: &Value) -> bool {
                     "watches",
                     "maxStepEntries",
                     "changePath",
+                    "independentLines",
                     "updatedAtEpochMs",
                 ]
                 .contains(&key.as_str())
@@ -39607,6 +39751,14 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                             .all(|item| validate_playbook_task_route_dto(item))
                 })
             })
+            && object.get("taskLines").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_task_lines_dto(item))
+                })
+            })
             && object.get("lastManualMoves").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 512
@@ -39636,6 +39788,7 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                     "doneTaskIds",
                     "stoppedTasks",
                     "taskRoutes",
+                    "taskLines",
                     "lastManualMoves",
                     "stateRevision",
                 ]
@@ -39807,6 +39960,9 @@ fn validate_playbook_update_params(value: &Value) -> bool {
             && object
                 .get("changePath")
                 .is_none_or(|field| (validate_playbook_change_path(field) || field.is_null()))
+            && object
+                .get("independentLines")
+                .is_none_or(|field| field.is_boolean())
             && object.get("expectedPlaybookRevision").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -39829,6 +39985,7 @@ fn validate_playbook_update_params(value: &Value) -> bool {
                     "watches",
                     "maxStepEntries",
                     "changePath",
+                    "independentLines",
                     "expectedPlaybookRevision",
                     "expectedRevision",
                 ]
