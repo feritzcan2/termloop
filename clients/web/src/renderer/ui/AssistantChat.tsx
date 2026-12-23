@@ -1,0 +1,118 @@
+import { useEffect, useId, useRef } from "react";
+import type { WorkflowAssistantDto, WorkflowAssistantMessageDto, WorkflowAssistantTurnDto } from "@termloop/contract/current";
+import { messageAuthor, proposalStanding, turnFailure, turnNeedsRuntimes, turnRuns } from "../model/assistant-model.js";
+import { cleanLine, cleanText } from "../model/untrusted.js";
+import { routeHref } from "../state/route.js";
+import { MESSAGE_MAX_BYTES } from "../state/workflow.js";
+import { Elapsed, type Loaded } from "./parts.js";
+
+/** The message being written. Null for someone who may only read. */
+export type Composer = Readonly<{
+  text: string;
+  /** What the message is about, as its name. */
+  subject: string | null;
+  /** Counts up when the box should take the focus. */
+  focus: number;
+  disabled: boolean;
+  onText: (text: string) => void;
+  onExample: (text: string) => void;
+  onDropSubject: () => void;
+  onSend: () => void;
+  onCancel: (turnId: string) => void;
+  onSendAgain: (message: WorkflowAssistantMessageDto) => void;
+  onClear: () => void;
+}>;
+
+/** The conversation in which a workflow is changed. */
+export function AssistantChat(props: { conversation: Loaded<WorkflowAssistantDto>; composer: Composer | null; examples: readonly string[]; error: string | null; now: number }) {
+  const { conversation, composer, now } = props;
+  const assistant = conversation.kind === "ready" ? conversation.value : null;
+  const messages = assistant?.messages ?? [];
+  const running = turnRuns(assistant?.turn);
+  const log = useRef<HTMLDivElement>(null);
+  // The newest is at the bottom, where the box is.
+  useEffect(() => { log.current?.scrollTo?.({ top: log.current.scrollHeight }); }, [messages.length, assistant?.turn?.state]);
+  return <section className="chat" aria-labelledby="assistant-title">
+    <header>
+      <h3 id="assistant-title">Assistant</h3>
+      {composer && messages.length && !running ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={composer.onClear}>Clear</button> : null}
+    </header>
+    <div className="chat-log" ref={log} role="log" aria-label="Conversation" tabIndex={0}>
+      {conversation.kind === "loading" ? <p className="quiet">Loading…</p> : null}
+      {conversation.kind === "failed" ? <p className="access-error" role="alert">{conversation.message}</p> : null}
+      {assistant && !messages.length ? composer
+        ? <div className="chat-start">
+          <p>Say what should happen to a pull request. You see the change before it is applied.</p>
+          <ul>{props.examples.map((example) => <li key={example}><button type="button" onClick={() => composer.onExample(example)}>{example}</button></li>)}</ul>
+        </div>
+        : <p className="quiet">Nobody has asked for a change yet.</p> : null}
+      {messages.map((message) => <Message key={message.id} message={message} assistant={assistant!} now={now} />)}
+      {assistant?.turn ? <Turn turn={assistant.turn} message={messages.find((message) => message.id === assistant.turn!.messageId)} composer={composer} /> : null}
+    </div>
+    {composer ? <Box composer={composer} running={running} error={props.error} /> : <p className="chat-viewer">Only an admin can ask for changes.</p>}
+  </section>;
+}
+
+function Message(props: { message: WorkflowAssistantMessageDto; assistant: WorkflowAssistantDto; now: number }) {
+  const { message, assistant } = props;
+  const proposal = message.proposalId && assistant.proposal?.id === message.proposalId ? assistant.proposal : null;
+  return <article className={`message from-${message.author}`}>
+    <p className="message-head"><strong>{messageAuthor(message)}</strong><Elapsed since={message.sentAtEpochMs} now={props.now} /></p>
+    {message.subject ? <p className="message-about">About {cleanLine(message.subject.name, 120)}</p> : null}
+    <p className="message-text">{cleanText(message.text, 9_000)}</p>
+    {proposal ? <p className="message-proposal"><strong>{cleanLine(proposal.title, 200)}</strong><span>{proposalStanding(proposal)}</span></p>
+      : message.proposalId ? <p className="message-proposal"><span>Earlier proposal, replaced</span></p> : null}
+  </article>;
+}
+
+function Turn(props: { turn: WorkflowAssistantTurnDto; message: WorkflowAssistantMessageDto | undefined; composer: Composer | null }) {
+  const { turn, message, composer } = props;
+  if (turnRuns(turn)) return <div className="turn" role="status">
+    <span className="spinner" aria-hidden="true" />
+    <span>{turn.state === "waiting" ? "Waiting: other agents are using the server" : "Reading the workflow and the repository"}</span>
+    {composer ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onCancel(turn.id)}>Cancel</button> : null}
+  </div>;
+  const failure = turnFailure(turn);
+  if (!failure) return null;
+  return <div className="turn" role={turn.state === "failed" ? "alert" : "status"}>
+    <span className={`status-dot${turn.state === "failed" ? " failed" : ""}`} />
+    <span>{failure}{turnNeedsRuntimes(turn) ? <> <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></> : null}</span>
+    {composer && message ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onSendAgain(message)}>Send again</button> : null}
+  </div>;
+}
+
+function Box(props: { composer: Composer; running: boolean; error: string | null }) {
+  const { composer, running } = props;
+  const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!composer.focus) return;
+    // After the page took the focus for itself on a new route.
+    const timer = setTimeout(() => {
+      const field = box.current;
+      field?.focus();
+      field?.setSelectionRange(field.value.length, field.value.length);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [composer.focus]);
+  const over = new TextEncoder().encode(composer.text.trim()).length > MESSAGE_MAX_BYTES;
+  const blocked = composer.disabled || running || over || !composer.text.trim();
+  return <form className="chat-box" onSubmit={(event) => { event.preventDefault(); if (!blocked) composer.onSend(); }}>
+    {props.error ? <p className="access-error" role="alert">{props.error}</p> : null}
+    {composer.subject ? <p className="chat-subject"><span>About <strong>{composer.subject}</strong></span><button type="button" className="link-button" onClick={composer.onDropSubject}>Remove</button></p> : null}
+    <label className="visually-hidden" htmlFor={id}>Message to the assistant</label>
+    <textarea
+      id={id} ref={box} rows={3} value={composer.text} placeholder="What should change?" aria-invalid={over || undefined}
+      onChange={(event) => composer.onText(event.target.value)}
+      onKeyDown={(event) => {
+        // Escape would leave the page.
+        if (event.key === "Escape") { event.preventDefault(); event.currentTarget.blur(); }
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!blocked) composer.onSend(); }
+      }}
+    />
+    <div className="chat-send">
+      <span className={`field-hint${over ? " over" : ""}`}>{over ? "This message is too long." : "Everyone on this server can read it"}</span>
+      <button type="submit" className="button" disabled={blocked}>Send</button>
+    </div>
+  </form>;
+}

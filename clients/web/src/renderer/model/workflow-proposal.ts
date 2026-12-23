@@ -1,0 +1,162 @@
+import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { permissionLabel } from "./team-model.js";
+import { cleanLine } from "./untrusted.js";
+import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
+import { stepComment } from "./workflow-actions.js";
+import { stepName, yesTarget } from "./workflow-exits.js";
+
+export type ChangeMark = "added" | "changed" | "removed";
+
+export const MARK_WORDS: Record<ChangeMark, string> = { added: "Added", changed: "Changed", removed: "Removed" };
+
+/** One thing a proposal changes, with everything it says about it. */
+export type ProposalChange = Readonly<{
+  key: string;
+  mark: ChangeMark;
+  what: "Step" | "Job" | "Agent" | "Workflow";
+  title: string;
+  /** `before` only where something else was there. */
+  facts: readonly (Fact & Readonly<{ before?: string }>)[];
+}>;
+
+/** A proposal drawn on the workflow it would change. */
+export type ProposedFlow = Readonly<{
+  /** The workflow once it is applied. */
+  playbook: PlaybookDto;
+  /** Its steps, and the removed ones where they were. Every exit that would
+      depend on the order names its step. */
+  drawn: readonly PlaybookMilestoneDto[];
+  marks: ReadonlyMap<string, ChangeMark>;
+  /** `<step>:yes` and `<step>:no` for answers that lead somewhere new, or do
+      something new on the way. */
+  newExits: ReadonlySet<string>;
+}>;
+
+/** What the proposal is compared with. */
+export type ProposalBase = Readonly<{ projectId: string; playbook: PlaybookDto | null; agents: readonly TeamAgentDto[]; jobs: readonly PlaybookJobDto[] }>;
+
+function differing(before: readonly Fact[], after: readonly Fact[]): (Fact & { before?: string })[] {
+  const old = new Map(before.map((fact) => [fact.label, fact]));
+  const kept = new Set(after.map((fact) => fact.label));
+  return [
+    ...after.flatMap((fact) => {
+      const known = old.get(fact.label);
+      return known?.text === fact.text ? [] : [known ? { ...fact, before: known.text } : fact];
+    }),
+    ...before.filter((fact) => !kept.has(fact.label)).map((fact) => ({ ...fact, text: "", before: fact.text })),
+  ];
+}
+
+export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase): ProposedFlow | null {
+  const { workflow } = proposal.content;
+  if (!workflow) return null;
+  const before = base.playbook?.milestones ?? [];
+  const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({
+    ...step, routineId: before.find((old) => old.id === step.id)?.routineId ?? "", agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}),
+  }));
+  const playbook: PlaybookDto = {
+    ...base.playbook ?? { projectId: base.projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: 0 },
+    activePipelineName: workflow.name, milestones: steps, ...(workflow.maxStepEntries === null ? {} : { maxStepEntries: workflow.maxStepEntries }),
+  };
+
+  const agents = agentsAfter(proposal, base.agents);
+  const drawn: PlaybookMilestoneDto[] = steps.map((step, index) => {
+    const yes = yesTarget(steps, index);
+    return { ...step, onYes: yes.kind === "step" ? { kind: "goTo", milestoneId: steps[yes.index]!.id } : step.onYes ?? { kind: "done" } };
+  });
+  const marks = new Map<string, ChangeMark>();
+  const newExits = new Set<string>();
+  before.forEach((old, index) => {
+    if (steps.some((step) => step.id === old.id)) return;
+    marks.set(old.id, "removed");
+    const { onYes: _yes, onNo: _no, onYesActions: _yesActions, onNoActions: _noActions, fixerTeamAgentId: _fixer, ...bare } = old;
+    drawn.splice(drawn.findIndex((step) => step.id === before[index - 1]?.id) + 1, 0, bare);
+  });
+  steps.forEach((step, index) => {
+    const at = before.findIndex((old) => old.id === step.id);
+    if (at < 0) { marks.set(step.id, "added"); newExits.add(`${step.id}:yes`).add(`${step.id}:no`); return; }
+    if (stepChanges(before, at, steps, index, base.agents, agents).length) marks.set(step.id, "changed");
+    if (leadsTo(before, at) !== leadsTo(steps, index)) newExits.add(`${step.id}:yes`);
+    const old = before[at]!;
+    const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null, stepComment(value, "no")]);
+    if (did(old) !== did(step)) newExits.add(`${step.id}:no`);
+    if (stepComment(old, "yes") !== stepComment(step, "yes")) newExits.add(`${step.id}:yes`);
+  });
+  return { playbook, drawn, marks, newExits };
+}
+
+/** Which step a yes leads to, by id, so a mere renumbering is no change. */
+function leadsTo(steps: readonly PlaybookMilestoneDto[], index: number): string {
+  const target = yesTarget(steps, index);
+  return target.kind === "step" ? steps[target.index]!.id : target.kind;
+}
+
+function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDto[]): readonly Pick<TeamAgentDto, "id" | "name">[] {
+  return [...proposal.content.teamAgents ?? [], ...agents];
+}
+
+function stepChanges(before: readonly PlaybookMilestoneDto[], at: number, steps: readonly PlaybookMilestoneDto[], index: number, agents: readonly TeamAgentDto[], agentsThen: ReturnType<typeof agentsAfter>) {
+  // Compared without the numbers of the steps, which also move when a step
+  // before them is added.
+  const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/^(to )?\d+ · /, "$1") });
+  const changed = differing(numbered(before, at, agents), numbered(steps, index, agentsThen));
+  // A step that goes on to whatever comes next did not change itself.
+  return before[at]!.onYes || steps[index]!.onYes ? changed : changed.filter((fact) => fact.label !== "If yes");
+}
+
+/** Everything the proposal contains, in the order it is read. */
+export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBase): ProposalChange[] {
+  const { workflow, jobs = [], removedJobIds = [], teamAgents = [] } = proposal.content;
+  const names = agentsAfter(proposal, base.agents);
+  const flow = proposedFlow(proposal, base);
+  const before = base.playbook?.milestones ?? [];
+  const changes: ProposalChange[] = [];
+  const put = (what: ProposalChange["what"], id: string, title: string, mark: ChangeMark, facts: ProposalChange["facts"]) => changes.push({ key: `${what}:${id}`, what, title, mark, facts });
+
+  for (const step of flow?.drawn ?? []) {
+    const mark = flow!.marks.get(step.id);
+    if (!mark) continue;
+    const steps = flow!.playbook.milestones;
+    const [at, index] = [before.findIndex((old) => old.id === step.id), steps.findIndex((other) => other.id === step.id)];
+    const facts = mark === "added" ? [{ label: "Comes", text: index ? `after ${stepName(steps[index - 1]!)}` : "first" }, ...stepFacts(steps, index, names)] : mark === "removed" ? [] : stepChanges(before, at, steps, index, base.agents, names);
+    // The title is no fact of its own.
+    const renamed = mark === "changed" && before[at]!.title !== step.title;
+    put("Step", step.id, stepName(step), mark, renamed ? [{ label: "Name", text: stepName(step), before: stepName(before[at]!) }, ...facts] : facts);
+  }
+  if (workflow && flow) {
+    const facts: (Fact & { before?: string })[] = [];
+    const [was, is] = [base.playbook?.maxStepEntries ?? STEP_ENTRIES_DEFAULT, workflow.maxStepEntries ?? STEP_ENTRIES_DEFAULT];
+    if (was !== is) facts.push({ label: "A step is entered at most", text: times(is), before: times(was) });
+    const common = (steps: readonly PlaybookMilestoneDto[], others: readonly PlaybookMilestoneDto[]) => steps.filter((step) => others.some((other) => other.id === step.id));
+    const [order, now] = [common(before, flow.playbook.milestones), common(flow.playbook.milestones, before)];
+    if (order.some((step, index) => step.id !== now[index]!.id)) facts.push({ label: "Order", text: now.map(stepName).join(", "), before: order.map(stepName).join(", ") });
+    if (!base.playbook) put("Workflow", "workflow", cleanLine(workflow.name, 120), "added", facts);
+    else if (facts.length) put("Workflow", "workflow", "The whole workflow", "changed", facts);
+  }
+  for (const agent of teamAgents) {
+    const old = base.agents.find((value) => value.id === agent.id);
+    const facts = old ? differing([{ label: "Name", text: cleanLine(old.name, 80) }, ...agentFacts(old)], [{ label: "Name", text: cleanLine(agent.name, 80) }, ...agentFacts(agent)]) : agentFacts(agent);
+    put("Agent", agent.id, cleanLine(agent.name, 80), old ? "changed" : "added", facts);
+  }
+  for (const job of jobs) {
+    const old = base.jobs.find((value) => value.id === job.id);
+    const facts = old ? differing([{ label: "Name", text: cleanLine(old.name, 80) }, ...jobFacts(old, base.agents)], [{ label: "Name", text: cleanLine(job.name, 80) }, ...jobFacts(job, names)]) : jobFacts(job, names);
+    put("Job", job.id, cleanLine(job.name, 80), old ? "changed" : "added", facts);
+  }
+  for (const id of removedJobIds) put("Job", id, cleanLine(base.jobs.find((job) => job.id === id)?.name ?? id, 80), "removed", []);
+  return changes;
+}
+
+function times(count: number): string {
+  return `${count} ${count === 1 ? "time" : "times"} by one change`;
+}
+
+/** What must not be overlooked before applying, one line each. */
+export function attentionLabel(attention: WorkflowProposalAttentionDto): string {
+  if (attention.kind === "publicComment") {
+    return `Comments in public on the pull request when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}.`;
+  }
+  const name = cleanLine(attention.teamAgentName, 80) || "An agent";
+  const may = attention.to === "write" ? "write code and have it pushed to pull requests" : "run commands on a pull request's code";
+  return attention.from ? `${name} may now ${may}. Before: ${permissionLabel(attention.from)}.` : `New agent ${name} may ${may}.`;
+}

@@ -8,16 +8,13 @@ import type { TeamPort, TeamResult } from "../../state/team.js";
 /** The Team pages' one read open to a viewer. */
 export const TEAM_READ_METHODS = ["agent.capabilityList"] as const;
 
-/** The Team pages' other methods, kept apart from the dashboard's reads and
-    its other writes so no list widens another. Only a connection the daemon
+/** The Team pages' other reads, kept apart from the dashboard's own so no
+    list widens another. Only a connection the daemon
     reported as full scope sends any of them, and the daemon refuses every
     one for a read-only device. */
 export const TEAM_ADMIN_METHODS = [
   "agent.authStatusList",
   "playbook.evaluationHistory",
-  "teamAgent.create",
-  "teamAgent.update",
-  "teamAgent.delete",
 ] as const;
 
 export type TeamMethod = (typeof TEAM_READ_METHODS)[number] | (typeof TEAM_ADMIN_METHODS)[number];
@@ -46,24 +43,20 @@ function send<M extends TeamMethod>(live: Live, method: M, params: ParamsFor<M>)
     : Promise.reject(new TeamRefused(method));
 }
 
-/** What a refused call means for the person. The daemon's own message for a
-    refused agent edit is fixed copy written for them. */
-function teamFailure(error: unknown, what: string): Readonly<{ ok: false; message: string; conflict?: boolean }> {
+/** What a refused call means for the person. */
+function teamFailure(error: unknown, what: string): Readonly<{ ok: false; message: string }> {
   if (error instanceof TeamRefused) return { ok: false, message: "This device can only view." };
   if (error instanceof TermLoopControlError) {
     if (error.code === "capabilityDenied") return { ok: false, message: "The server does not allow this device to do that." };
-    if (error.code === "conflict") return { ok: false, conflict: true, message: "Someone changed the agents meanwhile. Nothing was saved." };
-    if (error.code === "notFound") return { ok: false, message: "The server no longer has this agent." };
-    if (error.code === undefined || error.code === "serviceBusy") return { ok: false, message: "The server did not answer. Check the agent before trying again." };
+    if (error.code === undefined || error.code === "serviceBusy") return { ok: false, message: "The server did not answer." };
     const detail = cleanLine(error.message, 600);
     return { ok: false, message: detail ? `${what} failed: ${detail}` : `${what} failed.` };
   }
   return { ok: false, message: `${what} could not be sent.` };
 }
 
-/** The Team port on one live connection. `onChanged` asks the dashboard to
-    reload after a write, or after one lost to a newer list. */
-export function daemonTeam(current: () => Live | null, onChanged: () => void): TeamPort {
+/** The Team port on one live connection. */
+export function daemonTeam(current: () => Live | null): TeamPort {
   const attempt = async <T>(what: string, run: (live: Live) => Promise<T>): Promise<TeamResult<T>> => {
     const live = current();
     if (!live) return { ok: false, message: "Not connected to the TermLoop server." };
@@ -72,11 +65,6 @@ export function daemonTeam(current: () => Live | null, onChanged: () => void): T
     } catch (error) {
       return teamFailure(error, what);
     }
-  };
-  const write = async <T>(what: string, run: (live: Live) => Promise<T>): Promise<TeamResult<T>> => {
-    const result = await attempt(what, run);
-    onChanged();
-    return result;
   };
   return {
     runtimes: () => attempt("Reading the agent programs", async (live) => {
@@ -91,13 +79,6 @@ export function daemonTeam(current: () => Live | null, onChanged: () => void): T
       const entries = [];
       for (const projectId of projectIds) entries.push(...(await send(live, "playbook.evaluationHistory", { projectId })).entries);
       return entries.sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
-    }),
-    save: (id, draft, expectedRevision) => write("Saving the agent", (live) => id === null
-      ? send(live, "teamAgent.create", { ...draft, expectedRevision })
-      : send(live, "teamAgent.update", { id, ...draft, expectedRevision })),
-    remove: (id, expectedRevision) => write("Deleting the agent", async (live) => {
-      await send(live, "teamAgent.delete", { id, expectedRevision });
-      return null;
     }),
   };
 }

@@ -12,6 +12,8 @@ describe("routes", () => {
     { view: "board", projectId: "p1", attentionOnly: true, layout: "list" },
     { view: "projectSettings", projectId: "proj payments/ü" },
     { view: "workflow", projectId: "proj payments/ü" },
+    { view: "workflow", projectId: "p1", ask: "new-agent" },
+    { view: "workflow", projectId: "p1", ask: { kind: "teamAgent", id: "agent/ü:1&x" } },
     { view: "change", projectId: "proj-payments", taskId: "task/with?odd#chars" },
   ])("round-trips %j", (route) => {
     expect(parseRoute(routeHref(route))).toEqual(route);
@@ -21,6 +23,10 @@ describe("routes", () => {
     expect(parseRoute("")).toEqual({ view: "overview" });
     expect(parseRoute("#/nope")).toEqual({ view: "overview" });
     expect(parseRoute("#/projects/%E0%A4%A")).toEqual({ view: "overview" });
+  });
+
+  it("asks about nothing it does not know", () => {
+    for (const query of ["ask=", "ask=step:", "ask=secret:x", "ask=step:%E0%A4%A"]) expect(parseRoute(`#/projects/p1/workflow?${query}`)).toEqual({ view: "workflow", projectId: "p1" });
   });
 
   it("falls back to the board for an unknown sub-path", () => {

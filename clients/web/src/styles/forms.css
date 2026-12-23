@@ -27,8 +27,6 @@ input:is([type="checkbox"], [type="radio"]) { width: 1rem; height: 1rem; margin:
 .setup-option input { flex: none; margin-top: .1786rem; }
 .setup-template > span { display: grid; }
 :is(.setup-selects, .access-form) .setup-select { width: 100%; }
-.workflow-tools select.setup-select { height: var(--control-height); padding: 0 1.7143rem 0 .6429rem; }
-.field-hint + .step-agents { margin-top: .5714rem; }
 .setup-selects { display: grid; grid-template-columns: 11rem minmax(0, 18rem); gap: .5714rem 1rem; align-items: center; }
 .setup-selects-hint { grid-column: 1 / -1; }
 .setup-command { font-family: var(--font-mono); font-size: .92em; color: var(--foreground); overflow-wrap: anywhere; }

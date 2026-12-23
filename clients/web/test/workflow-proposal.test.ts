@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { PlaybookDto, WorkflowProposalContentDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { attentionLabel, proposalChanges, proposedFlow, type ProposalBase } from "../src/renderer/model/workflow-proposal.js";
+import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { FIXTURE_JOBS, fixtureProposal } from "../src/renderer/transport/fixture/fixture-workflow.js";
+
+const SNAPSHOT = demoSnapshot(Date.UTC(2026, 11, 22, 12, 0));
+const PLAYBOOK: PlaybookDto = SNAPSHOT.projects.find((value) => value.project.id === "proj-payments")!.playbook!;
+const BASE: ProposalBase = { projectId: "proj-payments", playbook: PLAYBOOK, agents: SNAPSHOT.teamAgents!.agents, jobs: FIXTURE_JOBS };
+const DRAFTS = PLAYBOOK.milestones.map(({ routineId: _routine, ...step }) => step);
+const [REVIEW, MERGED, DEV] = DRAFTS;
+
+const proposal = (content: WorkflowProposalContentDto): WorkflowProposalDto => ({ id: "x", title: "x", state: "open", movedOn: false, attention: [], content });
+const workflow = (steps: typeof DRAFTS, maxStepEntries: number | null = PLAYBOOK.maxStepEntries ?? null) => proposal({ workflow: { name: PLAYBOOK.activePipelineName, maxStepEntries, steps } });
+const told = (value: WorkflowProposalDto, base = BASE) => proposalChanges(value, base).map((change) => `${change.mark} ${change.what} ${change.title}`);
+
+describe("what a proposal changes", () => {
+  it("is nothing when it says what is there", () => {
+    expect(told(workflow(DRAFTS))).toEqual([]);
+    expect([...proposedFlow(workflow(DRAFTS), BASE)!.newExits]).toEqual([]);
+  });
+
+  it("is only the new step when one is put in between", () => {
+    const value = fixtureProposal(PLAYBOOK);
+    expect(told(value)).toEqual(["added Step Tests cover the change?", "added Agent Test Writer"]);
+    const flow = proposedFlow(value, BASE)!;
+    // The line that now leads to it is new; the step it leaves did not change.
+    expect([...flow.newExits].sort()).toEqual([`${REVIEW!.id}:yes`, "tests-cover:no", "tests-cover:yes"]);
+    const facts = proposalChanges(value, BASE)[0]!.facts;
+    expect(facts[0]).toEqual({ label: "Comes", text: "after PR review" });
+    expect(facts.find((fact) => fact.label === "Told to")!.text).toBe(FIXTURE_JOBS.find((job) => job.id === "write-missing-tests")!.instructions);
+  });
+
+  it("tells every changed fact of a step with what was there", () => {
+    const value = workflow([{ ...REVIEW!, title: "Review", completeWhen: "New question.", retryDelaySeconds: 3_600, onNo: { kind: "stop" }, onNoActions: [{ kind: "comment", text: "Look." }] }, ...DRAFTS.slice(1)]);
+    const [change] = proposalChanges(value, BASE);
+    expect(change).toMatchObject({ mark: "changed", title: "Review" });
+    expect(change!.facts.map((fact) => [fact.label, fact.before === undefined ? "new" : "was"])).toEqual([["Name", "was"], ["Question", "was"], ["Comments on no", "new"], ["If no", "was"], ["Asks again after", "new"]]);
+    expect(proposedFlow(value, BASE)!.newExits.has(`${REVIEW!.id}:no`)).toBe(true);
+  });
+
+  it("keeps a removed step in its place, and leads past it", () => {
+    const flow = proposedFlow(workflow(DRAFTS.filter((step) => step !== DEV)), BASE)!;
+    expect(flow.drawn.map((step) => step.id)).toEqual(DRAFTS.map((step) => step.id));
+    expect(flow.playbook.milestones).toHaveLength(DRAFTS.length - 1);
+    expect([...flow.marks]).toEqual([[DEV!.id, "removed"]]);
+    expect(flow.drawn[1]!.onYes).toEqual({ kind: "goTo", milestoneId: DRAFTS[3]!.id });
+  });
+
+  it("tells a new order and limit", () => {
+    const [change] = proposalChanges(workflow([MERGED!, REVIEW!, ...DRAFTS.slice(2)], 1), BASE).filter((value) => value.what === "Workflow");
+    expect(change!.facts.map((fact) => fact.label)).toEqual(["A step is entered at most", "Order"]);
+  });
+
+  it("tells changed agents and Jobs, and removed Jobs", () => {
+    const agent = BASE.agents.find((value) => value.id === "pr-reviewer")!;
+    const job = FIXTURE_JOBS.find((value) => value.id === "job-release-note")!;
+    const value = proposal({ teamAgents: [{ ...agent, permission: "run" }], jobs: [{ ...job, question: "Other." }], removedJobIds: ["job-release-note"] });
+    expect(told(value)).toEqual(["changed Agent PR Reviewer", "changed Job Release note written", "removed Job Release note written"]);
+    expect(proposalChanges(value, BASE)[0]!.facts).toEqual([{ label: "Permission", text: "Run commands", before: "Read only" }]);
+    expect(proposedFlow(value, BASE)).toBeNull();
+  });
+
+  it("is a whole workflow where there is none", () => {
+    expect(told(workflow(DRAFTS.slice(0, 1)), { ...BASE, playbook: null })).toEqual(["added Step PR review", `added Workflow ${PLAYBOOK.activePipelineName}`]);
+  });
+
+  it("carries no control characters of what an agent wrote", () => {
+    const value = workflow([{ ...REVIEW!, title: "Ev\u202eil", completeWhen: "a\u202eb" }, ...DRAFTS.slice(1)]);
+    expect(JSON.stringify(proposalChanges(value, BASE))).not.toContain("\u202e");
+  });
+});
+
+describe("what must not be overlooked", () => {
+  it("names the permission before and after, and a public comment's answer", () => {
+    expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", from: "read", to: "write" })).toBe("Mender may now write code and have it pushed to pull requests. Before: Read only.");
+    expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", to: "run" })).toBe("New agent Mender may run commands on a pull request's code.");
+    expect(attentionLabel({ kind: "publicComment", milestoneId: "a", milestoneTitle: "Review", answer: "no", text: "x" })).toBe("Comments in public on the pull request when \"Review\" is answered no.");
+  });
+});

@@ -1,20 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { TermLoopControlError, type PlaybookCheckDto, type PlaybookDto, type PlaybookMilestoneDto } from "@termloop/contract/current";
+import { TermLoopControlError, type PlaybookMilestoneDto, type WorkflowAssistantResult } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
 import { projectBoard, findChange } from "../src/renderer/model/board-model.js";
 import { decisionChoices } from "../src/renderer/model/decision-plan.js";
-import { addStep, applyCheck, askOwnQuestion, chooseExit, chooseStepEntries, exitChoice, moveStep, removeStep, stepCheck, workflowProblems, writeBaseBranch, writeQuestion } from "../src/renderer/model/workflow-draft.js";
-import { commentProblem, COMMENT_MAX_BYTES, writeComment } from "../src/renderer/model/workflow-actions.js";
-import { exitProblems, noTarget, yesTarget } from "../src/renderer/model/workflow-exits.js";
+import { noTarget, yesTarget } from "../src/renderer/model/workflow-exits.js";
 import { flowLayout, flowLinePaths, ownPoints, type FlowBox, type FlowLayout } from "../src/renderer/model/workflow-flow.js";
 import { passedMilestoneCount, type ConnectionIdentity } from "../src/renderer/state/decision.js";
-import { PLAYBOOK_CHANGED } from "../src/renderer/state/step-agents.js";
-import { daemonWorkflow } from "../src/renderer/transport/daemon/workflow.js";
+import { daemonWorkflow, WORKFLOW_ADMIN_METHODS, WORKFLOW_READ_METHODS, workflowAllowed } from "../src/renderer/transport/daemon/workflow.js";
 import { milestone, projectSnapshot, type ChangeSpec, type MilestoneSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
 import { applyFixtureDecision } from "../src/renderer/transport/fixture/fixture-decide.js";
 import { FIXTURE_ADMIN } from "../src/renderer/transport/fixture/fixture-data.js";
 import { ControlFailure } from "./fake-access-server.js";
-import { CHECK_STEP, FULL } from "./full-playbook.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
 const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { deviceId: "a".repeat(32), deviceName: "Ayşe" } };
@@ -22,34 +18,6 @@ const VIEWER: ConnectionIdentity = { origin: "device", scope: "readOnly", device
 
 const goTo = (milestoneId: string) => ({ kind: "goTo" as const, milestoneId });
 const steps = (...specs: Omit<MilestoneSpec, "title">[]): PlaybookMilestoneDto[] => specs.map((spec) => milestone({ title: spec.id.toUpperCase(), ...spec }));
-const playbook = (...specs: Omit<MilestoneSpec, "title">[]): PlaybookDto => ({ projectId: "p", revision: 6, activePipelineName: "Ship", milestones: steps(...specs), savedPipelines: [], updatedAtEpochMs: NOW });
-
-describe("what keeps steps from being walked, by the server's rules", () => {
-  it("accepts any order without exits, and exits that all reach done", () => {
-    expect(exitProblems(steps({ id: "a" }, { id: "b" }))).toEqual([]);
-    expect(exitProblems([])).toEqual([]);
-    expect(exitProblems(steps({ id: "a", onNo: { kind: "stop" } }, { id: "b", onNo: goTo("a") }, { id: "c", onYes: { kind: "done" } }))).toEqual([]);
-  });
-
-  it("names every exit to a missing step or to its own step", () => {
-    expect(exitProblems(steps({ id: "a", onYes: goTo("gone"), onNo: goTo("a") }, { id: "b", onNo: goTo("gone") }))).toEqual([
-      { problem: "unknownStep", milestoneId: "a", answer: "yes" },
-      { problem: "sameStep", milestoneId: "a", answer: "no" },
-      { problem: "unknownStep", milestoneId: "b", answer: "no" },
-    ]);
-  });
-
-  it("names a step nothing leads to, and one that never reaches done", () => {
-    expect(exitProblems(steps({ id: "a", onYes: goTo("c") }, { id: "b" }, { id: "c" }))).toEqual([{ problem: "unreachable", milestoneId: "b" }]);
-    expect(exitProblems(steps({ id: "a", onNo: goTo("c") }, { id: "b", onYes: { kind: "done" } }, { id: "c", onYes: goTo("d") }, { id: "d", onYes: goTo("c") }))).toEqual([
-      { problem: "neverDone", milestoneId: "c" }, { problem: "neverDone", milestoneId: "d" },
-    ]);
-    // A send-back rule is a way to an earlier step too.
-    const back = steps({ id: "a", onYes: goTo("c") }, { id: "b" }, { id: "c" });
-    back[2] = { ...back[2]!, rewind: { toMilestoneId: "b", when: "x", maxTimes: 1 } };
-    expect(exitProblems(back)).toEqual([]);
-  });
-});
 
 describe("the flow", () => {
   type Rect = Readonly<{ left: number; right: number; top: number; bottom: number }>;
@@ -97,7 +65,6 @@ describe("the flow", () => {
       expectClean(flow);
       expect(drawn(flow)).toEqual([]);
       expect(flow.lines).toHaveLength(count + 1);
-      expect(flow.gaps).toHaveLength(count + 1);
       expect(flow.stopped).toBeNull();
       const middles = [flow.start, ...flow.steps, flow.done].map((box) => box.y + box.height / 2);
       expect(new Set(middles).size).toBe(1);
@@ -186,6 +153,14 @@ describe("the flow", () => {
     expect(flow.lines.at(-1)!.points[0]!.y).toBe(step.action!.y + step.action!.height);
   });
 
+  it("leads a proposal's exits past a step it removes, which stays on the rail", () => {
+    const flow = flowLayout(steps({ id: "a", onYes: goTo("c") }, { id: "b" }, { id: "c" }), 1000, 0, new Set(["b"]));
+    expectClean(flow);
+    expect(flow.steps).toHaveLength(3);
+    expect(drawn(flow)).toEqual([[0, "yes", "yes"]]);
+    expect(flow.lines.filter((line) => line.kind === "next").map((line) => line.step)).toEqual([null, 0, 1, 2]);
+  });
+
   it("keeps lines off every box and label however the exits cross", () => {
     // A fixed sequence, so a failure can be repeated.
     let seed = 7;
@@ -211,137 +186,74 @@ describe("the flow", () => {
   });
 });
 
-describe("editing a draft", () => {
-  const base = playbook({ id: "a" }, { id: "b", onNo: goTo("a") }, { id: "c" });
-
-  it("keeps an exit to a removed step, and reports it on the step it belongs to", () => {
-    const draft = removeStep(base, "a");
-    expect(exitChoice(draft.milestones[0]!, "no")).toBe("step:a");
-    expect(workflowProblems(draft, [])).toEqual([{ stepId: "b", text: expect.stringContaining("not in this workflow") }]);
-    expect(workflowProblems(chooseExit(draft, "b", "no", "stay"), [])).toEqual([]);
-  });
-
-  it("stores a default exit as none, and the default limit unless another was saved", () => {
-    const stopped = chooseExit(base, "a", "no", "stop");
-    expect(stopped.milestones[0]).toMatchObject({ onNo: { kind: "stop" } });
-    expect(chooseExit(stopped, "a", "no", "stay")).toStrictEqual(base);
-    expect(chooseExit(chooseExit(base, "a", "yes", "step:c"), "a", "yes", "next")).toStrictEqual(base);
-    expect(chooseStepEntries(chooseStepEntries(base, base, 5), base, 3)).toStrictEqual(base);
-    expect(chooseStepEntries(FULL, FULL, 3).maxStepEntries).toBe(3);
-  });
-
-  it("accepts a comment as the server does", () => {
-    for (const text of [null, "Hi @octocat", "{{step}} {{answer}} }}", "a".repeat(COMMENT_MAX_BYTES)]) expect(commentProblem(text)).toBeNull();
-    for (const text of [" ", "{{branch}}", "{{ step }}", "{{step", "é".repeat(1_025)]) expect(commentProblem(text)).not.toBeNull();
-    expect(writeComment(writeComment(base, "a", "yes", "x"), "a", "yes", null)).toStrictEqual(base);
-  });
-
-  it("moves steps, and names an empty step and a send-back rule left behind", () => {
-    expect(moveStep(base, "b", -1).milestones.map((step) => step.id)).toEqual(["b", "a", "c"]);
-    expect(moveStep(base, "a", -1)).toBe(base);
-    expect(workflowProblems(addStep(base, "new"), [])).toEqual([{ stepId: "new", text: "Write the question." }]);
-    expect(addStep(base, "new", 1).milestones.map((step) => step.id)).toEqual(["a", "new", "b", "c"]);
-    const texts = workflowProblems(removeStep(FULL, "pr-review"), []).map((problem) => problem.text);
-    expect(texts.some((text) => text.includes("send-back rule"))).toBe(true);
-    const many = Array.from({ length: 25 }, (_, index) => ({ id: `s${index}` }));
-    expect(workflowProblems(playbook(...many), [])[0]).toMatchObject({ stepId: null });
-  });
-
-  const question: PlaybookCheckDto = { id: "check-1", name: "Docs", kind: "agent", question: "The docs say so.", builtIn: false };
-  const merged: PlaybookCheckDto = { id: "pr-merged", name: "PR is merged", kind: "deterministic", deterministicCheck: { kind: "pullRequestMerged", baseBranch: null }, builtIn: true };
-
-  it("copies a Check into the step, and says when the two differ since", () => {
-    const draft = applyCheck(addStep(base, "new"), "new", question);
-    const step = draft.milestones[3]!;
-    expect(step).toMatchObject({ title: "Docs", checkId: "check-1", completeWhen: "The docs say so.", deterministicCheck: null });
-    expect(stepCheck(step, [question])).toEqual({ kind: "check", check: question, edited: false });
-    expect(stepCheck(step, [{ ...question, question: "Other." }])).toMatchObject({ kind: "check", edited: true });
-    expect(stepCheck(step, [])).toEqual({ kind: "removed" });
-    expect(stepCheck(step, null)).toEqual({ kind: "own" });
-    // Other words are the step's own question.
-    expect(writeQuestion(draft, "new", "Mine.").milestones[3]).not.toHaveProperty("checkId");
-  });
-
-  it("needs no agent for a fact, and makes a fact about another branch the step's own", () => {
-    const agents = { ...base, milestones: base.milestones.map((step) => ({ ...step, teamAgentId: "x", fixerTeamAgentId: "y" })) };
-    const draft = applyCheck(agents, "a", merged);
-    expect(draft.milestones[0]).toMatchObject({ title: "A", checkId: "pr-merged", completeWhen: "Pull request merged.", deterministicCheck: { kind: "pullRequestMerged", baseBranch: null } });
-    expect(draft.milestones[0]).not.toHaveProperty("teamAgentId");
-    expect(draft.milestones[0]).not.toHaveProperty("fixerTeamAgentId");
-    const branch = writeBaseBranch(draft, "a", "main").milestones[0]!;
-    expect(branch).toMatchObject({ completeWhen: "Pull request merged into main.", deterministicCheck: { baseBranch: "main" } });
-    expect(branch).not.toHaveProperty("checkId");
-    expect(workflowProblems(writeBaseBranch(draft, "a", "not a branch"), [])).toEqual([{ stepId: "a", text: "The branch is not a branch name." }]);
-    expect(askOwnQuestion(draft, "a").milestones[0]).toMatchObject({ deterministicCheck: null, completeWhen: "Pull request merged." });
-  });
-});
-
 /** The Workflow port over a connection that answers from `answer`. */
 function port(identity: ConnectionIdentity, answer: (method: string, params: unknown) => unknown) {
   const sent: { method: string; params: unknown }[] = [];
+  let reloads = 0;
   const connection = {
     scope: identity.scope,
     call: async (method: string, params: unknown) => {
       sent.push({ method, params });
       const value = answer(method, params);
-      if (value instanceof ControlFailure) throw new TermLoopControlError(value.message, value.code, undefined, value.playbookExit);
+      if (value instanceof ControlFailure) throw new TermLoopControlError(value.message, value.code, undefined);
       return value;
     },
   } as unknown as ControlConnection;
-  return { workflow: daemonWorkflow(() => ({ connection, identity }), () => undefined), sent };
+  return { workflow: daemonWorkflow(() => ({ connection, identity }), () => { reloads += 1; }), sent, reloads: () => reloads };
 }
 
-describe("saving a workflow", () => {
-  it("sends every field this page does not edit back as it was received", async () => {
-    const { workflow, sent } = port(ADMIN, (method) => method === "playbook.get" ? { playbook: FULL, stateRevision: 40 } : { playbook: { ...FULL, revision: 7 }, stateRevision: 41 });
-    const draft = chooseStepEntries(chooseExit(FULL, "merged", "no", "stop"), FULL, 2);
-    expect(await workflow.save(addStep(draft, "new"))).toMatchObject({ ok: true, playbook: { revision: 7 } });
-    const kept = ({ routineId: _routine, ...rest }: PlaybookMilestoneDto) => rest;
-    expect(sent[1]!.params).toStrictEqual({
-      projectId: "p", activePipelineName: "Ship", activeHours: FULL.activeHours, watches: FULL.watches, maxStepEntries: 2,
-      milestones: [
-        kept(FULL.milestones[0]!), { ...kept(CHECK_STEP), onNo: { kind: "stop" } }, kept(FULL.milestones[2]!),
-        { id: "new", title: "New step", gate: "automatic", retryDelaySeconds: 600, completeWhen: "", whileWaiting: { mode: "off", instructions: "" }, approver: null, deterministicCheck: null, agentReport: "off" },
-      ],
-      savedPipelines: [{ name: "Old", milestones: [kept(FULL.milestones[2]!)] }],
-      expectedPlaybookRevision: 6, expectedRevision: 40,
-    });
-  });
+describe("what the Workflow page sends", () => {
+  const assistant = { projectId: "p", messages: [] };
+  const accepted: WorkflowAssistantResult = { accepted: true, assistant };
 
-  it("says which actions were taken away, for an update that leaves them out keeps them", async () => {
-    const { workflow, sent } = port(ADMIN, (method) => method === "playbook.get" ? { playbook: FULL, stateRevision: 40 } : { playbook: FULL, stateRevision: 41 });
-    await workflow.save(writeComment(writeComment(FULL, "verify", "no", null), "verify", "yes", "Done."));
-    const [review, , verify] = (sent[1]!.params as PlaybookDto).milestones;
-    expect(verify).toMatchObject({ onNoActions: [], onYesActions: [{ kind: "comment", text: "Done." }] });
-    expect(review!.onNoActions).toEqual(FULL.milestones[0]!.onNoActions);
-  });
-
-  it("never overwrites a newer workflow, and passes on which step the server refused", async () => {
-    const newer = port(ADMIN, () => ({ playbook: { ...FULL, revision: 7 }, stateRevision: 40 }));
-    expect(await newer.workflow.save(FULL)).toEqual(PLAYBOOK_CHANGED);
-    expect(newer.sent.map((entry) => entry.method)).toEqual(["playbook.get"]);
-    const refusal = { problem: "neverDone", milestoneId: "verify" } as const;
-    const refused = port(ADMIN, (method) => method === "playbook.get" ? { playbook: FULL, stateRevision: 40 } : new ControlFailure("invalidMessage", "playbook", refusal));
-    expect(await refused.workflow.save(FULL)).toMatchObject({ ok: false, refusal });
-  });
-
-  it("lets a viewer read the Checks and nothing else", async () => {
-    const list = { revision: 3, checks: [] };
-    const { workflow, sent } = port(VIEWER, () => list);
-    expect(await workflow.checks("p")).toEqual({ ok: true, value: list });
-    for (const result of [await workflow.save(FULL), await workflow.saveCheck("p", 3, { name: "x", kind: "agent", question: "y" }), await workflow.deleteCheck("p", 3, "x")]) {
-      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("only view") });
+  it("names no way to write a workflow, a Job or an agent, whoever is signed in", () => {
+    for (const method of WORKFLOW_ADMIN_METHODS) {
+      expect(workflowAllowed(method, "full", ADMIN)).toBe(true);
+      expect(workflowAllowed(method, "readOnly", ADMIN)).toBe(false);
+      expect(workflowAllowed(method, "full", VIEWER)).toBe(false);
+      expect(workflowAllowed(method, "full", null)).toBe(false);
     }
-    expect(sent.map((entry) => entry.method)).toEqual(["playbookCheck.list"]);
+    for (const method of WORKFLOW_READ_METHODS) expect(workflowAllowed(method, "readOnly", VIEWER)).toBe(true);
+    for (const method of ["playbook.update", "playbookCheck.save", "playbookCheck.delete", "teamAgent.create", "teamAgent.update", "teamAgent.delete", "access.pairCreate"]) {
+      expect(workflowAllowed(method, "full", ADMIN)).toBe(false);
+    }
   });
 
-  it("answers a changed Check with the list after it, and a lost race as a conflict", async () => {
-    const list = { revision: 4, checks: [] };
-    const { workflow, sent } = port(ADMIN, () => list);
-    expect(await workflow.saveCheck("p", 3, { name: "x", kind: "agent", question: "y" })).toEqual({ ok: true, value: list });
-    expect(sent[0]).toEqual({ method: "playbookCheck.save", params: { projectId: "p", expectedRevision: 3, name: "x", kind: "agent", question: "y" } });
-    const lost = port(ADMIN, () => new ControlFailure("conflict", "moved"));
-    expect(await lost.workflow.deleteCheck("p", 3, "x")).toMatchObject({ ok: false, conflict: true });
+  it("refuses everything but reading for a viewer, before sending it", async () => {
+    const { workflow, sent } = port(VIEWER, (method) => method === "playbookJob.list" ? { revision: 1, jobs: [] } : { assistant });
+    expect(await workflow.jobs("p")).toEqual({ ok: true, value: [] });
+    expect(await workflow.assistant("p")).toEqual({ ok: true, value: assistant });
+    for (const result of [
+      await workflow.send("p", "x", null), await workflow.cancel("p", "t"), await workflow.apply("p", "x"), await workflow.discard("p", "x"),
+      await workflow.clear("p"), await workflow.versions("p"), await workflow.restore("p", "v", null),
+    ]) expect(result).toEqual({ ok: false, message: "This device can only view." });
+    expect(sent.map((entry) => entry.method)).toEqual([...WORKFLOW_READ_METHODS]);
+  });
+
+  it("sends an admin's message, decision and restore, and reloads after what changes the workflow", async () => {
+    const { workflow, sent, reloads } = port(ADMIN, () => accepted);
+    expect(await workflow.send("p", "Add CI", { kind: "step", id: "review" })).toEqual({ ok: true, value: assistant });
+    await workflow.send("p", "And", null);
+    await workflow.discard("p", "x");
+    expect(reloads()).toBe(0);
+    await workflow.apply("p", "x");
+    await workflow.restore("p", "v1", "v2");
+    expect(reloads()).toBe(2);
+    expect(sent).toEqual([
+      { method: "workflowAssistant.send", params: { projectId: "p", text: "Add CI", subject: { kind: "step", id: "review" } } },
+      { method: "workflowAssistant.send", params: { projectId: "p", text: "And" } },
+      { method: "workflowAssistant.discard", params: { projectId: "p", proposalId: "x" } },
+      { method: "workflowAssistant.apply", params: { projectId: "p", proposalId: "x" } },
+      { method: "configuration.versionRestore", params: { projectId: "p", versionId: "v1", expectedActiveVersionId: "v2" } },
+    ]);
+  });
+
+  it("says why the server refused, with how things stand", async () => {
+    const refused = (refusal: WorkflowAssistantResult["refusal"], detail?: string) => port(ADMIN, () => ({ accepted: false, refusal, ...(detail ? { detail } : {}), assistant })).workflow.apply("p", "x");
+    expect(await refused("movedOn")).toEqual({ ok: false, message: "The workflow changed since this was proposed. Nothing was applied.", standing: assistant });
+    expect(await refused("invalid", "step\u202e gone")).toMatchObject({ message: "It can no longer be applied: step gone" });
+    const older = port(ADMIN, () => new ControlFailure("methodNotFound", "no")).workflow;
+    expect(await older.assistant("p")).toEqual({ ok: false, message: "This server runs an older version without the assistant." });
   });
 });
 

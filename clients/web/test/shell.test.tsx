@@ -38,7 +38,7 @@ describe("the shell", () => {
 
   it("offers adding a Project or an agent only to those who may", () => {
     const project = `href="${routeHref({ view: "addProject" })}"`;
-    const agent = `href="${routeHref({ view: "newTeamAgent" })}"`;
+    const agent = `href="${routeHref({ view: "workflow", projectId: PROJECT, ask: "new-agent" })}"`;
     expect(shell({ view: "overview" })).not.toContain(project);
     expect(shell({ view: "teamAgents" })).not.toContain(agent);
     const offers = { addProject: true, addAgent: true };

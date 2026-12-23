@@ -47,7 +47,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (route.view === "teamAgent" || route.view === "newTeamAgent") window.location.hash = routeHref({ view: "teamAgents" });
+      if (route.view === "teamAgent") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "addProject" || route.view === "github" || route.view === "work" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "change" || route.view === "projectSettings" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
@@ -59,7 +59,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   const team = teamAccessFor(props.source, state);
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Shell state={state} route={route} account={props.account} offers={{ addProject: setupFor(props.source, state) !== null, addAgent: team.admin && team.port !== null }}><div className="page">
+    <Shell state={state} route={route} account={props.account} offers={{ addProject: setupFor(props.source, state) !== null, addAgent: team.admin && props.source.workflow !== undefined }}><div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
@@ -151,7 +151,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
-  if (route.view === "workflow") return <WorkflowView key={route.projectId} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} />;
+  if (route.view === "workflow") return <WorkflowView key={routeHref(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });

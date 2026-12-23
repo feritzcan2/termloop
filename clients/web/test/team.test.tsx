@@ -11,7 +11,6 @@ import type { ConnectionIdentity, IdentityState } from "../src/renderer/state/de
 import type { ProjectionState } from "../src/renderer/state/projection-store.js";
 import { parseRoute, routeHref, type TeamRoute } from "../src/renderer/state/route.js";
 import { agentChoices } from "../src/renderer/state/server-readiness.js";
-import { draftOf, draftProblem, type TeamAgentDraft } from "../src/renderer/state/team.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { DASHBOARD_METHODS } from "../src/renderer/transport/daemon/daemon-snapshot.js";
 import { createDaemonTransport } from "../src/renderer/transport/daemon/daemon-transport.js";
@@ -35,7 +34,6 @@ const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { d
 const VIEWER: ConnectionIdentity = { origin: "device", scope: "readOnly", device: { deviceId: "b".repeat(32), deviceName: "Laptop" } };
 const SNAPSHOT = demoSnapshot(NOW);
 const PORT = createFixtureTransport({ scenario: "admin" }).team!;
-const DRAFT: TeamAgentDraft = { name: "Checker", description: "Checks", instructions: "Check it.", provider: "claude", model: null, reasoning: null, permission: "run" };
 
 function agent(id: string, snapshot: TeamsSnapshot = SNAPSHOT): TeamAgentDto {
   return snapshot.teamAgents!.agents.find((value) => value.id === id)!;
@@ -60,9 +58,6 @@ async function signedIn(identity: ConnectionIdentity) {
   server.handle("agent.capabilityList", () => []);
   server.handle("agent.authStatusList", () => []);
   server.handle("playbook.evaluationHistory", () => ({ entries: [], retentionLimit: 200, stateRevision: 1 }));
-  server.handle("teamAgent.create", (params) => { sent.push(params); return { revision: 2, agent: agent("pr-reviewer") }; });
-  server.handle("teamAgent.update", () => new ControlFailure("conflict", "state revision changed"));
-  server.handle("teamAgent.delete", () => new ControlFailure("invalidMessage", "\"Checker\" still decides \"PR review\" in Payments API (Ship)"));
   server.issueCode("ABCD-EF23", identity.scope === "full" ? "full" : "readOnly");
   const browser = createBrowserAccess({ environment: { isSecureContext: true, subtle, hasIndexedDb: true }, store: createMemoryCredentialStore(), socketFactory: server.factory, endpoints: ENDPOINTS });
   const credential = await browser.pair({ pairingCode: "ABCD-EF23" });
@@ -90,76 +85,59 @@ describe("what the Team pages send", () => {
       expect(teamAllowed(method, "full", null)).toBe(false);
     }
     expect(teamAllowed("agent.capabilityList", "readOnly", VIEWER)).toBe(true);
-    // Access management never leaves this browser, whoever is signed in.
-    for (const method of ["access.deviceList", "access.deviceRevoke", "access.pairCreate", "playbook.update"]) {
+    // Neither access management nor a change to an agent leaves this page, whoever is signed in.
+    for (const method of ["access.deviceList", "access.deviceRevoke", "access.pairCreate", "playbook.update", "teamAgent.create", "teamAgent.update", "teamAgent.delete"]) {
       expect(teamAllowed(method, "full", ADMIN)).toBe(false);
     }
   });
 
-  it("refuses a viewer's edit and run read without sending them", async () => {
+  it("refuses a viewer's read of the runs without sending it", async () => {
     const { team, server, events, unsubscribe } = await signedIn(VIEWER);
-    expect(await team.save(null, DRAFT, 1)).toEqual({ ok: false, message: "This device can only view." });
-    expect((await team.remove("agent-1", 1)).ok).toBe(false);
-    expect((await team.runs(["p"])).ok).toBe(false);
+    expect(await team.runs(["p"])).toEqual({ ok: false, message: "This device can only view." });
     expect(await team.runtimes()).toEqual({ ok: true, value: { agents: [], signInKnown: false } });
     for (const method of server.calls) expect([...DASHBOARD_METHODS, ...TEAM_READ_METHODS]).toContain(method);
     const snapshot = events.find((event) => event.kind === "snapshot");
     expect(snapshot?.kind === "snapshot" && snapshot.snapshot.teamAgents?.agents.length).toBe(4);
     unsubscribe();
   });
-
-  it("saves an admin's agent and says why the server refused one", async () => {
-    const { team, sent, unsubscribe } = await signedIn(ADMIN);
-    expect((await team.save(null, DRAFT, 1)).ok).toBe(true);
-    expect(sent).toEqual([{ ...DRAFT, expectedRevision: 1 }]);
-    expect(await team.save("pr-reviewer", DRAFT, 1)).toMatchObject({ ok: false, conflict: true });
-    expect(await team.remove("agent-1", 1)).toMatchObject({ ok: false, message: expect.stringContaining("\"PR review\" in Payments API") });
-    unsubscribe();
-  });
 });
 
 describe("the Team routes", () => {
   it("round-trips every page and falls back to the agents", () => {
-    const routes: TeamRoute[] = [{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "newTeamAgent" }, { view: "teamMembers" }, { view: "teamRuntimes" }];
+    const routes: TeamRoute[] = [{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "teamMembers" }, { view: "teamRuntimes" }];
     for (const route of routes) expect(parseRoute(routeHref(route))).toEqual(route);
-    for (const hash of ["#/team", "#/team/other", "#/team/agents/%E0%A4%A", "#/team/agents/a/b"]) expect(parseRoute(hash)).toEqual({ view: "teamAgents" });
+    for (const hash of ["#/team", "#/team/new", "#/team/other", "#/team/agents/%E0%A4%A", "#/team/agents/a/b"]) expect(parseRoute(hash)).toEqual({ view: "teamAgents" });
   });
 });
 
 describe("the agents", () => {
-  it("lists each with its engine, permission and steps, and offers New agent to an admin only", () => {
+  const ASK_NEW = routeHref({ view: "workflow", projectId: SNAPSHOT.projects[0]!.project.id, ask: "new-agent" });
+
+  it("lists each with its engine, permission and steps, and sends an admin to the assistant for a new one", () => {
     const admin = page({ view: "teamAgents" }, true);
-    expect(admin).toContain("PR Reviewer");
-    expect(admin).toContain("Claude · opus · high reasoning");
-    expect(admin).toContain("Decides Payments API: PR review");
-    expect(admin).toContain("Not attached to a step yet");
-    expect(admin.match(/permission-badge/g)).toHaveLength(4);
-    expect(admin).toContain(routeHref({ view: "newTeamAgent" }));
-    expect(page({ view: "teamAgents" }, false)).not.toContain(routeHref({ view: "newTeamAgent" }));
+    for (const text of ["PR Reviewer", "Claude · opus · high reasoning", "Answers Payments API: PR review", "Works after Mobile App: PR review", "In no step yet", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
+    expect(admin.match(/agent-permission writes">Write code/g)).toHaveLength(1);
+    expect(page({ view: "teamAgents" }, false)).not.toContain("ask=");
   });
 
-  it("lets an admin choose to run commands, or to write code, with what each needs", () => {
-    const html = page({ view: "teamAgent", agentId: "pr-reviewer" }, true);
-    expect(html).toContain("Save changes");
-    expect(html).toContain("Run commands");
-    expect(html).toContain("The Project needs a run environment in its settings");
-    expect(html).toContain("never decides a step itself");
-    expect(html).toContain("an App that may write contents");
-    expect(html).not.toMatch(/type="radio"[^>]*disabled/);
-    expect(html.match(/type="radio"[^>]*checked/g)).toHaveLength(1);
-    // A built-in cannot be deleted.
-    expect(html).not.toContain("Delete agent");
-    expect(page({ view: "teamAgent", agentId: "agent-release-notes" }, true)).toContain("Delete agent");
+  it("shows an agent to read, with one way to have it changed", () => {
+    for (const admin of [true, false]) {
+      const html = page({ view: "teamAgent", agentId: "pr-reviewer" }, admin);
+      expect(html).not.toMatch(/<form|<input|<select|<textarea/);
+      expect(html).toContain("Review the pull request&#x27;s change");
+      expect(html.includes("Ask to change this")).toBe(admin);
+    }
+    expect(page({ view: "teamAgent", agentId: "pr-reviewer" }, true)).toContain("/workflow?ask=teamAgent:pr-reviewer");
+    expect(page({ view: "teamAgent", agentId: "agent-code-fixer" }, true)).toContain("an App that may write contents");
   });
 
-  it("shows a viewer the settings and latest verdicts without a form", () => {
+  it("shows a viewer the latest verdicts", () => {
     const html = page({ view: "teamAgent", agentId: "pr-reviewer" }, false);
-    expect(html).not.toContain("<form");
-    expect(html).toContain("Review the pull request&#x27;s change");
-    expect(html).toContain("Latest verdicts");
-    expect(html).toContain("Only an admin can see every run");
-    expect(html).toContain("acme/payments-api#409");
-    expect(page({ view: "newTeamAgent" }, false)).toContain("Only an admin can add agents");
+    for (const text of ["Latest verdicts", "Only an admin can see every run", "acme/payments-api#409"]) expect(html).toContain(text);
+  });
+
+  it("has nobody to ask on a server without a Project", () => {
+    expect(page({ view: "teamAgents" }, true, { ...SNAPSHOT, projects: [] })).not.toContain("New agent");
   });
 
   it("says when the agent or the whole list is not there", () => {
@@ -168,10 +146,7 @@ describe("the agents", () => {
     expect(page({ view: "teamAgents" }, true, older)).toContain("Agents are not available");
   });
 
-  it("checks a draft before sending it", () => {
-    expect(draftProblem(DRAFT)).toBeNull();
-    expect(draftProblem(draftOf(agent("pr-reviewer")))).toBeNull();
-    for (const broken of [{ name: " " }, { description: "" }, { instructions: "\n" }, { instructions: "ş".repeat(4097) }]) expect(draftProblem({ ...DRAFT, ...broken })).not.toBeNull();
+  it("names an engine without a model", () => {
     expect(engineLabel({ provider: "codex", model: null, reasoning: null })).toBe("Codex · default model");
   });
 });
@@ -227,7 +202,7 @@ describe("the dashboard around it", () => {
     expect(html).toContain(routeHref({ view: "teamAgents" }));
     const team = renderToStaticMarkup(createElement(Shell, { state, route: { view: "teamMembers" }, account: undefined, offers: { addProject: false, addAgent: false }, children: null }));
     for (const view of ["teamAgents", "teamMembers", "teamRuntimes"] as const) expect(team).toContain(`href="${routeHref({ view })}"`);
-    expect(team).not.toContain(routeHref({ view: "newTeamAgent" }));
+    expect(team).not.toContain("ask=new-agent");
     expect(teamAccessFor(source, state)).toMatchObject({ admin: true, connected: true });
     expect(teamAccessFor(source, { ...state, identity: { kind: "reported", identity: VIEWER } }).admin).toBe(false);
     expect(teamAccessFor(source, { ...state, identity: { kind: "unreported" } }).admin).toBe(false);
@@ -242,24 +217,9 @@ describe("the dashboard around it", () => {
   });
 
   it("never says evaluator on the new pages", () => {
-    const pages = ([{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "teamAgent", agentId: "agent-release-notes" }, { view: "newTeamAgent" }, { view: "teamMembers" }, { view: "teamRuntimes" }] satisfies TeamRoute[])
+    const pages = ([{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "teamAgent", agentId: "agent-release-notes" }, { view: "teamMembers" }, { view: "teamRuntimes" }] satisfies TeamRoute[])
       .flatMap((route) => [page(route, true), page(route, false)]);
     // A run's evidence is what the agent wrote, not this dashboard's wording.
     for (const html of pages) expect(html.replace(/<p class="team-run-evidence">.*?<\/p>/gs, "").toLowerCase()).not.toContain("evaluator");
-  });
-
-  it("applies an admin's edits in the fixture and refuses a viewer's", async () => {
-    const run = async (scenario: "admin" | "viewer") => {
-      const transport = createFixtureTransport({ scenario, latencyMs: 0 });
-      let latest: TeamsSnapshot | null = null;
-      await new Promise<void>((resolve) => transport.subscribe((event) => { if (event.kind === "snapshot") { latest = event.snapshot; resolve(); } }));
-      const created = await transport.team!.save(null, DRAFT, 1);
-      return { transport, created, names: () => latest!.teamAgents!.agents.map((value) => value.name) };
-    };
-    const admin = await run("admin");
-    expect(admin.created).toMatchObject({ ok: true, value: { revision: 2, agent: { builtIn: false, attachments: [] } } });
-    expect(admin.names()).toContain("Checker");
-    expect(await admin.transport.team!.save(null, { ...DRAFT, name: "Other" }, 1)).toMatchObject({ ok: false, conflict: true });
-    expect((await run("viewer")).created.ok).toBe(false);
   });
 });

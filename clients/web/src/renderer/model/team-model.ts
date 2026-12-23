@@ -1,4 +1,5 @@
 import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contract/current";
+import { routeHref } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { TEAM_AGENT_PERMISSIONS } from "../state/team.js";
 import type { StatusTone } from "../ui/icons.js";
@@ -135,4 +136,11 @@ export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): re
       };
     });
   }).sort((left, right) => right.atEpochMs - left.atEpochMs);
+}
+
+/** Where an agent is changed, or a new one asked for: the assistant of a
+    Project that uses it, or of the first one. Null without a Project. */
+export function askAboutAgents(snapshot: TeamsSnapshot, agent: TeamAgentDto | null): string | null {
+  const projectId = agent?.attachments.find((attachment) => attachment.active)?.projectId ?? snapshot.projects[0]?.project.id;
+  return projectId ? routeHref({ view: "workflow", projectId, ask: agent ? { kind: "teamAgent", id: agent.id } : "new-agent" }) : null;
 }

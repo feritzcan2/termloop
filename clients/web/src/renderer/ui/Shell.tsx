@@ -118,7 +118,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
         id={PANEL_ID} ref={panelRef} className="panel" hidden={!open} aria-labelledby={`${PANEL_ID}-title`}
         onKeyDown={(event) => { if (narrow && event.key === "Escape") { event.preventDefault(); setDrawerRoute(null); } }}
       >
-        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} />
+        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} flowProject={flowProject?.projectId} />
       </aside>
       {narrow && open ? <div className="panel-scrim" onClick={control.toggle} /> : null}
       {props.children}
@@ -127,11 +127,11 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
 }
 
 /** The open area's rows. */
-function AreaPanel(props: { area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers }) {
+function AreaPanel(props: { area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers; flowProject: string | undefined }) {
   const { area, state, route, model, offers } = props;
   const title = AREAS.find((value) => value.id === area)!.label;
   const add = area === "team"
-    ? offers.addAgent ? { href: routeHref({ view: "newTeamAgent" }), label: "New agent", current: route.view === "newTeamAgent" } : null
+    ? offers.addAgent && props.flowProject ? { href: routeHref({ view: "workflow", projectId: props.flowProject, ask: "new-agent" }), label: "New agent", current: false } : null
     : area !== "flow" && offers.addProject ? { href: routeHref({ view: "addProject" }), label: "Add project", current: route.view === "addProject" } : null;
   return <>
     <header className="panel-head">

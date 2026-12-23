@@ -46,8 +46,6 @@ export type FlowLayout = Readonly<{
   /** Only when a step can lead there or a change is there. */
   stopped: FlowBox | null;
   lines: readonly FlowLine[];
-  /** The middle of every gap on the rail: a step put at `[n]` becomes step n. */
-  gaps: readonly FlowPoint[];
 }>;
 
 const EDGE = 4;
@@ -101,8 +99,11 @@ function grow(range: readonly [number, number], by: number): number {
   return range[0] + (range[1] - range[0]) * by;
 }
 
-/** `room` is the width to fit into, or null while it is not known. */
-export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number | null, stoppedChanges = 0): FlowLayout {
+const NONE: ReadonlySet<string> = new Set();
+
+/** `room` is the width to fit into, or null while it is not known. A step in
+    `removed` keeps its place on the rail, with the line that led to it. */
+export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number | null, stoppedChanges = 0, removed: ReadonlySet<string> = NONE): FlowLayout {
   const count = steps.length;
   const done = count;
   const stop = count + 1;
@@ -197,7 +198,8 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
     lines.push({ kind: "next", step, points: [{ x: left.x + left.width, y: rail }, { x: right.x, y: rail }], joins: false, label: null });
   next(null, start, placed[0] ?? doneBox);
   exits.forEach(({ yes }, index) => {
-    if (yes.kind === "done" ? index === count - 1 : yes.kind === "step" && yes.index === index + 1) next(index, placed[index]!, placed[index + 1] ?? doneBox);
+    const beforeRemoved = index + 1 < count && removed.has(steps[index + 1]!.id);
+    if (beforeRemoved || (yes.kind === "done" ? index === count - 1 : yes.kind === "step" && yes.index === index + 1)) next(index, placed[index]!, placed[index + 1] ?? doneBox);
   });
   placed.forEach((step, index) => {
     const middle = step.x + step.width / 2;
@@ -248,7 +250,6 @@ export function flowLayout(steps: readonly PlaybookMilestoneDto[], room: number 
   );
   return {
     width: endX + END_WIDTH + EDGE, height: lowest + EDGE, start, steps: placed, done: doneBox, stopped, lines,
-    gaps: [...placed, doneBox].map((box) => ({ x: box.x - gap / 2, y: rail })),
   };
 }
 

@@ -43,7 +43,6 @@ summary:hover { color: var(--foreground); }
 /* ---------- Page ---------- */
 .page-body { padding: 0 var(--page-gutter) var(--space-6); }
 .view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding: .8571rem var(--page-gutter); }
-.view-title h2 { font-size: var(--text-heading); font-weight: var(--weight-strong); }
 .pipeline-name { color: var(--muted-foreground); font-size: var(--text-label); }
 .view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .section-title { font-size: var(--text-label); font-weight: var(--weight-strong); color: var(--foreground); margin-bottom: .75rem; }

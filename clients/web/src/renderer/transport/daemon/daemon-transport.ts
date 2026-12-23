@@ -339,7 +339,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     runEnvironment: daemonRunEnvironment(() => newest()?.live() ?? null),
     work: daemonAgentWork(() => newest()?.live() ?? null),
-    team: daemonTeam(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    team: daemonTeam(() => newest()?.live() ?? null),
     github: daemonGitHubApp(() => newest()?.live() ?? null),
     workflow: daemonWorkflow(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     subscribe(listener) {

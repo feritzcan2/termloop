@@ -1,26 +1,39 @@
-import type { PlaybookCheckListResult, PlaybookCheckSaveParams, PlaybookDto, PlaybookExitProblemDto } from "@termloop/contract/current";
-import type { StepAgentsResult } from "./step-agents.js";
+import type { ConfigurationVersionListResult, PlaybookJobDto, WorkflowAssistantDto, WorkflowAssistantRefusal } from "@termloop/contract/current";
+import type { WorkflowSubject } from "./route.js";
 
-export type WorkflowSaveResult = StepAgentsResult & Readonly<{
-  /** The step the server says cannot be walked, when that is why. */
-  refusal?: PlaybookExitProblemDto;
-}>;
+export type WorkflowResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
-export type ChecksResult<T> =
-  | Readonly<{ ok: true; value: T }>
-  /** `conflict`: someone else changed the Checks first. */
-  | Readonly<{ ok: false; message: string; conflict?: boolean }>;
+/** What asking the assistant for something led to. The server also says how
+    things stand when it refused. */
+export type AssistantResult = WorkflowResult<WorkflowAssistantDto> & Readonly<{ standing?: WorkflowAssistantDto }>;
 
-export type CheckDraft = Omit<PlaybookCheckSaveParams, "projectId" | "expectedRevision">;
-
-/** The Workflow page. Anyone signed in reads the Checks; the rest is for an
-    admin, and the daemon refuses it for a read-only device. */
+/** The Workflow page. Anyone signed in reads the Jobs and the conversation;
+    the rest is for an admin, and the daemon refuses it for a read-only
+    device. Nothing here edits a workflow: an admin asks the assistant, and
+    applies or discards what it proposes. */
 export interface WorkflowPort {
-  checks(projectId: string): Promise<ChecksResult<PlaybookCheckListResult>>;
-  /** Saves the steps and the entry limit of `draft`, unless the server no
-      longer has the Playbook revision the draft was made from. */
-  save(draft: PlaybookDto): Promise<WorkflowSaveResult>;
-  /** Both answer with the Project's Checks after the change. */
-  saveCheck(projectId: string, expectedRevision: number, draft: CheckDraft): Promise<ChecksResult<PlaybookCheckListResult>>;
-  deleteCheck(projectId: string, expectedRevision: number, id: string): Promise<ChecksResult<PlaybookCheckListResult>>;
+  jobs(projectId: string): Promise<WorkflowResult<readonly PlaybookJobDto[]>>;
+  assistant(projectId: string): Promise<WorkflowResult<WorkflowAssistantDto>>;
+  send(projectId: string, text: string, subject: WorkflowSubject | null): Promise<AssistantResult>;
+  cancel(projectId: string, turnId: string): Promise<AssistantResult>;
+  apply(projectId: string, proposalId: string): Promise<AssistantResult>;
+  discard(projectId: string, proposalId: string): Promise<AssistantResult>;
+  clear(projectId: string): Promise<AssistantResult>;
+  versions(projectId: string): Promise<WorkflowResult<ConfigurationVersionListResult>>;
+  restore(projectId: string, versionId: string, activeVersionId: string | null): Promise<WorkflowResult<null>>;
+}
+
+/** The server's own limit on one message. */
+export const MESSAGE_MAX_BYTES = 4_096;
+
+export function refusalMessage(refusal: WorkflowAssistantRefusal | undefined, detail: string): string {
+  switch (refusal) {
+    case "busy": return "The assistant is still working on an earlier message.";
+    case "agentUnavailable": return "No agent program on the server can answer. See Runtimes.";
+    case "notRunning": return "It had already ended.";
+    case "notOpen": return "This proposal is no longer open.";
+    case "movedOn": return "The workflow changed since this was proposed. Nothing was applied.";
+    case "invalid": return `It can no longer be applied${detail ? `: ${detail}` : "."}`;
+    default: return "The server refused it.";
+  }
 }

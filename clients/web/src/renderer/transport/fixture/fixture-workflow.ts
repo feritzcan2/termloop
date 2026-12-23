@@ -1,49 +1,154 @@
-import type { PlaybookCheckDto, PlaybookCheckListResult, PlaybookDto } from "@termloop/contract/current";
-import { exitProblems } from "../../model/workflow-exits.js";
-import { PLAYBOOK_CHANGED } from "../../state/step-agents.js";
-import type { ChecksResult, WorkflowPort } from "../../state/workflow.js";
+import type {
+  ConfigurationVersionDto, PlaybookDecisionActorDto, PlaybookDto, PlaybookJobDto, PlaybookMilestoneDraftDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowAssistantDto, WorkflowProposalDto,
+} from "@termloop/contract/current";
+import type { WorkflowSubject } from "../../state/route.js";
+import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../state/workflow.js";
 
-export const FIXTURE_CHECKS: readonly PlaybookCheckDto[] = [
-  { id: "pr-review", name: "PR review", kind: "agent", question: "The pull request's change was reviewed at its current head commit and has no blocking defect.", builtIn: true },
-  { id: "pr-merged", name: "PR is merged", kind: "deterministic", deterministicCheck: { kind: "pullRequestMerged", baseBranch: null }, builtIn: true },
-  { id: "ci-green", name: "CI is green", kind: "deterministic", deterministicCheck: { kind: "pullRequestChecksPassing", baseBranch: null }, builtIn: true },
-  { id: "check-notes", name: "Release note written", kind: "agent", question: "A user-visible change has a release note under docs/releases.", builtIn: false },
+export const FIXTURE_JOBS: readonly PlaybookJobDto[] = [
+  { id: "pr-review", name: "PR review", kind: "ask", builtIn: true, question: "The pull request's change was reviewed at its current head commit and has no blocking defect." },
+  { id: "tests-cover-the-change", name: "Tests cover the change?", kind: "ask", builtIn: true, question: "Automated tests cover the behaviour this pull request adds or changes, including its error paths." },
+  { id: "write-missing-tests", name: "Write missing tests", kind: "do", builtIn: true, instructions: "Write the tests this pull request is missing.\n\n- Cover the behaviour the pull request adds or changes, its error paths, and any bug it fixes.\n- Follow the way this repository already tests.\n- Change only tests and what they need." },
+  { id: "fix-the-problem", name: "Fix the problem", kind: "do", builtIn: true, instructions: "Fix what the review of this pull request found, in the smallest change that solves it." },
+  { id: "ci-green", name: "CI is green", kind: "wait", builtIn: true, deterministicCheck: { kind: "pullRequestChecksPassing", baseBranch: null } },
+  { id: "pr-merged", name: "PR is merged", kind: "wait", builtIn: true, deterministicCheck: { kind: "pullRequestMerged", baseBranch: null } },
+  { id: "reached-a-branch", name: "Reached a branch", kind: "wait", builtIn: true, deterministicCheck: { kind: "changeReachedBranch", baseBranch: "main" } },
+  { id: "comment-on-the-pull-request", name: "Comment on the pull request", kind: "tell", builtIn: true, text: "{{step}}: {{answer}}." },
+  { id: "job-release-note", name: "Release note written", kind: "ask", builtIn: false, question: "A user-visible change has a release note under docs/releases." },
 ];
 
-/** The Workflow page against nothing: saves apply in memory for the admin
-    scenario, on the server's terms. */
-export function fixtureWorkflow(admin: boolean, playbookOf: (projectId: string) => PlaybookDto | null, put: (playbook: PlaybookDto) => PlaybookDto): WorkflowPort {
-  const refused = { ok: false, message: "This device can only view, so it cannot change the workflow." } as const;
-  const stale = { ok: false, conflict: true, message: "Someone changed the Checks meanwhile. Nothing was saved. Look at them again." } as const;
-  let checks = FIXTURE_CHECKS;
-  let revision = 1;
-  let next = 1;
-  const list = (): ChecksResult<PlaybookCheckListResult> => ({ ok: true, value: { revision, checks: [...checks] } });
+const TEST_WRITER = {
+  id: "agent-test-writer", name: "Test Writer", description: "Writes the tests a pull request is missing.",
+  instructions: "Write tests only. Follow the test framework and folders this repository already uses, and never change product code.",
+  provider: "claude", model: null, reasoning: null, permission: "write",
+} as const;
+
+function draftOf({ routineId: _routine, ...step }: PlaybookMilestoneDto): PlaybookMilestoneDraftDto {
+  return step;
+}
+
+/** "Tests cover the change?" after the first step, with an agent that writes
+    the missing ones. */
+export function fixtureProposal(playbook: PlaybookDto | null): WorkflowProposalDto {
+  const steps = playbook?.milestones.map(draftOf) ?? [];
+  const tests: PlaybookMilestoneDraftDto = {
+    id: "tests-cover", title: "Tests cover the change?", gate: "automatic", completeWhen: FIXTURE_JOBS[1]!.question!, whileWaiting: { mode: "off", instructions: "" },
+    retryDelaySeconds: 600, approver: null, deterministicCheck: null, agentReport: "off", teamAgentId: "pr-reviewer", checkId: "tests-cover-the-change",
+    fixerTeamAgentId: TEST_WRITER.id, fixerJob: { jobId: "write-missing-tests", name: "Write missing tests", instructions: FIXTURE_JOBS[2]!.instructions! },
+  };
   return {
-    checks: async () => list(),
-    save: async (draft) => {
-      if (!admin) return refused;
-      const current = playbookOf(draft.projectId);
-      if (current?.revision !== draft.revision) return PLAYBOOK_CHANGED;
-      const refusal = exitProblems(draft.milestones)[0];
-      if (refusal) return { ok: false, message: "The server refused this workflow. Nothing was saved.", refusal };
-      const milestones = draft.milestones.map((step) => ({ ...step, routineId: step.routineId || `routine-${step.id}` }));
-      return { ok: true, playbook: put({ ...current, ...draft, milestones }) };
+    id: "proposal-tests", title: "Ask for tests after the review", state: "open", movedOn: false,
+    attention: [{ kind: "permission", teamAgentId: TEST_WRITER.id, teamAgentName: TEST_WRITER.name, to: "write" }],
+    content: {
+      workflow: { name: playbook?.activePipelineName ?? "Pull requests", maxStepEntries: playbook?.maxStepEntries ?? null, steps: [...steps.slice(0, 1), tests, ...steps.slice(1)] },
+      teamAgents: [TEST_WRITER],
     },
-    saveCheck: async (_projectId, expected, draft) => {
+  };
+}
+
+const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
+const REPLY = "After the review, a second question asks whether tests cover what the pull request changes. If they do not, a new agent, Test Writer, writes them and pushes a commit; then the question is asked again. Nothing else moves.\n\nTest Writer may write code, so look at its instructions before you apply this.";
+
+export type FixtureWorkflowOptions = Readonly<{
+  admin: boolean;
+  actor: PlaybookDecisionActorDto;
+  playbookOf: (projectId: string) => PlaybookDto | null;
+  putPlaybook: (playbook: PlaybookDto) => void;
+  putAgents: (agents: readonly Omit<TeamAgentDto, "attachments" | "builtIn">[]) => void;
+  now: () => number;
+  /** How long the assistant seems to work. */
+  answerAfterMs?: number;
+}>;
+
+/** The Workflow page against nothing. The assistant proposes the same change
+    whatever it is asked; an admin applies it in memory. A viewer finds a
+    conversation with that proposal open. */
+export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
+  const { admin, actor, playbookOf, now } = options;
+  const refused = { ok: false, message: "This device can only view." } as const;
+  const talks = new Map<string, WorkflowAssistantDto>();
+  const versions = new Map<string, (ConfigurationVersionDto & { playbook: PlaybookDto })[]>();
+  let next = 1;
+
+  const started = (projectId: string): WorkflowAssistantDto => admin ? { projectId, messages: [] } : {
+    projectId, proposal: fixtureProposal(playbookOf(projectId)),
+    messages: [
+      { id: "m-1", author: "admin", actor, text: REQUEST, sentAtEpochMs: now() - 9 * 60_000 },
+      { id: "m-2", author: "assistant", text: REPLY, sentAtEpochMs: now() - 7 * 60_000, proposalId: "proposal-tests" },
+    ],
+  };
+  const talk = (projectId: string) => talks.get(projectId) ?? started(projectId);
+  const put = (value: WorkflowAssistantDto): AssistantResult => { talks.set(value.projectId, value); return { ok: true, value }; };
+  const keep = (playbook: PlaybookDto, summary: string, alsoChanged: string[]) => {
+    const list = versions.get(playbook.projectId) ?? [];
+    list.unshift({ id: `version-${next}`, target: { kind: "playbook", targetId: null }, sequence: next++, content: "", summary, sourceSessionId: null, createdAtEpochMs: now(), playbook, ...(summary ? { appliedBy: actor } : {}), ...(alsoChanged.length ? { alsoChanged } : {}) });
+    versions.set(playbook.projectId, list);
+  };
+  const subjectOf = (subject: WorkflowSubject, projectId: string) => ({
+    ...subject, name: playbookOf(projectId)?.milestones.find((step) => step.id === subject.id)?.title ?? FIXTURE_JOBS.find((job) => job.id === subject.id)?.name ?? subject.id,
+  });
+  const answer = (projectId: string, turnId: string) => {
+    const current = talk(projectId);
+    if (current.turn?.id !== turnId || current.turn.state !== "working") return;
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal: fixtureProposal(playbookOf(projectId)), messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: REPLY, sentAtEpochMs: now(), proposalId: "proposal-tests" }] });
+  };
+
+  return {
+    jobs: async () => ({ ok: true, value: FIXTURE_JOBS }),
+    assistant: async (projectId) => ({ ok: true, value: talk(projectId) }),
+    send: async (projectId, text, subject) => {
       if (!admin) return refused;
-      if (expected !== revision) return stale;
-      const saved = { ...draft, id: draft.id ?? `check-added-${next++}`, builtIn: false };
-      checks = checks.some((check) => check.id === saved.id) ? checks.map((check) => check.id === saved.id ? saved : check) : [...checks, saved];
-      revision += 1;
-      return list();
+      const id = `m-${next++}`;
+      const turnId = `turn-${id}`;
+      setTimeout(() => answer(projectId, turnId), options.answerAfterMs ?? 2_500);
+      const current = talk(projectId);
+      return put({
+        ...current,
+        messages: [...current.messages, { id, author: "admin", actor, text, sentAtEpochMs: now(), ...(subject ? { subject: subjectOf(subject, projectId) } : {}) }],
+        turn: { id: turnId, messageId: id, state: "working", startedAtEpochMs: now() },
+      });
     },
-    deleteCheck: async (_projectId, expected, id) => {
+    cancel: async (projectId, turnId) => {
+      const current = talk(projectId);
       if (!admin) return refused;
-      if (expected !== revision) return stale;
-      checks = checks.filter((check) => check.id !== id);
-      revision += 1;
-      return list();
+      if (current.turn?.id !== turnId || current.turn.state !== "working") return { ok: false, message: refusalMessage("notRunning", ""), standing: current };
+      return put({ ...current, turn: { ...current.turn, state: "cancelled" } });
+    },
+    apply: async (projectId, proposalId) => {
+      const current = talk(projectId);
+      const { proposal } = current;
+      if (!admin) return refused;
+      if (proposal?.id !== proposalId || proposal.state !== "open") return { ok: false, message: refusalMessage("notOpen", ""), standing: current };
+      const { workflow, teamAgents = [] } = proposal.content;
+      const before = playbookOf(projectId);
+      if (workflow) {
+        if (before && !versions.has(projectId)) keep(before, "", []);
+        const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({ ...step, routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));
+        const playbook = { ...before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() }, activePipelineName: workflow.name, milestones: steps };
+        keep(playbook, proposal.title, teamAgents.map((agent) => `Agent ${agent.name}`));
+        options.putAgents(teamAgents);
+        options.putPlaybook(playbook);
+      }
+      return put({ ...current, proposal: { ...proposal, state: "applied", appliedBy: actor } });
+    },
+    discard: async (projectId, proposalId) => {
+      const current = talk(projectId);
+      if (!admin) return refused;
+      if (current.proposal?.id !== proposalId || current.proposal.state !== "open") return { ok: false, message: refusalMessage("notOpen", ""), standing: current };
+      return put({ ...current, proposal: { ...current.proposal, state: "discarded" } });
+    },
+    clear: async (projectId) => admin ? put({ projectId, messages: [] }) : refused,
+    versions: async (projectId) => {
+      if (!admin) return refused;
+      const list = versions.get(projectId) ?? [];
+      return { ok: true, value: { target: { kind: "playbook", targetId: null }, activeVersionId: list[0]?.id ?? null, versions: list.map(({ playbook: _playbook, ...version }) => version), stateRevision: 1 } };
+    },
+    restore: async (projectId, versionId) => {
+      const version = versions.get(projectId)?.find((value) => value.id === versionId);
+      if (!admin) return refused;
+      if (!version) return { ok: false, message: "The server no longer has it." };
+      keep(version.playbook, `Restored: ${version.summary || "earlier workflow"}`, []);
+      options.putPlaybook({ ...version.playbook, revision: playbookOf(projectId)?.revision ?? 0 });
+      return { ok: true, value: null };
     },
   };
 }

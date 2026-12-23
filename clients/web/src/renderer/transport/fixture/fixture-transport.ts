@@ -8,9 +8,8 @@ import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam, fixtureTeamAgents } from "./fixture-team.js";
-import { fixtureWorkflow } from "./fixture-workflow.js";
+import { fixtureWorkflow, type FixtureWorkflowOptions } from "./fixture-workflow.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
-import { PLAYBOOK_CHANGED, withStepAgents } from "../../state/step-agents.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
@@ -22,7 +21,7 @@ import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixtu
     - `stale`: data arrives, then the source drops (stale banner).
     - `loading`: never delivers a snapshot.
     - `admin`: the demo data, signed in as a full-scope device that can
-      decide by hand, add Projects, change settings and edit agents; all apply in memory.
+      decide by hand, add Projects, change settings and ask the assistant; all apply in memory.
     - `viewer`: the demo data, signed in as a read-only device. */
 export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
 
@@ -42,6 +41,8 @@ export type FixtureTransportOptions = Readonly<{
   clearTimer?: (handle: unknown) => void;
   /** Delay before the first snapshot, to make the loading state visible. */
   latencyMs?: number;
+  /** How long the fixture's assistant works on a message. */
+  answerAfterMs?: number;
   /** Delay before the scripted demo update; null disables it. */
   advanceAfterMs?: number | null;
 }>;
@@ -81,16 +82,21 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const setup = fixtureProjectSetup(putProject, now);
   const playbookOf = (projectId: string) => current?.projects.find((value) => value.project.id === projectId)?.playbook ?? null;
   /** The Playbook as saved: the next revision, listed at once. */
-  const putPlaybook = (edited: PlaybookDto): PlaybookDto => {
+  const putPlaybook = (edited: PlaybookDto) => {
+    if (!current) return;
     const at = now();
     const playbook = { ...edited, revision: edited.revision + 1, updatedAtEpochMs: at };
-    if (!current) return playbook;
     const projects = current.projects.map((value) => value.project.id === playbook.projectId ? { ...value, playbook } : value);
     const { agents, revision } = current.teamAgents ?? { agents: [], revision: 1 };
     // The agents list the steps that name them, so both change at once.
     current = { ...current, observedAtEpochMs: at, projects, teamAgents: fixtureTeamAgents(projects, agents, revision) };
     for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
-    return playbook;
+  };
+  const putAgents: FixtureWorkflowOptions["putAgents"] = (changed) => {
+    if (!current) return;
+    const known = current.teamAgents?.agents ?? [];
+    const agents = [...known.map((agent) => ({ ...agent, ...changed.find((value) => value.id === agent.id) })), ...changed.filter((value) => !known.some((agent) => agent.id === value.id)).map((agent) => ({ ...agent, builtIn: false }))];
+    current = { ...current, teamAgents: fixtureTeamAgents(current.projects, agents, (current.teamAgents?.revision ?? 0) + 1) };
   };
   const settings: ProjectSettingsPort = {
     setPublishResults: async (projectId, sourceId, publish) => {
@@ -99,20 +105,11 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       putProject({ ...project, pullRequestSources: project.pullRequestSources.map((source) => source.id === sourceId ? { ...source, publishVerdicts: publish, generation: source.generation + 1 } : source) });
       return { ok: true, value: null };
     },
-    setStepAgents: async (projectId, playbookRevision, choices) => {
-      const playbook = playbookOf(projectId);
-      return playbook?.revision === playbookRevision ? { ok: true, playbook: putPlaybook(withStepAgents(playbook, choices)) } : PLAYBOOK_CHANGED;
-    },
   };
 
   const team = fixtureTeam({
     admin: scenario === "admin",
     snapshot: () => current,
-    publish: (teamAgents) => {
-      if (!current) return;
-      current = { ...current, observedAtEpochMs: now(), teamAgents };
-      for (const listener of listeners) listener({ kind: "snapshot", snapshot: current });
-    },
     now,
   });
 
@@ -120,7 +117,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow(scenario === "admin", playbookOf, putPlaybook) } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

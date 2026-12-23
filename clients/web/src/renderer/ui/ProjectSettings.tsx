@@ -45,7 +45,7 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
           : sources.map((source) => <PublishSetting key={source.id} source={source} named={sources.length > 1} edit={props.edit} now={props.now} />)}
         {props.edit ? null : <p className="field-hint">Only an admin can change these settings.</p>}
       </section>
-      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} edit={props.edit} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
+      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
       {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
     </div>
   </>;

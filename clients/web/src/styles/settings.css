@@ -14,7 +14,6 @@
 .settings-page > .detail-section > .state-panel, .settings-page > .state-panel { margin-top: 12vh; }
 
 .settings-page .access-form > label:first-child, .settings-page .access-form .setup-selects label { margin-top: 0; }
-.settings-page .team-permissions { margin-top: 1.1429rem; }
 .settings-page .setup-selects input { max-width: 8rem; }
 .settings-page .team-list { gap: 0; }
 .settings-page .team-list li { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1rem; padding: .4286rem 0; }
@@ -39,13 +38,7 @@
 .setup-order-name { display: inline-block; max-width: calc(100% - 5.5rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .setup-order-tools { float: right; display: inline-flex; gap: .2857rem; }
 
-/* Which agents a Project's steps use. */
-.step-agents { list-style: none; margin: 0; padding: 0; }
-.step-agents-form > * + * { margin-top: .7143rem; }
-.step-agents > li { padding: .7143rem 0; overflow-wrap: anywhere; border-top: 1px solid var(--border); }
-.step-agents > li:first-child { border-top: 0; padding-top: 0; }
-.step-agents .path-facts, .step-agents .setup-selects { margin-top: .5rem; }
-.step-agents label { color: var(--muted-foreground); }
+/* What keeps the agents of its steps waiting. */
 .step-agents-warning + .step-agents-warning { margin-top: .5714rem; }
 .step-agents-warning ul { margin: .15rem 0 0; padding-left: 1.1rem; }
 

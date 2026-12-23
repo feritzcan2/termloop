@@ -3,7 +3,7 @@ import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snap
 import type { TeamPort, TeamResult } from "../../state/team.js";
 import { fixtureAgents } from "./fixture-setup.js";
 
-type StoredAgent = Omit<TeamAgentDto, "attachments">;
+export type StoredAgent = Omit<TeamAgentDto, "attachments">;
 
 export const FIXTURE_TEAM_AGENTS: readonly StoredAgent[] = [
   {
@@ -61,43 +61,15 @@ export function fixtureRuns(projects: readonly TeamsProjectSnapshot[], agents: r
   })).sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
 }
 
-/** The Team pages against nothing: edits apply in memory for the admin
-    scenario, and a viewer is refused as the server would refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => TeamsSnapshot | null; publish: (agents: TeamAgentListResult) => void; now: () => number }>): TeamPort {
-  let agents: readonly StoredAgent[] = FIXTURE_TEAM_AGENTS;
-  let revision = 1;
-  let next = 1;
+/** The Team pages against nothing; a viewer is refused as the server would
+    refuse it. */
+export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => TeamsSnapshot | null; now: () => number }>): TeamPort {
   const settle = <T>(value: TeamResult<T>) => new Promise<TeamResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
-  const refused = { ok: false, message: "This device can only view." } as const;
-  const projects = () => options.snapshot()?.projects ?? [];
-  const list = () => fixtureTeamAgents(projects(), agents, revision);
-  const guard = (expectedRevision: number) => !options.admin ? refused
-    : expectedRevision !== revision ? { ok: false, conflict: true, message: "Someone changed the agents meanwhile. Nothing was saved." } as const : null;
   return {
     runtimes: () => settle({ ok: true, value: { agents: fixtureAgents(options.admin), signInKnown: options.admin } }),
-    runs: () => settle(options.admin ? { ok: true, value: fixtureRuns(projects(), agents, options.now()) } : refused),
-    save: (id, draft, expectedRevision) => {
-      const problem = guard(expectedRevision);
-      if (problem) return settle(problem);
-      if (agents.some((agent) => agent.id !== id && agent.name.toLowerCase() === draft.name.trim().toLowerCase())) {
-        return settle({ ok: false, message: `Saving the agent failed: name: another agent is already named "${draft.name.trim()}"` });
-      }
-      const existing = agents.find((agent) => agent.id === id);
-      const saved: StoredAgent = { ...draft, id: existing?.id ?? `agent-added-${next++}`, builtIn: existing?.builtIn ?? false };
-      agents = existing ? agents.map((agent) => agent === existing ? saved : agent) : [...agents, saved];
-      revision += 1;
-      const current = list();
-      options.publish(current);
-      return settle({ ok: true, value: { revision, agent: current.agents.find((agent) => agent.id === saved.id)! } });
-    },
-    remove: (id, expectedRevision) => {
-      const problem = guard(expectedRevision);
-      if (problem) return settle(problem);
-      if (list().agents.find((agent) => agent.id === id)?.attachments.length) return settle({ ok: false, message: "Deleting the agent failed: a Playbook step still names it." });
-      agents = agents.filter((agent) => agent.id !== id);
-      revision += 1;
-      options.publish(list());
-      return settle({ ok: true, value: null });
+    runs: () => {
+      const snapshot = options.snapshot();
+      return settle(options.admin ? { ok: true, value: fixtureRuns(snapshot?.projects ?? [], snapshot?.teamAgents?.agents ?? [], options.now()) } : { ok: false, message: "This device can only view." });
     },
   };
 }

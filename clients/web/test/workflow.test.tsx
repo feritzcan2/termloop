@@ -2,14 +2,13 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PlaybookDeterministicCheckDto, PlaybookDto } from "@termloop/contract/current";
+import type { PlaybookDeterministicCheckDto, PlaybookDto, WorkflowAssistantDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
-import { routeHref } from "../src/renderer/state/route.js";
-import { PLAYBOOK_CHANGED } from "../src/renderer/state/step-agents.js";
-import type { WorkflowPort, WorkflowSaveResult } from "../src/renderer/state/workflow.js";
+import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
+import type { WorkflowPort } from "../src/renderer/state/workflow.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
-import { FIXTURE_CHECKS } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { App } from "../src/renderer/ui/App.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
@@ -33,41 +32,43 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
-async function show(options: Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto; admin?: boolean; save?: (draft: PlaybookDto) => WorkflowSaveResult }> = {}) {
+type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk }>;
+
+/** The page over the fixture, with an assistant that stands as `port` says. */
+async function show(options: Shown = {}) {
   const project = options.project ?? PAYMENTS;
-  const list = async () => ({ ok: true as const, value: { revision: 1, checks: [...FIXTURE_CHECKS] } });
-  const port: WorkflowPort = { checks: list, save: async (draft) => options.save!(draft), saveCheck: list, deleteCheck: list };
-  await act(async () => root.render(createElement(WorkflowView, {
-    project: { ...project, playbook: options.playbook ?? project.playbook }, agents: AGENTS, access: { port, admin: options.admin ?? true, connected: true },
-  })));
+  const playbook = options.playbook === undefined ? project.playbook : options.playbook;
+  const admin = options.admin ?? true;
+  const port: WorkflowPort = {
+    ...fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 }),
+    ...options.port,
+  };
+  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, now: NOW })));
 }
 
 const cards = () => [...host.querySelectorAll<HTMLElement>(".flow-node")];
 const button = (text: string) => [...host.querySelectorAll("button")].find((value) => value.textContent === text)!;
 const press = (value: HTMLElement) => act(async () => value.click());
 const open = (step: number) => press(cards()[step]!.querySelector("button")!);
-const field = (label: string) => {
-  const id = [...host.querySelectorAll<HTMLLabelElement>(".step-panel label")].find((value) => value.textContent!.startsWith(label))?.htmlFor;
-  return id ? document.getElementById(id) as HTMLSelectElement : null;
-};
-const toggle = (label: string) => [...host.querySelectorAll<HTMLElement>(".step-toggle")].find((value) => value.textContent!.startsWith(label))!.querySelector("input")!;
-const comment = (answer: string) => host.querySelector<HTMLTextAreaElement>(`[aria-label="Comment on ${answer}"]`)!;
-const write = (value: HTMLElement, text: string) => act(async () => {
-  const type = value.tagName === "SELECT" ? HTMLSelectElement : value.tagName === "TEXTAREA" ? HTMLTextAreaElement : HTMLInputElement;
-  Object.getOwnPropertyDescriptor(type.prototype, "value")!.set!.call(value, text);
-  value.dispatchEvent(new Event(value.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+const box = () => host.querySelector<HTMLTextAreaElement>(".chat textarea")!;
+const chat = () => host.querySelector(".chat")!;
+const write = (text: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), text);
+  box().dispatchEvent(new Event("input", { bubbles: true }));
 });
+/** Every control that could change something by hand. */
+const forms = () => host.querySelectorAll("input, select, .workflow-read textarea").length;
 
 describe("the flow", () => {
   it("draws only the exits that are not the default, says every exit in words, and shows live counts", async () => {
     await show({ project: MOBILE, admin: false });
     expect(host.querySelector(".flow-end.start")!.getAttribute("title")).toBe("Starts when a PR opens against main");
     const said = cards().map((card) => document.getElementById(card.querySelector("button")!.getAttribute("aria-describedby")!)!.textContent!);
-    expect(said[0]).toContain("If yes: 2 · Merged to main. If no: Code Fixer pushes a fix and the question is asked again. If it is not fixed: posts a comment on the pull request, then Stopped, needs a person.");
+    expect(said[0]).toContain("If yes: 2 · Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
     expect(said[1]).toContain("If yes: posts a comment on the pull request, then 3 · Shipped to TestFlight. If no: wait, ask again.");
     expect(said[2]).toContain("If yes: Done. If no: 1 · PR review.");
     expect(cards().map((card) => card.querySelector(".flow-again") !== null)).toEqual([false, true, false]);
-    expect([...host.querySelectorAll(".flow-action")].map((action) => action.textContent)).toEqual(["Code Fixerpushes a fixelse comments", "Posts a comment"]);
+    expect([...host.querySelectorAll(".flow-action")].map((action) => action.textContent)).toEqual(["Code FixerFix the problemelse comments", "Posts a comment"]);
     // Only what an agent does looks like an agent.
     expect([...host.querySelectorAll(".flow-action")].map((action) => action.querySelector(".kind-automatic") !== null)).toEqual([true, false]);
     expect([...host.querySelectorAll(".flow-label")].map((label) => label.textContent).sort()).toEqual(["asks again", "no", "no", "not fixed", "yes"]);
@@ -118,111 +119,157 @@ describe("the flow", () => {
     expect(host.querySelectorAll(".flow-line.own")).toHaveLength(1);
   });
 
-  it("lets a viewer look at a step but change nothing", async () => {
-    await show({ project: MOBILE, admin: false });
+  it("opens a step to read, for an admin too, and asks the assistant about it", async () => {
+    const sent: unknown[] = [];
+    const talk: WorkflowAssistantDto = { projectId: "proj-mobile", messages: [] };
+    const port = { send: async (...message: unknown[]) => { sent.push(message); return { ok: true as const, value: talk }; } };
+    await show({ project: MOBILE, port });
     await open(0);
     const panel = host.querySelector(".step-panel")!;
-    expect(panel.textContent).toContain("Action on noCode Fixer pushes a fix. If it is not fixed, posts a comment:{{step}} answered {{answer}}.");
-    expect(panel.querySelector("input, select, textarea")).toBeNull();
-    expect(host.querySelector(".flow-insert")).toBeNull();
-    for (const text of ["Save workflow", "Add step", "New Check"]) expect(button(text)).toBeUndefined();
-    expect(host.textContent).toContain("Only an admin can change the workflow.");
+    for (const text of ["1 · PR review", "Answered byPR Reviewer", "If yes2 · Merged to main", "Does on noCode Fixer: Fix the problem, then it is asked again", "Comments if not fixed{{step}} answered {{answer}}."]) expect(panel.textContent).toContain(text);
+    expect(forms()).toBe(0);
+    await press(button("Ask to change this"));
+    expect(chat().textContent).toContain("About PR review");
+    await write("  Stop here on a no.  ");
+    await press(button("Send"));
+    expect(sent).toEqual([["proj-mobile", "Stop here on a no.", { kind: "step", id: MOBILE.playbook!.milestones[0]!.id }]]);
+    expect(box().value).toBe("");
+    expect(chat().textContent).not.toContain("About");
+  });
+
+  it("lets a viewer look at everything and ask for nothing", async () => {
+    await show({ project: MOBILE, admin: false });
+    await open(0);
+    expect(host.querySelector(".step-panel")!.textContent).toContain("Question");
+    for (const text of ["Ask to change this", "Send", "Apply", "Discard", "Clear"]) expect(button(text)).toBeUndefined();
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(chat().textContent).toContain("Only an admin can ask for changes.");
     expect(host.textContent).toContain("Release note written");
+  });
+
+  it("lists every Job with its kind and where it comes from", async () => {
+    await show();
+    const rows = [...host.querySelectorAll(".workflow-library li")].map((row) => row.textContent!);
+    expect(rows.find((row) => row.includes("Write missing tests"))).toMatch(/Do.*Built in/s);
+    expect(rows.find((row) => row.includes("CI is green"))).toMatch(/Wait.*No agent.*Built in/s);
+    expect(rows.find((row) => row.includes("Release note written"))).toMatch(/Ask.*This Project/s);
   });
 });
 
-describe("editing", () => {
-  it("saves the whole draft once, and shows what was saved", async () => {
-    const sent: PlaybookDto[] = [];
-    await show({ save: (draft) => { sent.push(draft); return { ok: true, playbook: { ...draft, revision: draft.revision + 1 } }; } });
-    expect(button("Save workflow").disabled).toBe(true);
-    await open(0);
-    await write(field("If no, go to")!, "stop");
-    await write(field("Name")!, "Review");
-    await write(field("On no, push a fix")!, "agent-code-fixer");
-    await press(toggle("On no, post"));
-    await press(toggle("On yes, post"));
-    await write(comment("no"), "Look, {{who}}.");
-    expect(host.querySelector(".step-panel [role=alert]")!.textContent).toContain("On no: The comment can only fill in {{step}} and {{answer}}.");
-    expect(button("Save workflow").disabled).toBe(true);
-    await write(comment("no"), "Look, @octocat.");
-    await press(toggle("On yes, post"));
-    expect(host.textContent).toContain("Unsaved changes");
-    await press(button("Save workflow"));
-    const [first, ...rest] = PAYMENTS.playbook!.milestones;
-    expect(sent).toEqual([{ ...PAYMENTS.playbook!, milestones: [{ ...first, title: "Review", onNo: { kind: "stop" }, fixerTeamAgentId: "agent-code-fixer", onNoActions: [{ kind: "comment", text: "Look, @octocat." }] }, ...rest] }]);
-    expect(host.textContent).toContain("Saved.");
-    expect(host.textContent).not.toContain("Unsaved changes");
-    expect(cards()[0]!.textContent).toContain("Review");
-  });
+describe("a proposal", () => {
+  const PROPOSAL = fixtureProposal(PAYMENTS.playbook);
+  const talk = (proposal: WorkflowProposalDto): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-payments", messages: [], proposal } }) });
 
-  it("puts a new step where the plus on the line is", async () => {
-    await show();
-    await press(host.querySelector<HTMLElement>('[aria-label="Insert a step before 2 · Merged to development"]')!);
+  it("is drawn on the flow, marked in words, beside the workflow as it is", async () => {
+    await show({ port: talk(PROPOSAL) });
     expect(cards()).toHaveLength(6);
-    expect(cards()[1]!.textContent).toContain("New step");
-    expect(host.querySelector(".step-panel h3")!.textContent).toBe("2 · New step");
+    expect(cards()[1]!.textContent).toContain("Added");
+    expect(cards().filter((card) => /Added|Changed|Removed/.test(card.textContent!))).toHaveLength(1);
+    expect(host.querySelectorAll(".flow-line.fresh").length).toBeGreaterThan(2);
+    await press(button("Current"));
+    expect(cards()).toHaveLength(5);
+    expect(host.querySelector(".flow-line.fresh")).toBeNull();
   });
 
-  it("marks the steps that led to a removed one, and does not save until they are fixed", async () => {
-    await show({ project: MOBILE });
-    await open(0);
-    await press(button("Remove step"));
-    expect(cards()).toHaveLength(2);
-    expect(cards()[1]!.className).toContain("wrong");
-    expect(cards()[1]!.textContent).toContain("\"If no\" leads to a step that is not in this workflow");
-    expect(button("Save workflow").disabled).toBe(true);
-    await open(1);
-    expect(host.querySelector(".step-panel [role=alert]")!.textContent).toContain("Choose another");
-    expect(field("If no, go to")!.selectedOptions[0]!.text).toBe("A step that was removed");
-    await write(field("If no, go to")!, "stay");
-    expect(button("Save workflow").disabled).toBe(false);
+  it("calls out who may write code, and shows the agent's instructions before Apply", async () => {
+    await show({ port: talk(PROPOSAL) });
+    expect(host.querySelector(".proposal-attention")!.textContent).toBe("New agent Test Writer may write code and have it pushed to pull requests.");
+    expect(host.querySelector(".proposal-changes")!.textContent).toContain(PROPOSAL.content.teamAgents![0]!.instructions);
+    expect(host.querySelectorAll(".button.primary")).toHaveLength(1);
+  });
+
+  it("is applied or discarded only on a click", async () => {
+    const asked: string[] = [];
+    const answer = (what: string) => async (_project: string, id: string) => { asked.push(`${what} ${id}`); return { ok: false as const, message: "Said no.", standing: { projectId: "proj-payments", messages: [], proposal: { ...PROPOSAL, movedOn: true } } }; };
+    await show({ port: { ...talk(PROPOSAL), apply: answer("apply"), discard: answer("discard"), send: async (_project, text) => { asked.push(text); return { ok: false, message: "" }; } } });
+    expect(asked).toEqual([]);
+    await press(button("Apply"));
+    expect(asked).toEqual(["apply proposal-tests"]);
+    expect(chat().querySelector("[role=alert]")!.textContent).toBe("Said no.");
+    // The refusal said the workflow moved on: it can be redone, not applied.
+    expect(button("Apply")).toBeUndefined();
+    await press(button("Have it redone"));
+    expect(asked[1]).toContain("Make the same proposal again");
     await press(button("Discard"));
-    expect(cards()).toHaveLength(3);
+    expect(asked[2]).toBe("discard proposal-tests");
   });
 
-  it("hides the agents of a question TermLoop answers itself", async () => {
+  it("offers a viewer no decision", async () => {
+    await show({ admin: false, port: talk(PROPOSAL) });
+    expect(host.querySelector(".proposal")!.textContent).toContain("Ask for tests after the review");
+    expect(host.querySelectorAll(".proposal button")).toHaveLength(0);
+  });
+
+  it("draws a first workflow where there is none", async () => {
+    await show({ playbook: null, port: talk(fixtureProposal(null)) });
+    expect(cards()).toHaveLength(1);
+    expect(button("Current")).toBeUndefined();
+  });
+});
+
+describe("the conversation", () => {
+  const asked = { id: "m1", author: "admin" as const, text: "Add <b>CI</b>", sentAtEpochMs: NOW };
+  const standing = (turn: WorkflowAssistantDto["turn"] | null, more: Partial<WorkflowAssistantDto> = {}): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-payments", messages: [asked], ...(turn ? { turn } : {}), ...more } }) });
+
+  it("starts with examples that only fill the box", async () => {
     await show();
-    await open(1);
-    expect(field("Answered by")).toBeNull();
-    expect(field("On no, push a fix")).toBeNull();
-    expect(toggle("On no, post")).toBeDefined();
-    expect((field("Branch") as unknown as HTMLInputElement).value).toBe("development");
-    expect([...field("Check")!.options].map((option) => option.text)).toEqual(["Your own question", "Pull request merged into development (no agent)", "PR review", "PR is merged (no agent)", "CI is green (no agent)", "Release note written"]);
-    await write(field("Check")!, "check-notes");
-    expect(field("Answered by")).not.toBeNull();
-    expect((field("Question") as unknown as HTMLTextAreaElement).value).toBe("A user-visible change has a release note under docs/releases.");
-    await write(field("Question")!, "Something else.");
-    expect(field("Check")!.selectedOptions[0]!.text).toBe("Your own question");
-    // Someone's approval is something only an agent can look for.
-    await open(4);
-    expect([...field("Check")!.options].filter((option) => option.disabled).map((option) => option.value)).toEqual(["pr-merged", "ci-green"]);
+    await press(button("Wait for green CI before the review."));
+    expect(box().value).toBe("Wait for green CI before the review.");
+    expect(chat().querySelectorAll(".message")).toHaveLength(0);
+    await show({ playbook: null });
+    expect(host.textContent).toContain("No workflow yet. Ask the assistant for a first one.");
   });
 
-  it("shows the server's refusal on the step it names", async () => {
-    await show({ save: () => ({ ok: false, message: "The server refused this workflow. Nothing was saved.", refusal: { problem: "neverDone", milestoneId: "verified-dev" } }) });
-    await press(button("Add step"));
-    await write(field("Question")!, "It is so.");
-    await press(button("Save workflow"));
-    expect(cards()[2]!.textContent).toContain("No path from this step reaches Done.");
-    expect(host.querySelector(".step-panel h3")!.textContent).toBe("3 · Verified on dev");
-    expect(host.querySelector(".workflow > [role=alert]")!.textContent).toContain("Nothing was saved");
-    // The draft is still there to correct.
-    expect(cards()).toHaveLength(6);
+  it("starts about an agent, or about a new one, when it was opened for that", async () => {
+    await show({ ask: { kind: "teamAgent", id: "pr-reviewer" } });
+    expect(chat().textContent).toContain("About PR Reviewer");
+    await act(async () => root.render(null));
+    await show({ ask: "new-agent" });
+    expect(box().value).toBe("Add an agent that ");
+    await act(async () => root.render(null));
+    await show({ ask: { kind: "teamAgent", id: "gone" } });
+    expect(chat().textContent).not.toContain("About");
   });
 
-  it("keeps the draft when someone else saved first, and loads theirs only when asked", async () => {
-    await show({ save: () => PLAYBOOK_CHANGED });
-    await open(0);
-    await write(field("Name")!, "Mine");
-    await press(button("Save workflow"));
-    expect(host.querySelector(".workflow > [role=alert]")!.textContent).toContain("Nothing was saved");
-    const theirs = { ...PAYMENTS.playbook!, revision: PAYMENTS.playbook!.revision + 1, milestones: PAYMENTS.playbook!.milestones.map((step, index) => index ? step : { ...step, title: "Theirs" }) };
-    await show({ save: () => PLAYBOOK_CHANGED, playbook: theirs });
-    expect(cards()[0]!.textContent).toContain("Mine");
-    await press(button("Load the current workflow"));
-    expect(cards()[0]!.textContent).toContain("Theirs");
-    expect(host.textContent).not.toContain("Unsaved changes");
+  it("takes one message at a time, and can be stopped", async () => {
+    const cancelled: string[] = [];
+    await show({ port: { ...standing({ id: "t1", messageId: "m1", state: "working" }), cancel: async (_project, id) => { cancelled.push(id); return { ok: true, value: { projectId: "proj-payments", messages: [asked], turn: { id, messageId: "m1", state: "cancelled" } } }; } } });
+    expect(chat().querySelector("[role=status]")!.textContent).toContain("Reading the workflow");
+    await write("More");
+    expect(button("Send").disabled).toBe(true);
+    await press(button("Cancel"));
+    expect(cancelled).toEqual(["t1"]);
+    expect(chat().textContent).toContain("Cancelled.");
+    expect(button("Send").disabled).toBe(false);
+  });
+
+  it("says why there is no answer, and sends the same message again", async () => {
+    const sent: string[] = [];
+    const send: WorkflowPort["send"] = async (_project, text) => { sent.push(text); return { ok: false, message: "Busy." }; };
+    await show({ port: { ...standing({ id: "t1", messageId: "m1", state: "failed", failure: "signInMissing" }), send } });
+    const alert = chat().querySelector("[role=alert]")!;
+    expect(alert.textContent).toContain("It may not be signed in on the server.");
+    expect(alert.querySelector("a")!.getAttribute("href")).toBe(routeHref({ view: "teamRuntimes" }));
+    await press(button("Send again"));
+    expect(sent).toEqual(["Add <b>CI</b>"]);
+    for (const [failure, text] of [["serverRestarted", "The server restarted"], ["proposalInvalid", "could not make a proposal the server accepts. Step 2 leads nowhere"], ["timedOut", "took too long"]] as const) {
+      await act(async () => root.render(null));
+      await show({ port: standing({ id: "t1", messageId: "m1", state: "failed", failure, ...(failure === "proposalInvalid" ? { detail: "Step 2 leads nowhere" } : {}) }) });
+      expect(chat().textContent).toContain(text);
+    }
+  });
+
+  it("shows what anybody wrote as text", async () => {
+    await show({ port: standing(null, { messages: [asked, { id: "m2", author: "assistant", text: "<img src=x>\u202e done", sentAtEpochMs: NOW }] }) });
+    expect(chat().querySelector("b, img")).toBeNull();
+    expect(chat().textContent).toContain("<img src=x> done");
+  });
+
+  it("does not send a message the server would find too long", async () => {
+    await show();
+    await write("ş".repeat(2_049));
+    expect(chat().textContent).toContain("This message is too long.");
+    expect(button("Send").disabled).toBe(true);
   });
 });
 
@@ -230,36 +277,40 @@ describe("in the dashboard", () => {
   const wait = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
   const go = (hash: string) => act(async () => { window.location.hash = hash; window.dispatchEvent(new Event("hashchange")); });
 
-  it("is reached from the sidebar, saves in the fixture, and asks before leaving a draft", async () => {
+  it("asks, applies and restores in the fixture, end to end", async () => {
     const store = new ProjectionStore(createFixtureTransport({ scenario: "admin", latencyMs: 0 }));
-    window.location.hash = routeHref({ view: "board", projectId: "proj-payments", attentionOnly: false });
-    store.start();
-    await act(async () => root.render(createElement(App, { source: store })));
-    await wait(20);
-    const link = host.querySelector<HTMLAnchorElement>(".nav-sub a")!;
-    expect(link.getAttribute("href")).toBe("#/projects/proj-payments/workflow");
-    await go(link.getAttribute("href")!);
-    await wait(20);
-    await open(0);
-    await write(field("If no, go to")!, "stop");
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    const leave = new MouseEvent("click", { bubbles: true, cancelable: true });
-    await act(async () => { host.querySelector(".nav-list a")!.dispatchEvent(leave); });
-    expect(leave.defaultPrevented).toBe(true);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
-    expect(window.location.hash).toBe("#/projects/proj-payments/workflow");
-    await press(button("Save workflow"));
-    expect(host.textContent).toContain("Saved.");
-    expect(store.getState().snapshot!.projects.find((value) => value.project.id === "proj-payments")!.playbook!.milestones[0]!.onNo).toEqual({ kind: "stop" });
-    // The Project's own Checks.
-    await press(button("New Check"));
-    const [name, question] = [...host.querySelectorAll<HTMLElement>(".detail-section form input, .detail-section form textarea")];
-    await write(name!, "Docs");
-    await write(question!, "The docs say so.");
-    await press(button("Save Check"));
-    expect([...field("Check")!.options].some((option) => option.text === "Docs")).toBe(true);
-    store.stop();
+    window.location.hash = routeHref({ view: "workflow", projectId: "proj-payments", ask: "new-agent" });
+    vi.useFakeTimers();
+    try {
+      const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      store.start();
+      await act(async () => root.render(createElement(App, { source: store })));
+      await wait(50);
+      await write("Ask whether tests cover the change.");
+      await press(button("Send"));
+      expect(chat().textContent).toContain("Reading the workflow");
+      // The page asks again by itself until the turn has ended.
+      await wait(8_000);
+      const titles = () => store.getState().snapshot!.projects.find((value) => value.project.id === "proj-payments")!.playbook!.milestones.map((step) => step.title);
+      const before = titles();
+      expect(host.querySelector(".proposal")).not.toBeNull();
+      await press(button("Apply"));
+      await wait(50);
+      expect(titles()).toEqual([before[0], "Tests cover the change?", ...before.slice(1)]);
+      expect(store.getState().snapshot!.teamAgents!.agents.map((agent) => agent.name)).toContain("Test Writer");
+      expect(host.querySelector(".proposal")).toBeNull();
+      // Restoring asks first, and leaves the agent there.
+      await press(button("Restore"));
+      expect(titles()).toHaveLength(before.length + 1);
+      expect(host.textContent).toContain("Jobs and agents stay as they are now.");
+      await press(button("Restore these steps"));
+      await wait(50);
+      expect(titles()).toEqual(before);
+      expect(store.getState().snapshot!.teamAgents!.agents.map((agent) => agent.name)).toContain("Test Writer");
+    } finally {
+      store.stop();
+      vi.useRealTimers();
+    }
   });
 
   it("says on a change's page that it stopped, why, and which steps it walked", async () => {

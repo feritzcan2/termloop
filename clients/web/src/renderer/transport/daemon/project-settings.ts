@@ -1,14 +1,13 @@
-import { TermLoopControlError, type AccessDeviceScope, type ParamsFor, type PlaybookDto, type ResultFor, type TaskSourcePullRequestDto } from "@termloop/contract/current";
+import { TermLoopControlError, type AccessDeviceScope, type ParamsFor, type ResultFor, type TaskSourcePullRequestDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
 import type { SetupResult } from "../../state/project-setup.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
-import { PLAYBOOK_CHANGED, playbookUpdateParams, withStepAgents, type StepAgentsResult } from "../../state/step-agents.js";
 
 /** Every control method a Project's settings page sends, kept apart from
     the dashboard's other lists so none widens another. */
-export const PROJECT_SETTINGS_METHODS = ["taskSource.list", "taskSource.pullRequestUpdate", "playbook.get", "playbook.update"] as const;
+export const PROJECT_SETTINGS_METHODS = ["taskSource.list", "taskSource.pullRequestUpdate"] as const;
 
 export type ProjectSettingsMethod = (typeof PROJECT_SETTINGS_METHODS)[number];
 
@@ -47,25 +46,6 @@ function settingsFailure(error: unknown): string {
   return detail ? `Saving failed: ${detail}` : "Saving failed.";
 }
 
-const UPDATE_ATTEMPTS = 3;
-
-/** Saves the Playbook as `edited` makes it from the one the server has now,
-    if that is still the revision the edit was made on. The server's own
-    revision also moves with unrelated work, so losing to that alone is tried
-    again. */
-export async function updatePlaybook(connection: ControlConnection, projectId: string, playbookRevision: number, edited: (playbook: PlaybookDto) => PlaybookDto): Promise<StepAgentsResult> {
-  for (let attempt = 1; ; attempt += 1) {
-    const { playbook, stateRevision } = await connection.call("playbook.get", { projectId });
-    if (playbook?.revision !== playbookRevision) return PLAYBOOK_CHANGED;
-    try {
-      const saved = await connection.call("playbook.update", playbookUpdateParams(edited(playbook), stateRevision));
-      return { ok: true, playbook: saved.playbook };
-    } catch (error) {
-      if (attempt >= UPDATE_ATTEMPTS || !(error instanceof TermLoopControlError) || error.code !== "conflict") throw error;
-    }
-  }
-}
-
 /** The settings port on one live connection. `onChanged` asks the dashboard
     to reload after an attempt. */
 export function daemonProjectSettings(
@@ -96,6 +76,5 @@ export function daemonProjectSettings(
       await updatePublishResults((method, params) => connection.call(method, params), source, publish, listed.stateRevision);
       return { ok: true, value: null };
     }),
-    setStepAgents: (projectId, playbookRevision, choices) => change((connection) => updatePlaybook(connection, projectId, playbookRevision, (playbook) => withStepAgents(playbook, choices))),
   };
 }
