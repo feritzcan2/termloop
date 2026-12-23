@@ -85,7 +85,7 @@ describe("the lines", () => {
     expect(told[2]).toContain("If yes: Done. If no: PR review.");
     expect(beside(0)).toEqual(["no: Code Fixer tries a fix, else it stops", "on no: comment on the pull request"]);
     // A merge that is only waited for has no other way.
-    expect(beside(1)).toEqual(["then comment on the pull request", "then Tell Dana in Chat"]);
+    expect(beside(1)).toEqual(["on yes: comment on the pull request", "on yes: Tell Dana in Chat"]);
     expect(beside(2)).toEqual(["no: back to PR review"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
@@ -151,7 +151,7 @@ describe("the lines", () => {
   it("tells what an agent does after an answer in a line, never as a step", async () => {
     await show({ project: project("proj-checkout") });
     expect(cards()).toHaveLength(1);
-    expect(said(event(1).querySelector(".line-act"))).toBe("then Tell Dana in Chat");
+    expect(said(event(1).querySelector(".line-act"))).toBe("also: Tell Dana in Chat");
     await openEvent(1);
     // Everything the drawing does not say.
     for (const text of ["TermLoop looks every 10 minutes", "Find Dana Kaya in Chat", "Chat: find_person, send_message", "It waits and is asked again"]) expect(side()!.textContent).toContain(text);

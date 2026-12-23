@@ -73,7 +73,7 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
       {state && change ? <Since note={lineNote(change, state, line.start === null ? undefined : standing(line.start))} at={state.state === "notStarted" ? null : state.startedAtEpochMs} now={props.now} />
         : <Reached count={props.counts.reached[at] ?? 0} ahead={line.start === null ? undefined : props.counts.steps.get(line.start)} />}
       {releases.map((release) => <p key={release.number}>{carried(release)}</p>)}
-      {event ? <Beside exits={event.exits} actions={event.actions} stepId={event.step.id} change={change} pointing={pointing} /> : null}
+      {event ? <Beside event exits={event.exits} actions={event.actions} stepId={event.step.id} change={change} pointing={pointing} /> : null}
     </div>
     {cards.length ? <ol className="line-steps" aria-label={`Steps once ${line.event}`}>
       {cards.map((card, index) => <li key={card.step.id} className="line-cell">
@@ -97,7 +97,7 @@ function Since(props: { note: AnswerPart | null; at: number | null; now: number 
 /** How many changes the line started for, and how many are about to. */
 function Reached(props: { count: number; ahead: StepCounts | undefined }) {
   const { count, ahead } = props;
-  const asks = ahead ? ahead.no + ahead.needs : 0;
+  const asks = ahead ? ahead.no + ahead.needs + ahead.unchecked : 0;
   const waits = ahead ? asks + ahead.waiting + ahead.checking + ahead.fixing : 0;
   return <>
     <p>{count === 0 ? "No change yet" : `${count} ${count === 1 ? "change" : "changes"}`}</p>
@@ -146,7 +146,7 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
 
 /** What a step does beside its yes: where a no leads, and what happens after
     either answer. */
-function Beside(props: { exits: readonly ExitWords[]; actions: readonly SideAction[]; stepId: string; change: ChangeView | null; pointing: Pointing }) {
+function Beside(props: { /** Of what starts the line. */ event?: boolean; exits: readonly ExitWords[]; actions: readonly SideAction[]; stepId: string; change: ChangeView | null; pointing: Pointing }) {
   const { exits, actions, pointing } = props;
   const runs = props.change?.steps.find((step) => step.milestoneId === props.stepId)?.actions ?? [];
   if (!exits.length && !actions.length) return null;
@@ -157,16 +157,16 @@ function Beside(props: { exits: readonly ExitWords[]; actions: readonly SideActi
           type="button" onMouseEnter={() => pointing.point(exit.to!.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(exit.to!.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(exit.to!.id)}
         >{exit.to.title}</button></> : null}{exit.fresh ? <> <MarkWord mark="changed" /></> : null}
       </p>)}
-      {actions.filter((action) => action.answer === answer).map((action, index) => <Act key={index} action={action} run={runs.find((value) => value.kind === action.kind && value.answer === answer)} />)}
+      {actions.filter((action) => action.answer === answer).map((action, index) => <Act key={index} event={props.event ?? false} action={action} run={runs.find((value) => value.kind === action.kind && value.answer === answer)} />)}
     </Fragment>)}
   </div>;
 }
 
 /** One line, and for one change what came of it. */
-function Act(props: { action: SideAction; run: ActionRunView | undefined }) {
+function Act(props: { event: boolean; action: SideAction; run: ActionRunView | undefined }) {
   const { action, run } = props;
   return <p className={`line-act${action.mark ? ` is-${action.mark}` : ""}`}>
-    {action.answer === "yes" ? "then" : "on no:"} <span className="line-act-name">{action.title}</span>{action.effect ? `, ${action.effect}` : null}<Uses tools={action.tools} beside={action.title} />
+    {action.answer === "no" ? "on no:" : props.event ? "also:" : "on yes:"} <span className="line-act-name">{action.title}</span>{action.effect ? `, ${action.effect}` : null}<Uses tools={action.tools} beside={action.title} />
     {run ? <>. <span className="line-act-state">{run.pullRequest?.short ?? run.label}</span></> : null}{action.mark ? <> <MarkWord mark={action.mark} /></> : null}
   </p>;
 }

@@ -1131,7 +1131,11 @@ impl CoreRuntime {
                 change
             };
             if configuration.action_handling == RoutineActionHandling::Off {
-                configuration.recent_source_keys.push(source_key);
+                // A wait can come back to a state seen before, and a repeated
+                // key would have the store refuse the whole answer.
+                if !configuration.recent_source_keys.contains(&source_key) {
+                    configuration.recent_source_keys.push(source_key);
+                }
                 wakes.push(steward_wake(
                     false,
                     PlaybookStewardWakeReason::ActionHandlingOff,
@@ -4260,6 +4264,35 @@ pub(crate) mod tests {
             reasons,
             ["waitingOnChanged", "waitingOnChanged", "waitingOnChanged"]
         );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn a_wait_that_returns_to_an_earlier_state_is_recorded_when_nobody_reviews_findings() {
+        let (mut runtime, root, project_id) = pipeline_runtime();
+        // task-2 is done, so every claim is task-1's own.
+        let revision = runtime.state_revision();
+        runtime
+            .set_task_playbook_position(&project_id, "task-2", 2, 1, revision, NOW)
+            .unwrap();
+        let something = termloop_domain::PlaybookWaitingOn {
+            kind: termloop_domain::PlaybookWaitingOnKind::Other,
+            reference: None,
+            watch_id: None,
+        };
+        // Soon enough after each other that the wait never counts as stalled.
+        for (index, waiting_on) in [None, Some(something), None].into_iter().enumerate() {
+            report_wait_on(
+                &mut runtime,
+                &project_id,
+                &format!("check-{index}"),
+                "Not there yet.",
+                None,
+                waiting_on.clone(),
+                NOW + index as u64 * 1_300_000,
+            );
+            assert_eq!(task_1_progress(&runtime).waiting_on, waiting_on);
+        }
         std::fs::remove_dir_all(root).ok();
     }
 

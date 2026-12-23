@@ -16,6 +16,8 @@ export type Standing = Readonly<{
   stopped: boolean;
   verdict: CurrentVerdict;
   attention: Attention | null;
+  /** The service its agent could not reach, so there is no answer. */
+  noAccessTo: string | null;
   /** It answered no, and its fixer works on that or is about to. */
   fixing: boolean;
   sinceEpochMs: number;
@@ -58,7 +60,7 @@ export function chainPlaces(taskId: string, project: TeamsProjectSnapshot, posit
 
 export const NOT_FOLLOWED = "Reached before lines were turned on, not checked";
 
-const NEEDS: Partial<Record<Attention["kind"], string>> = { blocked: "Stopped at a no", humanGate: "Waits for approval", closedUnmerged: "Closed without merging" };
+const NEEDS: Partial<Record<Attention["kind"], string>> = { blocked: "Stopped at a no", humanGate: "Waits for approval", closedUnmerged: "Closed without merging", cannotEvaluate: "Couldn't check" };
 
 export function changeLine(place: LinePlace, standing: Standing | undefined): ChangeLine {
   const { line } = place;

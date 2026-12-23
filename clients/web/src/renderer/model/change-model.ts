@@ -17,6 +17,7 @@ import type {
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { heldForPerson, openedFor, stepActionRuns, type ActionRunView, type OpenedFor, type OpenedPullRequest } from "./action-model.js";
 import { chainPlaces, changeLine, mergedLine, type LinePlace, leading, reportedPlaces, type ChangeLine, type Standing } from "./change-lines.js";
+import { serviceName } from "./flow-tools.js";
 import { changeFix, fixes, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
@@ -358,9 +359,11 @@ export function positionOf(taskId: string, snapshot: TeamsProjectSnapshot): Chan
 }
 
 function progressFor(snapshot: TeamsProjectSnapshot, milestoneId: string, taskId: string): PlaybookStepProgressDto | undefined {
-  return snapshot.runtime?.steps
+  const found = snapshot.runtime?.steps
     .find((step) => step.milestoneId === milestoneId)
     ?.progress.find((progress) => progress.taskId === taskId);
+  // Without the service it asks, an agent answered neither yes nor no.
+  return found?.verdict === "blocked" && found.waitingOn?.kind === "connector" ? { ...found, verdict: "waiting" } : found;
 }
 
 function attentionFor(
@@ -379,7 +382,7 @@ function attentionFor(
     return { kind: "noEvaluator", label: `No evaluator agent can check ${title}` };
   }
   if (progress?.waitingOn?.kind === "connector") {
-    return { kind: "cannotEvaluate", label: `Cannot check ${title}: a connector is unavailable` };
+    return { kind: "cannotEvaluate", label: `Cannot check ${title}: no access to ${serviceName(progress.waitingOn.reference)}` };
   }
   if (progress?.deterministicFallback && STUCK_FALLBACKS.has(progress.deterministicFallback)) {
     return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${FALLBACK_LABELS[progress.deterministicFallback]}` };
@@ -466,6 +469,7 @@ export function changeView(
         : waits ? waits.person ? { kind: "blocked", label: `"${waits.name}" did not get merged. A person decides how this change goes on` } : null
         : milestone ? attentionFor(milestone, progress, evaluation) ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
         : null,
+      noAccessTo: progress?.verdict === "waiting" && progress.waitingOn?.kind === "connector" ? serviceName(progress.waitingOn.reference) : null,
       fixing: milestone !== undefined && fixes(task.id, milestone.id, snapshot),
       sinceEpochMs: stoppedAt ?? progress?.waitingSinceEpochMs ?? progress?.decidedAtEpochMs ?? task.created_at_epoch_ms,
     };

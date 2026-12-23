@@ -1,5 +1,6 @@
 import type { TeamAgentDto } from "@termloop/contract/current";
 import { toolParts } from "./outside-tools.js";
+import { cleanLine } from "./untrusted.js";
 
 /** The mark of a product stands only for something that is really it: a Team
     agent's provider, or an outside service by the name of its tools. */
@@ -18,6 +19,14 @@ const SERVICES: readonly (readonly [RegExp, FlowMark])[] = [
 /** By the service's own name and nothing else; any other gets a plug. */
 export function serviceMark(service: string): FlowMark {
   return SERVICES.find(([name]) => name.test(service.replace(/-/g, " ")))?.[1] ?? "service";
+}
+
+const SERVICE_NAMES: Partial<Record<FlowMark, string>> = { slack: "Slack", newRelic: "New Relic", atlassian: "Atlassian", github: "GitHub" };
+
+/** A service an agent named, as people write it. */
+export function serviceName(reference: string | null | undefined): string {
+  const name = cleanLine(reference, 60);
+  return SERVICE_NAMES[serviceMark(name)] ?? (name || "a service it needs");
 }
 
 /** One thing an agent can use, named on its card. */

@@ -6,7 +6,7 @@ import { validateMethodResult, type WorkflowAssistantDto } from "@termloop/contr
 import { findChange } from "../src/renderer/model/board-model.js";
 import { NOT_FOLLOWED } from "../src/renderer/model/change-lines.js";
 import { decisionChoices, planDecision } from "../src/renderer/model/decision-plan.js";
-import { changeNote, needsYou, changesToFollow, lineCounts } from "../src/renderer/model/line-changes.js";
+import { changeAnswer, changeNote, countedAnswer, needsYou, changesToFollow, lineCounts } from "../src/renderer/model/line-changes.js";
 import { projectChanges, type ChangeView } from "../src/renderer/model/change-model.js";
 import { workflowLines } from "../src/renderer/model/workflow-lines.js";
 import { proposedFlow } from "../src/renderer/model/workflow-proposal.js";
@@ -96,8 +96,20 @@ describe("one change on every line", () => {
   it("counts for all changes at each step and each line", () => {
     const { steps, reached } = lineCounts(projectChanges(ORDERS));
     expect(reached).toEqual([6, 4, 2]);
-    expect(steps.get("pr-review")).toEqual({ passed: 4, no: 0, needs: 0, fixing: 0, waiting: 0, checking: 1, merged: 1 });
-    expect(steps.get("release-note")).toEqual({ passed: 3, no: 0, needs: 0, fixing: 1, waiting: 0, checking: 0, merged: 0 });
+    expect(steps.get("pr-review")).toEqual({ passed: 4, no: 0, needs: 0, unchecked: 0, fixing: 0, waiting: 0, checking: 1, merged: 1 });
+    expect(steps.get("release-note")).toEqual({ passed: 3, no: 0, needs: 0, unchecked: 0, fixing: 1, waiting: 0, checking: 0, merged: 0 });
+  });
+
+  it("tells a check that could not be made from a no", () => {
+    const waiting = change("task-orders-refund").standings[0]!.milestoneId;
+    const unreachable: TeamsProjectSnapshot = { ...ORDERS, runtime: { ...ORDERS.runtime!, actionRuns: [], steps: ORDERS.runtime!.steps.map((value) => value.milestoneId !== waiting ? value : {
+      ...value, progress: value.progress.map((given) => given.taskId === "task-orders-refund" ? { ...given, verdict: "blocked" as const, waitingOn: { kind: "connector" as const, reference: "newrelic" } } : given),
+    }) } };
+    const counts = lineCounts(projectChanges(unreachable)).steps.get(waiting)!;
+    expect(counts).toMatchObject({ no: 0, unchecked: 1, noAccessTo: "New Relic" });
+    expect(countedAnswer(counts).parts).toContainEqual({ text: "1 couldn't check: no access to New Relic", tone: "ask" });
+    const answer = changeAnswer(change("task-orders-refund", unreachable), waiting, undefined);
+    expect(answer.parts).toEqual([{ text: "Couldn't check: no access to New Relic", tone: "ask" }]);
   });
 
   it("is found by its title, number, author or branch, those that need a person first", () => {
