@@ -3017,7 +3017,7 @@ function TerminalPane({ paneId, sessionId, session, active, bindTerminalHost, fo
   const preserveTerminal = session ? sessionKeepsTerminalSurface(session) : false;
   return (
     <section ref={splitDrop.setNodeRef} className={`layout-pane${active ? " active" : ""}${splitDropTarget ? ` split-drop-target ${splitDropTarget.direction} ${splitDropTarget.placement}` : ""}`} data-pane-id={paneId} data-pane-session-id={sessionId ?? ""} data-split-drop-direction={splitDropTarget?.direction} data-split-drop-placement={splitDropTarget?.placement} onPointerDown={() => focusPane(paneId)}>
-      <header className="pane-header"><span className="pane-active-dot" aria-hidden="true" /><Icon name={session?.kind === "Agent" ? "agent" : "terminal"} /><strong>{session ? sessionLabel(session) : sessionId ? "Session unavailable" : "Empty pane"}</strong><div className="pane-header-actions">{resumeLabel ? <button type="button" className="pane-retry" title="Retry Agent in this terminal" aria-label={`Retry ${session ? sessionLabel(session) : "Agent"}`} onClick={() => { if (session) void resumeSession(session.id); }}>Retry</button> : null}<button type="button" className="pane-close" title="Close pane — Session keeps running" aria-label="Close pane" onClick={() => closePane(paneId)}><Icon name="close" /></button></div></header>
+      <header className="pane-header"><span className="pane-active-dot" aria-hidden="true" /><Icon name={session?.kind === "Agent" ? "agent" : "terminal"} /><strong>{session ? sessionLabel(session) : sessionId ? "Session unavailable" : "Empty pane"}</strong><div className="pane-header-actions">{resumeLabel ? <button type="button" className="pane-retry" title={`${resumeLabel} Agent in this terminal`} aria-label={`${resumeLabel} ${session ? sessionLabel(session) : "Agent"}`} onClick={() => { if (session) void resumeSession(session.id); }}>{resumeLabel}</button> : null}<button type="button" className="pane-close" title="Close pane — Session keeps running" aria-label="Close pane" onClick={() => closePane(paneId)}><Icon name="close" /></button></div></header>
       {splitDropTarget ? <div className={`pane-split-drop-preview ${splitDropTarget.direction} ${splitDropTarget.placement}`} aria-hidden="true"><span>Drop to split {splitDropLabel(splitDropTarget.direction, splitDropTarget.placement)}</span></div> : null}
       {session && preserveTerminal ? <div className="terminal-pane-body"><div className="terminal-mount" ref={terminalRef} /><TerminalStatus sessionId={session.id} port={terminalPresentation} />{terminalResizeOwner(session.id) === false ? <div className="terminal-resize-owner-badge" role="status">Size controlled by another client</div> : null}{sessionShowsRecoveryStrip(session) ? <TerminalRecoveryStrip session={session} resumeSession={resumeSession} repairProviderHistory={repairProviderHistory} {...(sessionDismissCommand(session) ? { closeDescriptor } : {})} /> : null}</div> : session ? (
         <div className={`pane-placeholder ${session.lifecycle_state}`} data-session-recovery-state={session.lifecycle_state}><span className="placeholder-symbol" aria-hidden="true">◇</span><h2>{sessionRecoveryTitle(session)}</h2><p>{sessionRecoveryMessage(session)}</p><div className="placeholder-actions">{repairAvailable ? <button className="primary-button" type="button" onClick={() => repairProviderHistory(session.id)}>Repair history</button> : resumeLabel ? <button className="primary-button" type="button" onClick={() => void resumeSession(session.id)}>{resumeLabel}</button> : null}{sessionDismissCommand(session) ? <button className="secondary-button" type="button" onClick={closeDescriptor}>Close Session</button> : null}</div></div>
@@ -3031,6 +3031,7 @@ function TerminalPane({ paneId, sessionId, session, active, bindTerminalHost, fo
 function sessionRecoveryTitle(session: Session): string {
   if (session.lifecycle_state === "resuming") return "Resuming conversation…";
   if (session.lifecycle_state === "stale") return "Terminal needs reopening";
+  if (session.resume_failure_reason === "runningInBackground") return "Running in background";
   if (session.lifecycle_state === "resumeFailed") return "Conversation could not resume";
   return "Session stopped";
 }
@@ -3057,6 +3058,7 @@ export function sessionRecoveryMessage(session: Session): string {
     cwdUnavailable: "The original working directory or managed worktree proof is unavailable.",
     launchReserved: "A cleanup or repair currently reserves this working directory.",
     runtimeConflict: "Another runtime still owns this Session.",
+    runningInBackground: "Claude is still running this conversation in the background. Attach opens it here without interrupting it.",
   };
   return session.resume_failure_reason
     ? messages[session.resume_failure_reason] ?? "TermLoop did not open a new provider conversation."

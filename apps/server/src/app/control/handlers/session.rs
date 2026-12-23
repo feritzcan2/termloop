@@ -930,7 +930,25 @@ pub(in crate::app::control) async fn preview_resume_agent_session(
     params: serde_json::Value,
     state: &AppState,
 ) -> Result<serde_json::Value, CoreError> {
-    state.core.lock().await.preview_agent_resume(params)
+    // The background process may have been stopped since the failed resume, so
+    // the user's click attaches only while it is still running.
+    let probe = state
+        .core
+        .lock()
+        .await
+        .background_conversation_probe(&params)?;
+    let attach = match probe {
+        Some(probe) => tokio::task::spawn_blocking(move || probe.is_running())
+            .await
+            .map_err(|_| CoreError::Terminal("Background check worker unavailable.".into()))?,
+        None => false,
+    };
+    let mut core = state.core.lock().await;
+    if attach {
+        core.preview_agent_background_attach(params)
+    } else {
+        core.preview_agent_resume(params)
+    }
 }
 
 pub(in crate::app::control) async fn preview_relocate_agent_session(
@@ -1394,6 +1412,9 @@ async fn run_agent_resume_session(
             }
             termloop_core::AgentResumePreparationError::ConversationUnavailable => {
                 termloop_core::ResumeFailureReason::ProviderSessionUnavailable
+            }
+            termloop_core::AgentResumePreparationError::RunningInBackground => {
+                termloop_core::ResumeFailureReason::RunningInBackground
             }
             termloop_core::AgentResumePreparationError::DaemonInterrupted => {
                 termloop_core::ResumeFailureReason::DaemonInterrupted
@@ -2022,6 +2043,7 @@ fn resume_failure_diagnostic(reason: termloop_core::ResumeFailureReason) -> &'st
         termloop_core::ResumeFailureReason::CwdUnavailable => "cwdUnavailable",
         termloop_core::ResumeFailureReason::LaunchReserved => "launchReserved",
         termloop_core::ResumeFailureReason::RuntimeConflict => "runtimeConflict",
+        termloop_core::ResumeFailureReason::RunningInBackground => "runningInBackground",
     }
 }
 

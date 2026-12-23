@@ -12,6 +12,8 @@ pub enum PreparationError {
     ProviderHistoryDamaged,
     #[error("the provider conversation no longer exists")]
     ConversationUnavailable,
+    #[error("the provider still runs this conversation in the background")]
+    RunningInBackground,
     #[error("daemon shutdown interrupted resume preparation")]
     DaemonInterrupted,
     #[error("exact runtime absence could not be proven")]

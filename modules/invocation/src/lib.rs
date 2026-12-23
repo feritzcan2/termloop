@@ -1232,6 +1232,25 @@ fn configured_interactive_agent_for_conversation_with_codex_project_trust(
     .map(ResolvedLaunchManifest::into_payload)
 }
 
+/// Opens a conversation the provider already runs in its own background
+/// process. That process keeps the configuration it was started with.
+pub fn background_conversation_attach(
+    agent_id: &str,
+    cwd: &str,
+    conversation: AgentConversationLaunch<'_>,
+) -> Result<LaunchPayload, InvocationError> {
+    configured_interactive_agent_for_conversation(
+        agent_id,
+        cwd,
+        "default",
+        "default",
+        "default",
+        conversation,
+        None,
+        None,
+    )
+}
+
 /// Resumes one ordinary interactive provider conversation in a different
 /// managed worktree. The visible relocation notice, target cwd, provider
 /// resume identity, launch selection, observation configuration, and MCP

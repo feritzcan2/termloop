@@ -159,6 +159,11 @@ describe("Session state", () => {
       id: "resumeFailed",
       label: "Resume failed",
     });
+    expect(sessionState(session({ ...failed, resume_failure_reason: "runningInBackground", retryable: true }), undefined, false)).toMatchObject({
+      id: "runningInBackground",
+      tone: "attention",
+      label: "Running in background",
+    });
   });
 
   /// The shipped row printed `status.status` verbatim, so `idle`, `unknown`, and

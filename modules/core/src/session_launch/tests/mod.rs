@@ -5790,6 +5790,7 @@ fn prepared_resume_target_is_revalidated_before_final_commit() {
         prepared_launch: None,
         pending_generated_input: None,
         restart_interrupted: false,
+        attaches_background: false,
         runtime_signal_sender: None,
         provider_runtime: Default::default(),
         terminal: terminal.clone(),

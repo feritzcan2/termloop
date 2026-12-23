@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:841b1876eb276e95c9067b59617deea0f3363078fd86586cff96ae6b80e32373";
+    "sha256:5b7639781c2379f5a4711f74f4e1e6a798ff016e49d6486f322eb05327d28ea3";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2665,6 +2665,8 @@ pub enum SessionResumeFailureReason {
     LaunchReserved,
     #[serde(rename = "runtimeConflict")]
     RuntimeConflict,
+    #[serde(rename = "runningInBackground")]
+    RunningInBackground,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -15637,6 +15639,7 @@ fn validate_session_resume_failure_reason(value: &Value) -> bool {
             "cwdUnavailable",
             "launchReserved",
             "runtimeConflict",
+            "runningInBackground",
         ]
         .contains(&text)
     })

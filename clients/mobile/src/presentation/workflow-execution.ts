@@ -46,7 +46,7 @@ export function workflowExecutionView(execution: WorkflowExecutionDto, sessions:
     // result. Only recorded step outcomes may mark a workflow step as complete.
     const state = sessionState(session, byStatus.get(id), false);
     return { id, name: sessionLabel(session), provider: agentName(session), status: state.label ?? (state.id === "idle" ? "Idle" : "Status unavailable"), tone: state.tone, available: true,
-      needsAttention: ["awaitingInput", "retryable", "resumeFailed", "stale", "processExited", "failed", "interrupted", "agentExited"].includes(state.id) };
+      needsAttention: ["awaitingInput", "retryable", "runningInBackground", "resumeFailed", "stale", "processExited", "failed", "interrupted", "agentExited"].includes(state.id) };
   };
   const lead = readAgent(execution.coordinatorSessionId, "Lead agent");
   const current = execution.steps[execution.currentStepIndex];

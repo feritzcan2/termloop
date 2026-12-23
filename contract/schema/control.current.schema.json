@@ -5992,7 +5992,8 @@
         "ptySpawnFailed",
         "cwdUnavailable",
         "launchReserved",
-        "runtimeConflict"
+        "runtimeConflict",
+        "runningInBackground"
       ]
     },
     "agentStatus": {

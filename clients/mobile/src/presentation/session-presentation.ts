@@ -21,6 +21,7 @@ import type { RowTone } from "./tone";
 export type SessionStateId =
   | "resuming"
   | "retryable"
+  | "runningInBackground"
   | "resumeFailed"
   | "stale"
   | "processExited"
@@ -49,6 +50,7 @@ export type SessionState = {
 const sessionStatePresentation: Record<SessionStateId, Omit<SessionState, "id">> = {
   resuming: { tone: "busy", label: "Resuming", summary: "Resuming its existing conversation." },
   retryable: { tone: "blocked", label: "Retry available", summary: "Its conversation could not resume, and a retry is available." },
+  runningInBackground: { tone: "attention", label: "Running in background", summary: "Claude is still running this conversation in the background." },
   resumeFailed: { tone: "blocked", label: "Resume failed", summary: "Its conversation could not resume." },
   stale: { tone: "quiet", label: "Stale", summary: "Its terminal needs reopening." },
   processExited: { tone: "blocked", label: "Exited", summary: "Its process exited." },
@@ -93,6 +95,7 @@ export function sessionState(
   reviewReady: boolean,
 ): SessionState {
   if (session.lifecycle_state === "resuming") return stateOf("resuming");
+  if (session.lifecycle_state === "resumeFailed" && session.resume_failure_reason === "runningInBackground") return stateOf("runningInBackground");
   if (session.lifecycle_state === "resumeFailed") return stateOf(session.retryable ? "retryable" : "resumeFailed");
   if (session.lifecycle_state === "stale") return stateOf("stale");
   if (session.lifecycle_state === "exited") return stateOf("processExited");

@@ -1075,6 +1075,9 @@ pub enum ResumeFailureReason {
     CwdUnavailable,
     LaunchReserved,
     RuntimeConflict,
+    /// The provider still runs this conversation in its own background
+    /// process, so it can be attached to but not resumed.
+    RunningInBackground,
 }
 
 impl ResumeFailureReason {
@@ -1091,6 +1094,7 @@ impl ResumeFailureReason {
                 | Self::CwdUnavailable
                 | Self::LaunchReserved
                 | Self::RuntimeConflict
+                | Self::RunningInBackground
         )
     }
 }

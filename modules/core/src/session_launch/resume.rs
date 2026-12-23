@@ -41,6 +41,9 @@ pub struct AgentResumePlan {
     /// The plan seeded a restart interruption over an exact working turn, so
     /// the restart-continuation preference may apply once it commits.
     pub(super) restart_interrupted: bool,
+    /// The user chose to open the provider's own background process instead of
+    /// resuming the conversation.
+    pub(super) attaches_background: bool,
     pub(super) terminal: TerminalService,
     pub(super) runtime_epoch: u64,
     pub(super) pty_spawned: bool,
@@ -48,6 +51,21 @@ pub struct AgentResumePlan {
     pub(super) shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) cancellation: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub(super) relocation: Option<super::relocation::AgentRelocationContext>,
+}
+
+/// One background check planned under the Core lock and run outside it.
+pub struct BackgroundConversationProbe {
+    account: Option<termloop_agents::AgentAccountContext>,
+    resume_ref: ResumeRef,
+}
+
+impl BackgroundConversationProbe {
+    pub fn is_running(&self) -> bool {
+        termloop_agents::claude_conversation_runs_in_background(
+            self.account.as_ref(),
+            &self.resume_ref,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,6 +406,16 @@ impl AgentResumePlan {
         {
             return Err(AgentResumePreparationError::ConversationUnavailable);
         }
+        // Claude exits at once when asked to resume a conversation it still
+        // runs in the background. Name that state so the user can attach.
+        if !self.attaches_background
+            && termloop_agents::claude_conversation_runs_in_background(
+                self.account.as_ref(),
+                &self.resume_ref,
+            )
+        {
+            return Err(AgentResumePreparationError::RunningInBackground);
+        }
         // Automatic restart has no preview ticket. Compose its launch before
         // provider preparation so Codex receives the saved permissions before
         // the TUI attaches; preparation also binds the real bridge endpoint.
@@ -727,6 +755,79 @@ impl CoreRuntime {
                 observation_token,
                 mcp_token,
                 managed_worktree_trust,
+                attaches_background: false,
+            })?;
+        Ok(serde_json::json!({ "launch_ticket": launch_ticket, "manifest": manifest }))
+    }
+
+    /// The process check a resume preview needs before it can offer attaching,
+    /// for a Session whose last resume found its conversation in the
+    /// background. Run it without holding the Core lock.
+    pub fn background_conversation_probe(
+        &self,
+        params: &Value,
+    ) -> Result<Option<BackgroundConversationProbe>, CoreError> {
+        let session_id = required_string(params, "sessionId")?;
+        let Some(session) = self.store.sessions().iter().find(|session| {
+            session.id == session_id
+                && session.lifecycle_state == "resumeFailed"
+                && session.resume_failure == Some(ResumeFailureReason::RunningInBackground)
+        }) else {
+            return Ok(None);
+        };
+        let Some(resume_ref) = session.resume_ref.clone() else {
+            return Ok(None);
+        };
+        Ok(Some(BackgroundConversationProbe {
+            account: self.session_agent_account(session)?,
+            resume_ref,
+        }))
+    }
+
+    /// Previews opening the provider's background process in this Session.
+    /// That process keeps its own configuration, hooks, and MCP connection, so
+    /// the launch carries none and agent status stays unobserved.
+    pub fn preview_agent_background_attach(&mut self, params: Value) -> Result<Value, CoreError> {
+        let session_id = required_string(&params, "sessionId")?;
+        self.ensure_session_not_individually_archived(&session_id)?;
+        if self.session_is_archive_suspended(&session_id) {
+            return Err(CoreError::SessionSuspendedByTaskArchive { session_id });
+        }
+        let session = self
+            .store
+            .sessions()
+            .iter()
+            .find(|session| session.id == session_id)
+            .ok_or(CoreError::NotFound)?;
+        let agent_id = session
+            .process
+            .agent_id
+            .as_deref()
+            .ok_or(CoreError::AgentUnsupported)?;
+        let resume_ref = session
+            .resume_ref
+            .as_ref()
+            .ok_or(CoreError::AgentUnsupported)?;
+        let account = self.session_agent_account(session)?;
+        let conversation = termloop_invocation::AgentConversationLaunch::Attach { resume_ref };
+        let launch = termloop_invocation::background_conversation_attach(
+            agent_id,
+            &session.process.cwd,
+            conversation.in_account(account.as_ref()),
+        )
+        .map_err(super::invocation_error)?;
+        let managed_worktree_trust = self.session_has_current_managed_worktree_proof(session);
+        let manifest = launch.inspectable_manifest().clone();
+        let launch_ticket = self
+            .preview_tickets
+            .agent_resume
+            .issue(AgentResumePreviewTicket {
+                session_id,
+                launch,
+                observation_token: None,
+                mcp_token: None,
+                managed_worktree_trust,
+                attaches_background: true,
             })?;
         Ok(serde_json::json!({ "launch_ticket": launch_ticket, "manifest": manifest }))
     }
@@ -769,6 +870,13 @@ impl CoreRuntime {
             plan.observation_token = preview.observation_token.clone();
             plan.mcp_token = preview.mcp_token;
             plan.prepared_launch = Some(preview.launch);
+            plan.attaches_background = preview.attaches_background;
+            if plan.attaches_background {
+                // The attached process reports no hooks to this runtime, so its
+                // terminal staying alive through the stability window is the
+                // only readiness evidence there is.
+                self.resume_ready.insert(session_id.clone());
+            }
             if let Some(capability) = self.agent_observations.get_mut(&session_id) {
                 capability.token = preview.observation_token;
             }
@@ -1101,6 +1209,7 @@ impl CoreRuntime {
                 prepared_launch: None,
                 pending_generated_input: None,
                 restart_interrupted,
+                attaches_background: false,
                 terminal: self.terminal.clone(),
                 runtime_epoch,
                 pty_spawned: false,
