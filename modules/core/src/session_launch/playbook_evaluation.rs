@@ -361,6 +361,10 @@ impl CoreRuntime {
             steward_wake: None,
             exit_taken: None,
             commands: None,
+            reading_only: plan
+                .playbook_evaluator_context
+                .as_ref()
+                .is_some_and(|context| context.reading_only),
             team_agent_id: plan
                 .playbook_evaluator_context
                 .as_ref()

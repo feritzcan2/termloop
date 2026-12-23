@@ -35,6 +35,9 @@ const OUTCOMES: Record<PlaybookEvaluationRecordDto["outcome"], Readonly<{ label:
   rewound: { label: "Sent back", tone: "waiting" },
 };
 
+/** Its Project had no run environment turned on. */
+const READ_ONLY_RUN = "Only read, ran no commands: no run environment";
+
 /** One decision an agent made (or is making) about a change. */
 export type AgentRunView = Readonly<{
   key: string;
@@ -81,7 +84,7 @@ export function recordedRuns(snapshot: TeamsSnapshot, agentId: string, records: 
       label: outcome.label,
       tone: outcome.tone,
       evidence: cleanText(record.evidence, 600),
-      commands: commandsLabel(record.commands),
+      commands: record.readingOnly ? READ_ONLY_RUN : commandsLabel(record.commands),
       pullRequest: facts.pullRequest ?? (record.pullRequestNumber ? `#${record.pullRequestNumber}` : null),
       atEpochMs: record.finishedAtEpochMs ?? record.startedAtEpochMs,
     };
@@ -130,7 +133,7 @@ export function latestVerdicts(snapshot: TeamsSnapshot, agent: TeamAgentDto): re
         label: outcome.label,
         tone: outcome.tone,
         evidence: cleanText(progress.evidence, 600),
-        commands: "",
+        commands: progress.readingOnly ? READ_ONLY_RUN : "",
         pullRequest: facts.pullRequest,
         atEpochMs: progress.decidedAtEpochMs,
       };

@@ -62,6 +62,10 @@ pub struct PlaybookEvaluationRecord {
     /// that could not run any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<crate::PlaybookRunCommands>,
+    /// Its Team agent may run commands, but the Project had no run environment
+    /// turned on when the check was planned, so it only read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading_only: bool,
 }
 
 /// Whether a finished check asked the Steward to act, and why. A requested
@@ -255,6 +259,7 @@ impl PlaybookEvaluationRecord {
                 .is_none_or(crate::valid_team_agent_id)
             && self.pull_request_number.is_none_or(|number| number > 0)
             && self.commands.is_none_or(|commands| commands.is_valid())
+            && !(self.reading_only && self.commands.is_some())
             // Only an answer takes an exit.
             && self.exit_taken.as_ref().is_none_or(|exit| {
                 exit.is_valid()
@@ -321,6 +326,7 @@ mod tests {
             steward_wake: None,
             exit_taken: None,
             commands: None,
+            reading_only: false,
             team_agent_id: None,
         }
     }

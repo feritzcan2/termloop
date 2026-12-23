@@ -68,7 +68,7 @@ function networkSentence(network: Network, hosts: readonly string[] | undefined)
 /** The settings for a device that cannot change them. */
 function RunEnvironmentFacts(props: { value: ProjectRunEnvironmentDto; allowList: ContainerAllowListDto | undefined }) {
   const { value } = props;
-  if (!value.enabled) return <p className="quiet">Off. Steps whose agent runs commands wait until an admin sets it up.</p>;
+  if (!value.enabled) return <p className="quiet">Off. Agents that answer a step only read and run no tests; agents that write code wait until an admin sets it up.</p>;
   const problem = value.network === "allowList" || (value.warmUpNetwork === "allowList" && value.warmUpCommands?.length) ? allowListProblem(props.allowList) : null;
   return <>
     {problem ? <p className="access-notice" role="status">{problem}</p> : null}
@@ -169,7 +169,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
   return <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
     <label className="setup-option setup-template">
       <input type="checkbox" checked={draft.enabled} disabled={busy} onChange={(event) => edit({ enabled: event.target.checked })} />
-      <span><strong>Let agents run commands for this Project</strong><span className="field-hint">While this is off, steps whose agent runs commands wait.</span></span>
+      <span><strong>Let agents run commands for this Project</strong><span className="field-hint">While this is off, agents that answer a step only read and run no tests, and agents that write code wait.</span></span>
     </label>
     <label htmlFor={`${id}-image`}>Container image</label>
     <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />

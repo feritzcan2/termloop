@@ -21,6 +21,7 @@ import type {
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
+import { fixtureEnvironment } from "./fixture-run-environment.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** Builders that turn a compact fixture description into complete generated
@@ -281,6 +282,8 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     updatedAtEpochMs: now - 14 * 86_400_000,
   } : null;
   const open = project.changes.filter((change) => !change.closed);
+  // The reviewer is the fixture's one agent that may run commands.
+  const readsOnly = (value: PlaybookMilestoneDto) => value.teamAgentId === "pr-reviewer" && !fixtureEnvironment(project.id).enabled;
   const runtime: PlaybookRuntimeResult | null = playbook ? {
     processingTaskIds: open.filter((change) => change.evaluating || change.evaluationReason).map((change) => change.taskId),
     evaluations: open.filter((change) => change.evaluating || change.evaluationReason).map((change) => ({
@@ -295,12 +298,13 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     evaluation: null,
     processingTaskId: null,
     steps: milestones.map((value) => ({
+      ...(readsOnly(value) ? { readingOnly: true } : {}),
       milestoneId: value.id,
       routineId: value.routineId,
       waitingTaskIds: open.filter((change) => change.at === value.id).map((change) => change.taskId),
       progress: project.changes.flatMap((change) => {
         const answer = change.answers[value.id];
-        return answer ? [progress(change.taskId, answer, value)] : [];
+        return answer ? [{ ...progress(change.taskId, answer, value), ...(readsOnly(value) ? { readingOnly: true } : {}) }] : [];
       }),
       agentReports: open.filter((change) => change.agentAt === value.id).map((change) => ({
         taskId: change.taskId,

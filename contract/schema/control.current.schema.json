@@ -19527,6 +19527,10 @@
           "maxLength": 64,
           "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
         },
+        "readingOnly": {
+          "description": "True when the agent that gave this answer may run commands but the Project had no run environment turned on, so it only read and ran nothing. Omitted otherwise.",
+          "type": "boolean"
+        },
         "taskId": {
           "type": "string",
           "minLength": 1,
@@ -19590,7 +19594,8 @@
         "rewoundTo": { "$ref": "#/$defs/playbookEvaluationStepRefDto" },
         "stewardWake": { "$ref": "#/$defs/playbookStewardWakeDto" },
         "exitTaken": { "description": "The exit this check's verdict took, in a Playbook with exits.", "$ref": "#/$defs/playbookExitTakenDto" },
-        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
+        "readingOnly": { "description": "True when the Team agent may run commands but the Project had no run environment turned on when the check was planned, so it only read and ran nothing. Omitted otherwise.", "type": "boolean" }
       }
     },
     "playbookWaitingOnKind": {
@@ -19862,6 +19867,10 @@
         "nextAttemptAtEpochMs"
       ],
       "properties": {
+        "readingOnly": {
+          "description": "True when the Team agent this step names may run commands but only reads here now, because the Project has no run environment or has it turned off. Omitted otherwise.",
+          "type": "boolean"
+        },
         "milestoneId": {
           "type": "string",
           "minLength": 1,

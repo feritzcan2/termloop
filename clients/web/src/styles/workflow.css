@@ -203,6 +203,7 @@
 .step-panel header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: var(--control-height); }
 .step-panel h3 { min-width: 0; font-size: var(--text-title); font-weight: var(--weight-strong); line-height: 1.3; }
 .step-panel h3:focus { outline: none; }
+.step-note { max-width: 46rem; margin-top: .4286rem; color: var(--muted-foreground); }
 .step-story { max-width: 46rem; margin-top: .7143rem; font-size: 1.0714rem; line-height: 1.6; }
 .step-told { max-width: 46rem; margin-top: 1.1429rem; }
 .step-told h4 { margin-bottom: .2857rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); }

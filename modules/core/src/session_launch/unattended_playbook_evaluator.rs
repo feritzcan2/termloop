@@ -129,12 +129,9 @@ impl CoreRuntime {
         let Some((prepared, reason)) = self.evaluation_workspace(&capability.check_id) else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
-        // An agent that runs commands never starts without its container, and
-        // no other agent starts with one.
-        let required = match self.run_requirement(project_id, assignment).transpose() {
-            Ok(required) => required,
-            Err(reason) => return Ok(Err(reason)),
-        };
+        // Where the Project has a run environment, an agent that runs commands
+        // never starts without its container; no other run starts with one.
+        let required = self.run_requirement(project_id, assignment);
         if required.as_ref() != prepared.run.as_ref().map(|run| run.container.environment()) {
             return Ok(Err(RUN_CONTAINER_FAILED));
         }
@@ -169,6 +166,11 @@ impl CoreRuntime {
             .run
             .as_ref()
             .map(|run| run.container.evaluator_context(&run.setup));
+        // Decided here once for this run, and told to it and kept with its
+        // answer.
+        context.reading_only = self
+            .assigned_team_agent_id(project_id, assignment)
+            .is_some_and(|agent| self.only_reads_here(project_id, agent));
         plan.playbook_evaluator_context = Some(context);
         Ok(Ok(plan))
     }
@@ -206,6 +208,7 @@ impl CoreRuntime {
                 .map(|read| read.feedback.clone()),
             team_agent: None,
             run_environment: None,
+            reading_only: false,
         })
     }
 }

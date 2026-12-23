@@ -335,6 +335,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
+        run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
         review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,

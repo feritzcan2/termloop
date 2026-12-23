@@ -45,6 +45,21 @@ describe("a step's fixer on the change page", () => {
     for (const text of ["<strong>Mender</strong>", "Pushed nothing", ".github/ci.yml is protected", "attempt 2", "Pushed a commit", "bbbbbbb", "Check the bound"]) expect(html).toContain(text);
   });
 
+  it("says that an agent only reads here, and that an answer was given that way, without asking a person", () => {
+    const base = demoSnapshot(NOW);
+    const change = (step: boolean, answer: boolean) => findChange({ ...base, projects: base.projects.map((value) => value.project.id !== "proj-payments" ? value : {
+      ...value,
+      runtime: { ...value.runtime!, steps: value.runtime!.steps.map((entry) => entry.milestoneId !== "pr-review" ? entry : {
+        ...entry, ...(step ? { readingOnly: true } : {}), progress: entry.progress.map((progress) => ({ ...progress, ...(answer ? { readingOnly: true } : {}) })),
+      }) },
+    }) }, "proj-payments", "task-ledger")!;
+    const html = (value: ReturnType<typeof change>) => renderToStaticMarkup(createElement(ChangeDetailView, { change: value, now: NOW }));
+    expect(html(change(true, false))).toContain("This agent only reads here: the Project has no run environment turned on");
+    expect(html(change(false, true))).toContain("The agent only read for this answer: the Project had no run environment turned on");
+    expect(html(change(false, false))).not.toContain("run environment");
+    expect(change(true, true).attention).toBeNull();
+  });
+
   it("shows what the server recorded about each run's commands", () => {
     const pushed = { outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" } as const;
     for (const [commands, text] of [

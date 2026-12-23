@@ -268,6 +268,7 @@ fn waiting_again(
     answer.on_enter_sent_at_epoch_ms = None;
     // Whoever passed it vouched for what was there then.
     answer.hand_decision = None;
+    answer.reading_only = false;
     answer
 }
 

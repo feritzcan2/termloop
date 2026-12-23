@@ -298,6 +298,7 @@ impl CoreRuntime {
             let answer = PlaybookStepProgress {
                 reviewed_head_oid: None,
                 hand_decision: None,
+                reading_only: false,
                 task_id: task_id.clone(),
                 milestone_id: milestone.id.clone(),
                 routine_id: milestone.routine_id.clone(),

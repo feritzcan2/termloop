@@ -71,11 +71,12 @@ describe("what a proposal changes", () => {
   });
 
   it("tells changed agents and Jobs, and removed Jobs", () => {
-    const agent = BASE.agents.find((value) => value.id === "pr-reviewer")!;
+    const reading: ProposalBase = { ...BASE, agents: BASE.agents.map((value) => value.id === "pr-reviewer" ? { ...value, permission: "read" } : value) };
+    const agent = reading.agents.find((value) => value.id === "pr-reviewer")!;
     const job = FIXTURE_JOBS.find((value) => value.id === "job-release-note")!;
     const value = proposal({ teamAgents: [{ ...agent, permission: "run" }], jobs: [{ ...job, question: "Other." }], removedJobIds: ["job-release-note"] });
-    expect(told(value)).toEqual(["changed Agent PR Reviewer", "changed Job Release note written", "removed Job Release note written"]);
-    expect(proposalChanges(value, BASE)[0]!.facts).toEqual([{ label: "Permission", text: "Run commands", before: "Read only" }]);
+    expect(told(value, reading)).toEqual(["changed Agent PR Reviewer", "changed Job Release note written", "removed Job Release note written"]);
+    expect(proposalChanges(value, reading)[0]!.facts).toEqual([{ label: "Permission", text: "Run commands", before: "Read only" }]);
     expect(proposedFlow(value, BASE)).toBeNull();
   });
 

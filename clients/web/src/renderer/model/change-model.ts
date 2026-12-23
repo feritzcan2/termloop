@@ -69,6 +69,8 @@ export type StepView = Readonly<{
   nextAttemptAtEpochMs: number | null;
   waitingOn: string | null;
   fallback: string | null;
+  /** Said when the step's agent may run commands but could only read. */
+  readingOnly: string | null;
   rewindCount: number;
   /** Who gave this answer by hand (cleaned display text), or null when an
       evaluator, check or routine gave it. */
@@ -235,6 +237,16 @@ const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto[
   runProxyImageMissing: "the proxy image its allowed hosts need is not on the server; an admin must pull it",
   runProxyFailed: "the proxy for its allowed hosts could not be started",
 };
+
+/** A step whose agent may run commands, in a Project that gives it nothing to
+    run them in. A fact, not something a person has to do. */
+export const READS_ONLY_HERE = "This agent only reads here: the Project has no run environment turned on, so it runs no tests or other commands.";
+const ANSWERED_READING_ONLY = "The agent only read for this answer: the Project had no run environment turned on, so it ran no tests or other commands.";
+
+/** The server says it about the step as it is now. */
+export function readsOnlyHere(snapshot: TeamsProjectSnapshot, milestone: Pick<PlaybookMilestoneDto, "id" | "deterministicCheck">): boolean {
+  return milestone.deterministicCheck === null && snapshot.runtime?.steps.find((step) => step.milestoneId === milestone.id)?.readingOnly === true;
+}
 
 export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
   if (milestone.deterministicCheck) return "deterministic";
@@ -436,6 +448,7 @@ export function changeView(
       nextAttemptAtEpochMs: progress?.nextAttemptAtEpochMs ?? null,
       waitingOn: progress?.verdict === "passed" ? null : waitingOnLabel(progress?.waitingOn, watches),
       fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
+      readingOnly: progress?.readingOnly ? ANSWERED_READING_ONLY : isCurrent && position.kind === "step" && readsOnlyHere(snapshot, milestone) ? READS_ONLY_HERE : null,
       rewindCount: progress?.rewindCount ?? 0,
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,
       decisionReason: cleanText(progress?.decisionReason ?? ""),

@@ -23,6 +23,7 @@ fn context() -> PlaybookFixerContext {
                 name: "Fixer".into(),
                 instructions: "Prefer the smallest diff.".into(),
             }),
+            reading_only: false,
             run_environment: Some(PlaybookEvaluatorRunEnvironment {
                 network: termloop_domain::RunNetwork::None,
                 memory_mb: 2_048,

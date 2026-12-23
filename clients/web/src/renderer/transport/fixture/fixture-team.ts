@@ -9,7 +9,7 @@ export const FIXTURE_TEAM_AGENTS: readonly StoredAgent[] = [
   {
     id: "pr-reviewer", builtIn: true, name: "PR Reviewer", description: "Reviews a pull request's change before it is merged.",
     instructions: "Review the pull request's change at its current head commit.\n\n- Check that it does what its title and description say.\n- Look for a defect that should block merging.",
-    provider: "claude", model: null, reasoning: null, permission: "read",
+    provider: "claude", model: null, reasoning: null, permission: "run",
   },
   {
     id: "environment-verifier", builtIn: true, name: "Environment Verifier", description: "Checks that a merged change works where its branch is deployed.",

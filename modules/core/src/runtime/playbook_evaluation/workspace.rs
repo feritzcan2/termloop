@@ -425,20 +425,16 @@ impl CoreRuntime {
             None => None,
             Some(environment) => {
                 let containers = pool.containers.clone();
-                match environment.and_then(|environment| {
-                    Ok(RunContainerPlan {
-                        containers: containers.ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?,
-                        environment,
-                        cache: self.run_cache_mount(&capability.project_id),
-                    })
-                }) {
-                    Ok(run) => Some(run),
-                    Err(reason) => {
-                        return self
-                            .defer_playbook_evaluation(claim, reason)
-                            .map(EvaluationWorkspaceStep::Answered);
-                    }
-                }
+                let Some(containers) = containers else {
+                    return self
+                        .defer_playbook_evaluation(claim, CONTAINER_RUNTIME_UNAVAILABLE)
+                        .map(EvaluationWorkspaceStep::Answered);
+                };
+                Some(RunContainerPlan {
+                    containers,
+                    environment,
+                    cache: self.run_cache_mount(&capability.project_id),
+                })
             }
         };
         let containers_full = run.is_some() && pool.containers_are_full();
@@ -552,9 +548,7 @@ impl CoreRuntime {
                     .is_some_and(|lease| {
                         lease.commit == self.evaluation_commit(capability, task_id)
                             && lease.run
-                                == self
-                                    .run_requirement(&capability.project_id, &claim.result)
-                                    .and_then(Result::ok)
+                                == self.run_requirement(&capability.project_id, &claim.result)
                     })
         });
         match (prepared, task_id) {

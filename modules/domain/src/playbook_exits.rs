@@ -384,6 +384,7 @@ impl PlaybookStepProgress {
             backoff_delay_ms: None,
             reviewed_head_oid: None,
             hand_decision: None,
+            reading_only: false,
             ..self.clone()
         })
     }

@@ -12,6 +12,16 @@ pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = P
     ),
 };
 
+/// Stands in its place where the Team agent may run commands but the Project
+/// has no run environment.
+pub(super) const PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.playbook-evaluator-reading-only",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-reading-only.md"
+    ),
+};
+
 /// All setup outputs together, as JSON text. The prompt is one command-line
 /// argument, whose length the operating system bounds.
 const SETUP_OUTPUT_TOTAL_MAX_BYTES: usize = 8 * 1024;

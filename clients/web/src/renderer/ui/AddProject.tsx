@@ -335,6 +335,7 @@ export function TemplateAgents(props: { template: SetupTemplate; teamAgents: rea
       return <li key={agent.id}>
         <p><a href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a> <span className="quiet">{engineLabel(agent)}</span></p>
         {ready === false ? <p className="access-notice" role="status">{providerLabel(agent.provider)} is not ready on this server, so the steps of {cleanLine(agent.name, 80)} will wait. Sign it in, or choose another engine for this agent.</p> : null}
+        {agent.permission === "run" ? <p className="field-hint">It only reads until this Project has a run environment.</p> : null}
       </li>;
     })}
   </ul>;

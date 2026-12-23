@@ -551,6 +551,11 @@ pub struct PlaybookStepProgress {
     /// `User` answer; rows written before attribution existed have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand_decision: Option<crate::PlaybookHandDecision>,
+    /// The agent that answered may run commands, but its Project had no run
+    /// environment turned on, so it only read and ran nothing. Said with the
+    /// answer; it never decides whether the answer still counts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading_only: bool,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -643,7 +648,7 @@ impl PlaybookStepProgress {
             // A fallback explains why the Routine answered; a deterministic
             // answer has none.
             && (self.evaluator == PlaybookStepEvaluator::Routine
-                || self.deterministic_fallback.is_none())
+                || (self.deterministic_fallback.is_none() && !self.reading_only))
             && match self.verdict {
                 // A passed step is never evaluated again, so a retry time on
                 // one would let the engine act on it twice.
@@ -935,6 +940,7 @@ mod tests {
         PlaybookStepProgress {
             reviewed_head_oid: None,
             hand_decision: None,
+            reading_only: false,
             task_id: task.into(),
             milestone_id: milestone_id.into(),
             routine_id: "routine-pr".into(),

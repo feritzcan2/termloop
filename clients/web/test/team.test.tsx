@@ -214,6 +214,15 @@ describe("the dashboard around it", () => {
     expect(render(fixtureAgents(true))).toContain("Environment Verifier");
     expect(render(fixtureAgents(true))).not.toContain("is not ready");
     expect(render(agentChoices([], null))).toContain("Claude is not ready on this server");
+    // The reviewer may run commands; without a run environment it reads.
+    expect(render(fixtureAgents(true)).match(/It only reads until this Project has a run environment\./g)).toHaveLength(1);
+  });
+
+  it("says on a run that it only read", () => {
+    const [run] = fixtureRuns(SNAPSHOT.projects, SNAPSHOT.teamAgents!.agents, NOW).filter((record) => record.teamAgentId === "pr-reviewer");
+    const [view] = recordedRuns(SNAPSHOT, "pr-reviewer", [{ ...run!, readingOnly: true }]);
+    expect(view!.commands).toBe("Only read, ran no commands: no run environment");
+    expect(recordedRuns(SNAPSHOT, "pr-reviewer", [run!])[0]!.commands).toBe("");
   });
 
   it("never says evaluator on the new pages", () => {

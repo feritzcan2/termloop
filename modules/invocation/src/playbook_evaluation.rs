@@ -213,6 +213,10 @@ pub struct PlaybookEvaluatorTaskContext {
     /// The container this run may run commands in, when it has one. Only the
     /// headless launch carries it.
     pub run_environment: Option<PlaybookEvaluatorRunEnvironment>,
+    /// The Team agent may run commands, but the Project has no run environment
+    /// turned on. It changes what the run is told, never what it may do. Only
+    /// the headless launch carries it, and never together with a container.
+    pub reading_only: bool,
 }
 
 /// The checkout prepared for one unattended evaluation. The commits are
@@ -306,7 +310,7 @@ pub fn playbook_evaluator_with_task_context(
     managed_worktree: bool,
     context: &PlaybookEvaluatorTaskContext,
 ) -> Result<LaunchPayload, InvocationError> {
-    if context.run_environment.is_some() {
+    if context.run_environment.is_some() || context.reading_only {
         return Err(InvocationError::InvalidPromptBinding);
     }
     let (bindings, rendered) = bind_task_context(context)?;
@@ -366,6 +370,9 @@ pub fn playbook_evaluator_headless(
             permission: selection.permission.clone(),
         });
     }
+    if context.reading_only && context.run_environment.is_some() {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
     let (bindings, rendered) = bind_task_context(context)?;
     let template = &PLAYBOOK_EVALUATOR_TEMPLATE;
     let headless_template = &PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE;
@@ -383,6 +390,12 @@ pub fn playbook_evaluator_headless(
     if let Some((_, section)) = &run_environment {
         delivered.push_str("\n\n");
         delivered.push_str(section.trim_start());
+    }
+    let reading_only_template = &run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE;
+    if context.reading_only {
+        assistant::validate_template_asset(reading_only_template)?;
+        delivered.push_str("\n\n");
+        delivered.push_str(reading_only_template.body().trim());
     }
     let mut resolved = resolve_headless_manifest(
         agent_id,
@@ -411,6 +424,12 @@ pub fn playbook_evaluator_headless(
     if run_environment.is_some() {
         source.push_str(&format!(" + resources/prompts/{}.md", run_template.id));
     }
+    if context.reading_only {
+        source.push_str(&format!(
+            " + resources/prompts/{}.md",
+            reading_only_template.id
+        ));
+    }
     resolved.positional_message(&delivered, source, "Task Playbook evaluation")?;
     resolved.set_bindings(bindings);
     resolved.add_binding("contextTemplateRef", context_template.id);
@@ -428,6 +447,13 @@ pub fn playbook_evaluator_headless(
         resolved.add_binding(
             "runEnvironmentTemplateVersion",
             run_template.version.to_string(),
+        );
+    }
+    if context.reading_only {
+        resolved.add_binding("readingOnlyTemplateRef", reading_only_template.id);
+        resolved.add_binding(
+            "readingOnlyTemplateVersion",
+            reading_only_template.version.to_string(),
         );
     }
     resolved.set_provenance_content(&delivered);
