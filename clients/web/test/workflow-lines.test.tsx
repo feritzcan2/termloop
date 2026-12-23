@@ -112,6 +112,11 @@ describe("one change on every line", () => {
     expect(answer.parts).toEqual([{ text: "Couldn't check: no access to New Relic", tone: "ask" }]);
   });
 
+  it("counts what came of each side action", () => {
+    const { actions } = lineCounts(projectChanges(ORDERS));
+    expect([...actions.values()].map((parts) => parts.map((part) => part.text).join(", "))).toEqual(expect.arrayContaining(["3 done", "1 done"]));
+  });
+
   it("is found by its title, number, author or branch, those that need a person first", () => {
     const found = (search: string) => changesToFollow(ORDERS, { kind: null }, search).map(({ change: value }) => value.pullRequest!.number);
     expect(found("")).toHaveLength(6);
@@ -192,7 +197,7 @@ describe("the page", () => {
     expect(headings()).toEqual([["to development", "3d ago"], ["14m ago"], ["in a release PR", "Has not happened yet"]]);
     await show(ORDERS, { taskId: "task-orders-refund" });
     expect(headings()[2]).toEqual(["in a release PR", "Reached, 2d ago"]);
-    expect(host.textContent).toContain("opens a PR and waits. #308 was closed without merging");
+    expect(host.textContent).toContain("Code Fixer, opens a PR and waits#308 was closed without merging");
     await show(ORDERS, { taskId: "task-orders-note" });
     expect(all(ANSWER)).toEqual(["Yes", "No, fixing, 1st try"]);
     expect(host.querySelector(".lines .says-no, .lines .says-ask")).toBeNull();

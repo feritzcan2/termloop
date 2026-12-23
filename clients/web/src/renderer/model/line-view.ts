@@ -66,7 +66,7 @@ export function lineRows({ playbook, proposed, agents, path, environment }: Line
     return {
       step, mark, goesOn, said: saidOf(steps, index, agents, independent),
       exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"))],
-      actions: [...sideActions(step, "yes", changed), ...sideActions(step, "no", changed)],
+      actions: [...sideActions(step, "yes", changed, agents), ...sideActions(step, "no", changed, agents)],
     };
   };
   const card = (step: PlaybookMilestoneDto): CardView => {

@@ -52,7 +52,18 @@
 .line-cell .line-beside { padding: 0 calc(.8571rem + 1px); }
 .line :is(.line-exit, .line-empty) button { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
 .line :is(.line-exit, .line-empty) button:hover { text-decoration-color: currentColor; }
-.line-act :is(.line-act-name, .line-act-state) { color: var(--foreground); }
+/* What is done beside the way hangs from what it follows, as a branch. */
+.line-beside.branches { --track: .4286rem; margin-top: 0; padding-top: .4286rem; gap: .4286rem; }
+.line-cell .line-beside.branches { padding: .4286rem 0 0 .4286rem; }
+.line-beside.branches > * { position: relative; padding-left: 1.7143rem; }
+.line-beside.branches > ::before { content: ""; position: absolute; left: var(--track); top: -.4286rem; bottom: 0; border-left: 1px solid var(--flow-taken); }
+.line-beside.branches > .line-act:last-child::before { bottom: auto; height: 1.7143rem; }
+.line-act::after { content: ""; position: absolute; left: var(--track); top: 1.2857rem; width: 1rem; border-top: 1px solid var(--flow-taken); }
+.line-act-card { position: relative; padding: .4286rem .7143rem; border-radius: var(--radius-md); background: var(--surface); }
+.line-act-card:hover { background: var(--surface-hover); }
+.line-act-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.line-act-name { padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-medium); text-align: left; color: var(--foreground); cursor: pointer; overflow-wrap: anywhere; }
+.line-act-state { color: var(--foreground); }
 .line-empty { padding: .7143rem 0 0 3.1429rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); }
 
 /* ---------- One change's state on every line, in lists ---------- */

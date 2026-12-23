@@ -1,11 +1,10 @@
 import { Fragment, useId, useRef, useState } from "react";
-import type { ActionRunView } from "../model/action-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
 import type { SideAction } from "../model/flow-actions.js";
 import type { FlowTool } from "../model/flow-tools.js";
 import type { FlowChanges, FlowRelease } from "../model/flow-changes.js";
-import { changeAnswer, countedAnswer, lineNote, type AnswerPart, type CardAnswer, type LineCounts, type StepCounts } from "../model/line-changes.js";
+import { actionKey, actionPart, changeAnswer, countedAnswer, lineNote, type AnswerPart, type CardAnswer, type LineCounts, type StepCounts } from "../model/line-changes.js";
 import type { CardView, ExitWords, LineRow } from "../model/line-view.js";
 import { lineRequest } from "../model/workflow-lines.js";
 import { routeHref } from "../state/route.js";
@@ -73,14 +72,14 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
       {state && change ? <Since note={lineNote(change, state, line.start === null ? undefined : standing(line.start))} at={state.state === "notStarted" ? null : state.startedAtEpochMs} now={props.now} />
         : <Reached count={props.counts.reached[at] ?? 0} ahead={line.start === null ? undefined : props.counts.steps.get(line.start)} />}
       {releases.map((release) => <p key={release.number}>{carried(release)}</p>)}
-      {event ? <Beside event exits={event.exits} actions={event.actions} stepId={event.step.id} change={change} pointing={pointing} /> : null}
+      {event ? <Beside {...props} event asked={event} /> : null}
     </div>
     {cards.length ? <ol className="line-steps" aria-label={`Steps once ${line.event}`}>
       {cards.map((card, index) => <li key={card.step.id} className="line-cell">
         <Arrow word={index ? "yes" : ""} on={walked(index)} gap={index > 0 && !cards[index - 1]!.goesOn && cards[index - 1]!.mark !== "removed"} />
         <div>
           <Card {...props} card={card} answer={answerOf(card.step.id)} />
-          <Beside exits={card.exits} actions={card.actions} stepId={card.step.id} change={change} pointing={pointing} />
+          <Beside {...props} asked={card} />
         </div>
       </li>)}
     </ol> : <p className="line-empty">{props.onAdd ? <button type="button" onClick={() => props.onAdd!(lineRequest(line))}>Add a step<span className="visually-hidden"> once {line.event}</span></button> : "No steps"}</p>}
@@ -144,31 +143,37 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
   return tools.length ? <>, uses {tools.map((tool, index) => <span key={index} className="line-tool" title={tool.detail}>{index ? ", " : ""}{tool.mark && tool.mark !== "service" && tool.mark !== "commands" ? <Mark mark={tool.mark} /> : null}{tool.mark === "commands" ? "commands" : tool.mark ? tool.name : `${tool.name} more`}</span>)}</> : null;
 }
 
-/** What a step does beside its yes: where a no leads, and what happens after
-    either answer. */
-function Beside(props: { /** Of what starts the line. */ event?: boolean; exits: readonly ExitWords[]; actions: readonly SideAction[]; stepId: string; change: ChangeView | null; pointing: Pointing }) {
-  const { exits, actions, pointing } = props;
-  const runs = props.change?.steps.find((step) => step.milestoneId === props.stepId)?.actions ?? [];
+/** What a step does beside its yes: where a no leads, and what is done after
+    either answer, each a branch that nothing goes on from. */
+function Beside(props: LinesProps & Readonly<{ /** Of what starts the line. */ event?: boolean; asked: Pick<CardView, "step" | "exits" | "actions">; pointing: Pointing }>) {
+  const { asked: { step, exits, actions }, pointing, change } = props;
   if (!exits.length && !actions.length) return null;
-  return <div className="line-beside">
-    {(["yes", "no"] as const).map((answer) => <Fragment key={answer}>
-      {exits.filter((exit) => exit.answer === answer).map((exit) => <p key="exit" className="line-exit">
-        {answer}: {exit.text}{exit.to ? <> <button
-          type="button" onMouseEnter={() => pointing.point(exit.to!.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(exit.to!.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(exit.to!.id)}
-        >{exit.to.title}</button></> : null}{exit.fresh ? <> <MarkWord mark="changed" /></> : null}
-      </p>)}
-      {actions.filter((action) => action.answer === answer).map((action, index) => <Act key={index} event={props.event ?? false} action={action} run={runs.find((value) => value.kind === action.kind && value.answer === answer)} />)}
-    </Fragment>)}
+  const came = (action: SideAction): readonly AnswerPart[] => {
+    if (!change) return props.counts.actions.get(actionKey(step.id, action)) ?? [];
+    const run = change.steps.find((value) => value.milestoneId === step.id)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
+    return run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? run.label }] : [];
+  };
+  return <div className={`line-beside${actions.length ? " branches" : ""}`}>
+    {exits.map((exit) => <p key={exit.answer} className="line-exit">
+      {exit.answer}: {exit.text}{exit.to ? <> <button
+        type="button" onMouseEnter={() => pointing.point(exit.to!.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(exit.to!.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(exit.to!.id)}
+      >{exit.to.title}</button></> : null}{exit.fresh ? <> <MarkWord mark="changed" /></> : null}
+    </p>)}
+    {actions.map((action, index) => <Act key={index} action={action} on={props.event ? "" : `on ${action.answer}`} came={came(action)} onOpen={() => props.onSelect(step.id)} />)}
   </div>;
 }
 
-/** One line, and for one change what came of it. */
-function Act(props: { event: boolean; action: SideAction; run: ActionRunView | undefined }) {
-  const { action, run } = props;
-  return <p className={`line-act${action.mark ? ` is-${action.mark}` : ""}`}>
-    {action.answer === "no" ? "on no:" : props.event ? "also:" : "on yes:"} <span className="line-act-name">{action.title}</span>{action.effect ? `, ${action.effect}` : null}<Uses tools={action.tools} beside={action.title} />
-    {run ? <>. <span className="line-act-state">{run.pullRequest?.short ?? run.label}</span></> : null}{action.mark ? <> <MarkWord mark={action.mark} /></> : null}
-  </p>;
+/** One side action, smaller than a step, and what came of it. */
+function Act(props: { action: SideAction; /** The answer it follows; empty for an event. */ on: string; came: readonly AnswerPart[]; onOpen: () => void }) {
+  const { action, on, came } = props;
+  return <div className={`line-act${action.mark ? ` is-${action.mark}` : ""}`}>
+    <div className="line-act-card">
+      {action.mark ? <MarkWord mark={action.mark} /> : null}
+      {on ? <>{on}: </> : null}<button type="button" className="stretched line-act-name" onClick={props.onOpen}>{action.title}</button>
+      {action.who || action.effect || action.tools.length ? <p>{[action.who, action.effect].filter(Boolean).join(", ")}<Uses tools={action.tools} beside={`${action.title} ${action.who}`} /></p> : null}
+      {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
+    </div>
+  </div>;
 }
 
 /** Above the rows: which change they tell about. */

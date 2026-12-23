@@ -1,3 +1,4 @@
+import type { ActionRunView } from "./action-model.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { byUrgency } from "./board-model.js";
 import { projectChanges, type ChangeView } from "./change-model.js";
@@ -11,7 +12,33 @@ import { firstStep } from "./workflow-lines.js";
     missing; `fixing` is a no that an agent works on. */
 export type StepCounts = Readonly<{ passed: number; no: number; needs: number; unchecked: number; fixing: number; waiting: number; checking: number; /** Merged although it said no. */ merged: number; /** The service all of `unchecked` miss, when it is one. */ noAccessTo?: string }>;
 /** `reached`: how many changes the line has started for. */
-export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[] }>;
+export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
+
+export function actionKey(stepId: string, { kind, answer }: Pick<ActionRunView, "kind" | "answer">): string {
+  return `${stepId}:${answer}:${kind}`;
+}
+
+/** What came of the side actions of all changes, the latest run of each. */
+function actionCounts(changes: readonly ChangeView[]): LineCounts["actions"] {
+  const found = new Map<string, Map<string, { count: number; tone: ActionRunView["tone"] }>>();
+  for (const change of changes) for (const step of change.steps) {
+    const seen = new Set<string>();
+    for (const run of step.actions) {
+      const key = actionKey(step.milestoneId, run);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const labels = found.get(key) ?? new Map<string, { count: number; tone: ActionRunView["tone"] }>();
+      labels.set(run.label, { count: (labels.get(run.label)?.count ?? 0) + 1, tone: run.tone });
+      found.set(key, labels);
+    }
+  }
+  return new Map([...found].map(([key, labels]) => [key, [...labels].map(([label, { count, tone }]) => ({ ...actionPart(tone), text: `${count} ${label.toLowerCase()}` }))]));
+}
+
+/** How the state of a side action reads. */
+export function actionPart(tone: ActionRunView["tone"]): Pick<AnswerPart, "tone"> {
+  return tone === "blocked" ? { tone: "no" } : tone === "notRecorded" ? { tone: "ask" } : tone === "evaluating" ? { tone: "run" } : {};
+}
 
 const NONE: StepCounts = { passed: 0, no: 0, needs: 0, unchecked: 0, fixing: 0, waiting: 0, checking: 0, merged: 0 };
 
@@ -44,7 +71,7 @@ export function lineCounts(changes: readonly ChangeView[]): LineCounts {
     change.lines.forEach((line, at) => { reached[at] = (reached[at] ?? 0) + Number(line.state !== "notStarted"); });
   }
   for (const [id, [service, ...others]] of missing) if (service && !others.length) steps.set(id, { ...steps.get(id)!, noAccessTo: service });
-  return { steps, reached };
+  return { steps, reached, actions: actionCounts(changes) };
 }
 
 /** `ask`: a person has to do something. `run`: it runs now. */

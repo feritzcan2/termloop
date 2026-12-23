@@ -104,18 +104,18 @@ describe("the words on it", () => {
   it("tells what an agent does by its name, its services only from its tools, and an unknown kind by its name", () => {
     const act = (name: string, tools: string[]) => ({ kind: "agent" as const, name, instructions: "x", tools });
     const [step] = steps({ id: "a", onYesActions: [{ kind: "comment", text: "x" }, act("Tell Dana in Slack", ["mcp__claude_ai_Wiki__send", "mcp__claude_ai_Wiki__find"])], onNoActions: [act("File <b>it</b>\u202e", ["mcp__claude_ai_Slack__a", "mcp__New_Relic__a", "mcp__jira__a"])] });
-    const [comment, tell] = sideActions(step!, "yes", null);
+    const [comment, tell] = sideActions(step!, "yes", null, []);
     expect(comment).toMatchObject({ title: "comment on the pull request", effect: "", tools: [] });
     // Named after a service it does not hold.
     expect(tell).toMatchObject({ title: "Tell Dana in Slack", tools: [{ mark: "service", name: "Wiki", detail: "Wiki: send, find" }] });
-    expect(sideActions(step!, "no", null)[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });
+    expect(sideActions(step!, "no", null, [])[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });
     for (const words of [saidOf([step!], 0, []), told([step!], 0, [], null, way())]) {
       expect(words.indexOf('does "Tell Dana')).toBeLessThan(words.search(/If no:|No:/));
       expect(words.indexOf('does "File')).toBeGreaterThan(words.search(/If no:|No:/));
       expect(words).toContain('does "Tell Dana');
     }
     const later = { ...step!, onYesActions: [{ kind: "somethingNew", name: "Fix the deploy" }] } as unknown as PlaybookMilestoneDto;
-    expect(sideActions(later, "yes", null)).toMatchObject([{ title: "Fix the deploy", tools: [] }]);
+    expect(sideActions(later, "yes", null, [])).toMatchObject([{ title: "Fix the deploy", tools: [] }]);
   });
 
   it("shows at an agent only what sets it apart", () => {

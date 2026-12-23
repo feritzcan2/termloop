@@ -83,9 +83,9 @@ describe("the lines", () => {
     expect(told[0]).toContain("If yes: Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
     expect(told[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
     expect(told[2]).toContain("If yes: Done. If no: PR review.");
-    expect(beside(0)).toEqual(["no: Code Fixer tries a fix, else it stops", "on no: comment on the pull request"]);
+    expect(beside(0)).toEqual(["no: Code Fixer tries a fix, else it stops", "on no: comment on the pull request1 posted"]);
     // A merge that is only waited for has no other way.
-    expect(beside(1)).toEqual(["on yes: comment on the pull request", "on yes: Tell Dana in Chat"]);
+    expect(beside(1)).toEqual(["on yes: comment on the pull request1 not posted", "on yes: Tell Dana in ChatDefault agent1 unclear, 1 done"]);
     expect(beside(2)).toEqual(["no: back to PR review"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
@@ -151,7 +151,7 @@ describe("the lines", () => {
   it("tells what an agent does after an answer in a line, never as a step", async () => {
     await show({ project: project("proj-checkout") });
     expect(cards()).toHaveLength(1);
-    expect(said(event(1).querySelector(".line-act"))).toBe("also: Tell Dana in Chat");
+    expect(said(event(1).querySelector(".line-act"))).toContain("Tell Dana in ChatDefault agent");
     await openEvent(1);
     // Everything the drawing does not say.
     for (const text of ["TermLoop looks every 10 minutes", "Find Dana Kaya in Chat", "Chat: find_person, send_message", "It waits and is asked again"]) expect(side()!.textContent).toContain(text);
