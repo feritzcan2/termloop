@@ -29,6 +29,7 @@ mod jwt;
 mod manifest;
 mod pull_request_open;
 mod registration;
+mod repository_listing;
 mod stored_token;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
@@ -43,10 +44,14 @@ pub use change_push::{GitHubAppBotAuthor, GitHubAppContentsAccess, LivePullReque
 pub use manifest::{GitHubAppManifest, GitHubAppManifestError};
 pub use pull_request_open::{NewPullRequest, OpenedPullRequest};
 pub use registration::{GitHubAppIdentity, GitHubAppRegistration};
+pub use repository_listing::{
+    GitHubListedRepository, GitHubRepositoryList, GitHubRepositorySource,
+};
 pub use stored_token::{
     GitHubPermissionAccess, GitHubPermissionState, GitHubStoredToken, GitHubTokenAccount,
-    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck, GitHubTokenState,
-    GitHubTokenStatus, stored_tokens_from_private_document, stored_tokens_to_private_document,
+    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck,
+    GitHubTokenRepositoryStatus, GitHubTokenState, GitHubTokenStatus,
+    stored_tokens_from_private_document, stored_tokens_to_private_document,
 };
 pub use token_check::GitHubTokenCheckFailure;
 pub use token_discovery::{GitHubDiscoveredRepository, GitHubDiscoveredToken};
@@ -638,11 +643,25 @@ impl GitHubAppConnection {
         access: AppAccess,
         timeout: Duration,
     ) -> Result<CachedToken, GitHubAppFailure> {
-        let body = serde_json::to_vec(&json!({
-            "repositories": [repository.name],
-            "permissions": access.permissions(),
-        }))
-        .map_err(|_| GitHubAppFailure::Failed)?;
+        self.mint_with(
+            app,
+            installation_id,
+            &json!({
+                "repositories": [repository.name],
+                "permissions": access.permissions(),
+            }),
+            timeout,
+        )
+    }
+
+    fn mint_with(
+        &self,
+        app: &ReadyApp,
+        installation_id: u64,
+        restriction: &Value,
+        timeout: Duration,
+    ) -> Result<CachedToken, GitHubAppFailure> {
+        let body = serde_json::to_vec(restriction).map_err(|_| GitHubAppFailure::Failed)?;
         let response = self.send(
             app,
             GitHubAppApiMethod::Post,

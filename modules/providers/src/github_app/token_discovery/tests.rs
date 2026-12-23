@@ -1,5 +1,6 @@
 use serde_json::json;
 
+use super::super::repository_listing::{PAGE_ITEMS, PAGES_MAX};
 use super::super::test_support::{
     FakeGitHubAppApi, TEST_ACCESS_TOKEN, TEST_NOW_EPOCH_MS, answer, answer_to_ada,
 };
@@ -44,7 +45,7 @@ fn discover(app: &GitHubAppConnection) -> Result<GitHubDiscoveredToken, GitHubTo
 }
 
 fn full_page() -> Value {
-    (0..PAGE_REPOSITORIES)
+    (0..PAGE_ITEMS)
         .map(|index| repository(&format!("acme/r{index}"), true, true))
         .collect()
 }
@@ -86,7 +87,7 @@ fn a_long_listing_is_cut_and_says_so() {
     let (api, app) = github(vec![Some(full_page()); PAGES_MAX + 5], None);
     let found = discover(&app).unwrap();
     assert!(found.more());
-    assert_eq!(found.repositories().len(), PAGES_MAX * PAGE_REPOSITORIES);
+    assert_eq!(found.repositories().len(), PAGES_MAX * PAGE_ITEMS);
     assert_eq!(api.seen().len(), 1 + PAGES_MAX);
     assert!(
         api.seen()
@@ -98,7 +99,7 @@ fn a_long_listing_is_cut_and_says_so() {
     let (_, app) = github(vec![Some(full_page()), None], None);
     let found = discover(&app).unwrap();
     assert!(found.more());
-    assert_eq!(found.repositories().len(), PAGE_REPOSITORIES);
+    assert_eq!(found.repositories().len(), PAGE_ITEMS);
     let (_, app) = github(vec![None], None);
     assert_eq!(
         discover(&app).err(),

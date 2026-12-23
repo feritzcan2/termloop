@@ -7,9 +7,11 @@
 //! App": that would quietly put a person's name on the App's writes.
 
 pub(crate) mod git_access;
+mod repository_list;
 mod setup;
 mod stored_tokens;
 
+pub use repository_list::GitHubRepositoryListPlan;
 pub(crate) use setup::GitHubAppSetup;
 pub use setup::{
     GITHUB_APP_STATE_TTL_MS, GitHubAppCompletion, GitHubAppRefusal, GitHubAppRemoval,

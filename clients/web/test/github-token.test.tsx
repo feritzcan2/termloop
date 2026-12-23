@@ -134,6 +134,14 @@ describe("giving the server an access token", () => {
     expect(host.innerHTML).not.toContain(SECRET);
   });
 
+  it("in Settings says at once when it sees only public repositories", async () => {
+    await settings(fixtureGitHubApp(true));
+    await type(password(), "github_pat_invented_public");
+    await submit(password());
+    await settle();
+    expect(host.querySelector("[aria-labelledby]")!.textContent).toContain("If acme has private ones, an organization may still have to approve the token");
+  });
+
   it("lets the admin choose among several owners, with none ticked, and names no token again", async () => {
     const github = fixtureGitHubApp(true);
     const chooseTokenOwners = vi.fn(github.chooseTokenOwners);

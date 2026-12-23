@@ -22,6 +22,7 @@ use crate::{CoreError, CoreRuntime, required_string};
 
 mod discovery;
 
+pub(super) use discovery::project_of;
 pub use discovery::{
     GitHubTokenChoice, GitHubTokenChoiceCancellation, GitHubTokenDiscovery, PendingTokenChoices,
 };
@@ -237,13 +238,23 @@ pub(super) fn token_json(status: &GitHubTokenStatus) -> Value {
         "repositories": status
             .repositories
             .iter()
-            .map(|(repository, permissions)| {
-                json!({ "repository": repository, "permissions": permissions })
+            .map(|seen| {
+                let mut row = json!({
+                    "repository": seen.repository,
+                    "permissions": seen.permissions,
+                });
+                if seen.public {
+                    row["public"] = true.into();
+                }
+                row
             })
             .collect::<Vec<_>>(),
     });
     if let Some(expires) = account.expires_at_epoch_ms {
         row["expiresAtEpochMs"] = expires.into();
+    }
+    if status.only_public {
+        row["onlyPublicRepositories"] = true.into();
     }
     row
 }
@@ -268,11 +279,11 @@ pub struct GitHubTokenRemoval {
 }
 
 /// Every Project's id and folder, to be read once outside the core lock.
-struct TokenProjects(Vec<(String, PathBuf)>);
+pub(super) struct TokenProjects(Vec<(String, PathBuf)>);
 
 impl TokenProjects {
     /// Blocking: reads each Project's Git configuration.
-    fn repositories(&self) -> Vec<(&str, GitHubRepository)> {
+    pub(super) fn repositories(&self) -> Vec<(&str, GitHubRepository)> {
         self.0
             .iter()
             .filter_map(|(id, folder)| {
@@ -358,7 +369,7 @@ impl CoreRuntime {
             .ok_or(refuse(GitHubTokenRefusal::Unavailable))
     }
 
-    fn token_projects(&self) -> TokenProjects {
+    pub(super) fn token_projects(&self) -> TokenProjects {
         TokenProjects(
             self.store
                 .projects()

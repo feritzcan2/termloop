@@ -10,12 +10,13 @@ use serde_json::Value;
 use termloop_platform::{MonotonicDeadline, SecureSecret};
 
 use super::registration::valid_owner_login;
+use super::repository_listing::{Listed, TokenView};
 use super::stored_token::{ASKED_PERMISSIONS, valid_token};
 use super::{
     Acting, AppAccess, GITHUB_APP_REQUEST_TIMEOUT, GitHubAppApiFailure, GitHubAppApiMethod,
     GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppConnection, GitHubAppFailure,
     GitHubPermissionAccess, GitHubPermissionState, GitHubStoredToken, GitHubTokenAccount,
-    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck,
+    GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck, repository_key,
 };
 use crate::pull_request_verdicts::valid_repository;
 use crate::{GitHubRepository, parse_rfc3339_epoch_ms};
@@ -168,16 +169,21 @@ impl GitHubAppConnection {
         use GitHubTokenCheckFailure as Failure;
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| Failure::Unreachable)?;
         let identity = self.identify(&secret, deadline)?;
+        let mut public = None;
         let checked = match repository {
-            Some(repository) => Some((
-                format!("{}/{}", repository.owner, repository.name),
-                self.repository_permissions(
+            Some(repository) => {
+                let (permissions, private) = self.repository_permissions(
                     &secret,
                     repository,
                     identity.scopes.as_deref(),
                     deadline,
-                )?,
-            )),
+                )?;
+                public = (!private).then(|| repository_key(repository));
+                Some((
+                    format!("{}/{}", repository.owner, repository.name),
+                    permissions,
+                ))
+            }
             None => {
                 if !valid_owner_login(owner) {
                     return Err(Failure::OwnerNotFound);
@@ -192,7 +198,15 @@ impl GitHubAppConnection {
                 }
             }
         };
+        // Reading a public repository proves nothing, so it is asked what else
+        // the token sees. Without an answer that stays open.
+        let mut view = match self.pages_seen_by(&secret, deadline) {
+            Ok(pages) => Listed::new(pages).view_of(owner),
+            Err(_) => TokenView::default(),
+        };
+        view.public.extend(public);
         self.checked_token(owner, &identity, secret, checked, added_at_epoch_ms)
+            .map(|stored| stored.with_view(view))
     }
 
     /// Whose token `secret` is, without anything about a repository.
@@ -250,13 +264,14 @@ impl GitHubAppConnection {
         .ok_or(GitHubTokenCheckFailure::Unexpected)
     }
 
+    /// What the token may do on `repository`, and whether that is private.
     pub(super) fn repository_permissions(
         &self,
         secret: &SecureSecret,
         repository: &GitHubRepository,
         scopes: Option<&[String]>,
         deadline: MonotonicDeadline,
-    ) -> Result<Vec<GitHubTokenPermissionCheck>, GitHubTokenCheckFailure> {
+    ) -> Result<(Vec<GitHubTokenPermissionCheck>, bool), GitHubTokenCheckFailure> {
         use GitHubPermissionAccess::{Read, Write};
         use GitHubPermissionState::{Missing, Unknown, Works};
         use GitHubTokenCheckFailure as Failure;
@@ -328,14 +343,15 @@ impl GitHubAppConnection {
             (Actions, _) => actions,
             (Workflows, _) => write(may_push, scope(&["workflow"]), Unknown),
         };
-        Ok(ASKED_PERMISSIONS
+        let permissions = ASKED_PERMISSIONS
             .iter()
             .map(|&(permission, access)| GitHubTokenPermissionCheck {
                 permission,
                 access,
                 state: state(permission, access),
             })
-            .collect())
+            .collect();
+        Ok((permissions, facts["private"] != false))
     }
 
     /// One read with the token itself.

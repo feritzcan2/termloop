@@ -1975,7 +1975,7 @@ async fn dispatch_inner(
             "agent.attentionAcknowledge" => {
                 agent_attention_acknowledge(request.params, state).await
             }
-            "githubApp.status" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
+            "githubApp.status" | "githubApp.repositories" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
                 let full = scope == Some(ClientScope::Full);
                 super::handlers::github_app(&request.method, request.params, full, state).await
             }

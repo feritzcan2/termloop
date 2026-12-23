@@ -17,6 +17,7 @@ import { routeHref } from "../state/route.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { ConnectGitHub, TokenForm, TokenStored } from "./GitHubToken.js";
 import { FindAfterSetup } from "./PathFacts.js";
+import { RepositoryChoicesState, RepositoryField, type RepositoryChoices } from "./RepositoryField.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 import { PublishResultsOption } from "./ProjectSettings.js";
 import { CheckRow } from "./readiness.js";
@@ -45,6 +46,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
   const [refused, setRefused] = useState(false);
   const [storing, setStoring] = useState(false);
   const [stored, setStored] = useState<GitHubToken | null>(null);
+  const [choices, setChoices] = useState<RepositoryChoices>({ list: null, loading: false, error: null });
   const field = useRef<HTMLInputElement>(null);
   const signedOut = readiness.kind === "ready" && readiness.value.github.ok === false;
   const agentReady = readiness.kind === "ready" && readiness.value.agents.some((agent) => agent.usable);
@@ -54,6 +56,20 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
     void setup.readiness().then((result) => setReadiness(loadedFrom(result)));
   }, [setup]);
   useEffect(check, [check]);
+
+  const port = props.github?.admin ? props.github.port : null;
+  const choosing = project === null;
+  const latestList = useRef(0);
+  const listRepositories = useCallback(() => {
+    if (!port || !props.connected || !choosing) return;
+    const asked = ++latestList.current;
+    setChoices((known) => ({ ...known, loading: true, error: null }));
+    void port.repositories().then((result) => {
+      if (asked !== latestList.current) return;
+      setChoices((known) => result.ok ? { list: result.value, loading: false, error: null } : { ...known, loading: false, error: result.message });
+    });
+  }, [port, props.connected, choosing]);
+  useEffect(listRepositories, [listRepositories]);
 
   /** The typed repository, or null once the field says what is wrong. */
   const typedRepository = () => {
@@ -72,7 +88,6 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
     if (result.ok) setProject(result.value);
     else setRepositoryError(result.message);
   };
-  const port = props.github?.admin ? props.github.port : null;
   const sendToken = (token: string) => {
     const name = port ? typedRepository() : null;
     if (!port || !name) return null;
@@ -86,6 +101,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
     setRefused(false);
     setRepositoryError(null);
     check();
+    listRepositories();
     // What GitHub kept from being cloned can go on; without an agent that
     // runs, the button stays off and the setup check says why.
     if (agentReady) void clone(repository.trim());
@@ -101,7 +117,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
         : project
           ? <ConfigureStep setup={setup} project={project} agents={readiness.kind === "ready" ? readiness.value.agents : null} teamAgents={props.teamAgents ?? []} connected={props.connected} onFinished={setFinished} />
           : <>
-            <RepositoryStep field={field} value={repository} error={repositoryError} busy={cloning} locked={storing} blocked={!props.connected || (readiness.kind === "ready" && readinessBlocks(readiness.value))} onValue={setRepository} onSubmit={() => { const name = typedRepository(); if (name) void clone(name); }} />
+            <RepositoryStep field={field} choices={choices} onRetry={listRepositories} value={repository} error={repositoryError} busy={cloning} locked={storing} blocked={!props.connected || (readiness.kind === "ready" && readinessBlocks(readiness.value))} onValue={setRepository} onSubmit={() => { const name = typedRepository(); if (name) void clone(name); }} />
             {stored ? <TokenStored token={stored} next={cloning || refused ? null : "Press Clone and add to go on."} /> : null}
             {port && (signedOut || refused) ? <ConnectSection signedOut={signedOut}>
               <TokenForm connected={props.connected && !cloning} send={sendToken} onSent={tokenStored} />
@@ -149,7 +165,7 @@ function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: (
   </section>;
 }
 
-function RepositoryStep(props: { field: RefObject<HTMLInputElement | null>; value: string; error: string | null; busy: boolean; locked: boolean; blocked: boolean; onValue: (value: string) => void; onSubmit: () => void }) {
+function RepositoryStep(props: { field: RefObject<HTMLInputElement | null>; choices: RepositoryChoices; onRetry: () => void; value: string; error: string | null; busy: boolean; locked: boolean; blocked: boolean; onValue: (value: string) => void; onSubmit: () => void }) {
   const { error, busy, locked } = props;
   const inputId = useId();
   const hintId = useId();
@@ -158,20 +174,9 @@ function RepositoryStep(props: { field: RefObject<HTMLInputElement | null>; valu
     <h3 id={`${inputId}-heading`} className="section-title">1. Repository</h3>
     <form className="access-form setup-form" onSubmit={(event) => { event.preventDefault(); if (!busy && !locked && !props.blocked) props.onSubmit(); }}>
       <label htmlFor={inputId}>GitHub repository</label>
-      <input
-        ref={props.field}
-        id={inputId}
-        value={props.value}
-        placeholder="owner/name"
-        autoComplete="off"
-        spellCheck={false}
-        maxLength={256}
-        disabled={busy || locked}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={`${hintId}${error ? ` ${errorId}` : ""}`}
-        onChange={(event) => props.onValue(event.target.value)}
-      />
+      <RepositoryField field={props.field} id={inputId} value={props.value} list={props.choices.list} disabled={busy || locked} invalid={error !== null} describedBy={`${hintId}${error ? ` ${errorId}` : ""}`} onValue={props.onValue} />
       <p id={hintId} className="field-hint">The server clones it. A large repository can take a few minutes.</p>
+      <RepositoryChoicesState choices={props.choices} onRetry={props.onRetry} />
       {error ? <p id={errorId} className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={busy || locked || props.blocked} aria-busy={busy || undefined}>

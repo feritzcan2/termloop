@@ -9,6 +9,7 @@ use termloop_platform::SecureSecret;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::registration::valid_owner_login;
+use super::repository_listing::{PrivateRepositories, TokenView};
 use super::{
     AppAccess, CACHED_REPOSITORIES_MAX, GitHubAppConnection, GitHubAppFailure, repository_key,
 };
@@ -85,6 +86,8 @@ pub struct GitHubStoredToken {
     secret: Arc<SecureSecret>,
     /// `owner/name` it was last checked against, and what GitHub said.
     checked: Option<(String, Vec<GitHubTokenPermissionCheck>)>,
+    /// Not stored: GitHub is asked again after a restart.
+    view: TokenView,
 }
 
 impl std::fmt::Debug for GitHubStoredToken {
@@ -115,7 +118,12 @@ impl GitHubStoredToken {
             account,
             secret,
             checked,
+            view: TokenView::default(),
         })
+    }
+
+    pub(super) fn with_view(self, view: TokenView) -> Self {
+        Self { view, ..self }
     }
 
     pub fn account(&self) -> &GitHubTokenAccount {
@@ -248,8 +256,19 @@ pub enum GitHubTokenState {
 pub struct GitHubTokenStatus {
     pub account: GitHubTokenAccount,
     pub state: GitHubTokenState,
-    /// `owner/name` and what is known of the token there.
-    pub repositories: Vec<(String, Vec<GitHubTokenPermissionCheck>)>,
+    /// GitHub shows this fine-grained token no private repository of the
+    /// owner. There may be none, or it was given access to none.
+    pub only_public: bool,
+    pub repositories: Vec<GitHubTokenRepositoryStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubTokenRepositoryStatus {
+    /// `owner/name`.
+    pub repository: String,
+    /// Known to be public: reads that work there prove no access.
+    pub public: bool,
+    pub permissions: Vec<GitHubTokenPermissionCheck>,
 }
 
 type Permissions = HashMap<(GitHubTokenPermission, GitHubPermissionAccess), GitHubPermissionState>;
@@ -259,6 +278,7 @@ type Permissions = HashMap<(GitHubTokenPermission, GitHubPermissionAccess), GitH
 struct Observed {
     rejected_at_epoch_ms: Option<u64>,
     repositories: BTreeMap<String, Permissions>,
+    view: TokenView,
 }
 
 /// One stored token in use.
@@ -270,7 +290,10 @@ pub(super) struct ReadyToken {
 
 impl ReadyToken {
     fn new(stored: GitHubStoredToken) -> Self {
-        let mut observed = Observed::default();
+        let mut observed = Observed {
+            view: stored.view.clone(),
+            ..Observed::default()
+        };
         if let Some((repository, checks)) = &stored.checked {
             observed.repositories.insert(
                 repository.to_ascii_lowercase(),
@@ -289,6 +312,32 @@ impl ReadyToken {
 
     fn observed(&self) -> MutexGuard<'_, Observed> {
         self.observed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn owner(&self) -> &str {
+        &self.stored.account.owner
+    }
+
+    pub(super) fn kind(&self) -> GitHubTokenKind {
+        self.stored.account.kind
+    }
+
+    /// Whether both owners were given the same token, also after a restart.
+    pub(super) fn same_secret(&self, other: &Self) -> bool {
+        self.stored.secret.expose() == other.stored.secret.expose()
+    }
+
+    pub(super) fn private_repositories(&self) -> PrivateRepositories {
+        self.observed().view.private
+    }
+
+    pub(super) fn sees_only_public(&self) -> bool {
+        self.kind() == GitHubTokenKind::FineGrained
+            && self.private_repositories() == PrivateRepositories::NoneSeen
+    }
+
+    pub(super) fn note_view(&self, view: TokenView) {
+        self.observed().view = view;
     }
 
     pub(super) fn account_id(&self) -> u64 {
@@ -399,20 +448,26 @@ impl ReadyToken {
     fn status(&self, now: u64) -> GitHubTokenStatus {
         let state = self.state(now);
         let checked = self.stored.checked_repository();
-        let repositories = self
-            .observed()
+        let only_public = self.sees_only_public();
+        let observed = self.observed();
+        let repositories = observed
             .repositories
             .iter()
             .map(|(key, known)| {
                 let name = checked
                     .filter(|checked| checked.eq_ignore_ascii_case(key))
                     .unwrap_or(key);
-                (name.to_owned(), rows(known))
+                GitHubTokenRepositoryStatus {
+                    repository: name.to_owned(),
+                    public: observed.view.public.contains(key),
+                    permissions: rows(known),
+                }
             })
             .collect();
         GitHubTokenStatus {
             account: self.stored.account.clone(),
             state,
+            only_public,
             repositories,
         }
     }
@@ -477,6 +532,10 @@ pub(super) struct TokenSlot {
 impl TokenSlot {
     pub(super) fn owners(&self) -> Vec<&String> {
         self.by_owner.keys().collect()
+    }
+
+    pub(super) fn all(&self) -> impl Iterator<Item = Arc<ReadyToken>> {
+        self.by_owner.values().cloned()
     }
 
     pub(super) fn of(&self, owner: &str) -> Result<Option<Arc<ReadyToken>>, GitHubAppFailure> {

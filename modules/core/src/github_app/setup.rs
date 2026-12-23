@@ -262,7 +262,7 @@ fn app_json(identity: &GitHubAppIdentity) -> Value {
     })
 }
 
-fn unknown_reason(failure: GitHubAppFailure) -> &'static str {
+pub(super) fn unknown_reason(failure: GitHubAppFailure) -> &'static str {
     match failure {
         GitHubAppFailure::Unauthorized | GitHubAppFailure::TokenRejected => "credentialsInvalid",
         GitHubAppFailure::Refused | GitHubAppFailure::TokenRefused => "refused",
@@ -314,15 +314,16 @@ impl GitHubAppStatusPlan {
             None if app.is_unusable() => "unusable",
             None => "notConfigured",
         };
-        let tokens = app
-            .stored_token_statuses()
-            .iter()
-            .map(token_json)
-            .collect::<Vec<_>>();
+        let tokens = || {
+            app.stored_token_statuses()
+                .iter()
+                .map(token_json)
+                .collect::<Vec<_>>()
+        };
         let mut status = json!({ "state": state, "projects": [] });
-        let has_tokens = !tokens.is_empty();
+        let has_tokens = !tokens().is_empty();
         if has_tokens {
-            status["tokens"] = tokens.into();
+            status["tokens"] = tokens().into();
         }
         if app.stored_tokens_unreadable() {
             status["tokensUnreadable"] = true.into();
@@ -339,6 +340,10 @@ impl GitHubAppStatusPlan {
             .into();
         if let Some(identity) = &identity {
             status["app"] = app_json(identity);
+        }
+        if has_tokens && let Some(remaining) = deadline.and_then(|deadline| deadline.remaining()) {
+            app.refresh_token_views(remaining);
+            status["tokens"] = tokens().into();
         }
         status
     }

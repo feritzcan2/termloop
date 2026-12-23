@@ -1223,6 +1223,7 @@ mod tests {
             "githubApp.begin",
             "githubApp.complete",
             "githubApp.remove",
+            "githubApp.repositories",
             "githubToken.set",
             "githubToken.discover",
             "githubToken.choose",

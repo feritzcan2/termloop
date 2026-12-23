@@ -7,6 +7,8 @@ import type { GitHubToken, GitHubTokenListing } from "./github-token.js";
 
 export type GitHubAppStatus = ResultFor<"githubApp.status">;
 export type GitHubAppProject = GitHubAppStatus["projects"][number];
+/** What an admin can choose from when adding a Project. */
+export type GitHubRepositoryList = ResultFor<"githubApp.repositories">;
 export type GitHubAppCreation = ResultFor<"githubApp.begin">;
 
 /** Empty text means: the signed-in GitHub user, and the default name. */
@@ -19,6 +21,9 @@ export type GitHubAppResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ o
 
 export interface GitHubAppPort {
   status(): Promise<GitHubAppResult<GitHubAppStatus>>;
+  /** Has the server ask GitHub what its App and stored tokens see. Only a
+      full-scope connection gets it: it names private repositories. */
+  repositories(): Promise<GitHubAppResult<GitHubRepositoryList>>;
   /** `returnUrl` is the dashboard's own origin, where GitHub comes back to. */
   begin(returnUrl: string, draft: GitHubAppDraft): Promise<GitHubAppResult<GitHubAppCreation>>;
   complete(returned: GitHubReturn): Promise<GitHubAppResult<null>>;
@@ -48,6 +53,16 @@ export function creationProblem(draft: GitHubAppDraft): string | null {
     return "Enter the organization's login as in its GitHub address: letters, digits and single hyphens.";
   }
   return null;
+}
+
+/** The owners and repositories of `list` that contain what was typed, which
+    may also be a github.com address. */
+export function matchingRepositories(list: GitHubRepositoryList, typed: string): GitHubRepositoryList["owners"] {
+  const text = typed.trim().toLowerCase().replace(/^https:\/\/github\.com\//, "").replace(/\/$|\.git$/, "");
+  return list.owners.flatMap((entry) => {
+    const repositories = entry.repositories.filter((row) => row.repository.toLowerCase().includes(text));
+    return repositories.length ? [{ ...entry, repositories }] : [];
+  });
 }
 
 /** A github.com address, or null for anything else. */

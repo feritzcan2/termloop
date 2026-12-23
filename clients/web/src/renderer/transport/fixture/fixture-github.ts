@@ -1,4 +1,4 @@
-import type { GitHubAppPort, GitHubAppResult, GitHubAppStatus } from "../../state/github-app.js";
+import type { GitHubAppPort, GitHubAppResult, GitHubAppStatus, GitHubRepositoryList } from "../../state/github-app.js";
 import { ownerOf, tokenFor, type GitHubToken, type GitHubTokenListing } from "../../state/github-token.js";
 
 export const FIXTURE_GITHUB_APP: GitHubAppStatus = {
@@ -21,10 +21,12 @@ export const FIXTURE_GITHUB_APP: GitHubAppStatus = {
 export function fixtureToken(repository: string, secret: string, now: number): GitHubToken {
   const owner = ownerOf(repository) ?? "acme";
   const name = repository.trim().replace(/^https:\/\/github\.com\//i, "");
+  const onlyPublic = secret.includes("public");
   return {
     owner, accountLogin: "ayse-demir", kind: secret.startsWith("ghp_") ? "classic" : "fineGrained",
     addedAtEpochMs: now, expiresAtEpochMs: now + 90 * 86_400_000, state: "accepted",
-    repositories: name.includes("/") ? [{ repository: name, permissions: [
+    ...(onlyPublic ? { onlyPublicRepositories: true } : {}),
+    repositories: name.includes("/") ? [{ repository: name, ...(onlyPublic ? { public: true } : {}), permissions: [
       { permission: "contents", access: "read", state: "works" },
       { permission: "contents", access: "write", state: "unknown" },
       { permission: "pullRequests", access: "read", state: "works" },
@@ -58,7 +60,8 @@ function fixtureOwners(classic: boolean): GitHubTokenListing["owners"] {
 /** The GitHub page against nothing: an App that an admin can remove, no
     GitHub to create another on, and any token accepted unless it says
     "rejected". One that says "nothing" sees no repository, a classic one
-    (`ghp_`) those of several owners. */
+    (`ghp_`) those of several owners, one that says "public" only public
+    ones, and one that says "failing" cannot be listed later. */
 export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
   let status = FIXTURE_GITHUB_APP;
   const settle = <T>(value: GitHubAppResult<T>) => new Promise<GitHubAppResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
@@ -77,7 +80,22 @@ export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
   const store = (repository: string, secret: string) => {
     const token = fixtureToken(repository, secret, Date.now());
     withTokens([...others(token.owner), token]);
+    if (secret.includes("failing")) failing.add(token.owner);
+    else failing.delete(token.owner);
     return token;
+  };
+  /** Owners whose token a list cannot be read with. */
+  const failing = new Set<string>();
+  const listed = (): GitHubRepositoryList => {
+    const tokens = status.tokens ?? [];
+    const visible = (owner: string) => !failing.has(owner);
+    const owners: GitHubRepositoryList["owners"] = status.app ? fixtureOwners(false).map(({ owner, repositories }) => ({ owner, repositories: repositories.map(({ write: _, ...row }) => row) })) : [];
+    for (const { owner, onlyPublicRepositories } of tokens.filter((token) => visible(token.owner) && !owners.some((entry) => entry.owner === token.owner))) {
+      owners.push(onlyPublicRepositories
+        ? { owner, onlyPublicRepositories, repositories: [{ repository: `${owner}/website`, private: false }] }
+        : { owner, repositories: Array.from({ length: 14 }, (_, index) => ({ repository: `${owner}/service-${index + 1}`, private: true })) });
+    }
+    return { connected: status.app !== undefined || tokens.length > 0, owners, failures: [...failing].map((owner) => ({ source: "token", owner, reason: "timeout" })) };
   };
   let waiting: Readonly<{ id: string; secret: string; listing: GitHubTokenListing }> | null = null;
   const storeFor = (listing: GitHubTokenListing, secret: string): GitHubAppResult<GitHubTokenListing> => {
@@ -90,7 +108,9 @@ export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
       if (secret.includes("rejected")) return settle({ ok: false, message: REJECTED });
       if (secret.includes("nothing")) return settle({ ok: false, message: "Adding the access token failed: GitHub shows this access token no repository. On GitHub, choose the owner of the repositories as resource owner and select them under Repository access; an organization may first have to approve the token" });
       const classic = secret.startsWith("ghp_");
-      const listing: GitHubTokenListing = { accountLogin: "ayse-demir", kind: classic ? "classic" : "fineGrained", owners: fixtureOwners(classic).filter((entry) => owner === undefined || entry.owner === owner), ...(classic ? { more: true } : {}) };
+      const owners = fixtureOwners(classic).filter((entry) => owner === undefined || entry.owner === owner);
+      const seen = secret.includes("public") ? owners.map((entry) => ({ ...entry, repositories: entry.repositories.filter((row) => !row.private) })) : owners;
+      const listing: GitHubTokenListing = { accountLogin: "ayse-demir", kind: classic ? "classic" : "fineGrained", owners: seen, ...(classic ? { more: true } : {}) };
       if (!listing.owners.length) return settle({ ok: false, message: "Adding the access token failed: this access token cannot see any repository of this owner, so the stored one was kept." });
       if (listing.owners.length === 1) return settle(storeFor(listing, secret));
       const id = `choice-${Date.now()}`;
@@ -119,9 +139,11 @@ export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
     },
     removeToken: (owner) => {
       if (!admin) return settle(refused);
+      failing.delete(owner);
       withTokens(others(owner));
       return settle({ ok: true, value: null });
     },
+    repositories: () => settle(admin ? { ok: true, value: listed() } : refused),
     status: () => settle({ ok: true, value: status }),
     begin: () => settle(admin ? sample : refused),
     complete: () => settle(admin ? sample : refused),

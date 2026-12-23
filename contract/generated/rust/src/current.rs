@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9574060f5fd73f231497d94caf2ac9e51d9db787650dd496abac21aed2c33e10";
+    "sha256:41d13c259d24e7f388945b1c0e62248a92cbe016c9d2c6aeafaab560535ba05b";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -467,6 +467,7 @@ pub const METHODS: &[&str] = &[
     "githubApp.begin",
     "githubApp.complete",
     "githubApp.remove",
+    "githubApp.repositories",
     "githubToken.set",
     "githubToken.discover",
     "githubToken.choose",
@@ -11137,6 +11138,8 @@ pub struct GitHubTokenPermissionDto {
 #[serde(deny_unknown_fields)]
 pub struct GitHubTokenRepositoryDto {
     pub repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public: Option<bool>,
     pub permissions: Vec<GitHubTokenPermissionDto>,
 }
 
@@ -11153,6 +11156,59 @@ pub struct GitHubTokenDto {
     pub expires_at_epoch_ms: Option<u64>,
     pub state: GitHubTokenState,
     pub repositories: Vec<GitHubTokenRepositoryDto>,
+    #[serde(
+        rename = "onlyPublicRepositories",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_public_repositories: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubListedRepositoryDto {
+    pub repository: String,
+    pub private: bool,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubListedOwnerDto {
+    pub owner: String,
+    pub repositories: Vec<GitHubListedRepositoryDto>,
+    #[serde(
+        rename = "onlyPublicRepositories",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_public_repositories: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum GitHubRepositorySource {
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "token")]
+    Token,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubRepositoryFailureDto {
+    pub source: GitHubRepositorySource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    pub reason: GitHubAppUnknownReason,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubRepositoryListResult {
+    pub connected: bool,
+    pub owners: Vec<GitHubListedOwnerDto>,
+    pub failures: Vec<GitHubRepositoryFailureDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -12728,6 +12784,8 @@ pub type GithubAppCompleteParams = GitHubAppCompleteParams;
 pub type GithubAppCompleteResult = GitHubAppCompleteResult;
 pub type GithubAppRemoveParams = EmptyParams;
 pub type GithubAppRemoveResult = GitHubAppRemoveResult;
+pub type GithubAppRepositoriesParams = EmptyParams;
+pub type GithubAppRepositoriesResult = GitHubRepositoryListResult;
 pub type GithubTokenSetParams = GitHubTokenSetParams;
 pub type GithubTokenSetResult = GitHubTokenResult;
 pub type GithubTokenDiscoverParams = GitHubTokenDiscoverParams;
@@ -13572,6 +13630,7 @@ fn validate_method(value: &Value) -> bool {
             "githubApp.begin",
             "githubApp.complete",
             "githubApp.remove",
+            "githubApp.repositories",
             "githubToken.set",
             "githubToken.discover",
             "githubToken.choose",
@@ -41414,16 +41473,18 @@ fn validate_github_token_repository_dto(value: &Value) -> bool {
             field
                 .as_str()
                 .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 201)
-        }) && object.get("permissions").is_some_and(|field| {
-            field.as_array().is_some_and(|items| {
-                items.len() <= 20
-                    && items
-                        .iter()
-                        .all(|item| validate_github_token_permission_dto(item))
+        }) && object.get("public").is_none_or(|field| field.is_boolean())
+            && object.get("permissions").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items
+                            .iter()
+                            .all(|item| validate_github_token_permission_dto(item))
+                })
             })
-        }) && object
-            .keys()
-            .all(|key| ["repository", "permissions"].contains(&key.as_str()))
+            && object
+                .keys()
+                .all(|key| ["repository", "public", "permissions"].contains(&key.as_str()))
     })
 }
 
@@ -41471,6 +41532,9 @@ fn validate_github_token_dto(value: &Value) -> bool {
                         .all(|item| validate_github_token_repository_dto(item))
                 })
             })
+            && object
+                .get("onlyPublicRepositories")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "owner",
@@ -41480,9 +41544,148 @@ fn validate_github_token_dto(value: &Value) -> bool {
                     "expiresAtEpochMs",
                     "state",
                     "repositories",
+                    "onlyPublicRepositories",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_listed_repository_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("repository").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 201)
+        }) && object
+            .get("private")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("projectId")
+                .is_none_or(|field| field.as_str().is_some_and(|text| true))
+            && object
+                .keys()
+                .all(|key| ["repository", "private", "projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_listed_owner_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("owner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("repositories").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 2000
+                    && items
+                        .iter()
+                        .all(|item| validate_github_listed_repository_dto(item))
+            })
+        }) && object
+            .get("onlyPublicRepositories")
+            .is_none_or(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                ["owner", "repositories", "onlyPublicRepositories"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_repository_source(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["app", "token"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_repository_failure_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("source")
+            .is_some_and(|field| validate_github_repository_source(field))
+            && object.get("owner").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+            })
+            && object
+                .get("reason")
+                .is_some_and(|field| validate_github_app_unknown_reason(field))
+            && object
+                .keys()
+                .all(|key| ["source", "owner", "reason"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_repository_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("connected")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("owners").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 2200
+                        && items
+                            .iter()
+                            .all(|item| validate_github_listed_owner_dto(item))
+                })
+            })
+            && object.get("failures").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 100
+                        && items
+                            .iter()
+                            .all(|item| validate_github_repository_failure_dto(item))
+                })
+            })
+            && object.get("more").is_none_or(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["connected", "owners", "failures", "more"].contains(&key.as_str()))
     })
 }
 
@@ -46616,6 +46819,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GithubAppRemoveParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
         }
+        "githubApp.repositories" => {
+            serde_json::from_value::<GithubAppRepositoriesParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
         "githubToken.set" => {
             serde_json::from_value::<GithubTokenSetParams>(params.clone()).is_ok()
                 && validate_github_token_set_params(params)
@@ -47721,6 +47928,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "githubApp.remove" => {
             serde_json::from_value::<GithubAppRemoveResult>(result.clone()).is_ok()
                 && validate_github_app_remove_result(result)
+        }
+        "githubApp.repositories" => {
+            serde_json::from_value::<GithubAppRepositoriesResult>(result.clone()).is_ok()
+                && validate_github_repository_list_result(result)
         }
         "githubToken.set" => {
             serde_json::from_value::<GithubTokenSetResult>(result.clone()).is_ok()

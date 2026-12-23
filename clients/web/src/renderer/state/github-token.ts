@@ -99,6 +99,12 @@ export function visibleRepositoryAccess(entry: GitHubVisibleRepository): string 
   return entry.private ? `Private, ${write}` : `Public, visible to any token, ${write}`;
 }
 
+/** Said wherever a token shows no private repository of `owner`. An owner may
+    have none, so it is only a possibility. */
+export function onlyPublicNotice(owner: string): string {
+  return `GitHub currently shows the access token for ${owner} only public repositories, which anyone can see. If ${owner} has private ones, an organization may still have to approve the token (GitHub shows it as pending on the token's page), or they were not selected for it.`;
+}
+
 /** The stored token the server uses for an owner's repositories. */
 export function tokenFor(status: GitHubAppStatus | null, owner: string | null): GitHubToken | undefined {
   return owner === null ? undefined : status?.tokens?.find((token) => token.owner.toLowerCase() === owner.toLowerCase());

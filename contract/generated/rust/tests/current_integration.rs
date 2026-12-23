@@ -87,6 +87,18 @@ fn a_github_token_is_write_only_admin_only_and_never_printed() {
         assert!(!READ_ONLY_METHODS.contains(&method));
         assert!(!COMPANION_METHODS.contains(&method));
     }
+    assert!(METHODS.contains(&"githubApp.repositories"));
+    assert!(!READ_ONLY_METHODS.contains(&"githubApp.repositories"));
+    assert!(validate_method_result(
+        "githubApp.repositories",
+        &json!({
+            "connected": true, "more": true,
+            "owners": [{ "owner": "acme", "onlyPublicRepositories": true, "repositories": [
+                { "repository": "acme/site", "private": false, "projectId": "p1" }
+            ]}],
+            "failures": [{ "source": "token", "owner": "octo", "reason": "rateLimited" }],
+        })
+    ));
     let params = json!({ "repository": "acme/widgets", "token": "invented-token-value" });
     assert!(validate_method_params("githubToken.set", &params));
     assert!(!validate_method_params(
@@ -110,8 +122,8 @@ fn a_github_token_is_write_only_admin_only_and_never_printed() {
 
     let stored = json!({
         "owner": "acme", "accountLogin": "ada", "kind": "fineGrained",
-        "addedAtEpochMs": 1, "state": "accepted",
-        "repositories": [{ "repository": "acme/widgets", "permissions": [
+        "addedAtEpochMs": 1, "state": "accepted", "onlyPublicRepositories": true,
+        "repositories": [{ "repository": "acme/widgets", "public": true, "permissions": [
             { "permission": "contents", "access": "write", "state": "unknown" }
         ]}],
     });
