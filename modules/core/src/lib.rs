@@ -94,9 +94,9 @@ pub use session_launch::{
 pub use settings_improvement::{SettingsImproverEntry, settings_entry_kind};
 pub use skills::{SkillCatalogPlan, SkillDeploymentAgent, SkillDeploymentPlan};
 pub use task_source::{
-    ChangePair, ChangePullRequestObservation, FollowedTaskChange, JiraTaskProposalCreatePlan,
-    JiraTaskSourceRefreshObserver, PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost,
-    PlaybookActionOutcome, PlaybookActionPlan, PullRequestLandingObservation,
+    ChangeHistoryCount, ChangePair, ChangePullRequestObservation, FollowedTaskChange,
+    JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver, PLAYBOOK_ACTIONS_PER_ROUND_MAX,
+    PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan, PullRequestLandingObservation,
     PullRequestVerdictHost, PullRequestWatchObservation, ReleasePullRequest,
     ReleasePullRequestObservation, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceBoardSelection, TaskSourceCandidateSnapshot, TaskSourceCandidateView,
@@ -119,6 +119,7 @@ pub use task_worktree::{
     TaskBranchBindingPlan, TaskWorktreeProvisioningDismissPlan, TaskWorktreeProvisioningPlan,
     TaskWorktreeProvisioningProgress, TaskWorktreeProvisioningStep, managed_task_checkout_names,
 };
+pub use termloop_domain::ChangeHistoryFailure;
 pub use termloop_domain::McpToolName;
 pub use termloop_domain::PlaybookStewardRequestKind;
 pub use termloop_domain::ProjectTaskAutomationConfiguration;

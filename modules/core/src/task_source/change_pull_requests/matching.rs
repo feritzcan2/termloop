@@ -384,17 +384,17 @@ impl Matching<'_> {
 }
 
 /// A change and the facts of its own pull request.
-type First<'a> = (&'a FirstChange, &'a ChangePullRequestFacts);
+pub(super) type First<'a> = (&'a FirstChange, &'a ChangePullRequestFacts);
 /// How it matches, and whether that proves the whole change.
-type Evidence = (ChangePullRequestMatch, bool);
+pub(super) type Evidence = (ChangePullRequestMatch, bool);
 
-enum ByCode<'a> {
+pub(super) enum ByCode<'a> {
     Joined(Vec<(First<'a>, Evidence)>),
     Several(Vec<First<'a>>),
     None,
 }
 
-fn proven(
+pub(super) fn proven(
     first: &ChangePullRequestFacts,
     second: &ChangePullRequestFacts,
     reads: &mut Reads<'_>,
@@ -412,7 +412,7 @@ fn proven(
     })
 }
 
-fn by_code<'a>(
+pub(super) fn by_code<'a>(
     possible: &[First<'a>],
     second: &ChangePullRequestFacts,
     reads: &mut Reads<'_>,

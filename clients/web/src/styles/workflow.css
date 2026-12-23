@@ -15,6 +15,11 @@
 /* The way to the page needs the room. */
 @media (max-width: 640px) { .flow-counts span { display: none; } }
 .flow-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2857rem 1rem; min-height: var(--control-height); color: var(--muted-foreground); }
+.path-facts { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .2857rem 1rem; padding-bottom: .4286rem; }
+.path-facts .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); transform: translateY(-.1429rem); }
+.path-facts .spinner { display: inline-block; width: 1rem; height: 1rem; margin-right: .5rem; vertical-align: -.1429rem; }
+.path-mismatch { color: var(--foreground); }
+.workflow-none .path-facts { padding: .7143rem 0 0; }
 
 /* ---------- The flow as branches ----------
    Everything on it is placed by model/workflow-flow.ts, which counts the

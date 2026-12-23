@@ -57,6 +57,29 @@ fn rebased<'a>(
         .then_some(landed)
 }
 
+/// How many commits its merge left on the base branch: more than one only for
+/// a rebase merge. `None` when it has more than were read.
+pub(super) fn landed_commits(facts: &ChangePullRequestFacts) -> Option<usize> {
+    let own = own_commits(facts);
+    if !facts.all_commits_read || facts.merged.len() < own.len() {
+        return None;
+    }
+    Some(rebased(facts, &own).map_or(1, |landed| landed.len()))
+}
+
+/// Whether every commit of `first` is, with the same id, one of `second`.
+pub(super) fn same_commits(
+    first: &ChangePullRequestFacts,
+    second: &ChangePullRequestFacts,
+) -> bool {
+    let own = own_commits(first);
+    first.all_commits_read
+        && !own.is_empty()
+        && own
+            .iter()
+            .all(|commit| second.commits.iter().any(|other| other.oid == commit.oid))
+}
+
 pub(super) fn trailers(
     first: &ChangePullRequestFacts,
     second: &ChangePullRequestFacts,
@@ -247,45 +270,50 @@ fn whole_patch(
     reads.patch_id(&ChangeDiffOf::PullRequest(facts.number), &facts.head_oid)
 }
 
-/// The tickets a pull request's branch and title name, like `PAY-79`: two or
-/// more letters, `-` or `_`, a number, in any case.
+/// The tickets a pull request's branch and title name.
 pub(super) fn ticket_keys(facts: &ChangePullRequestFacts) -> HashSet<String> {
+    let mut keys = tickets_in(&facts.head_branch);
+    keys.extend(tickets_in(&facts.title));
+    keys
+}
+
+/// Tickets like `PAY-79`: two or more letters, `-` or `_`, a number, in any
+/// case.
+pub(super) fn tickets_in(text: &str) -> HashSet<String> {
     let mut keys = HashSet::new();
-    for text in [&facts.head_branch, &facts.title] {
-        let bytes = text.as_bytes();
-        for (at, separator) in bytes.iter().enumerate() {
-            if !matches!(separator, b'-' | b'_') {
-                continue;
-            }
-            let start = bytes[..at]
-                .iter()
-                .rposition(|byte| !byte.is_ascii_alphanumeric())
-                .map_or(0, |before| before + 1);
-            let digits = bytes[at + 1..]
-                .iter()
-                .take_while(|byte| byte.is_ascii_digit())
-                .count();
-            let end = at + 1 + digits;
-            let project = &bytes[start..at];
-            let letters_first = project.len() >= 2 && project.iter().all(u8::is_ascii_alphabetic);
-            let ends_there = !text[end..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric);
-            let starts_there = !text[..start]
-                .chars()
-                .next_back()
-                .is_some_and(char::is_alphanumeric);
-            if letters_first
-                && starts_there
-                && ends_there
-                && (1..=9).contains(&digits)
-                && bytes[at + 1] != b'0'
-            {
-                let project = text[start..at].to_ascii_uppercase();
-                if !NOT_TICKETS.contains(&project.as_str()) {
-                    keys.insert(format!("{project}-{}", &text[at + 1..end]));
-                }
+    let bytes = text.as_bytes();
+    for (at, separator) in bytes.iter().enumerate() {
+        if !matches!(separator, b'-' | b'_') {
+            continue;
+        }
+        let start = bytes[..at]
+            .iter()
+            .rposition(|byte| !byte.is_ascii_alphanumeric())
+            .map_or(0, |before| before + 1);
+        let digits = bytes[at + 1..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let end = at + 1 + digits;
+        let project = &bytes[start..at];
+        let letters_first = project.len() >= 2 && project.iter().all(u8::is_ascii_alphabetic);
+        let ends_there = !text[end..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric);
+        let starts_there = !text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        if letters_first
+            && starts_there
+            && ends_there
+            && (1..=9).contains(&digits)
+            && bytes[at + 1] != b'0'
+        {
+            let project = text[start..at].to_ascii_uppercase();
+            if !NOT_TICKETS.contains(&project.as_str()) {
+                keys.insert(format!("{project}-{}", &text[at + 1..end]));
             }
         }
     }

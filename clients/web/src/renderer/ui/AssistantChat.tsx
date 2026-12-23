@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { WorkflowAssistantDto, WorkflowAssistantMessageDto, WorkflowAssistantTurnDto } from "@termloop/contract/current";
-import { messageAuthor, proposalStanding, turnFailure, turnNeedsRuntimes, turnRuns } from "../model/assistant-model.js";
+import { COUNTING, countingNow } from "../model/change-history.js";
+import { messageAuthor, proposalStanding, turnFailure, turnNeedsGitHub, turnNeedsRuntimes, turnRuns } from "../model/assistant-model.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import { routeHref } from "../state/route.js";
 import { MESSAGE_MAX_BYTES } from "../state/workflow.js";
@@ -69,14 +70,14 @@ function Turn(props: { turn: WorkflowAssistantTurnDto; message: WorkflowAssistan
   const { turn, message, composer } = props;
   if (turnRuns(turn)) return <div className="turn" role="status">
     <span className="spinner" aria-hidden="true" />
-    <span>{turn.state === "waiting" ? "Waiting: other agents are using the server" : "Reading the workflow and the repository"}</span>
+    <span>{countingNow(turn) ? COUNTING : turn.state === "waiting" ? "Waiting: other agents are using the server" : "Reading the workflow and the repository"}</span>
     {composer ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onCancel(turn.id)}>Cancel</button> : null}
   </div>;
   const failure = turnFailure(turn);
   if (!failure) return null;
   return <div className="turn" role={turn.state === "failed" ? "alert" : "status"}>
     <span className={`status-dot${turn.state === "failed" ? " failed" : ""}`} />
-    <span>{failure}{turnNeedsRuntimes(turn) ? <> <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></> : null}</span>
+    <span>{failure}{turnNeedsRuntimes(turn) ? <> <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></> : turnNeedsGitHub(turn) ? <> <a href={routeHref({ view: "github" })}>See GitHub</a></> : null}</span>
     {composer && message ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onSendAgain(message)}>Send again</button> : null}
   </div>;
 }

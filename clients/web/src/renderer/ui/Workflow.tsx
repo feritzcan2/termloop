@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
 import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
 import { cleanLine } from "../model/untrusted.js";
+import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { agentDecides, STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
@@ -11,6 +12,7 @@ import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
+import { PathFactLines } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import { WorkflowFlow } from "./WorkflowFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
@@ -109,6 +111,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const send = (message: string, about: WorkflowSubject | null, then?: () => void) => {
     if (port) run(() => port.send(project.id, message.trim(), about), then);
   };
+  const facts: PathFacts = { history: assistant?.changeHistory ?? null, mismatch: assistant?.changePathMismatch ?? null, counting: countingNow(assistant?.turn), failure: failedCount(assistant?.turn) };
+  // One question at a time: while one is answered nothing else starts.
+  const findPath = port && access.connected && assistant && !busy && !turnRuns(assistant.turn) ? () => run(() => port.findChangePath(project.id)) : null;
   const ask = (about: WorkflowSubject) => { setSubject(about); setFocus((value) => value + 1); };
   const nameOf = ({ kind, id }: WorkflowSubject) => cleanLine(kind === "step" ? playbook?.milestones.find((step) => step.id === id)?.title
     : agents.find((value) => value.id === id)?.name, 120) || null;
@@ -154,6 +159,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       {drawn ? <div className="workflow-flow">
         <WorkflowFlow
           playbook={drawn} proposed={shown} agents={names} path={path} changes={changes} working={working} selected={panel?.id ?? null} panelId={PANEL_ID} onSelect={select}
+          facts={facts} onFind={findPath}
           add={port && access.connected ? { jobs, onRequest: request } : null}
         >
           {proposed && playbook ? <span className="segmented" role="group" aria-label="Show the workflow">
@@ -161,7 +167,10 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             <button type="button" aria-pressed={asCurrent} onClick={() => setAsCurrent(true)}>Current</button>
           </span> : null}
         </WorkflowFlow>
-      </div> : <p className="workflow-none">No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>}
+      </div> : <div className="workflow-none">
+        <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
+        <PathFactLines facts={facts} path={path} chosen={false} branches={path.tracked} onFind={findPath} />
+      </div>}
       <div className="workflow-below" ref={below}>
         <div className="workflow-read">
           {picked || !proposal ? stepPanel : null}
@@ -185,6 +194,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             onSend: () => send(text, subjectName ? subject : null, () => { setText(""); setSubject(null); }),
             onCancel: (turnId) => run(() => port.cancel(project.id, turnId)),
             onSendAgain: (message) => {
+              if (asksForCount(assistant?.turn)) return run(() => port.findChangePath(project.id));
               const about = message.subject && isWorkflowSubject(message.subject) ? message.subject : null;
               send(message.text, about && nameOf(about) ? about : null);
             },

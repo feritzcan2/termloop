@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use termloop_domain::PlaybookDecisionActor;
+use termloop_domain::{ChangeHistoryFailure, PlaybookDecisionActor};
 
 use super::*;
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
@@ -705,4 +705,135 @@ fn a_proposal_can_say_how_a_change_gets_to_the_next_branch() {
         .apply_owned_configuration_application(plan, crate::AssistantAvailability::Proven, now())
         .unwrap();
     assert_eq!(talk.playbook()["changePath"], "singleBranch");
+}
+
+fn counted() -> termloop_domain::ChangeHistory {
+    serde_json::from_value(json!({
+        "countedAtEpochMs": now(),
+        "sinceEpochMs": now() - 90 * 24 * 60 * 60 * 1_000,
+        "truncated": false,
+        "branches": [
+            {"name": "development", "tracked": false, "mergedPullRequests": 90},
+            {"name": "main", "tracked": true, "mergedPullRequests": 81},
+        ],
+        "hops": [{
+            "fromBranch": "development", "toBranch": "main", "changes": 81,
+            "released": 0, "sameCommits": 0, "sameCode": 60, "picked": 10, "sameTicket": 3,
+            "directPushes": 2, "notFound": 6, "releasePullRequests": 0,
+            "secondPullRequests": 73, "medianDelayMs": 7_200_000, "notOnLater": 4,
+            "examples": [{"class": "picked", "earlierNumber": 12, "laterNumber": 15}],
+        }],
+    }))
+    .unwrap()
+}
+
+impl Talk {
+    fn find_path(&mut self) -> Value {
+        let params = json!({"projectId": self.run.project});
+        self.runtime()
+            .find_change_path(params, ada(), now())
+            .unwrap()
+    }
+
+    fn turn_id(&self) -> String {
+        self.view()["turn"]["id"].as_str().unwrap().to_owned()
+    }
+}
+
+#[test]
+fn the_history_is_counted_first_and_the_agent_gets_it_as_data_only() {
+    let mut talk = Talk::new();
+    // Nothing starts it but the click.
+    assert!(talk.runtime().plan_due_change_counts().is_empty());
+    let asked = talk.find_path();
+    assert_eq!(asked["accepted"], true);
+    let view = &asked["assistant"];
+    assert_eq!(
+        view["messages"][0]["text"],
+        "Find out how changes reach main."
+    );
+    assert_eq!(view["messages"][0]["actor"]["deviceName"], "Ada");
+    assert_eq!(view["turn"]["waitReason"], "countingChanges");
+    assert_eq!(talk.find_path()["refusal"], "busy");
+    // No agent before the numbers are there, and only one count.
+    let (plans, changed) = talk.runtime().plan_due_workflow_assistant(now());
+    assert!(plans.is_empty() && !changed);
+    let turn_id = talk.turn_id();
+    let counts = talk.runtime().plan_due_change_counts();
+    assert_eq!(counts.len(), 1);
+    assert_eq!(counts[0].0, turn_id);
+    assert!(talk.runtime().plan_due_change_counts().is_empty());
+
+    talk.runtime()
+        .finish_change_count(&turn_id, Ok(counted()))
+        .unwrap();
+    let view = talk.view();
+    assert!(view["turn"].get("waitReason").is_none());
+    assert_eq!(view["changeHistory"]["hops"][0]["secondPullRequests"], 73);
+    let planned = talk.start();
+    assert!(
+        !planned
+            .launch
+            .delivered_prompt()
+            .unwrap()
+            .contains("\"changes\":81")
+    );
+    let before = talk.playbook();
+    let read = talk.read();
+    let hop = &read["changeHistory"]["hops"][0];
+    assert_eq!(read["changeHistory"]["days"], 90);
+    assert_eq!(
+        (&hop["changes"], &hop["medianDelayHours"]),
+        (&json!(81), &json!(2))
+    );
+    assert!(hop.get("medianDelayMs").is_none());
+
+    // It may propose; the workflow stays as it is until the admin applies.
+    let steps = talk.kept_steps();
+    let answer = talk.propose(json!({
+        "title": "The merge is the end",
+        "workflow": {"steps": steps, "changePath": "singleBranch"},
+    }));
+    assert_eq!(answer["status"], "delivered");
+    assert_eq!(talk.playbook(), before);
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["changePath"], "singleBranch");
+}
+
+#[test]
+fn a_failed_count_says_why_and_asks_no_agent() {
+    let mut talk = Talk::new();
+    talk.find_path();
+    let turn_id = talk.turn_id();
+    talk.runtime().plan_due_change_counts();
+    talk.runtime()
+        .finish_change_count(&turn_id, Err(ChangeHistoryFailure::AccessRefused))
+        .unwrap();
+    let turn = talk.view()["turn"].clone();
+    assert_eq!(turn["state"], "failed");
+    assert_eq!(turn["failure"], "changesNotCounted");
+    assert_eq!(turn["countFailure"], "accessRefused");
+    assert_eq!(turn["countsChanges"], true);
+    assert!(
+        talk.runtime()
+            .plan_due_workflow_assistant(now())
+            .0
+            .is_empty()
+    );
+    assert!(talk.view().get("changeHistory").is_none());
+
+    // Again, cancelled while it counts: the late numbers change nothing, and
+    // its place is free again.
+    assert_eq!(talk.find_path()["accepted"], true);
+    let turn_id = talk.turn_id();
+    assert_eq!(talk.runtime().plan_due_change_counts().len(), 1);
+    let params = json!({"projectId": talk.run.project, "turnId": turn_id});
+    talk.runtime().cancel_workflow_assistant(params).unwrap();
+    talk.runtime()
+        .finish_change_count(&turn_id, Ok(counted()))
+        .unwrap();
+    assert_eq!(talk.view()["turn"]["state"], "cancelled");
+    assert!(talk.view().get("changeHistory").is_none());
+    talk.find_path();
+    assert_eq!(talk.runtime().plan_due_change_counts().len(), 1);
 }

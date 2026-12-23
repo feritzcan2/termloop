@@ -60,6 +60,12 @@ pub use workflow::{
     WorkflowStepResultOutcome,
 };
 
+mod change_history;
+pub use change_history::{
+    CHANGE_HISTORY_BRANCHES_MAX, CHANGE_HISTORY_DAYS, CHANGE_HISTORY_EXAMPLES_PER_CLASS,
+    ChangeHistory, ChangeHistoryBranch, ChangeHistoryClass, ChangeHistoryExample,
+    ChangeHistoryFailure, ChangeHistoryHop, ChangePathWatch, ProjectChangeHistory,
+};
 mod workflow_assistant;
 pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,

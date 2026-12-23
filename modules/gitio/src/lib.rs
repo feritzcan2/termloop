@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod branch_commits;
+mod branch_landings;
 mod changes;
 mod clone;
 mod command;
@@ -27,6 +28,7 @@ pub use branch_commits::{
     BRANCH_COMMIT_OBSERVATION_DEADLINE, BranchCommitState, BranchCommitSummaryBatchObservation,
     BranchCommitSummaryObservation, BranchCommitSummaryRequest, BranchCommitUnavailable,
 };
+pub use branch_landings::{BranchLanding, BranchLandingObservation};
 pub use changes::{
     CHANGE_DIFF_MAX_BYTES, CHANGE_DIFF_MAX_LINES, CHANGE_LIST_MAX_ENTRIES, WorktreeChangeEntry,
     WorktreeChangeKind, WorktreeChangeSide, WorktreeChangesObservation, WorktreeDiffContent,

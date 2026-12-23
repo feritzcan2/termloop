@@ -54,7 +54,7 @@ describe("what the Workflow page sends", () => {
     expect(await workflow.jobs("p")).toEqual({ ok: true, value: [] });
     expect(await workflow.assistant("p")).toEqual({ ok: true, value: assistant });
     for (const result of [
-      await workflow.send("p", "x", null), await workflow.cancel("p", "t"), await workflow.apply("p", "x"), await workflow.discard("p", "x"),
+      await workflow.send("p", "x", null), await workflow.findChangePath("p"), await workflow.cancel("p", "t"), await workflow.apply("p", "x"), await workflow.discard("p", "x"),
       await workflow.clear("p"), await workflow.versions("p"), await workflow.restore("p", "v", null),
     ]) expect(result).toEqual({ ok: false, message: "This device can only view." });
     expect(sent.map((entry) => entry.method)).toEqual([...WORKFLOW_READ_METHODS]);
@@ -64,6 +64,7 @@ describe("what the Workflow page sends", () => {
     const { workflow, sent, reloads } = port(ADMIN, () => accepted);
     expect(await workflow.send("p", "Add CI", { kind: "step", id: "review" })).toEqual({ ok: true, value: assistant });
     await workflow.send("p", "And", null);
+    await workflow.findChangePath("p");
     await workflow.discard("p", "x");
     expect(reloads()).toBe(0);
     await workflow.apply("p", "x");
@@ -72,6 +73,7 @@ describe("what the Workflow page sends", () => {
     expect(sent).toEqual([
       { method: "workflowAssistant.send", params: { projectId: "p", text: "Add CI", subject: { kind: "step", id: "review" } } },
       { method: "workflowAssistant.send", params: { projectId: "p", text: "And" } },
+      { method: "workflowAssistant.findChangePath", params: { projectId: "p" } },
       { method: "workflowAssistant.discard", params: { projectId: "p", proposalId: "x" } },
       { method: "workflowAssistant.apply", params: { projectId: "p", proposalId: "x" } },
       { method: "configuration.versionRestore", params: { projectId: "p", versionId: "v1", expectedActiveVersionId: "v2" } },

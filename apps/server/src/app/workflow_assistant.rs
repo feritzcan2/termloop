@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use serde_json::Value;
 use termloop_contract::current::ProjectionTopic;
 use termloop_core::session_launch::AgentLaunchPlan;
-use termloop_core::{CoreError, PlaybookDecisionActor};
+use termloop_core::{ChangeHistoryCount, ChangeHistoryFailure, CoreError, PlaybookDecisionActor};
 
 use super::AppState;
 
@@ -27,6 +27,7 @@ pub(super) async fn change(
     let mut steward_change = None;
     let answer = match method {
         "workflowAssistant.send" => core.send_to_workflow_assistant(params, actor, now)?,
+        "workflowAssistant.findChangePath" => core.find_change_path(params, actor, now)?,
         "workflowAssistant.cancel" => core.cancel_workflow_assistant(params)?,
         "workflowAssistant.clear" => core.clear_workflow_assistant(params)?,
         "workflowAssistant.discard" => core.discard_workflow_proposal(params)?,
@@ -69,12 +70,12 @@ pub(super) async fn change(
 
 /// Ends the answers that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
-    let (changed, due) = {
+    let (changed, due, counts) = {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();
         let ended = core.end_finished_workflow_assistant(now);
         let (due, changed) = core.plan_due_workflow_assistant(now);
-        (ended || changed, due)
+        (ended || changed, due, core.plan_due_change_counts())
     };
     if changed {
         invalidate(state, vec![ProjectionTopic::Playbook]).await;
@@ -82,6 +83,27 @@ pub(super) async fn advance(state: &AppState) {
     for (turn_id, plan) in due {
         tokio::spawn(launch(state.clone(), turn_id, plan));
     }
+    for (turn_id, count) in counts {
+        tokio::spawn(count_changes(state.clone(), turn_id, count));
+    }
+}
+
+/// Reads the repository's history for minutes at most, without the core
+/// lock. Its answer always comes back, so the turn never waits for good.
+async fn count_changes(state: AppState, turn_id: String, count: ChangeHistoryCount) {
+    let counted = tokio::task::spawn_blocking(move || count.count())
+        .await
+        .unwrap_or(Err(ChangeHistoryFailure::Failed));
+    if let Err(error) = state
+        .core
+        .lock()
+        .await
+        .finish_change_count(&turn_id, counted)
+    {
+        tracing::warn!(%error, "what was counted about changes could not be kept");
+    }
+    invalidate(&state, vec![ProjectionTopic::Playbook]).await;
+    state.tracker_runtime_wake.notify_one();
 }
 
 async fn launch(state: AppState, turn_id: String, plan: Box<AgentLaunchPlan>) {

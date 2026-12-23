@@ -10,7 +10,7 @@ export const WORKFLOW_READ_METHODS = ["playbookJob.list", "workflowAssistant.get
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends them, and the daemon refuses any other. */
 export const WORKFLOW_ADMIN_METHODS = [
-  "workflowAssistant.send", "workflowAssistant.cancel", "workflowAssistant.apply", "workflowAssistant.discard", "workflowAssistant.clear",
+  "workflowAssistant.send", "workflowAssistant.findChangePath", "workflowAssistant.cancel", "workflowAssistant.apply", "workflowAssistant.discard", "workflowAssistant.clear",
   "configuration.versionList", "configuration.versionRestore",
 ] as const;
 
@@ -65,6 +65,7 @@ export function daemonWorkflow(current: () => Live | null, onChanged: () => void
       return result.ok ? { ok: true, value: result.value.assistant } : result;
     },
     send: async (projectId, text, subject) => answered(await call("The message", "workflowAssistant.send", { projectId, text, ...(subject ? { subject: { kind: subject.kind, id: subject.id } } : {}) })),
+    findChangePath: async (projectId) => answered(await call("The request", "workflowAssistant.findChangePath", { projectId })),
     cancel: async (projectId, turnId) => answered(await call("Cancelling", "workflowAssistant.cancel", { projectId, turnId })),
     apply: async (projectId, proposalId) => {
       const result = answered(await call("Applying", "workflowAssistant.apply", { projectId, proposalId }));

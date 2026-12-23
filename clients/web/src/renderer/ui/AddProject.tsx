@@ -16,9 +16,11 @@ import { engineLabel, providerLabel } from "../model/team-model.js";
 import { routeHref } from "../state/route.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { ConnectGitHub, TokenForm, TokenStored } from "./GitHubToken.js";
+import { FindAfterSetup } from "./PathFacts.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 import { PublishResultsOption } from "./ProjectSettings.js";
 import { CheckRow } from "./readiness.js";
+import type { WorkflowAccess } from "./Workflow.js";
 
 const CRUMBS = [{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }] as const;
 
@@ -32,7 +34,7 @@ export function readinessBlocks(readiness: SetupReadiness): boolean {
     the branches to follow, a Playbook template and the default agent. Shown
     only to a session the server reported as full scope; the daemon refuses
     every step for any other. */
-export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHubAppAccess; connected: boolean; initialProject?: ProjectDto; initialRepository?: string; teamAgents?: readonly TeamAgentDto[] | undefined }) {
+export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHubAppAccess; workflow?: WorkflowAccess; connected: boolean; initialProject?: ProjectDto; initialRepository?: string; teamAgents?: readonly TeamAgentDto[] | undefined }) {
   const { setup } = props;
   const [readiness, setReadiness] = useState<Loaded<SetupReadiness>>({ kind: "loading" });
   const [project, setProject] = useState<ProjectDto | null>(props.initialProject ?? null);
@@ -95,7 +97,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
       <h2 className="visually-hidden">Add project</h2>
       <ReadinessPanel readiness={readiness} onRecheck={check} />
       {finished && project
-        ? <SetupDone project={project} finished={finished} onAgain={() => { setProject(null); setFinished(null); setRepository(""); setStored(null); }} />
+        ? <SetupDone project={project} finished={finished} workflow={props.workflow} onAgain={() => { setProject(null); setFinished(null); setRepository(""); setStored(null); }} />
         : project
           ? <ConfigureStep setup={setup} project={project} agents={readiness.kind === "ready" ? readiness.value.agents : null} teamAgents={props.teamAgents ?? []} connected={props.connected} onFinished={setFinished} />
           : <>
@@ -346,10 +348,12 @@ export function templateSteps(template: SetupTemplate, tracked: readonly string[
     : [`Merged to ${name}`])];
 }
 
-function SetupDone(props: { project: ProjectDto; finished: SetupFinished; onAgain: () => void }) {
+function SetupDone(props: { project: ProjectDto; finished: SetupFinished; workflow: WorkflowAccess | undefined; onAgain: () => void }) {
   const href = routeHref({ view: "board", projectId: props.project.id, attentionOnly: false });
+  const port = props.workflow?.admin ? props.workflow.port : null;
   return <StatePanel title={`${cleanLine(props.project.name, 120)} is set up`}>
     <p>Pipeline: {cleanLine(props.finished.pipelineName, 120)}. {props.finished.sourceCreated ? "Its pull requests" : "Pull requests into its tracked branches"} appear on the board within a few minutes.</p>
+    {port ? <FindAfterSetup projectId={props.project.id} port={port} connected={props.workflow!.connected} branches={props.finished.branches} /> : null}
     <p><a href={href}>Open the board</a> · <button type="button" className="link-button" onClick={props.onAgain}>Add another project</button></p>
   </StatePanel>;
 }

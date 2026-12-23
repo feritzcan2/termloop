@@ -11,7 +11,7 @@
 //! The conversation is in the store. Which run answers it is in memory: no
 //! run outlives the daemon, so after a restart its message has failed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -29,6 +29,7 @@ use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CommittedStewardChange, CoreError, CoreRuntime, required_string, store_error};
 
+mod change_path;
 mod proposal;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,8 @@ const INVALID: &str = "invalid";
 pub(crate) struct WorkflowAssistantRuntime {
     /// By turn.
     runs: HashMap<String, AssistantRun>,
+    /// Turns whose Project's changes are being counted.
+    counts: HashSet<String>,
     /// A proposal is being tried and will be taken back.
     trying: bool,
 }
@@ -129,7 +132,7 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams("text".into()));
         }
         let project_id = params.project_id;
-        let mut conversation = self.assistant_conversation(&project_id)?;
+        let conversation = self.assistant_conversation(&project_id)?;
         if conversation.is_busy() {
             return Ok(self.assistant_refusal(&project_id, BUSY, None));
         }
@@ -140,6 +143,19 @@ impl CoreRuntime {
             .subject
             .map(|subject| self.assistant_subject(&project_id, subject))
             .transpose()?;
+        self.ask_assistant(conversation, text, actor, subject, false, now)?;
+        Ok(self.assistant_acceptance(&project_id))
+    }
+
+    fn ask_assistant(
+        &mut self,
+        mut conversation: WorkflowAssistantConversation,
+        text: String,
+        actor: PlaybookDecisionActor,
+        subject: Option<WorkflowAssistantSubject>,
+        counts_changes: bool,
+        now: u64,
+    ) -> Result<(), CoreError> {
         let message_id = termloop_platform::generate_opaque_id();
         conversation.say(WorkflowAssistantMessage {
             id: message_id.clone(),
@@ -153,13 +169,14 @@ impl CoreRuntime {
             id: termloop_platform::generate_opaque_id(),
             message_id,
             state: WorkflowAssistantTurnState::Waiting,
+            counts_changes,
+            count_failure: None,
             corrections: 0,
             started_at_epoch_ms: None,
             failure: None,
             detail: None,
         });
-        self.keep_conversation(conversation)?;
-        Ok(self.assistant_acceptance(&project_id))
+        self.keep_conversation(conversation)
     }
 
     /// Stops the answer that waits or works. Its Session is removed by the
@@ -275,10 +292,9 @@ impl CoreRuntime {
             .workflow_assistant_conversations()
             .iter()
             .filter_map(|conversation| {
-                let turn = conversation
-                    .turn
-                    .as_ref()
-                    .filter(|turn| turn.state == WorkflowAssistantTurnState::Waiting)?;
+                let turn = conversation.turn.as_ref().filter(|turn| {
+                    turn.state == WorkflowAssistantTurnState::Waiting && !turn.counts_changes
+                })?;
                 let asked_at = conversation.messages.last()?.sent_at_epoch_ms;
                 Some((asked_at, turn.id.clone(), conversation.project_id.clone()))
             })
@@ -715,6 +731,7 @@ impl CoreRuntime {
 
     fn workflow_assistant_value(&self, project_id: &str) -> Value {
         let mut value = json!({ "projectId": project_id, "messages": [] });
+        self.add_change_path_facts(project_id, &mut value);
         let Some(conversation) = self.store.workflow_assistant_conversation(project_id) else {
             return value;
         };
@@ -748,7 +765,9 @@ impl CoreRuntime {
             if let Some(fields) = row.as_object_mut() {
                 fields.remove("corrections");
             }
-            if turn.state == WorkflowAssistantTurnState::Waiting
+            if turn.counts_changes && turn.state == WorkflowAssistantTurnState::Waiting {
+                row["waitReason"] = json!("countingChanges");
+            } else if turn.state == WorkflowAssistantTurnState::Waiting
                 && self.workflow_assistant.runs.len() >= WORKFLOW_ASSISTANT_RUNNING_MAX
             {
                 row["waitReason"] = json!("serverLimit");

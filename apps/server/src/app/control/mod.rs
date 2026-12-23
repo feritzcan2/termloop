@@ -1165,6 +1165,7 @@ mod tests {
         }
         for method in [
             "workflowAssistant.send",
+            "workflowAssistant.findChangePath",
             "workflowAssistant.cancel",
             "workflowAssistant.apply",
             "workflowAssistant.discard",

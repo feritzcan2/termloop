@@ -361,7 +361,7 @@ fn followed_state(node: &Value) -> FollowedPullRequestState {
 }
 
 /// `None` unless every fact a landing relies on is present and well formed.
-fn normalize_merged(node: &Value) -> Option<MergedPullRequest> {
+pub(crate) fn normalize_merged(node: &Value) -> Option<MergedPullRequest> {
     if node.get("merged").and_then(Value::as_bool) != Some(true) {
         return None;
     }

@@ -10,6 +10,7 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
+import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -134,18 +135,52 @@ describe("the flow", () => {
   });
 
   it("states no way to the next branch until it is chosen, and offers to ask for it", async () => {
-    const sent: string[] = [];
-    const port: Partial<WorkflowPort> = { send: async (_project, text) => { sent.push(text); return { ok: false, message: "" }; } };
+    const LABEL = "Find out how changes reach master";
+    let asked = 0;
+    const counting: WorkflowAssistantDto = { projectId: "proj-payments", messages: [], turn: { id: "t", messageId: "m", state: "waiting", waitReason: "countingChanges", countsChanges: true } };
+    const port: Partial<WorkflowPort> = { findChangePath: async () => { asked += 1; return { ok: true, value: counting }; } };
     await show({ port });
-    expect(host.querySelector(".flow-top p")!.textContent).toContain("How changes reach master is not chosen yet.");
+    expect(host.querySelector(".flow-top p")!.textContent).toBe("How changes reach master is not chosen yet.");
     expect(host.querySelector(".flow-check")).toBeNull();
-    await press(button("Tell the assistant how changes reach master"));
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-    expect(box().value).toBe("This is how changes reach master: ");
-    expect(sent).toEqual([]);
+    // Looking at the page starts nothing.
+    expect(asked).toBe(0);
+    await press(button(LABEL));
+    expect(asked).toBe(1);
+    expect(host.querySelector(".path-facts")!.textContent).toContain("Counting how changes travelled in the last 90 days.");
+    expect(chat().textContent).toContain("Counting how changes travelled");
+    expect(button(LABEL)).toBeUndefined();
     await act(async () => root.render(null));
     await show({ admin: false });
-    expect(button("Tell the assistant how changes reach master")).toBeUndefined();
+    expect(button(LABEL)).toBeUndefined();
+  });
+
+  it("shows the numbers for the chosen path, and says when it no longer fits", async () => {
+    await show({ project: project("proj-billing") });
+    expect(host.querySelector(".path-facts")!.textContent).toBe("In the last 90 days 73 of 81 changes reached master in a second pull request. Counted on 21 Dec 2026.");
+    await act(async () => root.render(null));
+    await show({ project: project("proj-storefront") });
+    const facts = () => host.querySelector(".path-facts")!.textContent;
+    expect(facts()).toContain("88 of 96 changes reached master in a release pull request.");
+    expect(facts()).toContain("This Project now seems to give every change a pull request of its own to master: 11 pull requests since 3 Dec 2026.");
+    expect(button("Find out how changes reach master")).toBeDefined();
+    await act(async () => root.render(null));
+    await show({ project: project("proj-storefront"), admin: false });
+    expect(facts()).toContain("now seems to");
+    expect(button("Find out how changes reach master")).toBeUndefined();
+  });
+
+  it("says why nothing was counted, and counts again when it is sent again", async () => {
+    let asked = 0;
+    const failed: WorkflowAssistantDto = {
+      projectId: "proj-payments", messages: [{ id: "m", author: "admin", actor: { kind: "local" }, text: "Find out how changes reach master.", sentAtEpochMs: NOW }],
+      turn: { id: "t", messageId: "m", state: "failed", failure: "changesNotCounted", countFailure: "accessRefused", countsChanges: true },
+    };
+    const send: WorkflowPort["send"] = async () => { throw new Error("it must count again"); };
+    await show({ port: { assistant: async () => ({ ok: true, value: failed }), send, findChangePath: async () => { asked += 1; return { ok: false, message: "Busy." }; } } });
+    expect(chat().textContent).toContain("Nothing was counted. GitHub does not let this server read the repository.");
+    expect(chat().querySelector(".turn a")!.getAttribute("href")).toBe("#/github");
+    await press(button("Send again"));
+    expect(asked).toBe(1);
   });
 
   it("starts with the first step, tells what it does, and asks the assistant about it", async () => {
@@ -441,5 +476,23 @@ describe("in the dashboard", () => {
     await wait(20);
     expect(host.querySelector('[aria-label="Comments of this step"]')!.textContent).toMatch(/Not postedComment on yes.*never posted with the server's own login/);
     store.stop();
+  });
+});
+
+describe("after a Project was added", () => {
+  it("looks at its history only by the button, and then goes to its workflow", async () => {
+    const asked: string[] = [];
+    let ok = false;
+    const port = { findChangePath: async (projectId: string) => { asked.push(projectId); return ok ? { ok: true, value: { projectId, messages: [] } } : { ok: false, message: "No agent program on the server can answer. See Runtimes." }; } } as unknown as WorkflowPort;
+    window.location.hash = "#/add-project";
+    await act(async () => root.render(createElement(FindAfterSetup, { projectId: "p1", port, connected: true, branches: ["development", "master"] })));
+    expect(asked).toEqual([]);
+    await press(button("Find out how changes reach master"));
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("See Runtimes");
+    expect(window.location.hash).toBe("#/add-project");
+    ok = true;
+    await press(button("Find out how changes reach master"));
+    expect(asked).toEqual(["p1", "p1"]);
+    expect(window.location.hash).toBe("#/projects/p1/workflow");
   });
 });

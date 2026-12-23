@@ -441,7 +441,18 @@ fn answered_pairs_are_never_asked_again_and_questions_are_bounded() {
     };
     let observed = observe(&host, &["development", "master"], &[task]);
     assert!(host.compare_calls.borrow().is_empty());
-    assert_eq!(observed, PullRequestLandingObservation::default());
+    // Only what was listed anyway is told.
+    assert_eq!(
+        observed,
+        PullRequestLandingObservation {
+            merges: vec![TrackedMerge {
+                base_branch: "master".into(),
+                release: true,
+                merged_at_epoch_ms: 200,
+            }],
+            ..Default::default()
+        }
+    );
 
     let tasks = (0..MAX_CONTAINMENT_CHECKS_PER_REFRESH + 5)
         .map(|index| {

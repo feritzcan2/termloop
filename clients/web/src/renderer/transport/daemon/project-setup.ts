@@ -176,6 +176,6 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
     kickoffMessage: automation.configuration.kickoffMessage,
     expectedRevision: automation.stateRevision,
   });
-  return { sourceCreated, pipelineName: template.activePipelineName };
+  return { sourceCreated, pipelineName: template.activePipelineName, branches: existing?.trackedBranches ?? trackedBranches };
 }
 

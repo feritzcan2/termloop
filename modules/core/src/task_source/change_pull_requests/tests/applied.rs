@@ -322,6 +322,62 @@ impl Walk {
     }
 }
 
+#[test]
+fn a_path_the_merges_contradict_is_said_until_somebody_counts_or_chooses() {
+    const DAY: u64 = 24 * 60 * 60 * 1_000;
+    let mut walk = Walk::new(Some(PlaybookChangePath::PullRequestPerChange));
+    let start = now();
+    let merges = |days: &[u64]| PullRequestLandingObservation {
+        merges: days
+            .iter()
+            .map(|day| crate::task_source::change_path_watch::TrackedMerge {
+                base_branch: "master".into(),
+                release: true,
+                merged_at_epoch_ms: start + day * DAY,
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let project = walk.project.clone();
+    let shown = |walk: &Walk| {
+        walk.runtime
+            .get_workflow_assistant(serde_json::json!({ "projectId": project }))
+            .unwrap()["assistant"]["changePathMismatch"]
+            .clone()
+    };
+    // What merged before the watch began is not held against the path.
+    walk.refresh(HEAD_A, Some(merges(&[])), None);
+    walk.refresh(HEAD_A, Some(merges(&[1, 2])), None);
+    assert!(shown(&walk).is_null());
+    walk.refresh(HEAD_A, Some(merges(&[1, 8, 15])), None);
+    let mismatch = shown(&walk);
+    assert_eq!(mismatch["seems"], "releasePullRequest");
+    assert_eq!(
+        (&mismatch["branch"], &mismatch["count"]),
+        (&"master".into(), &3.into())
+    );
+    // A refresh that read no merges knows nothing new.
+    walk.refresh(HEAD_A, None, None);
+    assert!(!shown(&walk).is_null());
+
+    let mut playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&walk.project)
+        .unwrap()
+        .clone();
+    playbook.change_path = Some(PlaybookChangePath::ReleasePullRequest);
+    playbook.revision += 1;
+    let revision = walk.runtime.state_revision();
+    walk.runtime
+        .store
+        .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
+        .unwrap();
+    assert!(shown(&walk).is_null());
+    walk.refresh(HEAD_A, Some(merges(&[1, 8, 15])), None);
+    assert!(shown(&walk).is_null());
+}
+
 fn found(record: TaskChangePullRequest) -> ChangePullRequestObservation {
     ChangePullRequestObservation {
         pull_requests: vec![record],

@@ -161,6 +161,10 @@ struct CurrentState {
     /// there is none, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     workflow_assistant_conversations: Vec<termloop_domain::WorkflowAssistantConversation>,
+    /// How Projects' changes really travel, as counted. Omitted when nobody
+    /// asked, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    project_change_histories: Vec<termloop_domain::ProjectChangeHistory>,
     #[serde(default)]
     provisioning_operations: Vec<WorktreeProvisioningOperation>,
     #[serde(default)]
@@ -278,6 +282,7 @@ impl Default for CurrentState {
             playbook_action_runs: vec![],
             agent_work: vec![],
             workflow_assistant_conversations: vec![],
+            project_change_histories: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
             cleanup_operations: vec![],
