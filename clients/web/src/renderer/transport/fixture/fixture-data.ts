@@ -295,6 +295,7 @@ function storefront(now: number): ProjectSpec {
     pipelineName: "Change to production",
     milestones: PR_PIPELINE,
     trackedBranches: ["development", "master"],
+    changePath: { kind: "releasePullRequest", releases: [{ number: 1215, targetBranch: "master", taskIds: ["task-promo", "task-checkout"] }] },
     changes: [
       {
         taskId: "task-search",
@@ -507,10 +508,59 @@ function infrastructure(): ProjectSpec {
   };
 }
 
+/** Every change reaches master in a second pull request of its own. */
+function billing(now: number): ProjectSpec {
+  const repo = { owner: "acme", repository: "billing", baseBranch: "development" } as const;
+  const passed = (evidence: string) => ({ verdict: "passed" as const, evidence, decidedAtEpochMs: now - 2 * D, nextAttemptAtEpochMs: null });
+  const merged = { "code-review": passed("Reviewed."), "in-dev": passed("Merged into development.") };
+  const landed = (number: number) => [{ branch: "development", commit_oid: OID.ratesOld, pull_request_number: number, landed_at_epoch_ms: now - 2 * D }];
+  return {
+    id: "proj-billing",
+    name: "Billing",
+    folder: "/srv/termloop/repos/billing",
+    pipelineName: "Change to production",
+    trackedBranches: ["development", "master"],
+    milestones: [
+      { id: "code-review", title: "Is the code good?", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", completeWhen: "The diff was reviewed and has no blocking problems." },
+      { id: "in-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" } },
+      { id: "works-dev", title: "Works on the dev site?", teamAgentId: "environment-verifier", onNo: { kind: "stop" }, completeWhen: "The change behaves as described on the dev site." },
+      { id: "same-change", title: "Same change as on dev?", teamAgentId: "pr-reviewer", onNo: { kind: "stop" }, completeWhen: "The second pull request holds the same work as the first." },
+      { id: "in-master", title: "Merged to master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
+    ],
+    changePath: {
+      kind: "pullRequestPerChange",
+      secondPullRequestStepIds: ["same-change"],
+      pullRequests: {
+        "task-credit": [{ targetBranch: "development", number: 312, state: "merged" }, { targetBranch: "master", number: 318, state: "open", match: { result: "different", summary: "1 file missing on master" } }],
+        "task-vat": [{ targetBranch: "development", number: 305, state: "merged" }, { targetBranch: "master", number: 316, state: "open", match: { result: "same" } }],
+      },
+    },
+    changes: [
+      { taskId: "task-dunning", title: "Remind customers before a card expires", createdAtEpochMs: now - 40 * M, at: "code-review", evaluating: true, pullRequest: { ...repo, number: 331, headBranch: "feat/PAY-91-card-expiry", author: "mira-k" }, answers: {} },
+      {
+        taskId: "task-invoice", title: "Number invoices per country", createdAtEpochMs: now - 5 * H, at: "code-review", pullRequest: { ...repo, number: 327, headBranch: "feat/PAY-88-invoice-numbers", author: "devon" },
+        answers: { "code-review": { verdict: "blocked", evidence: "Two countries share one counter.", decidedAtEpochMs: now - 20 * M, nextAttemptAtEpochMs: null } },
+        fixerRuns: [{ milestoneId: "code-review", milestoneTitle: "Is the code good?", teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer", headCommit: OID.feesHead, attempt: 2, startedAtEpochMs: now - 4 * M, outcome: "inProgress" }],
+      },
+      { taskId: "task-discount", title: "Show the discount on the receipt", createdAtEpochMs: now - D, at: "in-dev", pullRequest: { ...repo, number: 322, headBranch: "feat/PAY-86-receipt-discount", author: "lea" }, answers: { "code-review": passed("Reviewed.") } },
+      {
+        taskId: "task-retry", title: "Retry a failed charge once a day", createdAtEpochMs: now - 3 * D, at: "works-dev", landings: landed(320), pullRequest: { ...repo, number: 320, headBranch: "fix/PAY-85-charge-retry", author: "sam-o" },
+        answers: { ...merged, "works-dev": { verdict: "waiting", evidence: "The deploy to the dev site still runs.", decidedAtEpochMs: now - 4 * M, nextAttemptAtEpochMs: now + 6 * M } },
+      },
+      {
+        taskId: "task-credit", title: "Price credits like invoices", createdAtEpochMs: now - 4 * D, at: "stopped", landings: landed(312), pullRequest: { ...repo, number: 312, headBranch: "feat/PAY-79-credit-prices", author: "devon" },
+        answers: { ...merged, "works-dev": passed("Works."), "same-change": { verdict: "blocked", evidence: "Development changed PriceService and its test. The master pull request lacks the test.", decidedAtEpochMs: now - H, nextAttemptAtEpochMs: null } },
+        stopped: { milestoneId: "same-change", milestoneTitle: "Same change as on dev?", reason: "stepAnsweredNo", evidence: "The master pull request lacks the test.", stoppedAtEpochMs: now - H },
+      },
+      { taskId: "task-vat", title: "Send the VAT number to the ledger", createdAtEpochMs: now - 6 * D, at: "in-master", landings: landed(305), pullRequest: { ...repo, number: 305, headBranch: "feat/PAY-74-vat-ledger", author: "lea" }, answers: { ...merged, "works-dev": passed("Works."), "same-change": passed("Identical.") } },
+    ],
+  };
+}
+
 /** The demo dataset, with every time relative to `now` so durations stay
     realistic whenever the fixture is opened. */
 export function demoSnapshot(now: number): TeamsSnapshot {
-  const projects = [payments(now), storefront(now), mobile(now), infrastructure()].map((spec) => projectSnapshot(spec, now));
+  const projects = [payments(now), storefront(now), mobile(now), infrastructure(), billing(now)].map((spec) => projectSnapshot(spec, now));
   return { observedAtEpochMs: now, projects, teamAgents: fixtureTeamAgents(projects) };
 }
 

@@ -12,10 +12,10 @@ use termloop_terminal::TerminalService;
 use super::*;
 use crate::CoreError;
 
-struct Root(PathBuf);
+pub(super) struct Root(pub(super) PathBuf);
 
 impl Root {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let root = std::env::temp_dir().join(format!("termloop-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         Self(root)
@@ -90,7 +90,7 @@ fn begin(core: &mut CoreRuntime, now: u64) -> Result<Value, CoreError> {
 }
 
 /// A runtime whose GitHub is `api`, ready to be given an App.
-fn runtime_with(root: &Path, api: Arc<FakeGitHubAppApi>) -> CoreRuntime {
+pub(super) fn runtime_with(root: &Path, api: Arc<FakeGitHubAppApi>) -> CoreRuntime {
     let mut core = runtime(root);
     core.github_client = core
         .github_client
@@ -231,7 +231,7 @@ fn unusable_input_never_starts_a_creation() {
     }
 }
 
-fn github_checkout(folder: &Path, slug: &str) {
+pub(super) fn github_checkout(folder: &Path, slug: &str) {
     let git = folder.join(".git");
     std::fs::create_dir_all(git.join("objects")).unwrap();
     std::fs::create_dir_all(git.join("refs/heads")).unwrap();

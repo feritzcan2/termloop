@@ -1,5 +1,6 @@
 import type { AgentAuthStatusDto, AgentCapabilityDto, AgentModelReasoningDto, IntegrationStatusDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
+import type { GitHubAppStatus } from "./github-app.js";
 
 /** Whether the programs this server needs are installed and signed in, and
     what to run on it when not. "Add project" and Team › Runtimes both show
@@ -27,9 +28,15 @@ export type SetupReadiness = Readonly<{ github: SetupCheck; agents: readonly Set
 const GH_SIGN_IN = "As the OS user the daemon runs as, run gh auth login, then check with gh auth status. For private repositories also run gh auth setup-git so Git can clone with that sign-in.";
 
 /** GitHub sign-in, read the same way `termloopctl teams status` reads it:
-    a `connected` GitHub integration counts. */
-export function githubCheck(integrations: readonly IntegrationStatusDto[] | null): SetupCheck {
+    a `connected` GitHub integration or a stored access token counts. */
+export function githubCheck(integrations: readonly IntegrationStatusDto[] | null, status: GitHubAppStatus | null = null): SetupCheck {
   const title = "GitHub sign-in on the server";
+  const usable = status?.tokens?.filter((token) => token.state === "accepted") ?? [];
+  if (usable.length) {
+    const login = integrations?.find((entry) => entry.provider === "github" && entry.state === "connected");
+    const owners = usable.map((token) => `${cleanLine(token.owner, 40)} (as ${cleanLine(token.accountLogin, 40)})`).join(", ");
+    return { ok: true, title, detail: `Access token stored for ${owners}. ${login ? `Other repositories use the server's login${login.account ? `, ${cleanLine(login.account, 80)}` : ""}.` : "Other owners' repositories need their own."}` };
+  }
   if (!integrations) return { ok: null, title, detail: "The dashboard could not read it.", next: GH_SIGN_IN };
   const github = integrations.filter((entry) => entry.provider === "github");
   const connected = github.find((entry) => entry.state === "connected");

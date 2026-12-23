@@ -13,6 +13,7 @@ import {
   type GitHubAppStatus,
   type PendingGitHubReturn,
 } from "../state/github-app.js";
+import { ConnectGitHub, StoredTokens, TokenForm, TokenGuide } from "./GitHubToken.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 
@@ -35,8 +36,9 @@ const INSTALLATIONS: Record<GitHubAppProject["installation"], Readonly<{ label: 
   unknown: { label: "Unknown", tone: "waiting" },
 };
 
-/** The server's GitHub connection: which identity it acts as, and where that
-    works. Everyone reads it; an admin creates and removes the App. */
+/** The server's GitHub connection: which identities it acts as, and where
+    each works. Everyone reads it; an admin changes the App and the stored
+    access tokens. */
 export function GitHubAppView(props: { access: GitHubAppAccess; returned: PendingGitHubReturn | null }) {
   const { access, returned } = props;
   const { port, admin, connected } = access;
@@ -80,14 +82,14 @@ export function GitHubAppView(props: { access: GitHubAppAccess; returned: Pendin
       {connected && !admin && returned?.waiting ? <p className="access-notice" role="status">GitHub sent this browser back to finish a new App, but this device can only view. Start again from an admin device.</p> : null}
       {!port ? <StatePanel title="The GitHub connection is not available"><p>This dashboard has no server to ask.</p></StatePanel>
         : finishing ? <p className="quiet" aria-busy="true">Finishing the GitHub App…</p>
-        : <GitHubAppState status={status} admin={admin} connected={connected} port={port} onRemove={remove} />}
+        : <GitHubAppState status={status} admin={admin} connected={connected} port={port} onRemove={remove} onChanged={() => void check()} />}
     </div>
   </>;
 }
 
 /** The page's content for one known state. */
-export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: boolean; connected: boolean; port: GitHubAppPort; onRemove: () => Promise<void> }) {
-  const { status, admin, connected } = props;
+export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: boolean; connected: boolean; port: GitHubAppPort; onRemove: () => Promise<void>; onChanged: () => void }) {
+  const { status, admin, connected, port } = props;
   if (status.kind === "loading") return <p className="quiet" aria-busy="true">Asking the server about GitHub…</p>;
   if (status.kind === "failed") return <p className="access-error" role="alert">{status.message}</p>;
   const { state, app, projects } = status.value;
@@ -95,16 +97,44 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
   if (state === "unusable") {
     return <section className="detail-section">
       <h3 className="section-title">The stored GitHub App cannot be used</h3>
-      <p>The server has a GitHub App but could not read its key, so its GitHub work is paused. It does not switch to the personal login by itself.</p>
+      <p>The server has a GitHub App but could not read its key, so its GitHub work is paused. It does not switch to another login by itself.</p>
       {admin ? <RemoveApp connected={connected} onRemove={props.onRemove} /> : viewerHint}
     </section>;
   }
+  const tokens = status.value.tokens ?? [];
+  const canAdd = admin && !status.value.tokensUnreadable;
+  // Without an App, "Connect GitHub" below offers it beside the App.
+  const addToken = canAdd && state === "connected";
+  const stored = <>
+    {status.value.tokensUnreadable ? <TokensUnreadable port={port} admin={admin} connected={connected} onChanged={props.onChanged} /> : null}
+    {tokens.length || addToken ? <section className="detail-section">
+      <h3 className="section-title">Access tokens</h3>
+      {tokens.length ? <StoredTokens tokens={tokens} port={port} admin={admin} connected={connected} onChanged={props.onChanged} /> : null}
+      {addToken ? <details className="github-token-add">
+        <summary>Add an access token</summary>
+        <p>For repositories where the App cannot be installed.</p>
+        <TokenGuide />
+        <TokenForm port={port} connected={connected} onStored={props.onChanged} />
+      </details> : null}
+    </section> : null}
+  </>;
   if (state === "notConfigured" || !app) {
-    return <section className="detail-section">
-      <h3 className="section-title">Personal login</h3>
-      <p>This server uses the GitHub login of the person who set it up, so results on pull requests appear under that name.</p>
-      {admin ? <CreateApp port={props.port} connected={connected} /> : viewerHint}
-    </section>;
+    return <>
+      {stored}
+      {projects.length ? <section className="detail-section">
+        <h3 className="section-title">Projects</h3>
+        <ul className="github-projects">{projects.map((project) => <ProjectRow key={project.projectId} project={project} app={false} />)}</ul>
+      </section> : null}
+      <section className="detail-section">
+        <h3 className="section-title">Personal login</h3>
+        <p>{tokens.length ? "For repositories of other owners, this" : "This"} server uses the GitHub login of the person who set it up, so results on pull requests appear under that name. With that login it reads and reports, and pushes nothing.</p>
+        {viewerHint}
+      </section>
+      {canAdd ? <section className="detail-section">
+        <h3 className="section-title">Connect GitHub</h3>
+        <ConnectGitHub port={port} connected={connected} app={<CreateApp port={port} connected={connected} />} onStored={props.onChanged} />
+      </section> : null}
+    </>;
   }
   const page = githubUrl(app.htmlUrl);
   const install = githubUrl(app.installUrl);
@@ -118,12 +148,13 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
     </section>
     <section className="detail-section">
       <h3 className="section-title">Projects</h3>
-      <p className="field-hint">Where the App is not installed, the server keeps using its personal login.</p>
+      <p className="field-hint">Where the App is not installed, the server uses the access token stored for the owner, or else its personal login.</p>
       {projects.length === 0 ? <p className="quiet">No Project follows pull requests yet.</p> : <ul className="github-projects">
-        {projects.map((project) => <ProjectRow key={project.projectId} project={project} />)}
+        {projects.map((project) => <ProjectRow key={project.projectId} project={project} app />)}
       </ul>}
       <p className="field-hint">A new installation can take half a minute to show.</p>
     </section>
+    {stored}
     {projects.some((project) => project.contentsPermission === "readOnly") ? <section className="detail-section">
       <h3 className="section-title">Letting agents push fixes</h3>
       <p className="field-hint">On some Projects above the App may only read code, so agents with the "Write code" permission do not start there.</p>
@@ -141,17 +172,41 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
   </>;
 }
 
-function ProjectRow(props: { project: GitHubAppProject }) {
+/** `app`: whether the server has an App at all. */
+function ProjectRow(props: { project: GitHubAppProject; app: boolean }) {
   const { project } = props;
-  const { label, tone } = INSTALLATIONS[project.installation];
+  const byToken = project.actsAs === "token";
+  const { label, tone } = byToken ? { label: "Access token", tone: "passed" as const }
+    : !props.app && project.actsAs === "personal" ? { label: "Personal login", tone: "waiting" as const }
+    : INSTALLATIONS[project.installation];
   return <li>
     <div>
       <p>{cleanLine(project.projectName, 120) || "Unnamed Project"} {project.repository ? <span className="quiet">{cleanLine(project.repository, 201)}</span> : null}</p>
+      {byToken && props.app ? <p className="field-hint">The App is not installed here, so the server uses the owner's access token.</p> : null}
       {project.reason ? <p className="field-hint">{REASONS[project.reason]}</p> : null}
       {project.contentsPermission ? <p className="field-hint">{project.contentsPermission === "write" ? "Contents: Read and write. Agents that write code can push here." : "Contents: Read-only. Agents that write code cannot push here yet."}</p> : null}
     </div>
     <span className="status-chip"><span className={`github-dot status-${tone}`} aria-hidden="true" />{label}</span>
   </li>;
+}
+
+function TokensUnreadable(props: { port: GitHubAppPort; admin: boolean; connected: boolean; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true);
+    // They go together, whichever owner is named: nobody knows whose they are.
+    const result = await props.port.removeToken("all");
+    setBusy(false);
+    setError(result.ok ? null : result.message);
+    if (result.ok) props.onChanged();
+  };
+  return <section className="detail-section">
+    <h3 className="section-title">The stored access tokens cannot be read</h3>
+    <p>GitHub work where the App is not installed is paused until they are removed. Then add them again.</p>
+    {error ? <p className="access-error" role="alert">{error}</p> : null}
+    {props.admin ? <div className="access-actions"><button type="button" className="button danger" disabled={!props.connected || busy} aria-busy={busy || undefined} onClick={() => void remove()}>Remove stored tokens</button></div> : null}
+  </section>;
 }
 
 function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
@@ -229,7 +284,7 @@ function RemoveApp(props: { connected: boolean; onRemove: () => Promise<void> })
     setAsking(false);
   };
   return <>
-    <p className="field-hint">The server forgets the App and its key and goes back to the personal login. The App itself stays on GitHub; delete it there in its settings.</p>
+    <p className="field-hint">The server forgets the App and its key and goes back to stored access tokens or the personal login. The App itself stays on GitHub; delete it there in its settings.</p>
     <div className="access-actions">
       {asking ? <>
         <button type="button" className="button danger" disabled={!props.connected || busy} aria-busy={busy || undefined} onClick={() => void remove()}>{busy ? "Removing…" : "Yes, remove it"}</button>

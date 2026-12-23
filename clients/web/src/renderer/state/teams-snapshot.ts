@@ -8,6 +8,7 @@ import type {
   TaskSourcePullRequestDto,
   TeamAgentListResult,
 } from "@termloop/contract/current";
+import type { ChangePathInputs } from "../model/change-path.js";
 
 /** Per-Task facts the dashboard needs that the generated protocol does not
     carry yet. Every field is optional so a transport that cannot supply them
@@ -36,6 +37,9 @@ export type TeamsProjectSnapshot = Readonly<{
   /** This Project's current Sessions (`session.list`), for the terminals a
       change shows. Absent when the source lists none or refused the read. */
   sessions?: readonly SessionDto[];
+  /** How this Project's changes move between its branches. No generated DTO
+      carries it yet; see model/change-path.ts for what is derived without. */
+  changePath?: ChangePathInputs;
 }>;
 
 /** A part of the snapshot the source could not read (for example a method

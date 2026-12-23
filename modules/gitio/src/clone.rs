@@ -31,7 +31,8 @@ impl std::fmt::Debug for CloneSource {
 
 impl CloneSource {
     /// An `https://` URL the caller already validated. It carries no
-    /// credentials: Git authenticates with the OS user's own credential
+    /// credentials: Git authenticates with the runner's
+    /// [`crate::GitHubReadCredential`], else with the OS user's own credential
     /// helpers (for example `gh auth setup-git`), never with argv or the URL.
     pub fn https(url: &str) -> Result<Self, GitError> {
         if !url.starts_with("https://")
@@ -79,22 +80,32 @@ impl GitRunner {
             return Err(GitError::PathConflict);
         }
         let destination: PathBuf = termloop_platform::subprocess_path_argument(destination);
-        let outcome = self.execute_with_environment(
-            GitOperation::Clone,
-            parent,
-            [
-                OsString::from("clone"),
-                OsString::from("--quiet"),
-                OsString::from("--no-recurse-submodules"),
-                OsString::from("--origin"),
-                OsString::from("origin"),
-                OsString::from("--"),
-                source.location.clone(),
-                destination.into_os_string(),
-            ],
-            &[("GIT_ALLOW_PROTOCOL", source.allowed_protocol)],
-            timeout,
-        )?;
+        let args = [
+            OsString::from("clone"),
+            OsString::from("--quiet"),
+            OsString::from("--no-recurse-submodules"),
+            OsString::from("--origin"),
+            OsString::from("origin"),
+            OsString::from("--"),
+            source.location.clone(),
+            destination.into_os_string(),
+        ];
+        let outcome = match &self.read_credential {
+            Some(credential) => self.execute_with_credential(
+                GitOperation::Clone,
+                parent,
+                args.to_vec(),
+                credential,
+                timeout,
+            )?,
+            None => self.execute_with_environment(
+                GitOperation::Clone,
+                parent,
+                args,
+                &[("GIT_ALLOW_PROTOCOL", source.allowed_protocol)],
+                timeout,
+            )?,
+        };
         if outcome.success() {
             return Ok(());
         }

@@ -23,7 +23,3 @@ export function KindBadge(props: { kind: StepKind; working?: boolean }) {
     <span>{props.working ? <><span className="visually-hidden">{word}, </span>Working</> : word}</span>
   </span>;
 }
-
-export function kindHint(kind: StepKind): string {
-  return KINDS[kind].hint;
-}

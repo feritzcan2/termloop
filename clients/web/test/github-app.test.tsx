@@ -5,12 +5,16 @@ import { READ_ONLY_METHODS, TermLoopControlError } from "@termloop/contract/curr
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
 import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
 import { creationAction, creationProblem, githubUrl, PendingGitHubReturn, receiveGitHubReturn, type GitHubAppCreation, type GitHubAppPort, type GitHubAppStatus } from "../src/renderer/state/github-app.js";
+import { githubWaits } from "../src/renderer/state/agents-readiness.js";
+import { howToAddPermissions, ownerOf, tokenProblem } from "../src/renderer/state/github-token.js";
+import { githubCheck } from "../src/renderer/state/server-readiness.js";
 import type { ProjectionState } from "../src/renderer/state/projection-store.js";
 import { daemonGitHubApp, GITHUB_APP_ADMIN_METHODS, GITHUB_APP_READ_METHODS, githubAppAllowed } from "../src/renderer/transport/daemon/github-app.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { FIXTURE_GITHUB_APP, fixtureGitHubApp } from "../src/renderer/transport/fixture/fixture-github.js";
+import { FIXTURE_GITHUB_APP, fixtureGitHubApp, fixtureToken } from "../src/renderer/transport/fixture/fixture-github.js";
 import { App } from "../src/renderer/ui/App.js";
 import { GitHubAppState, GitHubAppView, ManifestForm } from "../src/renderer/ui/GitHubApp.js";
+import { TokenForm, TokenGuide } from "../src/renderer/ui/GitHubToken.js";
 import { ControlFailure } from "./fake-access-server.js";
 
 const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { deviceId: "a".repeat(32), deviceName: "Ayşe" } };
@@ -21,7 +25,7 @@ const CREATION: GitHubAppCreation = {
 };
 
 function render(status: GitHubAppStatus, admin: boolean): string {
-  return renderToStaticMarkup(createElement(GitHubAppState, { status: { kind: "ready", value: status }, admin, connected: true, port: fixtureGitHubApp(admin), onRemove: async () => {} }));
+  return renderToStaticMarkup(createElement(GitHubAppState, { status: { kind: "ready", value: status }, admin, connected: true, port: fixtureGitHubApp(admin), onRemove: async () => {}, onChanged: () => {} }));
 }
 
 function port(identity: ConnectionIdentity, answer: (method: string) => unknown) {
@@ -58,6 +62,9 @@ describe("the GitHub methods", () => {
     expect(await github.begin("https://a.example/", { organization: "", name: "x" })).toEqual(refused);
     expect(await github.complete({ code: "c", state: "s" })).toEqual(refused);
     expect(await github.remove()).toEqual(refused);
+    expect(await github.setToken("acme/payments", "invented-token")).toEqual(refused);
+    expect(await github.checkToken("acme")).toEqual(refused);
+    expect(await github.removeToken("acme")).toEqual(refused);
     expect(sent).toEqual([]);
     expect(await github.status()).toEqual({ ok: true, value: NONE });
   });
@@ -161,5 +168,85 @@ describe("the GitHub page", () => {
     const github: GitHubAppPort = fixtureGitHubApp(false);
     const state: ProjectionState = { phase: "live", snapshot: demoSnapshot(0), message: null, retrying: false, identity: { kind: "reported", identity: VIEWER } };
     expect(renderToStaticMarkup(createElement(App, { source: { getState: () => state, subscribe: () => () => {}, github } }))).toContain("href=\"#/github\"");
+  });
+});
+
+describe("access tokens", () => {
+  const SECRET = "github_pat_invented-token";
+  const STORED = fixtureToken("acme/payments", "missing", 0);
+  const withToken = (token = STORED): GitHubAppStatus => ({
+    state: "notConfigured", tokens: [token],
+    projects: [{ projectId: "proj-payments", projectName: "Payments API", repository: "acme/payments", installation: "notInstalled", actsAs: "token" }],
+  });
+
+  it("goes to the server once, trimmed, and is in no answer or failure", async () => {
+    const { github, sent } = port(ADMIN, (method) => method === "githubToken.remove" ? { removed: true } : method === "githubToken.set" ? { token: STORED } : new ControlFailure("operationFailed", "GitHub said no"));
+    const stored = await github.setToken(" acme/payments ", ` ${SECRET}\n`);
+    expect(stored).toEqual({ ok: true, value: STORED });
+    expect(sent).toEqual([{ method: "githubToken.set", params: { repository: "acme/payments", token: SECRET } }]);
+    expect(await github.removeToken("acme")).toEqual({ ok: true, value: null });
+    expect(await github.checkToken("acme")).toEqual({ ok: false, message: "Checking the access token failed: GitHub said no" });
+    expect(sent.slice(1).map((entry) => entry.params)).toEqual([{ owner: "acme" }, { owner: "acme" }]);
+  });
+
+  it("is checked before it is sent, without repeating it", () => {
+    for (const value of ["acme", "acme/payments", "https://github.com/acme/payments/"]) expect(ownerOf(value)).toBe("acme");
+    for (const value of ["", "acme/a/b", "-acme/x", "https://evil.example/acme/x", "acme/a b"]) expect(ownerOf(value)).toBeNull();
+    expect(tokenProblem("acme/payments", SECRET)).toBeNull();
+    for (const [repository, token] of [["", SECRET], ["acme", " "], ["acme", `${SECRET} ${SECRET}`], ["acme", "x".repeat(1025)]] as const) {
+      expect(tokenProblem(repository, token)).not.toBeNull();
+      expect(tokenProblem(repository, token)).not.toContain("invented");
+    }
+  });
+
+  it("has a password field that nothing fills in or submits by name", () => {
+    const html = renderToStaticMarkup(createElement(TokenForm, { port: fixtureGitHubApp(true), connected: true, repository: "acme/payments", onStored: () => {} }));
+    const field = /<input[^>]*type="password"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(field).toContain("autoComplete=\"off\"");
+    expect(field).not.toMatch(/ (value|name)=/);
+    expect(html).toContain("value=\"acme/payments\"");
+  });
+
+  it("says which permissions to tick and what using a token means", () => {
+    const html = renderToStaticMarkup(createElement(TokenGuide));
+    for (const text of ["https://github.com/settings/personal-access-tokens/new", "Contents: Read and write", "Pull requests: Read and write", "Commit statuses: Read and write", "Checks: Read-only", "Actions: Read-only", "only if agents should change workflow files", "appears under the token&#x27;s account", "approve its own pull requests"]) expect(html).toContain(text);
+  });
+
+  it("offers both ways to an admin, the App first, and neither to a viewer", () => {
+    const admin = render(NONE, true);
+    expect(admin.indexOf("GitHub App (recommended)")).toBeGreaterThan(-1);
+    expect(admin.indexOf("GitHub App (recommended)")).toBeLessThan(admin.indexOf("Access token"));
+    expect(render(FIXTURE_GITHUB_APP, true)).toContain("Add an access token");
+    expect(render(FIXTURE_GITHUB_APP, false)).not.toContain("Add an access token");
+  });
+
+  it("shows what is missing with its effect, and what GitHub does not say as unknown", () => {
+    const html = render(withToken(), true);
+    for (const text of ["Missing: Commit statuses: Read and write", "commit statuses cannot be read, and results are not written to commits", "Repository permissions", "Unknown until first used", "Contents: Read and write", "1970-04-01", "Accepted"]) expect(html).toContain(text);
+    expect(howToAddPermissions({ ...STORED, kind: "classic" }, [{ permission: "workflows", access: "write", state: "missing" }])).toContain("tick workflow,");
+    const viewer = render(withToken(), false);
+    expect(viewer).toContain("ayse-demir");
+    expect(viewer).not.toMatch(/<button|<input|<form/);
+  });
+
+  it("says that a rejected token stops the work, and that unreadable ones must go", () => {
+    expect(render(withToken({ ...STORED, state: "rejected" }), true)).toContain("does not switch to another login");
+    const unreadable = render({ ...NONE, tokensUnreadable: true }, true);
+    expect(unreadable).toContain("Remove stored tokens");
+    expect(unreadable).not.toContain("type=\"password\"");
+  });
+
+  it("counts as signed in while GitHub accepts it", () => {
+    expect(githubCheck([], withToken())).toMatchObject({ ok: true, detail: expect.stringContaining("acme (as ayse-demir)") });
+    expect(githubCheck(null, withToken()).ok).toBe(true);
+    expect(githubCheck([], withToken({ ...STORED, state: "expired" })).ok).toBe(false);
+  });
+
+  it("lets agents push without an App, unless GitHub refuses it", () => {
+    const waits = (token = STORED) => githubWaits("proj-payments", withToken(token));
+    expect(waits()).toEqual([]);
+    expect(waits({ ...STORED, state: "rejected" })[0]).toContain("does not accept the access token");
+    expect(waits({ ...STORED, repositories: [{ repository: "Acme/Payments", permissions: [{ permission: "contents", access: "write", state: "missing" }] }] })[0]).toContain("may not push");
+    expect(githubWaits("proj-payments", NONE)[0]).toContain("no access token");
   });
 });

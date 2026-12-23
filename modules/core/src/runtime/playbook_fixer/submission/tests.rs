@@ -15,6 +15,10 @@ use crate::runtime::playbook_evaluation::run_container::{
 
 pub(crate) struct FakeHost {
     pub(crate) access: Mutex<GitHubAppContentsAccess>,
+    /// What a stored token fails with instead.
+    pub(crate) token_failure: Mutex<Option<GitHubAppFailure>>,
+    /// A rule protects every branch and only the token's account may pass.
+    pub(crate) protected: Mutex<bool>,
     pub(crate) live: Mutex<LivePullRequest>,
     remote: PathBuf,
     /// The head GitHub reports from the second question on.
@@ -25,6 +29,8 @@ impl FakeHost {
     pub(crate) fn new(remote: &Path, head: &str) -> Arc<Self> {
         Arc::new(Self {
             access: Mutex::new(GitHubAppContentsAccess::Write),
+            token_failure: Mutex::default(),
+            protected: Mutex::default(),
             live: Mutex::new(LivePullRequest {
                 open: true,
                 head_commit: head.into(),
@@ -44,7 +50,10 @@ impl ChangeHost for FakeHost {
         &self,
         _: &GitHubRepository,
     ) -> Result<GitHubAppContentsAccess, GitHubAppFailure> {
-        Ok(*self.access.lock().unwrap())
+        match *self.token_failure.lock().unwrap() {
+            Some(failure) => Err(failure),
+            None => Ok(*self.access.lock().unwrap()),
+        }
     }
 
     fn pull_request(
@@ -72,6 +81,19 @@ impl ChangeHost for FakeHost {
         branch: &str,
     ) -> Result<PushTarget, GitHubAppFailure> {
         Ok(PushTarget::local_for_tests(&self.remote, branch).unwrap())
+    }
+
+    fn bypasses_protection(
+        &self,
+        _: &GitHubRepository,
+        _: &str,
+        _: bool,
+    ) -> Result<bool, GitHubAppFailure> {
+        Ok(*self.protected.lock().unwrap())
+    }
+
+    fn token_push_refused(&self, _: &GitHubRepository, _: GitHubTokenPermission) -> bool {
+        self.token_failure.lock().unwrap().is_some()
     }
 }
 
@@ -405,6 +427,29 @@ fn nothing_is_pushed_once_the_pull_request_or_the_run_moved_on() {
         assert!(fixture.refused().reason.contains("may not write"));
     }
     *fixture.host.access.lock().unwrap() = GitHubAppContentsAccess::Write;
+
+    // A person's token could go around a protection rule; nothing does.
+    *fixture.host.protected.lock().unwrap() = true;
+    assert!(fixture.refused().reason.contains("protects this branch"));
+    *fixture.host.protected.lock().unwrap() = false;
+    for (failure, words) in [
+        (GitHubAppFailure::TokenRejected, "does not accept"),
+        (GitHubAppFailure::TokenRefused, "lacks a permission"),
+    ] {
+        *fixture.host.token_failure.lock().unwrap() = Some(failure);
+        assert!(fixture.refused().reason.contains(words));
+    }
+    let refused = |outcome| {
+        push_refusal(
+            &*fixture.host,
+            &fixture.submission().destination.repository,
+            outcome,
+        )
+    };
+    assert!(refused(PushOutcome::Unauthorized).contains("Contents: Read and write"));
+    assert!(refused(PushOutcome::WorkflowsRefused).contains("Workflows: Read and write"));
+    *fixture.host.token_failure.lock().unwrap() = None;
+    assert!(refused(PushOutcome::Unauthorized).contains("server's App"));
 
     // The head moves while the change is being made.
     *fixture.host.moves_to.lock().unwrap() = Some("b".repeat(40));

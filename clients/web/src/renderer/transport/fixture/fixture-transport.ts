@@ -79,7 +79,8 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     current = { ...current, projects: known ? current.projects.map((value) => value.project.id === project.project.id ? project : value) : [...current.projects, project] };
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   };
-  const setup = fixtureProjectSetup(putProject, now);
+  const github = fixtureGitHubApp(scenario === "admin");
+  const setup = fixtureProjectSetup(putProject, now, github);
   const playbookOf = (projectId: string) => current?.projects.find((value) => value.project.id === projectId)?.playbook ?? null;
   /** The Playbook as saved: the next revision, listed at once. */
   const putPlaybook = (edited: PlaybookDto) => {
@@ -117,7 +118,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github: fixtureGitHubApp(scenario === "admin"), runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

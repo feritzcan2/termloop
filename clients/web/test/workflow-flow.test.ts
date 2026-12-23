@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import type { PlaybookMilestoneDto } from "@termloop/contract/current";
+import { changePathOf, pathSentence, ticketKey, type ChangePath } from "../src/renderer/model/change-path.js";
+import { flowChanges, ordinal } from "../src/renderer/model/flow-changes.js";
+import { flowPath } from "../src/renderer/model/flow-path.js";
+import { jobsAfter, noWords, stepStory } from "../src/renderer/model/flow-words.js";
+import { flowLayout, linePath, type FlowBox, type FlowItem, type FlowLayout } from "../src/renderer/model/workflow-flow.js";
+import { milestone, projectSnapshot, type MilestoneSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
+import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { FIXTURE_JOBS } from "../src/renderer/transport/fixture/fixture-workflow.js";
+
+const NOW = Date.UTC(2026, 11, 22, 12, 0);
+/** The page beside both panels on a 1440 px screen. */
+const LAPTOP = 1093;
+const steps = (...specs: (Omit<MilestoneSpec, "title"> & { title?: string })[]): PlaybookMilestoneDto[] => specs.map((spec) => milestone({ title: spec.id, ...spec }));
+const to = (id: string, baseBranch: string) => ({ id, check: { kind: "changeReachedBranch" as const, baseBranch } });
+const way = (more: Partial<ChangePath> = {}): ChangePath => ({ kind: "releasePullRequest", tracked: ["dev", "master"], pullRequests: {}, releases: [], secondPullRequestSteps: new Set(), ...more });
+const shape = (list: readonly PlaybookMilestoneDto[], path = way(), removed: readonly string[] = []) => {
+  const { lanes, stops } = flowPath(list, path, new Set(removed));
+  return { lanes: lanes.map((lane) => lane.kind === "branch" ? lane.name : lane.kind), stops: stops.map((stop) => [stop.kind, stop.from, stop.via, stop.lane]) };
+};
+
+describe("the way of a change", () => {
+  it("has a lane for the pull request and for each branch a step waits for", () => {
+    expect(shape(steps({ id: "review" }, to("a", "dev"), { id: "works" }, to("b", "master")))).toEqual({
+      lanes: ["pull", "dev", "master"], stops: [["card", 0, null, 0], ["merge", 0, null, 1], ["card", 1, null, 1], ["merge", 1, null, 2]],
+    });
+    expect(shape(steps({ id: "review" }))).toEqual({ lanes: ["pull"], stops: [["card", 0, null, 0]] });
+    // A branch waited for twice has one lane.
+    expect(shape(steps(to("a", "dev"), to("b", "dev"))).lanes).toEqual(["pull", "dev"]);
+  });
+
+  it("puts a second pull request between two branches, with the steps that judge it", () => {
+    const list = steps(to("a", "dev"), { id: "works" }, { id: "same" }, to("b", "master"));
+    expect(shape(list, way({ kind: "pullRequestPerChange", secondPullRequestSteps: new Set(["same"]) }))).toEqual({
+      lanes: ["pull", "dev", "second", "master"], stops: [["merge", 0, null, 1], ["card", 1, null, 1], ["card", 1, null, 2], ["merge", 2, null, 3]],
+    });
+    // Not told which steps judge it, the way leads over it to the merge.
+    expect(shape(list, way({ kind: "pullRequestPerChange" })).stops.at(-1)).toEqual(["merge", 1, 2, 3]);
+  });
+
+  it("is one branch's when one is tracked, and a release's otherwise, until a server says", () => {
+    const project = (trackedBranches: string[]) => projectSnapshot({ id: "p", name: "P", folder: "/p", pipelineName: "x", milestones: [{ id: "a", title: "A" }], changes: [], trackedBranches }, NOW);
+    expect(changePathOf(project(["main"])).kind).toBe("singleBranch");
+    expect(changePathOf(project(["dev", "main"])).kind).toBe("releasePullRequest");
+    expect(changePathOf({ ...project(["dev", "main"]), changePath: { kind: "pullRequestPerChange" } }).kind).toBe("pullRequestPerChange");
+    expect(pathSentence(way(), ["dev", "staging", "master"])).toBe("Changes reach staging and master together, in a release pull request.");
+  });
+
+  it("finds a ticket in a branch name or a title, whatever its case", () => {
+    expect([ticketKey("feat/pay_79-price"), ticketKey("fix-typo", "PAY-80: Fix"), ticketKey("a-1", "release/2026-12")]).toEqual(["PAY-79", "PAY-80", null]);
+  });
+});
+
+const apart = (a: FlowBox, b: FlowBox) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+const boxesOf = (flow: FlowLayout) => [
+  ...flow.places.flatMap((place) => place.kind === "merge" ? [place.beside, { x: place.node.x - 8, y: place.node.y - 8, width: 16, height: 16 }] : [place.box, ...place.no ? [place.no.box] : [], ...place.rows ? [place.rows] : []]),
+  ...flow.gaps.map((gap) => ({ x: gap.x - 12, y: gap.y - 12, width: 24, height: 24 })),
+  { x: flow.done.x - 18, y: flow.done.y - 18, width: 36, height: 72 },
+];
+
+function expectClean(flow: FlowLayout) {
+  const boxes = boxesOf(flow);
+  const wrong: unknown[] = [];
+  boxes.forEach((box, index) => {
+    if (box.x < 0 || box.y < 0 || box.x + box.width > flow.width || box.y + box.height > flow.height) wrong.push(["outside", box]);
+    for (const other of boxes.slice(index + 1)) if (!apart(box, other)) wrong.push([box, other]);
+  });
+  // No line crosses a text or a box: points on it, a little short of its ends.
+  const solid = flow.places.flatMap((place) => place.kind === "merge" ? [place.beside] : [place.box, ...place.no ? [place.no.box] : [], ...place.rows ? [place.rows] : []]);
+  for (const { from, to: end } of flow.lines) {
+    const lean = (end.x - from.x) * .62;
+    for (let t = .02; t < .99; t += .02) {
+      const u = 1 - t;
+      const x = u ** 3 * from.x + 3 * u * u * t * (from.x + lean) + 3 * u * t * t * (end.x - lean) + t ** 3 * end.x;
+      const y = (u ** 3 + 3 * u * u * t) * from.y + (3 * u * t * t + t ** 3) * end.y;
+      for (const box of solid) if (!apart(box, { x, y, width: 0, height: 0 })) wrong.push(["crossed", box, x, y]);
+    }
+  }
+  expect(wrong).toEqual([]);
+}
+
+const item = (stop: Pick<FlowItem, "id" | "kind" | "lane" | "from" | "via">, content: Partial<FlowItem> = {}): FlowItem => ({ ...stop, title: "Is the code good?", notes: [], no: stop.kind === "card" ? { lines: ["Waits 10 min"], back: true } : null, rows: [], more: false, chips: false, releases: [], marked: false, ...content });
+const laid = (list: readonly PlaybookMilestoneDto[], room: number | null, path = way(), content: (index: number) => Partial<FlowItem> = () => ({})) => {
+  const { lanes, stops } = flowPath(list, path, new Set());
+  return flowLayout(stops.map((stop, index) => item(stop, content(index))), lanes, room);
+};
+
+describe("the drawing", () => {
+  const usual = steps({ id: "review" }, to("a", "dev"), { id: "works" }, to("b", "master"), { id: "live" });
+
+  it("fits five steps beside both panels, whatever the way", () => {
+    expect(laid(usual, LAPTOP).width).toBeLessThanOrEqual(LAPTOP);
+    expect(laid(steps(...["a", "b", "c", "d", "e"].map((id) => ({ id }))), LAPTOP).width).toBeLessThanOrEqual(LAPTOP);
+    const twice = steps({ id: "review" }, to("a", "dev"), { id: "works" }, { id: "same" }, to("b", "master"));
+    expect(laid(twice, LAPTOP, way({ kind: "pullRequestPerChange", secondPullRequestSteps: new Set(["same"]) })).width).toBeLessThanOrEqual(LAPTOP);
+  });
+
+  it("uses the room there is, and scrolls at a readable size when it is too little", () => {
+    const wide = (room: number | null) => laid(usual, room).places.flatMap((place) => place.kind === "card" ? [place.box.width] : [])[0]!;
+    expect(wide(2_000)).toBeGreaterThan(wide(LAPTOP));
+    expect(wide(400)).toBe(wide(null));
+    expect(laid(usual, 400).width).toBeGreaterThan(400);
+  });
+
+  it("bends down where a change is merged, and dots the way to a second pull request", () => {
+    const flow = laid(steps(to("a", "dev"), to("b", "master")), LAPTOP, way({ kind: "pullRequestPerChange" }));
+    expect(flow.lines.filter((line) => line.from.y !== line.to.y).map((line) => line.dotted)).toEqual([false, true, false]);
+    expect(linePath({ from: { x: 0, y: 5 }, to: { x: 9, y: 5 } })).toBe("M0 5H9");
+  });
+
+  it("keeps everything apart, whatever the workflow", () => {
+    let seed = 7;
+    const pick = (most: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor(seed / 65_536) % most; };
+    const words = "Works on every supported browser with the settings that our largest customers have asked about".split(" ");
+    const text = () => words.slice(0, 1 + pick(words.length)).join(" ");
+    for (let round = 0; round < 300; round += 1) {
+      const list = steps(...Array.from({ length: pick(11) }, (_, index) => pick(3) ? { id: `s${index}` } : to(`s${index}`, ["dev", "staging", "master"][pick(3)]!)));
+      const path = way({ kind: (["singleBranch", "releasePullRequest", "pullRequestPerChange"] as const)[pick(3)]!, secondPullRequestSteps: new Set(list.filter(() => pick(4) === 0).map((step) => step.id)) });
+      const { stops } = flowPath(list, path, new Set());
+      expectClean(laid(list, [null, 700, LAPTOP, 1_400, 3_000][pick(5)]!, path, (index) => ({
+        title: text(), notes: Array.from({ length: pick(3) }, text), rows: Array.from({ length: pick(4) }, () => ({ label: "#1204", text: text() })), more: pick(3) === 0, marked: pick(3) === 0,
+        ...(stops[index]!.kind === "merge" ? { chips: pick(2) === 0, releases: pick(3) ? [] : [pick(6)] } : pick(4) ? { no: { lines: Array.from({ length: 1 + pick(3) }, text), back: pick(2) === 0 } } : { no: null }),
+      })));
+    }
+  });
+});
+
+describe("the words on it", () => {
+  const agents = [{ id: "fixer", name: "Fixer" }];
+
+  it("says a no in a box, and a jump in words", () => {
+    const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
+    expect(noWords(list, 0, agents)).toEqual({ lines: ["Fixer fixes the problem", "Not fixed: goes to Two"], back: true, stops: false });
+    expect(noWords(list, 1, agents)).toEqual({ lines: ["Stops and waits for you"], back: false, stops: true });
+    expect(stepStory(list, 0, agents, 3)).toContain("If it is still no after 3 tries, it goes to Two.");
+    expect(stepStory(steps({ id: "a" }, { id: "b", title: "Works?" }), 0, [], null)).toContain("Yes: it goes on to Works? No: ");
+    expect(stepStory(list, 0, agents, 0)).toContain("fixing is turned off");
+    expect(stepStory(list, 1, agents, null)).toContain("Yes: it goes to One. No: it stops and waits for you.");
+  });
+
+  it("offers nothing about an open pull request once it is merged", () => {
+    const list = steps({ id: "review" }, to("a", "dev"), { id: "works" });
+    const { lanes, stops } = flowPath(list, way(), new Set());
+    const names = (index: number) => jobsAfter(FIXTURE_JOBS, list, index, lanes, stops).map((offer) => offer.name);
+    expect(names(0)).toContain("CI is green");
+    expect(names(0)).toContain("Write missing tests");
+    expect(names(2)).not.toContain("CI is green");
+    expect(names(2)).not.toContain("Write missing tests");
+  });
+
+  it("counts the changes, and says nothing it was not told", () => {
+    const billing = demoSnapshot(NOW).projects.find((value) => value.project.id === "proj-billing")!;
+    const path = changePathOf(billing);
+    const at = (project: typeof billing) => flowChanges(project, changePathOf(project), NOW)!.at.get("code-review")!.map((change) => change.text);
+    expect(flowChanges(billing, path, NOW)).toMatchObject({ moving: 6, needs: 1, done: 0, astray: 0 });
+    expect(at(billing)).toContain("Fixing, 2nd try");
+    expect(at({ ...billing, runtime: { ...billing.runtime!, fixerRuns: [] } })).toContain("Needs you, answered no");
+    expect(flowChanges({ ...billing, runtime: null }, path, NOW)).toBeNull();
+    expect([1, 2, 3, 4, 11, 12, 21, 22, 111].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "21st", "22nd", "111th"]);
+  });
+});

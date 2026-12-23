@@ -1136,7 +1136,13 @@ fn the_app_writes_its_own_comment_once_and_a_switch_back_edits_the_old_one() {
     let mut fixture = Fixture::new(true);
     let host = FakeHost::default();
     fixture.pass(&host, NOW);
-    assert_eq!(fixture.record().unwrap().comment_of(None), Some(9_001));
+    assert_eq!(
+        fixture
+            .record()
+            .unwrap()
+            .comment_of(VerdictCommentAuthor::Personal),
+        Some(9_001)
+    );
 
     // The App was installed: nothing is rewritten for that alone.
     host.actor.replace(Some(Ok(GitHubActor::App(42))));
@@ -1187,7 +1193,21 @@ fn the_app_writes_its_own_comment_once_and_a_switch_back_edits_the_old_one() {
         "{calls:?}"
     );
     let record = fixture.record().unwrap();
-    assert_eq!(record.comment_of(Some(42)), Some(9_002));
+    assert_eq!(
+        record.comment_of(VerdictCommentAuthor::App(42)),
+        Some(9_002)
+    );
+    // An account's token is again somebody else, whatever its id.
+    host.actor.replace(Some(Ok(GitHubActor::Token(42))));
+    let calls = change(&mut fixture, "Four.");
+    assert!(matches!(&calls[..], [Call::Create { .. }]), "{calls:?}");
+    assert_eq!(
+        fixture
+            .record()
+            .unwrap()
+            .comment_of(VerdictCommentAuthor::Account(42)),
+        Some(9_003)
+    );
 }
 
 #[test]

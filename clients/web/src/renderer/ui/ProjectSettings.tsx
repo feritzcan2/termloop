@@ -14,7 +14,7 @@ import { StepAgentsSection } from "./StepAgents.js";
 export type SettingsControls = Readonly<{ port: ProjectSettingsPort; connected: boolean }>;
 
 const PUBLICATION_FAILURES: Record<NonNullable<NonNullable<TaskSourcePullRequestDto["verdictPublication"]>["failureReason"]>, string> = {
-  permissionDenied: "GitHub refused the write; the server's GitHub account needs write access to commit statuses and pull request comments",
+  permissionDenied: "GitHub refused the write; the server's GitHub account needs write access to commit statuses and pull request comments. With an access token, the GitHub page shows what is missing",
   credentialsInvalid: "GitHub refused the server's credentials",
   rateLimited: "GitHub rate-limited the writes",
   providerUnavailable: "GitHub could not be reached",

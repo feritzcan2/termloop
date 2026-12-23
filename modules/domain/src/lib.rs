@@ -196,7 +196,7 @@ pub use playbook::{
 };
 pub use pull_request_verdict_publication::{
     EarlierVerdictComment, PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState,
-    PublishedVerdictStatus, PullRequestVerdictPublication,
+    PublishedVerdictStatus, PullRequestVerdictPublication, VerdictCommentAuthor,
 };
 pub use task_change_pull_request::{
     CHANGE_COMPARISON_EVIDENCE_MAX_BYTES, CHANGE_PULL_REQUESTS_PER_TASK_MAX, ChangeComparison,

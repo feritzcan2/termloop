@@ -95,8 +95,32 @@ pub fn answer(status: u16, body: Value) -> Result<GitHubAppApiResponse, GitHubAp
         status,
         rate_limited: status == 429,
         retry_after_seconds: None,
+        oauth_scopes: None,
+        token_expiration: None,
         body: Zeroizing::new(body.to_string().into_bytes()),
     })
+}
+
+/// An access token that exists only in a test.
+pub const TEST_ACCESS_TOKEN: &str = "github_pat_invented-token-value";
+
+/// GitHub as the access token of the account `ada` (id 501) sees it: the
+/// private repository `acme/widgets`, and nobody's App.
+pub fn answer_to_ada(request: &SeenRequest) -> Result<GitHubAppApiResponse, GitHubAppApiFailure> {
+    match request.path.as_str() {
+        "/user" => answer(200, json!({ "login": "ada", "id": 501 })),
+        "/users/acme" => answer(200, json!({ "login": "acme", "id": 9 })),
+        "/repos/acme/widgets" => answer(
+            200,
+            json!({
+                "full_name": "acme/widgets", "private": true, "archived": false,
+                "default_branch": "main", "permissions": { "push": true, "pull": true },
+            }),
+        ),
+        "/repos/acme/widgets/commits?per_page=1" => answer(200, json!([{ "sha": "a".repeat(40) }])),
+        path if path.starts_with("/repos/acme/widgets/") => answer(200, json!([])),
+        _ => answer(404, json!({ "message": "Not Found" })),
+    }
 }
 
 impl FakeGitHubAppApi {

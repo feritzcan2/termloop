@@ -1977,6 +1977,9 @@ async fn dispatch_inner(
             "githubApp.status" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
                 super::handlers::github_app(&request.method, request.params, state).await
             }
+            "githubToken.set" | "githubToken.check" | "githubToken.remove" => {
+                super::handlers::github_token(&request.method, request.params, state).await
+            }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await
             }

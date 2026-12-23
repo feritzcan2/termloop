@@ -15,9 +15,14 @@ use std::time::Duration;
 use serde_json::Value;
 use termloop_domain::ProjectRecord;
 use termloop_gitio::{CLONE_GIT_DEADLINE, CloneSource, GitError, GitRunner};
+use termloop_providers::{
+    GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppConnection, GitHubAppFailure,
+    GitHubRepository,
+};
 use uuid::Uuid;
 
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
+use crate::github_app::git_access::read_credential;
 use crate::{CoreError, CoreRuntime, json_error, required_string, store_error};
 
 /// The daemon-managed directory (under its state directory) that holds every
@@ -111,7 +116,7 @@ impl GitHubRepositoryName {
     }
 }
 
-fn valid_owner(owner: &str) -> bool {
+pub(crate) fn valid_owner(owner: &str) -> bool {
     !owner.is_empty()
         && owner.len() <= OWNER_MAX_CHARS
         && !owner.starts_with('-')
@@ -151,6 +156,18 @@ pub enum ProjectCloneRefusal {
     NotFoundOrPrivate {
         repository: String,
     },
+    /// The access token stored for the owner may not read it.
+    TokenCannotRead {
+        repository: String,
+    },
+    /// GitHub no longer accepts the access token stored for the owner.
+    TokenRejected {
+        owner: String,
+    },
+    /// The server's GitHub App is responsible for it and may not read it.
+    AppRefused {
+        repository: String,
+    },
     Unreachable,
     TimedOut,
     GitUnavailable,
@@ -174,7 +191,19 @@ impl std::fmt::Display for ProjectCloneRefusal {
             ),
             Self::NotFoundOrPrivate { repository } => write!(
                 formatter,
-                "GitHub has no repository {repository}, or it is private and this server's Git cannot read it. For a private repository, sign in on the server as the OS user the daemon runs as: gh auth login, then gh auth setup-git (Git then uses that sign-in); check with gh auth status"
+                "GitHub has no repository {repository}, or it is private and this server cannot read it. For a private repository, connect GitHub here with the GitHub App or an access token, or sign in on the server as the OS user the daemon runs as: gh auth login, then gh auth setup-git (Git then uses that sign-in); check with gh auth status"
+            ),
+            Self::TokenCannotRead { repository } => write!(
+                formatter,
+                "GitHub has no repository {repository}, or the access token stored for its owner cannot read it. On GitHub, select the repository for the token and give it \"Contents: Read and write\", or add another token"
+            ),
+            Self::TokenRejected { owner } => write!(
+                formatter,
+                "GitHub does not accept the access token stored for {owner}, or it expired. Replace it"
+            ),
+            Self::AppRefused { repository } => write!(
+                formatter,
+                "GitHub did not let this server's GitHub App read {repository}. Check the App and its installation on the dashboard's GitHub page"
             ),
             Self::Unreachable => formatter.write_str(
                 "github.com could not be reached from the server; check its network and try again",
@@ -201,6 +230,7 @@ pub struct GitHubProjectClonePlan {
     managed_root: PathBuf,
     projects: Vec<(String, PathBuf)>,
     timeout: Duration,
+    github: Option<GitHubAppConnection>,
 }
 
 /// A finished checkout in its final place, not yet a Project.
@@ -231,6 +261,7 @@ impl CoreRuntime {
                 .map(|project| (project.name.clone(), PathBuf::from(&project.folder_path)))
                 .collect(),
             timeout: CLONE_GIT_DEADLINE,
+            github: self.github_app_connection(),
         })
     }
 
@@ -301,11 +332,23 @@ impl GitHubProjectClonePlan {
         let runner = GitRunner::discover()
             .and_then(|runner| runner.with_single_command_deadline(self.timeout))
             .map_err(|error| refuse(clone_refusal(&error, &self.repository)))?;
+        let runner = runner.with_read_credential(
+            read_credential(self.github.as_ref(), &self.github_repository())
+                .map_err(|failure| refuse(self.credential_refusal(failure)))?,
+        );
         std::fs::create_dir_all(&staging).map_err(storage)?;
         let work = staging.join(Uuid::new_v4().to_string());
         if let Err(error) = runner.clone_repository(&self.source, &work, self.timeout) {
             let _ = std::fs::remove_dir_all(&work);
-            return Err(refuse(clone_refusal(&error, &self.repository)));
+            return Err(refuse(
+                if runner.has_read_credential()
+                    && matches!(error, GitError::RemoteRepositoryNotFound)
+                {
+                    self.credential_refusal(self.refused_as())
+                } else {
+                    clone_refusal(&error, &self.repository)
+                },
+            ));
         }
         let placed = destination
             .parent()
@@ -326,6 +369,39 @@ impl GitHubProjectClonePlan {
             name: self.repository.name().to_owned(),
             folder_path: destination_text,
         })
+    }
+
+    fn github_repository(&self) -> GitHubRepository {
+        GitHubRepository {
+            owner: self.repository.owner.clone(),
+            name: self.repository.name.clone(),
+        }
+    }
+
+    /// Whose credential GitHub just refused.
+    fn refused_as(&self) -> GitHubAppFailure {
+        let actor = self
+            .github
+            .as_ref()
+            .map(|github| github.actor(&self.github_repository(), GITHUB_APP_REQUEST_TIMEOUT));
+        match actor {
+            Some(Ok(GitHubActor::Token(_))) => GitHubAppFailure::TokenRefused,
+            _ => GitHubAppFailure::Refused,
+        }
+    }
+
+    fn credential_refusal(&self, failure: GitHubAppFailure) -> ProjectCloneRefusal {
+        let repository = format!("{}/{}", self.repository.owner(), self.repository.name());
+        match failure {
+            GitHubAppFailure::TokenRefused => ProjectCloneRefusal::TokenCannotRead { repository },
+            GitHubAppFailure::TokenRejected => ProjectCloneRefusal::TokenRejected {
+                owner: self.repository.owner().to_owned(),
+            },
+            GitHubAppFailure::Refused | GitHubAppFailure::Unauthorized => {
+                ProjectCloneRefusal::AppRefused { repository }
+            }
+            _ => ProjectCloneRefusal::Unreachable,
+        }
     }
 
     /// A Project that already is this repository: by its folder, or by the

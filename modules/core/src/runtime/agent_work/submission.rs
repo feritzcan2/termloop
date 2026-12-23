@@ -19,13 +19,14 @@ use termloop_providers::{
 
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_fixer::submission::{
-    ChangeCommit, ChangeHost, GITHUB_TIMEOUT, PushedChange, SubmissionFailure, github_failure,
-    inert, message_with_trailers,
+    ChangeCommit, ChangeHost, GITHUB_TIMEOUT, PROTECTED_BRANCH, PushedChange, SubmissionFailure,
+    github_failure, inert, message_with_trailers, push_refusal,
 };
 
 const NAME_MAX_CHARS: usize = 100;
 
-/// GitHub, as new work needs it beside a push. All of it acts as the App.
+/// GitHub, as new work needs it beside a push. All of it acts as the App or
+/// with the owner's stored token.
 pub(crate) trait WorkHost: ChangeHost {
     fn may_open_pull_requests(
         &self,
@@ -123,9 +124,17 @@ impl WorkDestination {
             .branch_commit(&self.repository, &self.branch)
             .map_err(unavailable)?
         {
-            None => Ok(()),
-            Some(_) => Err(WorkRefusal::branch(BRANCH_EXISTS)),
+            None => {}
+            Some(_) => return Err(WorkRefusal::branch(BRANCH_EXISTS)),
         }
+        if self
+            .host
+            .bypasses_protection(&self.repository, &self.branch, false)
+            .map_err(unavailable)?
+        {
+            return Err(WorkRefusal::branch(PROTECTED_BRANCH));
+        }
+        Ok(())
     }
 }
 
@@ -273,12 +282,15 @@ impl WorkSubmission {
         }
         match repository.push_new_branch(commit, &target) {
             Ok(PushOutcome::Pushed) => Ok(pushed),
-            Ok(PushOutcome::Unauthorized) => Err(WorkRefusal::push(
-                "GitHub refused the push: the server's App may not write to this repository",
-            )),
-            Ok(PushOutcome::Rejected) => Err(WorkRefusal::push(
-                "GitHub refused the push, for example because of a branch or push rule",
-            )),
+            Ok(
+                refused @ (PushOutcome::Unauthorized
+                | PushOutcome::Rejected
+                | PushOutcome::WorkflowsRefused),
+            ) => Err(WorkRefusal::push(push_refusal(
+                &*destination.host,
+                &destination.repository,
+                refused,
+            ))),
             // Whether an unanswered push arrived is only known by looking.
             Ok(PushOutcome::Moved) | Err(_) => match destination
                 .host
@@ -319,8 +331,14 @@ impl WorkSubmission {
             {
                 Ok(opened) => Some(opened),
                 Err(failure) => {
-                    if failure == GitHubAppFailure::Refused {
-                        refusal = "GitHub refused to open the pull request";
+                    match failure {
+                        GitHubAppFailure::Refused => {
+                            refusal = "GitHub refused to open the pull request";
+                        }
+                        GitHubAppFailure::TokenRefused => {
+                            refusal = "GitHub refused to open the pull request: the stored access token needs \"Pull requests: Read and write\"";
+                        }
+                        _ => {}
                     }
                     destination
                         .host

@@ -5,22 +5,27 @@
 //!
 //! A worktree is created once and reused: each lease puts it at the requested
 //! commit with a detached HEAD and removes everything else in it. The commit
-//! is fetched through the Project repository's own remote with the OS user's
-//! Git credential helpers, into refs private to the slot, so no branch or
-//! remote-tracking ref of the Project moves.
+//! is fetched from the Project repository's own remote, as the server's App or
+//! with the owner's stored token where one of them acts and else with the OS
+//! user's Git credential helpers, into refs private to the slot, so no branch
+//! or remote-tracking ref of the Project moves.
 
+use std::cell::OnceCell;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use termloop_gitio::{
     GitError, GitRefName, GitRunner, ObjectId, PrivateFetch, RemoteFact, RepositoryFacts,
 };
-use termloop_providers::{GitHubRepository, parse_github_remote};
+use termloop_providers::{
+    GitHubAppConnection, GitHubAppFailure, GitHubRepository, parse_github_remote,
+};
 
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure as Failure,
     EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
 };
+use crate::github_app::git_access::{is_refused, read_credential};
 
 /// The daemon-managed directory, under its state directory, that holds every
 /// Project's evaluation worktrees.
@@ -32,13 +37,21 @@ const REMOTE_READ_DEADLINE: Duration = Duration::from_millis(2_500);
 
 pub struct EvaluationWorktrees {
     root: PathBuf,
+    github: Option<GitHubAppConnection>,
 }
 
 impl EvaluationWorktrees {
     pub fn new(state_directory: &Path) -> Self {
         Self {
             root: state_directory.join(EVALUATION_WORKTREES_DIRECTORY),
+            github: None,
         }
+    }
+
+    /// Fetches as `github` where its App or a stored token acts.
+    pub fn with_github(mut self, github: Option<GitHubAppConnection>) -> Self {
+        self.github = github;
+        self
     }
 
     /// The slot's directory, whose parents exist and are the pool's own real
@@ -88,6 +101,8 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
             runner: &runner,
             repository: &repository.resolved_path,
             remote: select_remote(&runner, &repository, request.repository.as_deref())?,
+            github: self.github.as_ref(),
+            fetching: OnceCell::new(),
             ref_prefix: format!(
                 "refs/termloop/evaluation/{}/{}",
                 request.project_id,
@@ -172,7 +187,7 @@ fn select_remote(
     runner: &GitRunner,
     repository: &RepositoryFacts,
     pull_request_repository: Option<&str>,
-) -> Result<Vec<u8>, Failure> {
+) -> Result<RemoteFact, Failure> {
     let mut remotes = runner
         .observe_remotes_with_timeout(&repository.resolved_path, REMOTE_READ_DEADLINE)
         .map_err(failure)?;
@@ -190,15 +205,17 @@ fn select_remote(
         .iter()
         .find(names_it)
         .or_else(|| remotes.iter().find(|remote| remote.name == b"origin"))
-        .map(|remote| remote.name.clone())
+        .cloned()
         .ok_or(Failure::RemoteUnavailable)
 }
 
 struct CommitSource<'a> {
     runner: &'a GitRunner,
     repository: &'a Path,
-    remote: Vec<u8>,
+    remote: RemoteFact,
     ref_prefix: String,
+    github: Option<&'a GitHubAppConnection>,
+    fetching: OnceCell<Result<GitRunner, Failure>>,
 }
 
 struct Resolved {
@@ -208,6 +225,39 @@ struct Resolved {
 }
 
 impl CommitSource<'_> {
+    /// The runner that may read the remote, asked for only when something has
+    /// to be fetched.
+    fn fetching(&self) -> Result<&GitRunner, Failure> {
+        self.fetching
+            .get_or_init(|| {
+                let repository = self
+                    .remote
+                    .fetch_urls
+                    .iter()
+                    .find_map(|url| parse_github_remote(url).ok());
+                let credential = match &repository {
+                    Some(repository) => {
+                        read_credential(self.github, repository).map_err(credential_failure)?
+                    }
+                    None => None,
+                };
+                Ok(self.runner.clone().with_read_credential(credential))
+            })
+            .as_ref()
+            .map_err(|failure| *failure)
+    }
+
+    fn fetch(
+        &self,
+        fetch: impl FnOnce(&GitRunner) -> Result<(), GitError>,
+    ) -> Result<Result<(), GitError>, Failure> {
+        let runner = self.fetching()?;
+        match fetch(runner) {
+            Err(error) if is_refused(runner, &error) => Err(Failure::AccessRefused),
+            fetched => Ok(fetched),
+        }
+    }
+
     /// The commit to judge, held locally, and the commit it is compared with.
     fn resolve(&self, request: &EvaluationWorkspaceRequest) -> Result<Resolved, Failure> {
         let target = self.private_ref("commit")?;
@@ -312,9 +362,9 @@ impl CommitSource<'_> {
             return Ok(wanted.clone());
         }
         let fetched = match fetch {
-            Some(fetch) => self
-                .runner
-                .fetch_private_refs(self.repository, &self.remote, &[fetch]),
+            Some(fetch) => self.fetch(|runner| {
+                runner.fetch_private_refs(self.repository, &self.remote.name, &[fetch])
+            })?,
             None => Err(GitError::RemoteRefMissing),
         };
         let Some(wanted) = wanted else {
@@ -330,10 +380,9 @@ impl CommitSource<'_> {
             Ok(()) | Err(GitError::RemoteRefMissing) => {}
             Err(error) => return Err(failure(error)),
         }
-        match self
-            .runner
-            .fetch_private_commit(self.repository, &self.remote, &wanted, target)
-        {
+        match self.fetch(|runner| {
+            runner.fetch_private_commit(self.repository, &self.remote.name, &wanted, target)
+        })? {
             Ok(()) if held(&wanted)? => Ok(wanted),
             // The remote was reachable a moment ago; it refuses this commit.
             Ok(()) | Err(GitError::RemoteUnavailable) => Err(Failure::CommitMissing),
@@ -367,8 +416,10 @@ impl CommitSource<'_> {
             .map(|(fetch, _)| fetch.clone())
             .collect::<Vec<_>>();
         let fetch = |fetches: &[PrivateFetch]| {
-            self.runner
-                .fetch_private_refs(self.repository, &self.remote, fetches)
+            self.fetch(|runner| {
+                runner.fetch_private_refs(self.repository, &self.remote.name, fetches)
+            })
+            .unwrap_or(Err(GitError::RemoteUnavailable))
         };
         let fetched = match fetch(&fetches) {
             Ok(()) => destinations,
@@ -401,6 +452,17 @@ impl CommitSource<'_> {
 
     fn private_ref(&self, name: &str) -> Result<GitRefName, Failure> {
         GitRefName::from_bytes(format!("{}/{name}", self.ref_prefix).into_bytes()).map_err(failure)
+    }
+}
+
+fn credential_failure(failure: GitHubAppFailure) -> Failure {
+    match failure {
+        GitHubAppFailure::Unauthorized
+        | GitHubAppFailure::Refused
+        | GitHubAppFailure::TokenRejected
+        | GitHubAppFailure::TokenRefused => Failure::AccessRefused,
+        GitHubAppFailure::Timeout => Failure::TimedOut,
+        _ => Failure::RemoteUnavailable,
     }
 }
 

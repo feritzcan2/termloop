@@ -1593,6 +1593,30 @@
         "$ref": "#/$defs/githubAppRemoveResult"
       }
     },
+    "githubToken.set": {
+      "params": {
+        "$ref": "#/$defs/githubTokenSetParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubTokenResult"
+      }
+    },
+    "githubToken.check": {
+      "params": {
+        "$ref": "#/$defs/githubTokenCheckParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubTokenResult"
+      }
+    },
+    "githubToken.remove": {
+      "params": {
+        "$ref": "#/$defs/githubTokenRemoveParams"
+      },
+      "result": {
+        "$ref": "#/$defs/githubTokenRemoveResult"
+      }
+    },
     "integration.statusList": {
       "params": {
         "$ref": "#/$defs/integrationStatusListParams"
@@ -2765,6 +2789,9 @@
         "githubApp.begin",
         "githubApp.complete",
         "githubApp.remove",
+        "githubToken.set",
+        "githubToken.check",
+        "githubToken.remove",
         "integration.statusList",
         "integration.azureDevOpsTokenSet",
         "gitHost.pullRequestDiff",
@@ -4462,6 +4489,9 @@
         "githubAppSuspended",
         "githubAppContentsRead",
         "githubAppPullRequestsRead",
+        "githubTokenRejected",
+        "githubTokenContentsRead",
+        "githubTokenPullRequestsRead",
         "githubUnavailable",
         "repositoryUnavailable",
         "workspaceFailed",
@@ -12141,13 +12171,15 @@
         "token": {
           "type": "string",
           "minLength": 32,
-          "maxLength": 256
+          "maxLength": 256,
+          "x-secret": true
         },
         "method": {
           "$ref": "#/$defs/method",
           "x-rust-type": "String"
         },
         "params": {
+          "x-secret": true,
           "type": "object",
           "x-rust-type": "serde_json::Value",
           "x-typescript-type": "object"
@@ -18983,7 +19015,7 @@
     "playbookActionReason": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionReason",
-      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has no GitHub App on the repository, and nothing is posted as a person. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. The rest is what GitHub answered.",
+      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has neither its GitHub App on the repository nor an access token stored for its owner, and nothing is posted with the server's own login. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. The rest is what GitHub answered.",
       "type": "string",
       "enum": [
         "publishingOff",
@@ -19885,6 +19917,8 @@
         "githubAppNotInstalled",
         "githubAppSuspended",
         "githubAppContentsRead",
+        "githubTokenRejected",
+        "githubTokenContentsRead",
         "githubUnavailable",
         "pullRequestRefused"
       ]
@@ -22201,7 +22235,7 @@
     "githubAppConnectionState": {
       "x-codegen": true,
       "x-codegen-name": "GitHubAppConnectionState",
-      "description": "notConfigured: GitHub work uses the server's personal login. connected: the App acts where it is installed. unusable: an App is stored but cannot be read; GitHub work fails until an admin removes it.",
+      "description": "notConfigured: GitHub work uses the stored access tokens, else the server's personal login. connected: the App acts where it is installed. unusable: an App is stored but cannot be read; GitHub work fails until an admin removes it.",
       "type": "string",
       "enum": [
         "notConfigured",
@@ -22305,8 +22339,18 @@
         },
         "contentsPermission": {
           "$ref": "#/$defs/githubAppContentsPermission"
+        },
+        "actsAs": {
+          "$ref": "#/$defs/githubActorKind"
         }
       }
+    },
+    "githubActorKind": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubActorKind",
+      "description": "Who does this server's GitHub work on a repository: its App, the access token stored for the owner, or the server's personal login. Absent when it could not be determined.",
+      "type": "string",
+      "enum": ["app", "token", "personal"]
     },
     "githubAppContentsPermission": {
       "x-codegen": true,
@@ -22318,7 +22362,7 @@
     "githubAppStatusResult": {
       "x-codegen": true,
       "x-codegen-name": "GitHubAppStatusResult",
-      "description": "The server's GitHub App and, while one is connected, where it is installed among the Projects that follow pull requests.",
+      "description": "The server's GitHub App, the access tokens stored for repository owners, and, while there is either, who acts on the Projects that follow pull requests.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -22337,6 +22381,219 @@
           "items": {
             "$ref": "#/$defs/githubAppProjectDto"
           }
+        },
+        "tokens": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/githubTokenDto"
+          }
+        },
+        "tokensUnreadable": {
+          "type": "boolean",
+          "description": "Tokens are stored but cannot be read: GitHub work outside the App fails until an admin removes them."
+        }
+      }
+    },
+    "githubTokenKind": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenKind",
+      "type": "string",
+      "enum": ["fineGrained", "classic"]
+    },
+    "githubTokenState": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenState",
+      "description": "rejected: GitHub answered that it does not accept the token.",
+      "type": "string",
+      "enum": ["accepted", "rejected", "expired"]
+    },
+    "githubTokenPermission": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenPermission",
+      "description": "A repository permission, named after GitHub's own.",
+      "type": "string",
+      "enum": ["contents", "pullRequests", "commitStatuses", "checks", "actions", "workflows"]
+    },
+    "githubPermissionAccess": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubPermissionAccess",
+      "type": "string",
+      "enum": ["read", "write"]
+    },
+    "githubPermissionState": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubPermissionState",
+      "description": "unknown: GitHub does not say before the permission is used.",
+      "type": "string",
+      "enum": ["works", "missing", "unknown"]
+    },
+    "githubTokenPermissionDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenPermissionDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["permission", "access", "state"],
+      "properties": {
+        "permission": {
+          "$ref": "#/$defs/githubTokenPermission"
+        },
+        "access": {
+          "$ref": "#/$defs/githubPermissionAccess"
+        },
+        "state": {
+          "$ref": "#/$defs/githubPermissionState"
+        }
+      }
+    },
+    "githubTokenRepositoryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenRepositoryDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "permissions"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 201,
+          "description": "owner/name."
+        },
+        "permissions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/githubTokenPermissionDto"
+          }
+        }
+      }
+    },
+    "githubTokenDto": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenDto",
+      "description": "The public facts of an access token an admin stored for one repository owner; never the token. Logins come from GitHub.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner", "accountLogin", "kind", "addedAtEpochMs", "state", "repositories"],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "accountLogin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "The account GitHub shows for everything done with the token."
+        },
+        "kind": {
+          "$ref": "#/$defs/githubTokenKind"
+        },
+        "addedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "expiresAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64",
+          "description": "Absent when GitHub did not say that it expires."
+        },
+        "state": {
+          "$ref": "#/$defs/githubTokenState"
+        },
+        "repositories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/githubTokenRepositoryDto"
+          },
+          "description": "What is known of the token on each repository it was checked against or used on."
+        }
+      }
+    },
+    "githubTokenSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenSetParams",
+      "description": "Checks the token with GitHub, only reading, and stores it for the owner in place of any earlier one. A token GitHub rejects or that cannot see the repository is not stored.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "token"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The owner's login, or a repository of theirs as owner/name or its github.com address."
+        },
+        "token": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "x-secret": true,
+          "description": "Write only: no answer, event, or log ever holds it."
+        }
+      }
+    },
+    "githubTokenCheckParams": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenCheckParams",
+      "description": "Checks the stored token again, after it was changed on GitHub.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner"],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 39
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "A repository of the owner; absent for the one it was last checked against."
+        }
+      }
+    },
+    "githubTokenResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["token"],
+      "properties": {
+        "token": {
+          "$ref": "#/$defs/githubTokenDto"
+        }
+      }
+    },
+    "githubTokenRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenRemoveParams",
+      "description": "Stored tokens the server cannot read all go together, whichever owner is named.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner"],
+      "properties": {
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 39
+        }
+      }
+    },
+    "githubTokenRemoveResult": {
+      "x-codegen": true,
+      "x-codegen-name": "GitHubTokenRemoveResult",
+      "description": "The server forgot the token. It still exists on GitHub. removed: false when none was stored for the owner.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["removed"],
+      "properties": {
+        "removed": {
+          "type": "boolean"
         }
       }
     },

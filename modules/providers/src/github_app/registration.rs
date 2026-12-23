@@ -57,7 +57,7 @@ impl GitHubAppIdentity {
 }
 
 /// Managed users' logins also hold an underscore.
-fn valid_owner_login(value: &str) -> bool {
+pub(super) fn valid_owner_login(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= OWNER_LOGIN_MAX_BYTES
         && value

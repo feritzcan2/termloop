@@ -47,6 +47,19 @@
 .github-projects li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: .5714rem 0; border-bottom: 1px solid var(--border); }
 .github-projects .status-chip { align-self: start; }
 
+/* The access tokens stored for repository owners. */
+.github-ticks { margin: .2857rem 0; padding-left: 1.2rem; }
+.github-choice { margin-bottom: 1.1429rem; }
+.github-tokens { list-style: none; margin: 0; padding: 0; }
+.github-tokens > li:first-child { padding-top: 0; }
+.github-tokens > li { padding: .7143rem 0; border-bottom: 1px solid var(--border); }
+.github-tokens > li > .access-form { margin-top: .8571rem; }
+.github-token-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.github-token-head p, .github-permissions { min-width: 0; overflow-wrap: anywhere; }
+.github-permissions { margin-top: .5714rem; }
+.github-permissions ul { margin: .15rem 0; padding-left: 1.1rem; list-style: disc; }
+.github-tokens + .github-token-add { margin-top: .8571rem; }
+
 /* ---------- Work people asked agents for: the requests, the form beside ---------- */
 .work-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 24rem; }
 .work-form { padding: 1.1429rem 1.4286rem 2rem; border-left: 1px solid var(--border); }

@@ -316,6 +316,10 @@ pub enum CoreError {
     /// fixed admin-facing copy.
     #[error("{0}")]
     GitHubAppRefused(crate::github_app::GitHubAppRefusal),
+    /// An access token was not stored, checked, or removed, or GitHub did not
+    /// let this server in; the refusal is fixed admin-facing copy.
+    #[error("{0}")]
+    GitHubTokenRefused(crate::github_app::GitHubTokenRefusal),
     /// A command did not run in the caller's container; the refusal is fixed
     /// copy the agent reads.
     #[error("{0}")]

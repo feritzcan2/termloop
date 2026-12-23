@@ -7,6 +7,7 @@ pub use changes::{
     ObservedProjectWorktreeChanges, ObservedProjectWorktreeDiff, ObservedProjectWorktreePreImage,
     ProjectWorktreeChangeListPlan, ProjectWorktreeDiffPlan, ProjectWorktreePreImagePlan,
 };
+pub(crate) use github_clone::valid_owner;
 pub use github_clone::{
     ClonedGitHubProject, GitHubProjectClonePlan, GitHubRepositoryName,
     MANAGED_REPOSITORIES_DIRECTORY, ProjectCloneRefusal,

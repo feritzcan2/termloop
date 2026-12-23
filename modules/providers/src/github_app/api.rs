@@ -46,6 +46,10 @@ pub struct GitHubAppApiResponse {
     pub status: u16,
     pub rate_limited: bool,
     pub retry_after_seconds: Option<u64>,
+    /// The scopes of a classic access token; GitHub sends none for any other.
+    pub oauth_scopes: Option<String>,
+    /// When the access token used expires, in GitHub's words.
+    pub token_expiration: Option<String>,
     pub body: Zeroizing<Vec<u8>>,
 }
 
@@ -141,13 +145,16 @@ impl GitHubAppApi for HttpsGitHubAppApi {
         }
         let response = builder.send().map_err(|error| failure(&error))?;
         let status = response.status();
-        let header = |name: &str| {
+        let text = |name: &str| {
             response
                 .headers()
                 .get(name)
                 .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.trim().parse::<u64>().ok())
+                .map(|value| value.trim().to_owned())
         };
+        let header = |name: &str| text(name).and_then(|value| value.parse::<u64>().ok());
+        let oauth_scopes = text("x-oauth-scopes");
+        let token_expiration = text("github-authentication-token-expiration");
         let retry_after_seconds = header(RETRY_AFTER.as_str());
         let rate_limited = status == StatusCode::TOO_MANY_REQUESTS
             || (status == StatusCode::FORBIDDEN
@@ -164,6 +171,8 @@ impl GitHubAppApi for HttpsGitHubAppApi {
             status: status.as_u16(),
             rate_limited,
             retry_after_seconds,
+            oauth_scopes,
+            token_expiration,
             body,
         })
     }

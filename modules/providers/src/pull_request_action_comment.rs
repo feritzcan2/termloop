@@ -3,8 +3,8 @@
 //! The comment starts with a hidden marker that carries the action's random
 //! id. When a call to create it had no clear answer, the pull request's
 //! comments are searched for that marker before anything is posted again.
-//! Only a comment written by the App itself counts: anybody who can read the
-//! pull request can copy a marker.
+//! Only a comment written by the identity that posts it counts: anybody who
+//! can read the pull request can copy a marker.
 
 use super::*;
 use crate::github_app::{AppAccess, GitHubActor};
@@ -66,13 +66,14 @@ fn parse_page(stdout: &[u8]) -> Option<(usize, Option<u64>)> {
 }
 
 impl GitHubClient {
-    /// The id of the comment that App `app_id` wrote on the pull request with
+    /// The id of the comment that `actor` (the App or a stored token, never
+    /// the personal login) wrote on the pull request with
     /// `marker` as its first line, at or after `since_epoch_ms`. `Ok(None)`
     /// only when every comment since then was looked at. Blocking; never call
     /// under the core lock.
     pub fn find_pull_request_action_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         marker: &str,
@@ -86,11 +87,14 @@ impl GitHubClient {
         if !valid_repository(repository) || number == 0 || !plain_marker {
             return Err(GitHubWriteFailure::InvalidRequest);
         }
-        let client = self.writing_as(
-            GitHubActor::App(app_id),
-            repository,
-            AppAccess::CommentWrite,
-        )?;
+        let written_by_actor = match actor {
+            GitHubActor::App(app_id) => format!(".performed_via_github_app.id == {app_id}"),
+            GitHubActor::Token(account_id) => {
+                format!(".performed_via_github_app == null and .user.id == {account_id}")
+            }
+            GitHubActor::Personal => return Err(GitHubWriteFailure::InvalidRequest),
+        };
+        let client = self.writing_as(actor, repository, AppAccess::CommentWrite)?;
         let endpoint = format!(
             "repos/{}/{}/issues/{number}/comments",
             repository.owner, repository.name
@@ -100,7 +104,7 @@ impl GitHubClient {
             rfc3339(since_epoch_ms.saturating_sub(CLOCK_SKEW_MS))
         );
         let filter = format!(
-            "{{seen: length, id: (map(select(.performed_via_github_app.id == {app_id} and (.body | startswith(\"{marker}\")))) | .[0].id)}}"
+            "{{seen: length, id: (map(select({written_by_actor} and (.body | startswith(\"{marker}\")))) | .[0].id)}}"
         );
         for page in 1..=PAGES_MAX {
             let (seen, found) = client

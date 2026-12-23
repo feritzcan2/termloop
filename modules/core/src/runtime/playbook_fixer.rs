@@ -25,7 +25,7 @@ use termloop_domain::{
     github_pull_request_repository,
 };
 use termloop_invocation::PlaybookFixerFinding;
-use termloop_providers::{GitHubAppContentsAccess, GitHubRepository};
+use termloop_providers::{GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository};
 
 use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
@@ -60,6 +60,8 @@ pub(crate) const GITHUB_APP_MISSING: &str = "githubAppMissing";
 pub(crate) const GITHUB_APP_NOT_INSTALLED: &str = "githubAppNotInstalled";
 pub(crate) const GITHUB_APP_SUSPENDED: &str = "githubAppSuspended";
 pub(crate) const GITHUB_APP_CONTENTS_READ: &str = "githubAppContentsRead";
+pub(crate) const GITHUB_TOKEN_REJECTED: &str = "githubTokenRejected";
+const GITHUB_TOKEN_CONTENTS_READ: &str = "githubTokenContentsRead";
 pub(crate) const GITHUB_UNAVAILABLE: &str = "githubUnavailable";
 const PULL_REQUEST_REFUSED: &str = "pullRequestRefused";
 
@@ -124,7 +126,7 @@ pub enum ChangeSubmissionRefusal {
     Summary,
 }
 
-/// Whether the App may push to `repository`, or the typed reason to wait.
+/// Whether the App or a stored token may push to `repository`, or the typed reason to wait.
 /// Blocking: asks GitHub.
 pub(crate) fn may_push_to(
     host: &(impl ChangeHost + ?Sized),
@@ -136,6 +138,8 @@ pub(crate) fn may_push_to(
         Ok(GitHubAppContentsAccess::NotInstalled) => Err(GITHUB_APP_NOT_INSTALLED),
         Ok(GitHubAppContentsAccess::Suspended) => Err(GITHUB_APP_SUSPENDED),
         Ok(GitHubAppContentsAccess::ReadOnly) => Err(GITHUB_APP_CONTENTS_READ),
+        Err(GitHubAppFailure::TokenRejected) => Err(GITHUB_TOKEN_REJECTED),
+        Err(GitHubAppFailure::TokenRefused) => Err(GITHUB_TOKEN_CONTENTS_READ),
         Err(_) => Err(GITHUB_UNAVAILABLE),
     }
 }

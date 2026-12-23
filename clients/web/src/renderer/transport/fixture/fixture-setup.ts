@@ -1,4 +1,6 @@
 import type { ProjectDto } from "@termloop/contract/current";
+import type { GitHubAppPort } from "../../state/github-app.js";
+import { ownerOf, tokenFor } from "../../state/github-token.js";
 import type { ProjectSetupPort } from "../../state/project-setup.js";
 import { agentChoices, githubCheck, type SetupAgent } from "../../state/server-readiness.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
@@ -6,25 +8,30 @@ import { pullRequestSource } from "./fixture-builders.js";
 
 /** "Add project" against nothing, for looking at the UI without a daemon:
     GitHub is signed in, Claude is ready, Codex is not installed, and
-    `octo/private` behaves like a repository the server cannot read. A
+    `octo/private` behaves like a repository the server cannot read without
+    an access token for its owner in `github`. A
     cloned repository appears as an empty Project, which finishing the setup
     gives its pull-request source. `putProject` adds or replaces one. */
-export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number): ProjectSetupPort {
+export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort): ProjectSetupPort {
   let next = 1;
   const added = new Map<string, TeamsProjectSnapshot>();
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 400));
+  const tokens = async () => {
+    const status = await github?.status();
+    return status?.ok ? status.value : null;
+  };
   return {
-    readiness: () => settle({
+    readiness: async () => settle({
       ok: true,
       value: {
-        github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }]),
+        github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
         agents: fixtureAgents(true),
       },
     } as const),
-    cloneRepository: (repository) => {
+    cloneRepository: async (repository) => {
       const name = repository.trim().replace(/\.git\/?$|\/$/g, "").split("/").at(-1) ?? "repository";
-      if (/(^|\/)private$/i.test(repository.trim())) {
-        return settle({ ok: false, message: `Adding the repository failed: GitHub has no repository ${repository.trim()}, or it is private and this server's Git cannot read it. For a private repository, sign in on the server as the OS user the daemon runs as: gh auth login, then gh auth setup-git (Git then uses that sign-in); check with gh auth status` } as const);
+      if (/(^|\/)private$/i.test(repository.trim()) && !tokenFor(await tokens(), ownerOf(repository))) {
+        return settle({ ok: false, message: `Adding the repository failed: GitHub has no repository ${repository.trim()}, or it is private and this server cannot read it. For a private repository, connect GitHub here with the GitHub App or an access token, or sign in on the server as the OS user the daemon runs as: gh auth login, then gh auth setup-git (Git then uses that sign-in); check with gh auth status` } as const);
       }
       const project: ProjectDto = { id: `fixture-added-${next++}`, name, folder_path: `/var/lib/termloop/teams-repositories/${name.toLowerCase()}` };
       const snapshot = { project, playbook: null, runtime: null, tasks: [], pullRequestSources: [], pullRequestCandidates: [] };

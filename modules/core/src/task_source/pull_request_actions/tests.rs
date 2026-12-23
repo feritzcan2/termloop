@@ -46,12 +46,13 @@ impl PlaybookActionHost for FakeHost {
 
     fn create_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         repository: &GitHubRepository,
         number: u64,
         body: &str,
     ) -> Result<u64, GitHubWriteFailure> {
-        assert_eq!(app_id, APP);
+        assert_eq!(actor, *self.actor.borrow());
+        assert_ne!(actor, GitHubActor::Personal);
         *self.creates.borrow_mut() += 1;
         let mut failures = self.failures.borrow_mut();
         let failure = (!failures.is_empty()).then(|| failures.remove(0));
@@ -70,13 +71,14 @@ impl PlaybookActionHost for FakeHost {
 
     fn find_comment(
         &self,
-        app_id: u64,
+        actor: GitHubActor,
         _repository: &GitHubRepository,
         _number: u64,
         marker: &str,
         _since_epoch_ms: u64,
     ) -> Result<Option<u64>, GitHubWriteFailure> {
-        assert_eq!(app_id, APP);
+        assert_eq!(actor, *self.actor.borrow());
+        assert_ne!(actor, GitHubActor::Personal);
         if let Some(failure) = *self.search.borrow() {
             return Err(failure);
         }
@@ -367,7 +369,8 @@ fn without_publishing_or_the_app_it_waits_and_nobody_else_writes() {
         assert_eq!(fixture.run()["reason"], "githubAppNotInstalled");
     }
     assert_eq!(*host.creates.borrow(), 0);
-    *host.actor.borrow_mut() = GitHubActor::App(APP);
+    // An access token an admin stored is enough.
+    *host.actor.borrow_mut() = GitHubActor::Token(APP);
     assert!(fixture.round(&host, NOW + 11 * HOUR));
     assert_eq!(fixture.run()["state"], "done");
 

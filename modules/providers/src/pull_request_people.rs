@@ -29,6 +29,9 @@ impl GitHubClient {
         if numbers.is_empty() {
             return Ok(Vec::new());
         }
+        if let Some((client, timeout)) = self.with_stored_token(repository, timeout)? {
+            return client.pull_request_people(repository, numbers, timeout);
+        }
         let body = github_people_body(repository, numbers)?;
         self.check_suppression()?;
         self.ensure_discovered(timeout)?;

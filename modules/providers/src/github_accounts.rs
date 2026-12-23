@@ -107,6 +107,14 @@ fn credentials_rejected(outcome: &CommandOutcome) -> bool {
     stderr.contains("bad credentials") || stderr.contains("(http 401)")
 }
 
+/// GitHub's own words for a token without the permission a call needs.
+fn permission_refused(outcome: &CommandOutcome) -> bool {
+    outcome.termination != (CommandTermination::Exited { code: 0 })
+        && String::from_utf8_lossy(&outcome.stderr)
+            .to_ascii_lowercase()
+            .contains("resource not accessible by personal access token")
+}
+
 /// Logged-in `github.com` accounts from `gh auth status --json hosts`, active
 /// account first. Only healthy entries with a valid login are returned.
 pub(crate) fn parse_logged_in_accounts(bytes: &[u8]) -> Vec<(String, bool)> {
@@ -167,10 +175,15 @@ impl GitHubClient {
     ) -> Result<CommandOutcome, ProviderFailure> {
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| ProviderFailure::Timeout)?;
         if let Some(token) = &self.repository_token {
-            // Acting as the App: its answer stands, whatever it is.
+            // Acting as the App or with the owner's stored token: the answer
+            // stands, whatever it is.
             let outcome = self.run_with(Some(token.secret()), deadline, &build)?;
             if credentials_rejected(&outcome) {
                 token.forget();
+            } else if permission_refused(&outcome) {
+                token.refused();
+            } else if outcome.termination == (CommandTermination::Exited { code: 0 }) {
+                token.worked();
             }
             return Ok(outcome);
         }

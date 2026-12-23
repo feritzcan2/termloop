@@ -894,6 +894,28 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_parameter_is_in_no_debug_output_and_no_refusal() {
+        let mut value = request_value(json!(CONTRACT_IDENTITY));
+        value["method"] = json!("githubToken.set");
+        value["params"] = json!({ "repository": "acme/widgets", "token": "invented-token" });
+        let request = decode_current_request(&value.to_string()).unwrap();
+        assert_eq!(request.params["token"], "invented-token");
+        assert!(!format!("{request:?}").contains("invented"));
+
+        // What cannot be decoded is refused in fixed words.
+        value["params"]["token"] = json!({ "invented-token": true });
+        value["unexpected"] = json!("invented-token");
+        let refused = decode_current_request(&value.to_string()).unwrap_err();
+        assert!(!refused.contains("invented"), "{refused}");
+        let cut = &value.to_string()[1..];
+        assert!(
+            !decode_current_request(cut)
+                .unwrap_err()
+                .contains("invented")
+        );
+    }
+
+    #[test]
     fn observation_post_is_bounded_and_cannot_dispatch_other_control_methods() {
         let mut observation = request_value(json!(CONTRACT_IDENTITY));
         observation["method"] = json!("agent.observe");
@@ -1190,13 +1212,20 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
-        // Everyone paired sees the server's GitHub App; only an admin device
-        // creates, completes, or removes it.
+        // Everyone paired sees the server's GitHub App and which owners have
+        // an access token; only an admin device changes either.
         assert!(scope_allows_method(
             ClientScope::ReadOnly,
             "githubApp.status"
         ));
-        for method in ["githubApp.begin", "githubApp.complete", "githubApp.remove"] {
+        for method in [
+            "githubApp.begin",
+            "githubApp.complete",
+            "githubApp.remove",
+            "githubToken.set",
+            "githubToken.check",
+            "githubToken.remove",
+        ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [
                 ClientScope::ReadOnly,

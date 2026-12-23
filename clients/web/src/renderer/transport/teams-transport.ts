@@ -42,7 +42,7 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       as full scope. `setup` ("Add project") is the other: it too sends
       only for a full-scope connection, and the daemon refuses it for any
       other. `team` reads for the Team pages; its three agent writes, and
-      `settings`, send on the same terms. So do the three writes of
+      `settings`, send on the same terms. So do the writes of
       `github`, whose status anyone reads, and the save of
       `runEnvironment`, the two writes of `work` and the three of
       `workflow`, which anyone reads. */

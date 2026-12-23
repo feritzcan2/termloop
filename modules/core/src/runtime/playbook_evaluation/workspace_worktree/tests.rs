@@ -342,3 +342,55 @@ fn a_comparison_stands_at_the_second_head_and_holds_the_first() {
         Err(Failure::CommitMissing)
     );
 }
+
+/// With a stored token nobody can use, reading ends before Git asks anyone:
+/// no other login fetches the second pull request.
+#[test]
+fn a_comparison_fetches_the_second_pull_request_as_whoever_acts() {
+    let fixture = Fixture::new();
+    fixture.commit("app.txt", "one\n");
+    let first = fixture.pull_request("feature", "change\n");
+    let request = |second_head: &str| {
+        fixture.request(EvaluationCommit::Comparison {
+            pair: crate::ChangePair {
+                first_number: 7,
+                first_head_oid: first.clone(),
+                second_number: 8,
+                second_head_oid: second_head.to_owned(),
+                target_branch: "main".into(),
+            },
+            second_merged_as: None,
+        })
+    };
+    // The first change is here already.
+    fixture
+        .pool()
+        .prepare(&fixture.request(at_head(&first)))
+        .unwrap();
+    test_support::git(
+        &fixture.runner,
+        &fixture.project,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/acme/widgets.git",
+        ],
+    )
+    .unwrap();
+    let github = GitHubAppConnection::with_api(
+        termloop_providers::github_app_test_support::FakeGitHubAppApi::new(
+            termloop_providers::github_app_test_support::answer_to_ada,
+        ),
+    );
+    github.mark_stored_tokens_unreadable();
+    let pool = || fixture.pool().with_github(Some(github.clone()));
+    assert_eq!(
+        pool().prepare(&request(&"e".repeat(40))),
+        Err(Failure::AccessRefused)
+    );
+    // Held here, nothing has to be fetched but the branches, which are only
+    // where the change begins.
+    let held = pool().prepare(&request(&first)).unwrap();
+    assert_eq!((held.commit, held.base_commit), (first.clone(), None));
+}

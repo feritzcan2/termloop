@@ -123,6 +123,8 @@ impl PreparedEvaluation {
 pub enum EvaluationWorkspaceFailure {
     RepositoryUnavailable,
     RemoteUnavailable,
+    /// GitHub did not let the server's App or stored token read it.
+    AccessRefused,
     CommitMissing,
     StorageFailed,
     TimedOut,
@@ -143,6 +145,10 @@ impl EvaluationWorkspaceFailure {
             Self::RemoteUnavailable => (
                 "the server could not fetch from the repository's remote",
                 "An admin should check the server's network and its Git sign-in (gh auth status, gh auth setup-git)",
+            ),
+            Self::AccessRefused => (
+                "GitHub did not let the server read the repository with its GitHub App or stored access token",
+                "An admin should check the dashboard's GitHub page",
             ),
             Self::CommitMissing => (
                 "the commit to check could not be found on the repository's remote",

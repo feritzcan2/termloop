@@ -13,11 +13,11 @@ use sha2::{Digest, Sha256};
 use termloop_domain::TaskSourceProvider;
 use termloop_platform::MonotonicDeadline;
 use termloop_providers::{
-    GITHUB_APP_REQUEST_TIMEOUT, GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure,
-    GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
+    GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppConnection, GitHubAppContentsAccess,
+    GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
 };
 
-use super::GitHubAppStore;
+use super::{GitHubAppStore, GitHubTokenStore, stored_tokens::token_json};
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
 use crate::{CoreError, CoreRuntime, required_string};
 
@@ -67,6 +67,7 @@ struct PendingState {
 #[derive(Default)]
 pub(crate) struct GitHubAppSetup {
     pub(super) store: Option<GitHubAppStore>,
+    pub(super) tokens: Option<GitHubTokenStore>,
     pending: Option<PendingState>,
     /// Alive while a completion runs outside the core lock.
     completing: Weak<()>,
@@ -262,8 +263,8 @@ fn app_json(identity: &GitHubAppIdentity) -> Value {
 
 fn unknown_reason(failure: GitHubAppFailure) -> &'static str {
     match failure {
-        GitHubAppFailure::Unauthorized => "credentialsInvalid",
-        GitHubAppFailure::Refused => "refused",
+        GitHubAppFailure::Unauthorized | GitHubAppFailure::TokenRejected => "credentialsInvalid",
+        GitHubAppFailure::Refused | GitHubAppFailure::TokenRefused => "refused",
         GitHubAppFailure::RateLimited => "rateLimited",
         GitHubAppFailure::Timeout => "timeout",
         GitHubAppFailure::Offline => "unreachable",
@@ -278,25 +279,39 @@ impl GitHubAppStatusPlan {
         let Some(app) = self.app else {
             return json!({ "state": "notConfigured", "projects": [] });
         };
-        let Some(identity) = app.identity() else {
-            let state = if app.is_unusable() {
-                "unusable"
-            } else {
-                "notConfigured"
-            };
-            return json!({ "state": state, "projects": [] });
+        let identity = app.identity();
+        let state = match &identity {
+            Some(_) => "connected",
+            None if app.is_unusable() => "unusable",
+            None => "notConfigured",
         };
+        let tokens = app
+            .stored_token_statuses()
+            .iter()
+            .map(token_json)
+            .collect::<Vec<_>>();
+        let mut status = json!({ "state": state, "projects": [] });
+        let has_tokens = !tokens.is_empty();
+        if has_tokens {
+            status["tokens"] = tokens.into();
+        }
+        if app.stored_tokens_unreadable() {
+            status["tokensUnreadable"] = true.into();
+        }
+        if state == "unusable" || (identity.is_none() && !has_tokens) {
+            return status;
+        }
         let deadline = MonotonicDeadline::after(STATUS_DEADLINE).ok();
-        let projects = self
+        status["projects"] = self
             .projects
             .iter()
             .map(|project| observe_project(&app, project, deadline))
-            .collect::<Vec<_>>();
-        json!({
-            "state": "connected",
-            "app": app_json(&identity),
-            "projects": projects,
-        })
+            .collect::<Vec<_>>()
+            .into();
+        if let Some(identity) = &identity {
+            status["app"] = app_json(identity);
+        }
+        status
     }
 }
 
@@ -347,6 +362,15 @@ fn observe_project(
             }
         }
         Err(failure) => row["reason"] = unknown_reason(failure).into(),
+    }
+    // Answered from the installation just looked up.
+    if let Ok(actor) = app.actor(&repository, remaining.min(GITHUB_APP_REQUEST_TIMEOUT)) {
+        row["actsAs"] = match actor {
+            GitHubActor::App(_) => "app",
+            GitHubActor::Token(_) => "token",
+            GitHubActor::Personal => "personal",
+        }
+        .into();
     }
     row
 }

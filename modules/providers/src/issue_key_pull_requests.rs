@@ -86,6 +86,9 @@ impl GitHubClient {
         if !valid_issue_key(key) {
             return Err(ProviderFailure::ProviderFailure);
         }
+        if let Some((client, timeout)) = self.with_stored_token(repository, timeout)? {
+            return client.issue_key_pull_requests(repository, key, timeout);
+        }
         self.check_suppression()?;
         let result = self.issue_key_pull_requests_unsuppressed(
             repository,

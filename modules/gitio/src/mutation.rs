@@ -182,7 +182,8 @@ impl GitRunner {
     }
 
     /// Fetches exactly `refspecs` from `remote`, with the OS user's own Git
-    /// credential helpers and nothing else: no tags, submodules, pruning,
+    /// credential helpers, or from the repository of the runner's
+    /// [`crate::GitHubReadCredential`] with that, and nothing else: no tags, submodules, pruning,
     /// `FETCH_HEAD`, or maintenance. Callers build both values from validated
     /// parts, so neither can be read as an option. `options` are fixed flags.
     pub(crate) fn fetch_exact_refspecs(
@@ -203,17 +204,34 @@ impl GitRunner {
         .map(OsString::from)
         .to_vec();
         args.extend(options.iter().map(OsString::from));
-        args.push(remote);
-        args.extend(refspecs);
-        let outcome = self.execute_with_limits(
-            GitOperation::FetchRemoteBranch,
-            repository_path,
-            args,
-            FETCH_GIT_DEADLINE,
-            self.output_limit(),
-        )?;
+        let outcome = if let Some(credential) = &self.read_credential {
+            args.push(credential.location());
+            args.extend(refspecs);
+            self.execute_with_credential(
+                GitOperation::FetchRemoteBranch,
+                repository_path,
+                args,
+                credential,
+                FETCH_GIT_DEADLINE,
+            )?
+        } else {
+            args.push(remote);
+            args.extend(refspecs);
+            self.execute_with_limits(
+                GitOperation::FetchRemoteBranch,
+                repository_path,
+                args,
+                FETCH_GIT_DEADLINE,
+                self.output_limit(),
+            )?
+        };
         if outcome.success() {
             return Ok(());
+        }
+        if self.read_credential.is_some() && is_credential_refused(&outcome.stderr) {
+            return Err(GitError::PermissionDenied {
+                operation: GitOperation::FetchRemoteBranch,
+            });
         }
         if contains(&outcome.stderr, b"couldn't find remote ref")
             || contains(&outcome.stderr, b"no such ref was fetched")
@@ -473,6 +491,23 @@ pub(crate) fn split_remote_tracking_ref(reference: &[u8]) -> Result<(&[u8], &[u8
 /// the same thing to a caller: the remote's current state could not be read.
 /// They stay one typed classification so no URL, host, or credential detail
 /// leaks past this boundary.
+/// GitHub's answers to a credential it does not accept, or that may not see
+/// the repository.
+fn is_credential_refused(stderr: &[u8]) -> bool {
+    [
+        &b"could not read Username"[..],
+        b"could not read Password",
+        b"terminal prompts disabled",
+        b"Authentication failed",
+        b"epository not found",
+        b"The requested URL returned error: 401",
+        b"The requested URL returned error: 403",
+        b"The requested URL returned error: 404",
+    ]
+    .iter()
+    .any(|needle| contains(stderr, needle))
+}
+
 pub(crate) fn is_remote_unavailable(stderr: &[u8]) -> bool {
     [
         &b"Could not read from remote repository"[..],

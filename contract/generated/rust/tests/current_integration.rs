@@ -1,6 +1,7 @@
 use serde_json::json;
 use termloop_contract::current::{
-    COMPANION_METHODS, METHODS, READ_ONLY_METHODS, validate_method_params, validate_method_result,
+    COMPANION_METHODS, CONTRACT_IDENTITY, ControlRequest, GitHubTokenSetParams, METHODS,
+    READ_ONLY_METHODS, validate_method_params, validate_method_result,
 };
 
 fn github_status() -> serde_json::Value {
@@ -68,5 +69,54 @@ fn integration_status_is_full_control_only_and_strict() {
     assert!(!validate_method_params(
         "integration.azureDevOpsTokenSet",
         &json!({"token": "x".repeat(1025)})
+    ));
+}
+
+#[test]
+fn a_github_token_is_write_only_admin_only_and_never_printed() {
+    for method in ["githubToken.set", "githubToken.check", "githubToken.remove"] {
+        assert!(METHODS.contains(&method));
+        assert!(!READ_ONLY_METHODS.contains(&method));
+        assert!(!COMPANION_METHODS.contains(&method));
+    }
+    let params = json!({ "repository": "acme/widgets", "token": "invented-token-value" });
+    assert!(validate_method_params("githubToken.set", &params));
+    assert!(!validate_method_params(
+        "githubToken.set",
+        &json!({ "repository": "acme/widgets" })
+    ));
+    let typed: GitHubTokenSetParams = serde_json::from_value(params.clone()).unwrap();
+    let request: ControlRequest = serde_json::from_value(json!({
+        "id": "1", "protocolVersion": CONTRACT_IDENTITY, "token": "c".repeat(64),
+        "method": "githubToken.set", "params": params,
+    }))
+    .unwrap();
+    let printed = format!("{typed:?} {request:?} {request:#?}");
+    assert!(printed.contains("acme/widgets") && printed.contains("githubToken.set"));
+    assert!(
+        !printed.contains("invented") && !printed.contains("cccc"),
+        "{printed}"
+    );
+
+    let stored = json!({
+        "owner": "acme", "accountLogin": "ada", "kind": "fineGrained",
+        "addedAtEpochMs": 1, "state": "accepted",
+        "repositories": [{ "repository": "acme/widgets", "permissions": [
+            { "permission": "contents", "access": "write", "state": "unknown" }
+        ]}],
+    });
+    assert!(validate_method_result(
+        "githubToken.set",
+        &json!({ "token": stored })
+    ));
+    assert!(validate_method_result(
+        "githubApp.status",
+        &json!({ "state": "notConfigured", "projects": [], "tokens": [stored] })
+    ));
+    let mut leaking = stored;
+    leaking["token"] = "invented-token-value".into();
+    assert!(!validate_method_result(
+        "githubToken.set",
+        &json!({ "token": leaking })
     ));
 }

@@ -3,6 +3,7 @@ import type {
   AgentAuthStatusDto,
   AgentCapabilityDto,
   GitHostProjectRepositoryResult,
+  GitHubAppStatusResult,
   IntegrationStatusDto,
   Method,
   PlaybookGetResult,
@@ -503,10 +504,12 @@ function commandsLine(commands: PlaybookRunCommandsDto): string {
 const FIXER_REASONS: Record<string, string> = {
   fixerCannotWrite: "the Team agent the step names as its fixer has no permission to write code",
   workspaceFailed: "the code of the commit could not be prepared; the daemon log has the reason",
-  githubAppMissing: "the server has no GitHub App, and a fix is never pushed as a person; create one on the dashboard's GitHub page",
+  githubAppMissing: "the server has no GitHub App and no access token for the repository, and a fix is never pushed with its own login; add one on the dashboard's GitHub page",
   githubAppNotInstalled: "the server's GitHub App is not installed on the repository",
   githubAppSuspended: "the server's GitHub App is suspended on the repository",
   githubAppContentsRead: "the server's GitHub App may only read the repository; raise Contents to read and write on GitHub and accept it on the installation",
+  githubTokenRejected: "GitHub does not accept the access token stored for the repository's owner; replace it on the dashboard's GitHub page",
+  githubTokenContentsRead: "the stored access token may not push to the repository; set Contents to read and write on GitHub, then check the token again on the dashboard's GitHub page",
   githubUnavailable: "GitHub did not answer; the daemon tries again",
   pullRequestRefused: "the pull request is closed or moved on, or its branch is a tracked, default or protected one",
 };
@@ -683,9 +686,10 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
   const projects = await client.call("project.list");
   const project = projects.find((entry: ProjectDto) => entry.id === projectId);
   if (!project) throw new Error(`no Project ${projectId}; list them with termloopctl project-list`);
-  const [repository, integrations, sources, playbook, runtime, access, evaluator] = await Promise.all([
+  const [repository, integrations, github, sources, playbook, runtime, access, evaluator] = await Promise.all([
     settle(client.call("gitHost.projectRepository", { projectId })),
     settle(client.call("integration.statusList", { refresh: true })),
+    settle(client.call("githubApp.status")),
     settle(client.call("taskSource.list", { projectId })),
     settle(client.call("playbook.get", { projectId })),
     settle(client.call("playbook.runtime", { projectId })),
@@ -695,7 +699,7 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
   return [
     { check: "Project", ok: true, detail: `${plain(project.name)} at ${plain(project.folder_path)}` },
     repositoryLine(repository),
-    githubLine(integrations),
+    githubLine(integrations, repository, github),
     ...sourceStatusLines(projectId, sources),
     ...evaluatorLines(projectId, evaluator),
     ...evaluatorTrustLines(project.folder_path, evaluator),
@@ -747,7 +751,17 @@ function repositoryLine(repository: Settled<GitHostProjectRepositoryResult>): St
   };
 }
 
-function githubLine(integrations: Settled<{ integrations: IntegrationStatusDto[] }>): StatusLine {
+function githubLine(integrations: Settled<{ integrations: IntegrationStatusDto[] }>, repository: Settled<GitHostProjectRepositoryResult>, status: Settled<GitHubAppStatusResult>): StatusLine {
+  // An access token an admin stored for the repository's owner stands in for
+  // the login; a daemon without them does not know the method.
+  const owner = "value" in repository ? repository.value.repository_owner?.toLowerCase() : undefined;
+  const token = "value" in status && owner ? status.value.tokens?.find((entry) => entry.owner.toLowerCase() === owner) : undefined;
+  if (token) {
+    const stored = `stored for ${plain(token.owner)}, acts as ${plain(token.accountLogin)}`;
+    return token.state === "accepted"
+      ? { check: "GitHub access token", ok: true, detail: stored }
+      : { check: "GitHub access token", ok: false, detail: `${stored}; ${token.state === "expired" ? "it has expired" : "GitHub does not accept it"}.`, next: "replace it on the dashboard's GitHub page" };
+  }
   const check = "GitHub sign-in (gh)";
   if ("error" in integrations) return { check, ok: null, detail: `could not read: ${plain(integrations.error)}` };
   const github = integrations.value.integrations.filter((entry) => entry.provider === "github");

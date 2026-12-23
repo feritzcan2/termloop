@@ -25,9 +25,9 @@ const STATES: Record<PlaybookActionRunDto["state"], Readonly<{ label: string; to
 
 const REASONS: Record<PlaybookActionReason, string> = {
   publishingOff: "This Project's pull-request source does not write results to pull requests. An admin turns that on in the Project's settings.",
-  githubAppNotInstalled: "The server's GitHub App is not installed on this repository, and a comment is never posted as a person.",
-  permissionDenied: "GitHub does not allow the server's App to comment on this pull request.",
-  credentialsInvalid: "GitHub refused the server's App.",
+  githubAppNotInstalled: "The server's GitHub App is not installed on this repository and it has no access token for it, and a comment is never posted with the server's own login.",
+  permissionDenied: "GitHub does not allow the server's App or access token to comment on this pull request. The GitHub page shows which permission is missing.",
+  credentialsInvalid: "GitHub refused the server's App or access token.",
   rateLimited: "GitHub limited how much the server may send.",
   providerUnavailable: "GitHub did not answer.",
   notFound: "GitHub does not know this pull request.",
