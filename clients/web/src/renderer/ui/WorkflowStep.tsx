@@ -1,6 +1,7 @@
+import { useState } from "react";
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { READS_ONLY_HERE } from "../model/change-model.js";
-import type { CardAnswer } from "../model/line-changes.js";
+import { namedChange, type CardAnswer, type CountedChange, type CountedPart } from "../model/line-changes.js";
 import type { FlowChange, FlowRelease } from "../model/flow-changes.js";
 import { addRequest, noRequest, stepStory, type AddOffer } from "../model/flow-words.js";
 import type { ChangePath } from "../model/change-path.js";
@@ -85,7 +86,7 @@ function ChangesHere(props: { here: readonly FlowChange[]; stepId: string; proje
     <h4><a href={href(false)}>{here.length} here</a>{needs ? <a className="needs" href={href(true)}>{needs} {needs === 1 ? "needs" : "need"} you</a> : null}</h4>
     <ul>
       {here.slice(0, NAMED).map((change) => <li key={change.taskId}>
-        <a className="step-change-title" href={routeHref({ view: "change", projectId, taskId: change.taskId })}>{change.label === change.title ? change.title : `${change.label} ${change.title}`}</a>
+        <a className="step-change-title" href={routeHref({ view: "change", projectId, taskId: change.taskId })}>{namedChange(change.label, change.title)}</a>
         <p className={`step-change-state ${change.no ? "no" : change.tone}`}>{change.text}</p>
         {change.reason ? <p className="step-change-reason">{change.reason}</p> : null}
         {change.pull ? <a className="step-change-pull" href={change.pull.url} target="_blank" rel="noopener noreferrer nofollow">#{change.pull.number} on GitHub</a> : null}
@@ -93,6 +94,26 @@ function ChangesHere(props: { here: readonly FlowChange[]; stepId: string; proje
     </ul>
     {here.length > NAMED ? <p><a href={href(false)}>All {here.length}</a></p> : null}
   </section>;
+}
+
+/** The changes behind one number of a card. Each can be followed through the
+    workflow. */
+export function CountedChanges(props: { number: CountedPart; changes: readonly CountedChange[]; projectId: string; /** Everything about the step. */ onAll: () => void }) {
+  const { number, changes, projectId } = props;
+  const [shown, setShown] = useState(NAMED);
+  return <div className="step-panel">
+    <section className="step-changes counted">
+      <h4><span className={number.tone ? `says-${number.tone}` : undefined}>{number.count} {number.word}</span><button type="button" className="link-button" onClick={props.onAll}>About this step</button></h4>
+      <ul>
+        {changes.slice(0, shown).map((change) => <li key={change.taskId}>
+          <a className="step-change-title" href={routeHref({ view: "workflow", projectId, taskId: change.taskId })}>{change.name}</a>
+          {change.reason ? <p className="step-change-reason">{change.reason}</p> : null}
+          <p className="step-change-links"><a href={routeHref({ view: "change", projectId, taskId: change.taskId })}>Open change</a>{change.pull ? <a href={change.pull.url} target="_blank" rel="noopener noreferrer nofollow">#{change.pull.number} on GitHub</a> : null}</p>
+        </li>)}
+      </ul>
+      {changes.length > shown ? <button type="button" className="button quiet small" onClick={() => setShown((count) => count + NAMED)}>Show more, {changes.length - shown} left</button> : null}
+    </section>
+  </div>;
 }
 
 function AddAfter(props: { step: PlaybookMilestoneDto; offers: readonly AddOffer[]; jobs: Loaded<unknown>; onRequest: (request: string) => void }) {

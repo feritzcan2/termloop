@@ -57,6 +57,9 @@ main > .workflow { flex: 1 1 0; }
 .step-change-state.no { color: var(--danger-text); }
 .step-change-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; color: var(--muted-foreground); }
 .step-change-pull { font-size: var(--text-caption); }
+.step-changes.counted h4 { justify-content: space-between; }
+.step-change-links { display: flex; flex-wrap: wrap; gap: 0 .8571rem; margin-top: .2857rem; font-size: var(--text-caption); }
+.step-change-links a { color: var(--muted-foreground); }
 .step-followed h4 { font-weight: var(--weight-strong); }
 .step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
 .step-add > summary { list-style: none; cursor: pointer; }

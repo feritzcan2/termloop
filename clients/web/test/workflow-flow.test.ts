@@ -79,7 +79,9 @@ describe("the words on it", () => {
   it("says in a line what a no really does, and tells all of it beside the lines", () => {
     const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
     expect(exits(list)).toEqual([["no Fixer tries a fix, else on to Two"], ["yes goes to One", "no stops"]]);
-    expect(exits(steps({ id: "a" }))).toEqual([["no asked again after 10 minutes"]]);
+    // Asking again later is no other way; the details tell it.
+    expect(exits(steps({ id: "a" }))).toEqual([[]]);
+    expect(told(steps({ id: "a" }), 0, [], null, way())).toMatch(/asked again after 10 minutes|10 minutes/);
     // A merge that is only waited for has no other way.
     expect(exits(steps(to("a", "dev")))).toEqual([[]]);
     expect(told(list, 0, agents, 3, way())).toContain("If it is still no after 3 tries, it goes to Two.");

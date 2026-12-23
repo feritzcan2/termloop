@@ -7,7 +7,7 @@ import { asksForCount, countingNow, failedCount, type PathFacts } from "../model
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { jobsAfter } from "../model/flow-words.js";
-import { changeAnswer, changeNote, lineCounts } from "../model/line-changes.js";
+import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, type Counted } from "../model/line-changes.js";
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { stepLabel } from "../model/workflow-exits.js";
@@ -17,16 +17,14 @@ import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } 
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
-import { ChangePicker } from "./FollowChanges.js";
 import { Glyph } from "./icons.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
-import { usePanelBeside } from "./Shell.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
 import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
 import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
-import { StepPanel } from "./WorkflowStep.js";
+import { CountedChanges, StepPanel } from "./WorkflowStep.js";
 
 /** What the Workflow page may do: anyone reads, only a connection the server
     reported as full scope asks for changes and applies them. */
@@ -87,7 +85,7 @@ const NONE: PathFacts = { history: null, mismatch: null, counting: false, failur
 
 /** What stands beside the lines: a step, how changes travel, or everything a
     proposal would change. */
-type Details = Readonly<{ kind: "step"; id: string }> | Readonly<{ kind: "start" | "changes" }>;
+type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind this number of it. */ only?: Counted }> | Readonly<{ kind: "start" | "changes" }>;
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
@@ -169,7 +167,6 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     const task = props.taskId === undefined ? undefined : props.project.tasks.find((value) => value.id === props.taskId);
     return task ? changeView(task, props.project, candidatesByTask(props.project.pullRequestCandidates).get(task.id), agents) : null;
   }, [props.project, props.taskId, agents]);
-  const beside = usePanelBeside();
 
   const side = useRef<HTMLElement>(null);
   const open = (next: Details) => {
@@ -180,6 +177,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       if (heading && heading.getBoundingClientRect().top > window.innerHeight) heading.focus();
     });
   };
+  const only = details?.kind === "step" ? details.only : undefined;
+  const number = only && selected ? countedParts(counts.steps.get(selected.id)).find((part) => part.key === only) : undefined;
+  const counted = number && { number, changes: changesCounted(all, selected!.id, number.key, standingPath) };
   const canAsk = port !== null && access.connected;
   // Known about the workflow as it is, not about an agent a proposal names.
   const standing = playbook?.milestones.find((value) => value.id === selected?.id);
@@ -201,12 +201,11 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       {rows ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
       <div className="workflow-stage">
         {rows ? <div className="workflow-lines">
-          {beside ? null : <ChangePicker project={props.project} taskId={props.taskId} following={followed !== null} />}
           {followed ? <FollowedChange change={followed} note={changeNote(followed)} />
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p> : null}
           <WorkflowLines
             rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
-            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onStart={() => open({ kind: "start" })}
+            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} toolsHref={access.admin ? routeHref({ view: "teamTools" }) : null} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
           />
         </div> : <div className="workflow-none">
@@ -222,7 +221,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             <h3 tabIndex={-1}>{title}</h3>
             <button type="button" className="icon-button" aria-label="Close details" onClick={() => setDetails(null)}><Glyph name="close" /></button>
           </header>
-          {step ? <StepPanel
+          {step && counted ? <CountedChanges
+            {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
+          /> : step ? <StepPanel
             {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
             followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
             here={changes?.at.get(selected!.id) ?? []} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}

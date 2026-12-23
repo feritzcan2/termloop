@@ -1,7 +1,5 @@
 import type { ActionRunView } from "./action-model.js";
-import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
-import { byUrgency } from "./board-model.js";
-import { projectChanges, type ChangeView } from "./change-model.js";
+import type { ChangeView } from "./change-model.js";
 import type { ChangeLine, Standing } from "./change-lines.js";
 import type { ChangePath } from "./change-path.js";
 import { changeLabel } from "./flow-changes.js";
@@ -42,7 +40,7 @@ export function actionPart(tone: ActionRunView["tone"]): Pick<AnswerPart, "tone"
 
 const NONE: StepCounts = { passed: 0, no: 0, needs: 0, unchecked: 0, fixing: 0, waiting: 0, checking: 0, merged: 0 };
 
-type Counted = Exclude<keyof StepCounts, "noAccessTo">;
+export type Counted = Exclude<keyof StepCounts, "noAccessTo">;
 
 function standsAs({ stopped, verdict, attention, fixing }: Standing): Counted {
   if (stopped) return "no";
@@ -51,22 +49,30 @@ function standsAs({ stopped, verdict, attention, fixing }: Standing): Counted {
   return attention ? "needs" : verdict === "evaluating" ? "checking" : "waiting";
 }
 
+type CountedAt = Readonly<{ stepId: string; as: Counted; noAccessTo: string | null }>;
+
+/** What one change counts as at each step it got to. */
+function countedAt(change: ChangeView): readonly CountedAt[] {
+  return [
+    ...change.steps.flatMap((step, at): CountedAt[] => {
+      if (step.isCurrent) return [];
+      if (step.state === "passed") return [{ stepId: step.milestoneId, as: "passed", noAccessTo: null }];
+      // Its line ended there without a yes and nobody stands there: it merged.
+      return step.state === "blocked" && change.lines.some((line) => line.index === at) ? [{ stepId: step.milestoneId, as: "merged", noAccessTo: null }] : [];
+    }),
+    ...change.standings.map((value) => ({ stepId: value.milestoneId, as: standsAs(value), noAccessTo: value.noAccessTo })),
+  ];
+}
+
 export function lineCounts(changes: readonly ChangeView[]): LineCounts {
   const steps = new Map<string, StepCounts>();
   const reached: number[] = [];
   const missing = new Map<string, Set<string | null>>();
-  const count = (id: string, key: Counted) => { const known = steps.get(id) ?? NONE; steps.set(id, { ...known, [key]: known[key] + 1 }); };
   for (const change of changes) {
-    change.steps.forEach((step, at) => {
-      if (step.isCurrent) return;
-      if (step.state === "passed") count(step.milestoneId, "passed");
-      // Its line ended there without a yes and nobody stands there: it merged.
-      else if (step.state === "blocked" && change.lines.some((line) => line.index === at)) count(step.milestoneId, "merged");
-    });
-    for (const value of change.standings) {
-      const as = standsAs(value);
-      count(value.milestoneId, as);
-      if (as === "unchecked") missing.set(value.milestoneId, (missing.get(value.milestoneId) ?? new Set()).add(value.noAccessTo));
+    for (const { stepId, as, noAccessTo } of countedAt(change)) {
+      const known = steps.get(stepId) ?? NONE;
+      steps.set(stepId, { ...known, [as]: known[as] + 1 });
+      if (as === "unchecked") missing.set(stepId, (missing.get(stepId) ?? new Set()).add(noAccessTo));
     }
     change.lines.forEach((line, at) => { reached[at] = (reached[at] ?? 0) + Number(line.state !== "notStarted"); });
   }
@@ -82,11 +88,33 @@ export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string
 
 const EMPTY: CardAnswer = { parts: [], reason: "", yes: false };
 
-export function countedAnswer(counts: StepCounts = NONE): CardAnswer {
+/** One number on a card, and which changes it stands for. */
+export type CountedPart = Readonly<{ key: Counted; count: number; word: string; tone?: AnswerPart["tone"] }>;
+
+/** The numbers of a step, those that are over first. */
+export function countedParts(counts: StepCounts = NONE): readonly CountedPart[] {
   const words: readonly (readonly [Counted, string, AnswerPart["tone"]?])[] = [
-    ["passed", "passed"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", `couldn't check${counts.noAccessTo ? `: no access to ${counts.noAccessTo}` : ""}`, "ask"], ["fixing", "being fixed"], ["checking", "checking", "run"], ["waiting", "waiting"], ["merged", "merged anyway"],
+    ["passed", "passed"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "waiting"], ["merged", "merged anyway"],
   ];
-  return { ...EMPTY, parts: words.flatMap(([key, word, tone]) => counts[key] ? [{ text: `${counts[key]} ${word}`, ...tone ? { tone } : {} }] : []) };
+  return words.flatMap(([key, word, tone]) => counts[key] ? [{ key, count: counts[key], word, ...tone ? { tone } : {} }] : []);
+}
+
+/** A change behind a number, with what was said about it there. */
+export type CountedChange = Readonly<{ taskId: string; name: string; reason: string; pull: Readonly<{ number: number; url: string }> | null }>;
+
+export function changesCounted(changes: readonly ChangeView[], stepId: string, key: Counted, path: Pick<ChangePath, "kind">): readonly CountedChange[] {
+  return changes.filter((change) => countedAt(change).some((at) => at.stepId === stepId && at.as === key)).map((change) => {
+    const step = change.steps.find((value) => value.milestoneId === stepId);
+    const pr = change.pullRequest;
+    return { taskId: change.taskId, name: namedChange(changeLabel(change, path), change.title), reason: step?.decisionReason || step?.evidence || "", pull: pr?.url ? { number: pr.number, url: pr.url } : null };
+  });
+}
+
+/** A label is not said again where the title begins with it. */
+export function namedChange(label: string, title: string): string {
+  const start = title.replace(/^[[(\s]+/, "");
+  const said = start.toLowerCase().startsWith(label.toLowerCase()) && !/^[\p{L}\p{N}]/u.test(start.slice(label.length));
+  return said ? title : `${label} ${title}`;
 }
 
 /** What the flow says that the word before it does not. */
@@ -150,19 +178,4 @@ export function changeNote(change: ChangeView): string | null {
 /** Nothing moves on some line until a person does something. */
 export function needsYou(change: ChangeView): boolean {
   return change.closedUnmerged && change.attention !== null || change.lines.some((line) => line.needs);
-}
-
-export type FollowRow = Readonly<{ change: ChangeView; label: string }>;
-
-/** Needs a person, then at work, then waiting, then what is finished. */
-export function changesToFollow(project: TeamsProjectSnapshot, path: Pick<ChangePath, "kind">, search: string): readonly FollowRow[] {
-  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
-  const rank = (change: ChangeView) => needsYou(change) ? 0 : change.lines.some((line) => line.tone === "evaluating") ? 1 : change.standings.length ? 2 : change.position.kind === "done" ? 4 : 3;
-  return projectChanges(project)
-    .map((change) => ({ change, label: changeLabel(change, path) }))
-    .filter(({ change: { title, pullRequest: pr }, label }) => {
-      const text = [title, label, pr?.title, pr?.headBranch, pr?.authorLogin, pr ? `#${pr.number}` : ""].join(" ").toLowerCase();
-      return words.every((word) => text.includes(word));
-    })
-    .sort((left, right) => rank(left.change) - rank(right.change) || byUrgency(left.change, right.change));
 }

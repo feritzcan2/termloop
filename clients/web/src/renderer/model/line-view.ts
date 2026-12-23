@@ -6,7 +6,7 @@ import { answeringTools, foldedTools, type FlowTool } from "./flow-tools.js";
 import { fixerOf, saidOf, yesGoesOn } from "./flow-words.js";
 import { cleanLine } from "./untrusted.js";
 import { noTarget, stepLabel, stepName, yesTarget, type ExitTarget } from "./workflow-exits.js";
-import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
+import { agentDecides, agentName, type NamedAgents } from "./workflow-facts.js";
 import { firstStep, workflowLines, type WorkflowLine } from "./workflow-lines.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
@@ -25,7 +25,7 @@ type Asked = Readonly<{
   goesOn: boolean;
 }>;
 
-export type CardView = Asked & Readonly<{ title: string; who: string; tools: readonly FlowTool[] }>;
+export type CardView = Asked & Readonly<{ title: string; who: string; /** Who that is: a Team agent by name, any agent, a person, or TermLoop itself. */ face: "named" | "agent" | "person" | "termloop"; tools: readonly FlowTool[] }>;
 
 export type LineRow = Readonly<{
   line: WorkflowLine;
@@ -76,6 +76,7 @@ export function lineRows({ playbook, proposed, agents, path, environment }: Line
     return {
       ...asked(step), title: stepName(step),
       who: own ? "Read by TermLoop" : step.gate === "human" ? `Approval: ${cleanLine(step.approver, 80) || "a person"}` : agentWho,
+      face: own ? "termloop" : step.gate === "human" ? "person" : step.teamAgentId ? "named" : "agent",
       tools: own ? [] : foldedTools(answeringTools(agent, environment)),
     };
   };
@@ -104,7 +105,8 @@ function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: 
   const job = cleanLine(step.fixerJob?.name, 80);
   const tries = fixer === null ? null : `${fixer} tries ${job ? `"${job}"` : "a fix"}`;
   switch (target.kind) {
-    case "stay": return merge ? [] : [said(tries ? `${tries}, then it is asked again` : `asked again after ${duration(step.retryDelaySeconds)}`)];
+    // Asking again later is no way of its own; the details tell when.
+    case "stay": return merge || !tries ? [] : [said(`${tries}, then it is asked again`)];
     case "stopped": return [said(tries ? `${tries}, else it stops` : "stops")];
     case "missing": return [said("leads to a step that was removed")];
     default: return target.kind === "step" ? [said(`${tries ? `${tries}, else ` : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];

@@ -1,4 +1,5 @@
 import type { FlowMark } from "../model/flow-tools.js";
+import { GateIcon, Glyph } from "./icons.js";
 
 const SPOKES = "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4M8.5 3.7l7 16.6M20.3 8.5l-16.6 7";
 const line = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -20,4 +21,17 @@ function drawing(mark: FlowMark): React.ReactNode {
 /** Decorative: whoever draws one writes what it stands for beside it. */
 export function Mark(props: { mark: FlowMark }) {
   return <svg className="flow-mark" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">{drawing(props.mark)}</svg>;
+}
+
+const FACES = 6;
+
+/** Who does something, the same small face everywhere. Decorative: the name
+    stands beside it. */
+export function Face(props: { kind: "named" | "agent" | "person" | "termloop"; name: string }) {
+  if (props.kind === "person") return <span className="face plain" aria-hidden="true"><Glyph name="person" /></span>;
+  if (props.kind === "termloop") return <span className="face plain" aria-hidden="true"><GateIcon gate="deterministic" /></span>;
+  if (props.kind === "agent") return <span className="face plain" aria-hidden="true"><Glyph name="agent" /></span>;
+  const words = props.name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const color = [...props.name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 9973, 7) % FACES;
+  return <span className={`face face-${color}`} aria-hidden="true" data-initials={words.length > 1 ? words[0]![0]!.toUpperCase() + words[1]![0]!.toUpperCase() : props.name.slice(0, 2)} />;
 }

@@ -4,12 +4,13 @@ import { formatAgo } from "../model/duration.js";
 import type { SideAction } from "../model/flow-actions.js";
 import type { FlowTool } from "../model/flow-tools.js";
 import type { FlowChanges, FlowRelease } from "../model/flow-changes.js";
-import { actionKey, actionPart, changeAnswer, countedAnswer, lineNote, type AnswerPart, type CardAnswer, type LineCounts, type StepCounts } from "../model/line-changes.js";
+import { actionKey, actionPart, changeAnswer, countedParts, lineNote, type AnswerPart, type CardAnswer, type Counted, type LineCounts, type StepCounts } from "../model/line-changes.js";
 import type { CardView, ExitWords, LineRow } from "../model/line-view.js";
 import { lineRequest } from "../model/workflow-lines.js";
 import { routeHref } from "../state/route.js";
-import { Mark } from "./FlowMark.js";
+import { Face, Mark } from "./FlowMark.js";
 import { MarkWord } from "./FlowParts.js";
+import { Glyph, StatusIcon, type StatusTone } from "./icons.js";
 
 export type LinesProps = Readonly<{
   rows: readonly LineRow[];
@@ -22,7 +23,11 @@ export type LinesProps = Readonly<{
   startOpen: boolean;
   panelId: string;
   onSelect: (stepId: string) => void;
+  /** Opens the changes behind one number of a step. */
+  onCounted: (stepId: string, key: Counted) => void;
   onStart: () => void;
+  /** Where tools are allowed; null for someone who may not. */
+  toolsHref: string | null;
   /** Writes the start of a request; null for someone who may only look. */
   onAdd: ((request: string) => void) | null;
   now: number;
@@ -56,13 +61,13 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
   const state = change?.lines.find((value) => value.line.key === line.key);
   const started = !change || state !== undefined && state.state !== "notStarted";
   const standing = (stepId: string) => props.flow?.at.get(stepId)?.find((value) => value.taskId === change?.taskId)?.text;
-  const answerOf = (stepId: string): CardAnswer => change ? changeAnswer(change, stepId, standing(stepId)) : countedAnswer(props.counts.steps.get(stepId));
+  const answerOf = (stepId: string): CardAnswer | null => change && changeAnswer(change, stepId, standing(stepId));
   /** Whether what leads to a place was gone along. */
-  const walked = (index: number) => started && state?.state !== "notFollowed" && (!change || index === 0 || answerOf(cards[index - 1]!.step.id).yes);
+  const walked = (index: number) => started && state?.state !== "notFollowed" && (!change || index === 0 || answerOf(cards[index - 1]!.step.id)!.yes);
   const releases = change || line.branch === null ? [] : props.flow?.releases.get(line.branch) ?? [];
   return <section className={`line${started ? "" : " off"}`} aria-labelledby={id}>
     <div className="line-event">
-      <h3 id={id}><button
+      <h3 id={id}><Glyph name={line.start === null ? "pullRequest" : "branch"} /><button
         type="button" data-step={line.start ?? undefined} aria-controls={props.panelId} aria-describedby={`${id}-said`}
         aria-pressed={line.start === null ? props.startOpen : props.selected === line.start} onClick={() => line.start === null ? props.onStart() : props.onSelect(line.start)}
       >{line.name}</button></h3>
@@ -119,21 +124,37 @@ function Arrow(props: { word: string; /** Gone along, or, for all changes, the w
   return <span className={`line-arrow${props.on && !props.gap ? "" : " off"}${props.gap ? " gap" : ""}`}>{props.word && !props.gap ? <span>{props.word}</span> : null}</span>;
 }
 
-function Card(props: LinesProps & Readonly<{ card: CardView; answer: CardAnswer; pointing: Pointing }>) {
+function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all changes. */ answer: CardAnswer | null; pointing: Pointing }>) {
   const { card, answer } = props;
   const id = useId();
   const { step, mark } = card;
   const selected = props.selected === step.id;
-  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}`} aria-labelledby={`${id}-title`}>
+  const counts = answer ? undefined : props.counts.steps.get(step.id);
+  const parts = countedParts(counts);
+  const busy = answer ? [] : props.flow?.at.get(step.id)?.filter((value) => value.tone === "busy") ?? [];
+  const told = answer ? answer.parts.length > 0 : parts.length > 0;
+  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : ""}`} aria-labelledby={`${id}-title`}>
     {mark ? <MarkWord mark={mark} /> : null}
-    <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${answer.parts.length ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
-    <p className="line-who" id={`${id}-who`}>{card.who}<Uses tools={card.tools} beside={card.who} /></p>
+    <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${told ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
+    <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span></p>
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
-    {answer.parts.length ? <div className="line-answer" id={`${id}-answer`}>
-      <p>{answer.parts.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p>
+    {parts.length ? <div className="line-answer" id={`${id}-answer`}>
+      <ul className="line-counts">{parts.map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul>
+      <span className="line-bar" aria-hidden="true">{parts.map(({ key, count }) => <span key={key} className={`is-${key}`} style={{ flexGrow: count }} />)}</span>
+      {counts?.unchecked ? <p className="line-missing">{counts.noAccessTo ? `No access to ${counts.noAccessTo}` : "Something its agent needs is missing"}{props.toolsHref ? <> <a href={props.toolsHref}>Outside tools</a></> : null}</p> : null}
+      {busy.length ? <p className="line-live"><span className="live-dot" />{busy.slice(0, 2).map((value) => `${value.text} ${value.label}`).join(", ")}{busy.length > 2 ? `, ${busy.length - 2} more` : ""}</p> : null}
+    </div> : null}
+    {answer?.parts.length ? <div className="line-answer" id={`${id}-answer`}>
+      <p><StatusIcon tone={answerTone(answer)} />{answer.parts.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p>
       {answer.reason ? <p className="line-reason">{answer.reason}</p> : null}
     </div> : null}
   </article>;
+}
+
+function answerTone({ yes, parts }: CardAnswer): StatusTone {
+  if (yes) return "passed";
+  const tone = parts.find((part) => part.tone)?.tone;
+  return tone === "no" ? "blocked" : tone === "ask" ? "waiting" : tone === "run" ? "evaluating" : parts[0]!.text === "No" ? "notRecorded" : "pending";
 }
 
 /** The outside services an agent holds, by name. One that is already named
@@ -163,13 +184,20 @@ function Beside(props: LinesProps & Readonly<{ /** Of what starts the line. */ e
   </div>;
 }
 
+/** The service it goes to, else who does it. */
+function ActMark({ action }: { action: SideAction }) {
+  const service = action.tools.find((tool) => tool.mark && tool.mark !== "service");
+  if (service?.mark) return <span className="face plain"><Mark mark={service.mark} /></span>;
+  return action.kind === "comment" ? <span className="face plain"><Glyph name="comment" /></span> : <Face kind={action.who === "Default agent" ? "agent" : "named"} name={action.who} />;
+}
+
 /** One side action, smaller than a step, and what came of it. */
 function Act(props: { action: SideAction; /** The answer it follows; empty for an event. */ on: string; came: readonly AnswerPart[]; onOpen: () => void }) {
   const { action, on, came } = props;
   return <div className={`line-act${action.mark ? ` is-${action.mark}` : ""}`}>
     <div className="line-act-card">
       {action.mark ? <MarkWord mark={action.mark} /> : null}
-      {on ? <>{on}: </> : null}<button type="button" className="stretched line-act-name" onClick={props.onOpen}>{action.title}</button>
+      <div className="line-act-head"><ActMark action={action} /><span>{on ? <>{on}: </> : null}<button type="button" className="stretched line-act-name" onClick={props.onOpen}>{action.title}</button></span></div>
       {action.who || action.effect || action.tools.length ? <p>{[action.who, action.effect].filter(Boolean).join(", ")}<Uses tools={action.tools} beside={`${action.title} ${action.who}`} /></p> : null}
       {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
     </div>
@@ -183,6 +211,7 @@ export function FollowedChange(props: { change: ChangeView; note: string | null 
   return <div className="lines-head">
     <h3><a href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a></h3>
     {pr ? pr.url ? <a className="quiet" href={pr.url} target="_blank" rel="noopener noreferrer nofollow">#{pr.number}</a> : <span className="quiet">#{pr.number}</span> : null}
+    <a className="button quiet small" href={routeHref({ view: "workflow", projectId: change.projectId })}>Show all changes</a>
     {props.note ? <p>{props.note}</p> : null}
   </div>;
 }

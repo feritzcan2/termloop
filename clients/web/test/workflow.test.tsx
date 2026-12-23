@@ -57,7 +57,7 @@ const event = (at: number) => lines()[at]!.querySelector<HTMLElement>(".line-eve
 const start = () => event(0).querySelector("button")!;
 /** Everything told beside a step: where a no leads and what happens then. */
 const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-beside > *")].map(said);
-const answers = () => cards().map((card) => said(card.querySelector(".line-answer")));
+const answers = () => cards().map((card) => [...card.querySelectorAll(".line-counts li")].map(said).join(", "));
 /** What stands beside the lines, if anything. */
 const side = () => host.querySelector<HTMLElement>(".workflow-side");
 const notices = () => host.querySelector(".flow-notices")?.textContent ?? "";
@@ -104,8 +104,9 @@ describe("the lines", () => {
   it("tells who answers a step in words, and names a tool only where it sets the step apart", async () => {
     await show();
     expect(cards().map((card) => said(card.querySelector(".line-who")))).toEqual(["PR Reviewer", "Read by TermLoop", "Environment Verifier, uses Logs", "Approval: release captain"]);
-    // Which program answers is said on the Agents page.
-    expect(host.querySelector(".lines svg")).toBeNull();
+    // A face for who answers; which program that is, the Agents page says.
+    expect(cards().map((card) => card.querySelector(".line-who .face")!.getAttribute("data-initials"))).toEqual(["PR", null, "EV", null]);
+    expect(host.querySelector(".lines .flow-mark")).toBeNull();
     expect(host.textContent).not.toContain("Code and CI");
   });
 
@@ -122,6 +123,7 @@ describe("the lines", () => {
   it("counts the changes at their step, and beside it links each to its own page", async () => {
     await show();
     expect(answers()).toEqual(["5 passed, 1 no, 1 checking, 2 waiting", "3 passed, 2 waiting", "2 passed, 1 waiting", "1 passed, 1 needs you"]);
+    expect(cards().map((card) => said(card.querySelector(".line-live")))).toEqual(["Reviewing #418", "", "", ""]);
     expect(said(host.querySelector(".flow-counts"))).toBe("8 changes under way, 3 need you");
     await open(0);
     expect([...side()!.querySelectorAll(".step-changes h4 a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["4 here", "#/projects/proj-payments?list&step=pr-review"], ["1 needs you", "#/projects/proj-payments?attention&list&step=pr-review"]]);
