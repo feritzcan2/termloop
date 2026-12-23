@@ -34,7 +34,7 @@ export function WorkflowHistory(props: { projectId: string; port: WorkflowPort; 
       if (next) setListed(next);
     });
   };
-  return <section aria-labelledby="workflow-history">
+  return <section className="workflow-history" aria-labelledby="workflow-history">
     <header className="group-head"><h3 id="workflow-history">History</h3></header>
     {listed.kind === "failed" ? <p className="access-error" role="alert">{listed.message}</p> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
@@ -53,7 +53,7 @@ export function WorkflowHistory(props: { projectId: string; port: WorkflowPort; 
               </span>
             </p> : null}
           </div>
-          {active ? <span className="job-fact">Current</span>
+          {active ? <span className="field-hint">Current</span>
             : asking === version.id ? null : <button type="button" className="button quiet small" disabled={busy || !connected} aria-label={`Restore ${cleanLine(version.summary, 200)}`} onClick={() => setAsking(version.id)}>Restore</button>}
         </li>;
       })}

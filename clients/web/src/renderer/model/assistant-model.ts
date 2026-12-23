@@ -6,7 +6,8 @@ import { capitalized } from "./workflow-facts.js";
 export const EXAMPLE_REQUESTS: readonly string[] = [
   "Ask whether tests cover the change. If not, have an agent write them.",
   "Wait for green CI before the review.",
-  "When the review says no, comment on the pull request with what to do.",
+  "When the review says yes, keep watching the pull request until it is merged.",
+  "When the review says no, comment on the pull request.",
 ];
 export const FIRST_WORKFLOW_REQUESTS: readonly string[] = [
   "Propose a first workflow for this repository.",

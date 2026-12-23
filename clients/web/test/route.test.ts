@@ -26,7 +26,7 @@ describe("routes", () => {
   });
 
   it("asks about nothing it does not know", () => {
-    for (const query of ["ask=", "ask=step:", "ask=secret:x", "ask=step:%E0%A4%A"]) expect(parseRoute(`#/projects/p1/workflow?${query}`)).toEqual({ view: "workflow", projectId: "p1" });
+    for (const query of ["ask=", "ask=step:", "ask=secret:x", "ask=job:x", "ask=step:%E0%A4%A"]) expect(parseRoute(`#/projects/p1/workflow?${query}`)).toEqual({ view: "workflow", projectId: "p1" });
   });
 
   it("falls back to the board for an unknown sub-path", () => {

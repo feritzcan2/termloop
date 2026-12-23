@@ -12,7 +12,7 @@
   .workflow-below { min-height: 0; grid-template-rows: minmax(0, 1fr); }
   .workflow-read { overflow-y: auto; }
 }
-.workflow-library .group-head { background: transparent; }
+.workflow-history .group-head { background: transparent; }
 
 /* The flow scrolls sideways inside itself. Its boxes and lines are placed by
    model/workflow-flow.ts. */
@@ -135,34 +135,21 @@
 .facts del { display: block; color: var(--faint-foreground); }
 .facts ins { text-decoration: none; }
 
-/* ---------- Jobs and earlier versions ---------- */
-.job summary { display: grid; grid-template-columns: 4.5rem minmax(9rem, 1fr) 9rem 5rem 6.5rem; align-items: center; gap: 0 .8571rem; min-height: var(--row-height); padding: 0 var(--page-gutter); list-style: none; font-size: var(--text-label); color: var(--foreground); }
-.job summary::-webkit-details-marker { display: none; }
-.job summary:hover { background: var(--surface-hover); }
-.job summary:focus-visible { outline-offset: -2px; }
-.job-kind { display: inline-flex; align-items: center; gap: .4286rem; color: var(--muted-foreground); }
-.job-kind svg { width: 1rem; height: 1rem; }
-.job-name, .job-fact { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.job-fact { font-size: var(--text-caption); color: var(--muted-foreground); }
-.job summary > .job-fact:last-child { text-align: right; }
-.job-text { display: grid; justify-items: start; gap: .7143rem; padding: .1429rem var(--page-gutter) .8571rem calc(var(--page-gutter) + 5.3571rem); color: var(--muted-foreground); }
-.job-text p { max-width: 46rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* ---------- Earlier versions ---------- */
 .version { display: flex; align-items: center; gap: 1rem; padding: .5714rem var(--page-gutter); }
 .version > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .version-ask { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem 1rem; margin-top: .4286rem; }
 .version-ask .step-tools { margin: 0; }
-.workflow-library .access-error { margin: .8571rem var(--page-gutter); }
+.workflow-read > .access-error, .workflow-history .access-error { margin: .8571rem var(--page-gutter); }
 
 @media (max-width: 1240px) { .workflow-below { grid-template-columns: minmax(0, 1fr) 23rem; } }
 @media (max-width: 1100px) {
   .workflow-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
-  /* The conversation comes before the library. */
+  /* The conversation comes before the history. */
   .workflow-read { display: contents; }
-  .workflow-library { order: 1; }
+  .workflow-history { order: 1; }
 }
 @media (max-width: 820px) {
-  .job summary { grid-template-columns: 4.5rem minmax(0, 1fr) auto; }
-  .job summary > .job-fact:nth-child(3), .job summary > .job-fact:nth-child(4) { display: none; }
   .step-panel header { flex-wrap: wrap; padding-block: .5714rem; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: .1429rem; }
   .facts dd + dt, .facts > div:not(:first-child) dt { margin-top: .5rem; }

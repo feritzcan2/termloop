@@ -6,11 +6,10 @@ import { trackedBranches } from "../model/work-model.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { flowCounts } from "../model/workflow-flow.js";
 import { proposedFlow } from "../model/workflow-proposal.js";
-import { routeHref, type WorkflowAsk, type WorkflowSubject } from "../state/route.js";
+import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
-import { JobList } from "./Jobs.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import { WorkflowFlow } from "./WorkflowFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
@@ -24,7 +23,7 @@ export type WorkflowAccess = Readonly<{ port: WorkflowPort | null; admin: boolea
 const RUNNING_POLL_MS = 4_000;
 
 /** What the page reads beside the snapshot, again after each change the
-    server reports. */
+    server reports. The Jobs are read only to tell what a proposal changes. */
 function useWorkflowReads(project: TeamsProjectSnapshot, access: WorkflowAccess) {
   const projectId = project.project.id;
   const port = access.connected ? access.port : null;
@@ -95,7 +94,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   };
   const ask = (about: WorkflowSubject) => { setSubject(about); setFocus((value) => value + 1); };
   const nameOf = ({ kind, id }: WorkflowSubject) => cleanLine(kind === "step" ? playbook?.milestones.find((step) => step.id === id)?.title
-    : (kind === "job" ? known : agents).find((value) => value.id === id)?.name, 120) || null;
+    : agents.find((value) => value.id === id)?.name, 120) || null;
   // Something that is not there (any more) is not asked about.
   const subjectName = subject && nameOf(subject);
 
@@ -127,16 +126,14 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       <div className="workflow-below">
         <div className="workflow-read">
           {panel ? <StepPanel key={selected} {...panel} agents={names} onAsk={asksOf(selected!)} onClose={() => setSelected(null)} /> : null}
+          {jobs.kind === "failed" && (proposal?.content.jobs?.length || proposal?.content.removedJobIds?.length) ? <p className="access-error" role="alert">{jobs.message}</p> : null}
           {proposal ? <ProposalPanel proposal={proposal} base={base} controls={port ? {
             busy: busy || !access.connected,
             onApply: () => run(() => port.apply(project.id, proposal.id), () => setAsCurrent(false)),
             onDiscard: () => run(() => port.discard(project.id, proposal.id)),
             onRedo: () => send(REDO_REQUEST, null),
           } : null} /> : null}
-          <div className="workflow-library">
-            <JobList jobs={jobs} steps={playbook?.milestones ?? []} agents={agents} onAsk={port ? (job) => ask({ kind: "job", id: job.id }) : null} />
-            {port ? <WorkflowHistory projectId={project.id} port={port} connected={access.connected} now={now} changed={playbook?.revision} /> : null}
-          </div>
+          {port ? <WorkflowHistory projectId={project.id} port={port} connected={access.connected} now={now} changed={playbook?.revision} /> : null}
         </div>
         {access.port ? <AssistantChat
           conversation={conversation} error={error} now={now} examples={playbook ? EXAMPLE_REQUESTS : FIRST_WORKFLOW_REQUESTS}
@@ -147,7 +144,10 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             onDropSubject: () => setSubject(null),
             onSend: () => send(text, subjectName ? subject : null, () => { setText(""); setSubject(null); }),
             onCancel: (turnId) => run(() => port.cancel(project.id, turnId)),
-            onSendAgain: (message) => send(message.text, message.subject && nameOf(message.subject) ? message.subject : null),
+            onSendAgain: (message) => {
+              const about = message.subject && isWorkflowSubject(message.subject) ? message.subject : null;
+              send(message.text, about && nameOf(about) ? about : null);
+            },
             onClear: () => run(() => port.clear(project.id)),
           } : null}
         /> : null}

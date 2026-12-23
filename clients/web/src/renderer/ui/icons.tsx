@@ -64,7 +64,7 @@ export function GateIcon(props: { gate: GateKind }) {
   }
 }
 
-export type GlyphName = "overview" | "attention" | "project" | "board" | "list" | "branch" | "commit" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment" | "panel" | "work" | "settings";
+export type GlyphName = "overview" | "attention" | "project" | "board" | "list" | "branch" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment" | "panel" | "work" | "settings";
 
 export function Glyph(props: { name: GlyphName }) {
   const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -81,8 +81,6 @@ export function Glyph(props: { name: GlyphName }) {
       return <svg {...BOX}><path d="M2.2 3.5h9.6M2.2 7h9.6M2.2 10.5h9.6" {...stroke} /></svg>;
     case "branch":
       return <svg {...BOX}><circle cx="4" cy="3.2" r="1.4" {...stroke} /><circle cx="4" cy="10.8" r="1.4" {...stroke} /><circle cx="10" cy="5" r="1.4" {...stroke} /><path d="M4 4.6v4.8M10 6.4c0 2.2-2.4 2.4-6 3" {...stroke} /></svg>;
-    case "commit":
-      return <svg {...BOX}><circle cx="7" cy="7" r="2.2" {...stroke} /><path d="M1.5 7h3.3M9.2 7h3.3" {...stroke} /></svg>;
     case "person":
       return <svg {...BOX}><circle cx="7" cy="5" r="2.3" {...stroke} /><path d="M2.8 12c.5-2.3 2.2-3.5 4.2-3.5s3.7 1.2 4.2 3.5" {...stroke} /></svg>;
     case "clock":

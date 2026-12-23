@@ -7,10 +7,10 @@ export type WorkflowResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok
     things stand when it refused. */
 export type AssistantResult = WorkflowResult<WorkflowAssistantDto> & Readonly<{ standing?: WorkflowAssistantDto }>;
 
-/** The Workflow page. Anyone signed in reads the Jobs and the conversation;
-    the rest is for an admin, and the daemon refuses it for a read-only
-    device. Nothing here edits a workflow: an admin asks the assistant, and
-    applies or discards what it proposes. */
+/** The Workflow page. Anyone signed in reads the conversation, and the Jobs
+    a proposal is compared with; the rest is for an admin, and the daemon
+    refuses it for a read-only device. Nothing here edits a workflow: an
+    admin asks the assistant, and applies or discards what it proposes. */
 export interface WorkflowPort {
   jobs(projectId: string): Promise<WorkflowResult<readonly PlaybookJobDto[]>>;
   assistant(projectId: string): Promise<WorkflowResult<WorkflowAssistantDto>>;

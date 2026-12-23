@@ -10,7 +10,7 @@ import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
     - `#/projects/<projectId>/settings`      the Project's settings
     - `#/projects/<projectId>/workflow`      its steps and where each answer leads
     - `#/projects/<projectId>/workflow?ask=<kind>:<id>`  the same, about to ask
-      the assistant about a step, Job or agent, or for a `new-agent`
+      the assistant about a step or an agent, or for a `new-agent`
     - `#/add-project`                        add a Project (admins only)
     - `#/work`                               work people asked agents for
     - `#/team/agents`                        the server's Team agents
@@ -29,9 +29,14 @@ export type Route =
   | Readonly<{ view: "projectSettings"; projectId: string }>
   | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk }>;
 
-/** What the assistant is asked about. */
-export type WorkflowSubject = Readonly<{ kind: WorkflowAssistantSubjectKind; id: string }>;
+/** What the assistant is asked about. The server also knows a Job as a
+    subject, but no page shows one to ask about. */
+export type WorkflowSubject = Readonly<{ kind: Exclude<WorkflowAssistantSubjectKind, "job">; id: string }>;
 export type WorkflowAsk = WorkflowSubject | "new-agent";
+
+export function isWorkflowSubject(subject: Readonly<{ kind: WorkflowAssistantSubjectKind; id: string }>): subject is WorkflowSubject {
+  return subject.kind !== "job";
+}
 
 export type TeamRoute =
   | Readonly<{ view: "teamAgents" }>
@@ -61,7 +66,7 @@ function decode(segment: string): string | null {
 
 function parseAsk(query: string): WorkflowAsk | null {
   if (query === "ask=new-agent") return "new-agent";
-  const [, kind, raw] = /^ask=(step|teamAgent|job):([^&]+)$/.exec(query) ?? [];
+  const [, kind, raw] = /^ask=(step|teamAgent):([^&]+)$/.exec(query) ?? [];
   const id = raw ? decode(raw) : null;
   return id ? { kind: kind as WorkflowSubject["kind"], id } : null;
 }

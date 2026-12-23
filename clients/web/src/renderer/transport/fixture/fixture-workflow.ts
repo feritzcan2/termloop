@@ -5,14 +5,8 @@ import type { WorkflowSubject } from "../../state/route.js";
 import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../state/workflow.js";
 
 export const FIXTURE_JOBS: readonly PlaybookJobDto[] = [
-  { id: "pr-review", name: "PR review", kind: "ask", builtIn: true, question: "The pull request's change was reviewed at its current head commit and has no blocking defect." },
   { id: "tests-cover-the-change", name: "Tests cover the change?", kind: "ask", builtIn: true, question: "Automated tests cover the behaviour this pull request adds or changes, including its error paths." },
   { id: "write-missing-tests", name: "Write missing tests", kind: "do", builtIn: true, instructions: "Write the tests this pull request is missing.\n\n- Cover the behaviour the pull request adds or changes, its error paths, and any bug it fixes.\n- Follow the way this repository already tests.\n- Change only tests and what they need." },
-  { id: "fix-the-problem", name: "Fix the problem", kind: "do", builtIn: true, instructions: "Fix what the review of this pull request found, in the smallest change that solves it." },
-  { id: "ci-green", name: "CI is green", kind: "wait", builtIn: true, deterministicCheck: { kind: "pullRequestChecksPassing", baseBranch: null } },
-  { id: "pr-merged", name: "PR is merged", kind: "wait", builtIn: true, deterministicCheck: { kind: "pullRequestMerged", baseBranch: null } },
-  { id: "reached-a-branch", name: "Reached a branch", kind: "wait", builtIn: true, deterministicCheck: { kind: "changeReachedBranch", baseBranch: "main" } },
-  { id: "comment-on-the-pull-request", name: "Comment on the pull request", kind: "tell", builtIn: true, text: "{{step}}: {{answer}}." },
   { id: "job-release-note", name: "Release note written", kind: "ask", builtIn: false, question: "A user-visible change has a release note under docs/releases." },
 ];
 
@@ -31,9 +25,9 @@ function draftOf({ routineId: _routine, ...step }: PlaybookMilestoneDto): Playbo
 export function fixtureProposal(playbook: PlaybookDto | null): WorkflowProposalDto {
   const steps = playbook?.milestones.map(draftOf) ?? [];
   const tests: PlaybookMilestoneDraftDto = {
-    id: "tests-cover", title: "Tests cover the change?", gate: "automatic", completeWhen: FIXTURE_JOBS[1]!.question!, whileWaiting: { mode: "off", instructions: "" },
+    id: "tests-cover", title: "Tests cover the change?", gate: "automatic", completeWhen: FIXTURE_JOBS[0]!.question!, whileWaiting: { mode: "off", instructions: "" },
     retryDelaySeconds: 600, approver: null, deterministicCheck: null, agentReport: "off", teamAgentId: "pr-reviewer", checkId: "tests-cover-the-change",
-    fixerTeamAgentId: TEST_WRITER.id, fixerJob: { jobId: "write-missing-tests", name: "Write missing tests", instructions: FIXTURE_JOBS[2]!.instructions! },
+    fixerTeamAgentId: TEST_WRITER.id, fixerJob: { jobId: "write-missing-tests", name: "Write missing tests", instructions: FIXTURE_JOBS[1]!.instructions! },
   };
   return {
     id: "proposal-tests", title: "Ask for tests after the review", state: "open", movedOn: false,
@@ -84,7 +78,7 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     versions.set(playbook.projectId, list);
   };
   const subjectOf = (subject: WorkflowSubject, projectId: string) => ({
-    ...subject, name: playbookOf(projectId)?.milestones.find((step) => step.id === subject.id)?.title ?? FIXTURE_JOBS.find((job) => job.id === subject.id)?.name ?? subject.id,
+    ...subject, name: playbookOf(projectId)?.milestones.find((step) => step.id === subject.id)?.title ?? subject.id,
   });
   const answer = (projectId: string, turnId: string) => {
     const current = talk(projectId);

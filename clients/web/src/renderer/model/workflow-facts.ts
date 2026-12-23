@@ -50,7 +50,8 @@ export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number,
     ...optional(yes !== null, { label: "Comments on yes", text: cleanText(yes, 2_100), quoted: true }),
     { label: "If yes", text: leadsTo(steps, yesTarget(steps, index)) },
     ...optional(fixer, { label: "Does on no", text: `${fixer}: ${cleanLine(step.fixerJob?.name, 80) || "Fix the problem"}, then it is asked again` }),
-    ...optional(fixer && step.fixerJob, { label: "Told to", text: cleanText(step.fixerJob?.instructions, TEXT_MAX), quoted: true }),
+    ...optional(fixer, step.fixerJob ? { label: "Told to", text: cleanText(step.fixerJob.instructions, TEXT_MAX), quoted: true }
+      : { label: "Told to", text: "Resolve what the answering agent reported, and nothing else" }),
     ...optional(no !== null, { label: fixer ? "Comments if not fixed" : "Comments on no", text: cleanText(no, 2_100), quoted: true }),
     { label: fixer ? "If not fixed" : "If no", text: leadsTo(steps, noTarget(steps, index)) },
     ...optional(step.keepWatching, { label: "Keeps watching", text: "Comes back here if CI fails, a conflict appears or a reviewer objects before the merge" }),
@@ -75,22 +76,17 @@ function duration(seconds: number): string {
   return `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
-export const JOB_KINDS: Record<PlaybookJobKind, Readonly<{ word: string; hint: string }>> = {
-  ask: { word: "Ask", hint: "An agent answers a question. It changes nothing." },
-  do: { word: "Do", hint: "An agent changes the pull request after a no." },
-  wait: { word: "Wait", hint: "TermLoop reads the answer itself, no agent." },
-  tell: { word: "Tell", hint: "TermLoop comments on the pull request." },
-};
+const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell" };
 
 /** What a Job says, in its own words. */
-export function jobText(job: PlaybookJobDto): string {
+function jobText(job: PlaybookJobDto): string {
   if (job.kind === "wait" && job.deterministicCheck) return `${deterministicCheckLabel(job.deterministicCheck)}.`;
   return cleanText(job.question ?? job.instructions ?? job.text, TEXT_MAX);
 }
 
 export function jobFacts(job: PlaybookJobDto, agents: NamedAgents): Fact[] {
   return [
-    { label: "Kind", text: JOB_KINDS[job.kind].word },
+    { label: "Kind", text: JOB_KINDS[job.kind] },
     { label: job.kind === "ask" ? "Question" : job.kind === "wait" ? "Reads" : job.kind === "tell" ? "Comment" : "Told to", text: jobText(job), quoted: true },
     ...optional(job.teamAgentId, { label: "Agent", text: agentName(job.teamAgentId ?? "", agents) }),
   ];

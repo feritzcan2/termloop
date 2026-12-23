@@ -144,15 +144,30 @@ describe("the flow", () => {
     for (const text of ["Ask to change this", "Send", "Apply", "Discard", "Clear"]) expect(button(text)).toBeUndefined();
     expect(host.querySelector("textarea")).toBeNull();
     expect(chat().textContent).toContain("Only an admin can ask for changes.");
-    expect(host.textContent).toContain("Release note written");
+    expect(host.querySelector(".chat-start")).toBeNull();
   });
 
-  it("lists every Job with its kind and where it comes from", async () => {
-    await show();
-    const rows = [...host.querySelectorAll(".workflow-library li")].map((row) => row.textContent!);
-    expect(rows.find((row) => row.includes("Write missing tests"))).toMatch(/Do.*Built in/s);
-    expect(rows.find((row) => row.includes("CI is green"))).toMatch(/Wait.*No agent.*Built in/s);
-    expect(rows.find((row) => row.includes("Release note written"))).toMatch(/Ask.*This Project/s);
+  it("shows all of what a step asks and tells its fixer, and what a fixer without a task of its own does", async () => {
+    const long = `Write tests.\n${"- One more rule.\n".repeat(300)}The end.`;
+    const [first, ...rest] = MOBILE.playbook!.milestones;
+    const step = { ...first!, completeWhen: `${"x".repeat(9_000)} asked` };
+    await show({ project: MOBILE, playbook: { ...MOBILE.playbook!, milestones: [{ ...step, fixerJob: { name: "Write tests", instructions: long } }, ...rest] } });
+    await open(0);
+    const facts = () => new Map([...host.querySelectorAll(".step-panel .facts > div")].map((fact) => [fact.querySelector("dt")!.textContent, fact.querySelector("dd")!.textContent]));
+    expect(facts().get("Question")).toBe(step.completeWhen);
+    expect(facts().get("Told to")).toBe(long);
+    await show({ project: MOBILE });
+    expect(facts().get("Told to")).toBe("Resolve what the answering agent reported, and nothing else");
+  });
+
+  it("lists no Jobs, and says so when a proposal's Jobs cannot be compared", async () => {
+    const jobs: WorkflowPort["jobs"] = async () => ({ ok: false, message: "Reading the Jobs failed." });
+    await show({ port: { jobs } });
+    expect(host.textContent).not.toContain("Jobs");
+    await act(async () => root.render(null));
+    const proposal: WorkflowProposalDto = { ...fixtureProposal(PAYMENTS.playbook), content: { removedJobIds: ["job-release-note"] } };
+    await show({ port: { jobs, assistant: async () => ({ ok: true, value: { projectId: "proj-payments", messages: [], proposal } }) } });
+    expect(host.querySelector(".workflow-read [role=alert]")!.textContent).toBe("Reading the Jobs failed.");
   });
 });
 
@@ -211,11 +226,18 @@ describe("the conversation", () => {
   const asked = { id: "m1", author: "admin" as const, text: "Add <b>CI</b>", sentAtEpochMs: NOW };
   const standing = (turn: WorkflowAssistantDto["turn"] | null, more: Partial<WorkflowAssistantDto> = {}): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-payments", messages: [asked], ...(turn ? { turn } : {}), ...more } }) });
 
-  it("starts with examples that only fill the box", async () => {
-    await show();
+  it("starts with examples that only fill the box and focus it", async () => {
+    const sent: string[] = [];
+    await show({ port: { send: async (_project, text) => { sent.push(text); return { ok: false, message: "" }; } } });
+    expect(chat().querySelectorAll(".chat-start button")).toHaveLength(4);
     await press(button("Wait for green CI before the review."));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
     expect(box().value).toBe("Wait for green CI before the review.");
-    expect(chat().querySelectorAll(".message")).toHaveLength(0);
+    expect(document.activeElement).toBe(box());
+    expect(sent).toEqual([]);
+    await act(async () => root.render(null));
+    await show({ port: standing(null) });
+    expect(chat().querySelector(".chat-start")).toBeNull();
     await show({ playbook: null });
     expect(host.textContent).toContain("No workflow yet. Ask the assistant for a first one.");
   });
