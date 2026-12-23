@@ -1,189 +1,130 @@
-/* ---------- A Project's workflow ---------- */
-.workflow { flex: 1 0 auto; display: grid; grid-template: auto 1fr / minmax(0, 1fr); }
-.workflow-flow { padding: var(--space-3) var(--page-gutter) var(--space-3); min-width: 0; border-bottom: 1px solid var(--border); }
-.workflow-none { padding: var(--space-6) var(--page-gutter); color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
-.workflow-below { display: grid; grid-template: 1fr / minmax(0, 1fr) 27rem; min-width: 0; }
-.workflow-read { min-width: 0; border-right: 1px solid var(--border); }
-/* The message box stays in view while what is beside it is read. */
-@media (min-width: 1101px) {
-  .workflow-below > .chat { position: sticky; top: var(--bar-height); align-self: start; }
-  .workflow-below .chat-log { max-height: min(30rem, 50vh); }
-}
-.workflow-history .group-head { background: transparent; }
+/* ---------- A Project's workflow ----------
+   The canvas takes the page's height; the line to ask in stays below it. */
+.workflow { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 36rem; }
+main > .workflow { flex: 1 1 0; }
+.workflow-stage { position: relative; flex: 1 1 0; display: flex; min-height: 0; }
+.workflow-foot { position: relative; flex: none; padding: var(--space-3) var(--page-gutter); border-top: 1px solid var(--border); background: var(--page-canvas); }
+.workflow-none { flex: 1; padding: var(--space-6) var(--page-gutter); color: var(--muted-foreground); }
+.workflow-none > * + * { margin-top: var(--space-2); }
 .flow-counts { color: var(--muted-foreground); white-space: nowrap; }
 .flow-counts a { color: var(--warning-text); }
-/* The way to the page needs the room. */
-@media (max-width: 640px) { .flow-counts span { display: none; } }
-.flow-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2857rem 1rem; min-height: var(--control-height); color: var(--muted-foreground); }
-.path-facts { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .2857rem 1rem; padding-bottom: .4286rem; }
-.path-facts .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); transform: translateY(-.1429rem); }
-.path-facts .spinner { display: inline-block; width: 1rem; height: 1rem; margin-right: .5rem; vertical-align: -.1429rem; }
-.path-mismatch { color: var(--foreground); }
-.workflow-none .path-facts { padding: .7143rem 0 0; }
+.flow-zoom { display: inline-flex; gap: .4286rem; }
+.flow-zoom .button:has(svg) { width: var(--control-height); padding: 0; justify-content: center; }
 
-/* ---------- The flow as branches ----------
-   Everything on it is placed by model/workflow-flow.ts, which counts the
-   lines of every text: a text here is set in 1.2857rem lines, in the sizes
-   and paddings the model knows. */
-.flow-frame { position: relative; }
-.flow { position: relative; overflow-x: auto; overflow-y: hidden; }
-/* Always shown, so a flow that happens to end between two steps still says
-   that it goes on. */
-.flow::-webkit-scrollbar { height: .4286rem; }
-.flow::-webkit-scrollbar-thumb { border-radius: var(--radius-full); background: var(--border-strong); }
-.flow-canvas { position: relative; }
-.flow-steps, .flow-list ol, .flow-rows, .step-release ul, .flow-popover ul { list-style: none; margin: 0; padding: 0; }
-.tone-pull { --lane: var(--branch-pull); }
-.tone-first { --lane: var(--branch-first); }
-.tone-next { --lane: var(--branch-next); }
-
-.flow-lines { position: absolute; inset: 0; pointer-events: none; }
-.flow-lines svg { display: block; }
-.flow-line { fill: none; stroke: var(--lane); stroke-width: 2.5; stroke-linecap: round; }
-.flow-line.lane { stroke-width: 2; opacity: .3; }
-.flow-line.dotted { stroke-dasharray: .1 7; stroke-width: 3; }
-.flow-line.passed { opacity: .35; }
-/* What leaves the way: thinner, and never in a branch's colour. */
-.flow-stem { fill: none; stroke: var(--stem); stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-.flow-frame { --stem: color-mix(in srgb, var(--status-pending) 70%, var(--page-canvas)); }
-.flow-word { font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: 1.2857rem; white-space: nowrap; color: var(--muted-foreground); }
-.flow-word.yes { color: var(--status-passed); }
-.flow-lines .flow-word { position: absolute; transform: translate(-50%, -50%); }
-
-.flow-lane { position: absolute; width: 7.4286rem; transform: translateY(-1.2857rem); line-height: 1.2857rem; }
-.flow-lane strong, .flow-lane span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-lane strong { font-weight: var(--weight-strong); }
-.flow-lane span { font-size: var(--text-caption); color: var(--muted-foreground); }
-.flow-lane.branch { transform: translateY(-50%); }
-
-.flow-card { position: relative; padding: .7143rem .7857rem; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-xl); }
-.flow-canvas :is(.flow-card, .flow-no, .flow-jump, .flow-wait, .flow-station, .flow-action, .flow-done) { position: absolute; }
-.flow-card:hover { background: var(--surface-hover); }
-.flow-card.selected { border-color: var(--foreground); outline: 1px solid var(--foreground); }
-.flow-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-.flow-card-head { display: flex; align-items: flex-start; gap: .7143rem; min-height: 2.5714rem; }
-.flow-card-head > div { min-width: 0; flex: 1; }
-.flow-card h3 { font-size: var(--text-label); line-height: 1.2857rem; }
-.flow-open, .flow-no, .flow-jump, .flow-station-title, .flow-action strong, .flow-action-by { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.flow-open { width: 100%; padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-strong); line-height: 1.2857rem; text-align: left; color: var(--foreground); cursor: pointer; }
-.flow-by { display: flex; align-items: center; gap: .3571rem; min-width: 0; font-size: var(--text-caption); line-height: 1.2857rem; color: var(--muted-foreground); }
-.flow-by > span:not(.kind-mark, .visually-hidden) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-card-head > .kind-mark { margin-top: .2143rem; width: 2.1429rem; height: 2.1429rem; border: 0; border-radius: var(--radius-lg); background: var(--surface-selected); }
-.flow-card-head > .kind-mark svg { width: 1.2143rem; height: 1.2143rem; }
-.flow-card-head > .kind-mark.kind-human { border-radius: 50%; }
-.flow-by .kind-mark { width: 1rem; height: 1rem; }
-.flow-by .kind-mark svg { width: .8571rem; height: .8571rem; }
-/* How many changes stand here, and the few that are named. */
-.flow-foot { position: relative; margin: .4286rem -.7857rem 0; padding: .4286rem .7857rem 0; border-top: 1px solid var(--border); pointer-events: none; }
-.flow-foot a { pointer-events: auto; }
-.flow-count { display: flex; flex-wrap: wrap; column-gap: .7143rem; font-size: var(--text-caption); line-height: 1.2857rem; font-variant-numeric: tabular-nums; }
-.flow-count a { white-space: nowrap; color: var(--muted-foreground); }
-.flow-count a.needs { font-weight: var(--weight-medium); color: var(--warning-text); }
-.flow-change { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); line-height: 1.2857rem; color: var(--muted-foreground); }
-.flow-change .status-dot { display: inline-block; margin-right: .4286rem; transform: translateY(-.0714rem); }
-.flow-change.busy .status-dot { background: var(--branch-pull); }
-.flow-change.needs .status-dot { background: var(--status-waiting); }
-.flow-change-id { margin-right: .1429rem; color: var(--foreground); font-variant-numeric: tabular-nums; }
-
-/* A part of the way, not a step. */
-.flow-check { background: var(--page-canvas); border-color: var(--border-strong); }
-.flow-check .flow-open { font-weight: var(--weight-medium); }
-.flow-check .kind-mark { color: var(--muted-foreground); }
-.flow-check.belongs { border-color: var(--muted-foreground); }
-.flow-unmatched { flex-basis: 100%; max-width: 60rem; color: var(--foreground); }
+/* Only what a person has to look at; how changes travel is in the details. */
+.flow-notices { flex: none; display: grid; gap: .2857rem; padding: .5714rem var(--page-gutter); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.path-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .2857rem 1rem; }
+.flow-notices .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); transform: translateY(-.1429rem); }
+.flow-notices .spinner { display: inline-block; width: 1rem; height: 1rem; margin-right: .5rem; vertical-align: -.1429rem; }
+.flow-notices del { color: var(--faint-foreground); }
 .flow-unmatched .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); }
+.workflow-none .flow-notices { padding-inline: 0; border: 0; }
 
-.flow-no, .flow-jump { font-size: var(--text-caption); line-height: 1.2857rem; color: var(--muted-foreground); }
-.flow-no .no { font-weight: var(--weight-medium); color: var(--danger-text); }
-.flow-no.fresh { color: var(--foreground); }
+/* ---------- The flow ----------
+   Everything on the canvas is placed by model/flow-layout.ts, which counts
+   the lines of every text: 18 units for a name, 17 for what is below it, in
+   the sizes and paddings the model knows. */
+.flow { flex: 1; min-width: 0; display: flex; overflow: auto; cursor: grab; touch-action: pan-x pan-y; background: var(--flow-canvas) radial-gradient(var(--flow-dot) 1px, transparent 1.2px) 0 0 / 1.4286rem 1.4286rem local; }
+.flow.dragged { cursor: grabbing; user-select: none; }
+.flow-world { position: relative; flex: none; margin: auto; }
+.flow-world :is(.flow-zone, .flow-node, .flow-label, .flow-tool, .flow-tool-name, .flow-port, .flow-joint, .flow-word, .flow-plus, .flow-again, .flow-stop, .flow-lines) { position: absolute; }
+.flow-steps { list-style: none; margin: 0; padding: 0; }
+.flow-zone { border: 1px solid var(--lane); border-radius: 1rem; background: color-mix(in srgb, var(--lane) 6%, transparent); }
+.flow-zone > strong { display: block; padding: .6429rem 1rem 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: var(--weight-strong); line-height: 1.4286rem; color: var(--lane); }
+.flow-zone.tone-pull { --lane: var(--branch-pull); }
+.flow-zone.tone-first { --lane: var(--branch-first); }
+.flow-zone.tone-next { --lane: var(--branch-next); }
+.flow-mark { display: block; overflow: visible; flex: none; width: 1.7143rem; height: 1.7143rem; }
 
-/* Where a change comes onto a branch. */
-.flow-station { display: block; padding: 0; border: 0; border-radius: var(--radius-md); background: none; font: inherit; text-align: right; color: var(--foreground); cursor: pointer; }
-.flow-canvas .flow-station { z-index: 1; }
-.flow-canvas :is(.flow-node, .flow-station-name) { position: absolute; }
-.flow-node { width: 1rem; height: 1rem; border: 3px solid var(--lane); border-radius: 50%; background: var(--page-canvas); }
-.flow-canvas .flow-node { transform: translate(-50%, -50%); }
-.flow-station-title { font-size: var(--text-label); font-weight: var(--weight-strong); line-height: 1.2857rem; }
-.flow-station:hover .flow-station-title { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
-.flow-station.selected .flow-node { background: var(--lane); outline: 1px solid var(--foreground); outline-offset: 2px; }
-.flow-station.selected .flow-station-title { text-decoration: underline; text-underline-offset: .2143rem; }
-.flow-station:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The edge says how it stands with the changes there. */
+.flow-node {
+  display: flex; align-items: center; justify-content: center; gap: .8571rem; padding: 0 .7143rem; font: inherit; text-align: left; color: var(--foreground);
+  background: var(--flow-card); border: 2px solid var(--edge); border-radius: .7143rem; cursor: pointer; scroll-margin: 2.8571rem 5.7143rem; --edge: var(--flow-good);
+}
+.flow-node.tone-needs { --edge: var(--flow-needs); }
+.flow-node.tone-no { --edge: var(--flow-no); }
+.flow-node:hover:not(.done) { box-shadow: 0 0 0 4px var(--flow-halo); }
+.flow-node.selected { box-shadow: 0 0 0 4px color-mix(in srgb, var(--edge) 38%, var(--flow-canvas)); }
+.flow-node:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: .7143rem; }
+.flow-node > .flow-mark { width: 2.4286rem; height: 2.4286rem; }
+.flow-world .flow-node.start { border-radius: 2.8571rem .7143rem .7143rem 2.8571rem; }
+.flow-world .flow-node:is(.start, .small) > .flow-mark { width: 2.8571rem; height: 2.8571rem; }
+.flow-node.item { gap: .7143rem; }
+.flow-node:is(.item, .own) > .flow-mark { width: 1.8571rem; height: 1.8571rem; }
+.flow-node.done { cursor: inherit; padding: 0; }
+.flow-node.done > .flow-mark { width: 1.7143rem; height: 1.7143rem; }
+.flow-text { display: block; min-width: 0; font-size: 1rem; }
+.flow-text strong, .flow-text small { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.flow-text strong { font-weight: var(--weight-strong); line-height: 1.2857rem; }
+.flow-text small, .flow-label > a { font-size: .9286rem; font-weight: 400; line-height: 1.2143rem; color: var(--muted-foreground); }
+.flow-label { display: block; text-align: center; text-wrap: balance; }
+.flow-label.right { text-align: left; }
+.flow-label.left { text-align: right; }
+.flow-label > a { display: block; }
+.flow-badge { position: absolute; right: -.6429rem; top: -.7143rem; min-width: 1.5714rem; height: 1.5714rem; padding: 0 .4286rem; border-radius: .7857rem; background: var(--edge); color: var(--flow-card); font-size: .9286rem; font-weight: var(--weight-strong); line-height: 1.5714rem; text-align: center; font-variant-numeric: tabular-nums; }
+.flow-working { position: absolute; left: -.3571rem; top: -.3571rem; width: .7143rem; height: .7143rem; border-radius: 50%; background: var(--status-evaluating); box-shadow: 0 0 0 2px var(--flow-card); animation: kind-working 1.6s ease-in-out infinite; }
 
-.flow-wait { display: grid; gap: .2857rem; align-content: start; font-size: var(--text-caption); line-height: 1.2857rem; }
-.flow-release a { color: var(--foreground); }
-.flow-release p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.flow-release .flow-release-detail { white-space: normal; color: var(--muted-foreground); }
+.flow-tools { cursor: pointer; }
+.flow-tool { display: grid; place-items: center; border: 2px solid var(--flow-firm); border-radius: 50%; background: var(--flow-card); }
+.flow-tool .flow-mark { width: 47%; height: 47%; }
+.flow-more { font-size: 1rem; font-weight: var(--weight-strong); }
+.flow-tool-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: .9286rem; line-height: 1.2143rem; text-align: center; color: var(--muted-foreground); }
 
-/* Something done beside the way: a tile on a stem, never a box, so it does
-   not read as a step the change waits at. */
-.flow-action { display: flex; align-items: flex-start; gap: .5714rem; padding: 0; border: 0; border-radius: var(--radius-lg); background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; }
-.flow-tile { flex: none; display: grid; place-items: center; width: 1.8571rem; height: 1.8571rem; margin-top: .3571rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--muted-foreground); }
-.flow-tile svg { width: 1rem; height: 1rem; }
-.flow-action-text { min-width: 0; font-size: var(--text-caption); line-height: 1.2857rem; }
-.flow-action strong { font-weight: var(--weight-medium); }
-.flow-action-by { color: var(--muted-foreground); }
-.flow-action:hover .flow-tile { border-color: var(--muted-foreground); color: var(--foreground); }
-.flow-action:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.flow-lines { left: 0; top: 0; pointer-events: none; }
+.flow-line { fill: none; stroke: var(--way); stroke-width: 2; --way: var(--flow-good); }
+.flow-line.no { --way: var(--flow-no); }
+.flow-line.tool { --way: var(--flow-firm); stroke-dasharray: 5 5; }
+.flow-line:is(.return, .back, .fresh) { stroke-dasharray: 6 5; }
+.flow-line.gone { --way: var(--flow-firm); stroke-dasharray: 2 5; }
+.flow-line .tip { fill: var(--way); stroke: none; }
+.flow-port { width: 1rem; height: 1rem; border: 2px solid var(--flow-card); border-radius: 50%; background: var(--flow-good); transform: translate(-50%, -50%); }
+.flow-port.no { background: var(--flow-no); }
+.flow-joint { width: .7857rem; height: .7857rem; background: var(--flow-firm); transform: translate(-50%, -50%) rotate(45deg); }
+.flow-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9286rem; line-height: 1.1429rem; color: var(--flow-good-text); }
+.flow-word.no { color: var(--danger-text); }
+.flow-word:is(.waiting, .end) { color: var(--muted-foreground); }
+.flow-plus { display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; padding: 0; border: 1.5px solid var(--flow-no); border-radius: var(--radius-md); background: var(--flow-card); color: var(--flow-no); cursor: pointer; }
+.flow-plus:hover { background: var(--flow-halo); }
+:is(.flow-plus, .flow-again) svg { width: 1rem; height: 1rem; }
+.flow-again { display: grid; place-items: center; color: var(--flow-no); }
+.flow-stop { display: grid; place-items: center; border: 2px solid var(--flow-no); border-radius: 50%; background: var(--flow-card); color: var(--flow-no); }
 
-.flow-done { display: grid; justify-items: center; font-size: var(--text-caption); line-height: 1.2857rem; }
-.flow-canvas .flow-done { transform: translateX(-50%); }
-.flow-done strong { font-weight: 400; color: var(--muted-foreground); }
-.flow-done a { color: var(--foreground); }
-.flow-done-mark { display: grid; place-items: center; width: 1.8571rem; height: 1.8571rem; margin-bottom: .1429rem; border-radius: 50%; background: var(--status-passed); color: var(--page-canvas); }
-.flow-done-mark svg { width: 1.1429rem; height: 1.1429rem; }
-
-/* ---------- Adding a step ---------- */
-.flow-add { display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--page-canvas); color: var(--muted-foreground); cursor: pointer; }
-.flow-canvas .flow-add { position: absolute; z-index: 1; transform: translate(-50%, -50%); }
-.flow-add svg { width: 1rem; height: 1rem; }
-.flow-add:is(:hover, [aria-expanded="true"]) { border-color: var(--foreground); color: var(--foreground); }
-.flow-add:focus-visible { border-radius: 50%; }
-.flow-popover { width: 24rem; max-width: 100%; padding: .5714rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--surface); }
-.flow-frame .flow-popover { position: absolute; z-index: 5; }
-.flow-popover-title, .flow-popover-note { padding: .4286rem .5714rem; font-size: var(--text-caption); color: var(--muted-foreground); }
-.flow-popover ul { max-height: 24rem; overflow-y: auto; }
-.flow-popover button { display: grid; width: 100%; padding: .5714rem; border: 0; border-radius: var(--radius-md); background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; }
-.flow-popover button:hover { background: var(--surface-selected); }
-.flow-popover button:focus-visible { outline-offset: -2px; border-radius: var(--radius-md); }
-.flow-popover strong { font-weight: var(--weight-strong); }
-.flow-popover button span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--text-caption); color: var(--muted-foreground); }
-.flow-popover .flow-popover-else { position: relative; margin-top: .5714rem; color: var(--link); }
-.flow-popover-else::before { content: ""; position: absolute; inset: -.2857rem 0 auto; border-top: 1px solid var(--border); }
+/* What a proposal does: a word at it, a dashed edge for what is new, and a
+   dotted, struck one for what goes. */
+.mark-word { flex: none; display: inline-flex; gap: .25rem; font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1.5; color: var(--foreground); white-space: nowrap; }
+.mark-word.is-added > span { color: var(--status-passed); }
+.mark-word.is-changed > span { color: var(--warning-text); }
+.mark-word.is-removed > span { color: var(--status-blocked); }
+.flow-text .mark-word { font-size: .9286rem; line-height: 1.2857rem; }
+.flow-tag { position: absolute; left: .7143rem; top: -.8571rem; padding: 0 .4286rem; border-radius: var(--radius-sm); background: var(--flow-card); line-height: 1.2857rem; box-shadow: 0 0 0 1px var(--flow-firm); }
+.flow-tag .mark-word { font-size: .9286rem; line-height: 1.4286rem; }
+.flow-node.is-added { border-style: dashed; }
+.flow-node.is-removed { border-style: dotted; border-color: var(--flow-firm); color: var(--muted-foreground); }
+.flow-node.is-removed > .flow-mark { opacity: .5; }
+:is(.flow-node, .flow-label).is-removed .flow-text strong { text-decoration: line-through; color: var(--muted-foreground); }
 
 /* ---------- The same for a phone ---------- */
-.flow-list { padding: .5714rem 0 var(--space-4); --stem: var(--border-strong); }
-.flow-stretch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .5714rem; padding: 0 0 .8571rem 1.7143rem; }
-.flow-stretch::before { content: ""; position: absolute; top: 0; bottom: 0; left: .5rem; border-left: 2.5px solid var(--lane); }
-.flow-stretch.dotted::before { border-left-style: dotted; }
-.flow-stretch:has(> .flow-list-start)::before { top: .5rem; }
-.flow-list-start { position: relative; overflow-wrap: anywhere; font-size: var(--text-caption); line-height: 1.2857rem; }
-.flow-list-start strong { font-weight: var(--weight-strong); }
-.flow-list-start span { color: var(--muted-foreground); }
-.flow-list .flow-card { width: 100%; }
-.flow-list .flow-station { position: relative; text-align: left; }
-.flow-list .flow-node { position: absolute; top: .1429rem; left: calc(-1.7143rem + .5rem + 1.25px - .5rem); }
-.flow-list .flow-station-name { display: block; }
-.flow-station-branch { display: block; font-size: var(--text-caption); line-height: 1.2857rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.flow-list-no { display: flex; align-items: center; gap: .3571rem; padding-left: .7857rem; }
-.flow-list :is(.flow-no, .flow-jump) { display: block; }
-.flow-list-no svg { flex: none; width: .8571rem; height: .8571rem; color: var(--muted-foreground); }
-.flow-list-actions { display: grid; gap: .4286rem; }
-/* A short stem from the line to each. */
-.flow-list-actions .flow-action { position: relative; }
-.flow-list-actions .flow-action::before { content: ""; position: absolute; top: 1.2857rem; left: -1.1429rem; width: 1.1429rem; border-top: 1px solid var(--status-pending); }
-.flow-list-no + .flow-list-actions { padding-left: .7857rem; }
-.flow-list-no + .flow-list-actions .flow-action::before { display: none; }
-.flow-list .flow-add { position: absolute; left: calc(.5rem + 1.25px); bottom: .7143rem; transform: translate(-50%, 0); }
-.flow-stretch:has(> .flow-add) { padding-bottom: 3.1429rem; }
-.flow-stretch > .flow-word.yes:has(+ .flow-add) { position: absolute; left: 1.7143rem; bottom: .9286rem; }
-/* It opens below the + it belongs to. */
-.flow-stretch:has(> .flow-popover) .flow-add { position: relative; left: calc(-1.2143rem + 1.25px); bottom: 0; }
-.flow-stretch:has(> .flow-popover) { padding-bottom: 1.1429rem; }
-.flow-stretch:has(> .flow-popover) > .flow-word.yes { position: static; }
-.flow-list .flow-popover { width: 100%; }
-.flow-list .flow-done { justify-items: start; justify-content: start; grid-template-columns: auto auto auto; align-items: center; gap: .5714rem; margin-left: -.375rem; }
+.flow-list { flex: 1; min-width: 0; display: grid; gap: .8571rem; padding: var(--space-3) var(--page-gutter); background: var(--flow-canvas); }
+.flow-list .flow-zone { min-width: 0; padding-bottom: 1.1429rem; }
+.flow-list .flow-steps, .flow-list .flow-zone > .flow-node { margin: .8571rem 1rem 0; }
+.flow-list .flow-steps { display: grid; gap: 1.1429rem; }
+.flow-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5714rem; }
+.flow-list .flow-node { position: relative; width: 100%; min-height: 4rem; padding: .5714rem .8571rem; justify-content: flex-start; }
+.flow-list .flow-zone > .flow-node { width: calc(100% - 2rem); }
+.flow-list .flow-node.start { border-radius: 2rem .7143rem .7143rem 2rem; padding-left: 1.1429rem; }
+.flow-list .flow-text { flex: 1; }
+.flow-list-tools { flex: none; display: flex; gap: .4286rem; color: var(--muted-foreground); }
+.flow-list-tools .flow-mark { width: 1.2857rem; height: 1.2857rem; }
+.flow-list-tools .flow-more { font-size: .9286rem; }
+.flow-list-item { margin-left: 1.1429rem; padding-left: .8571rem; border-left: 2px solid var(--flow-good); }
+.flow-list-item.no { border-color: var(--flow-no); }
+.flow-list .flow-node.item { min-height: 3.4286rem; }
+.flow-exit { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem; min-height: 1.7143rem; padding-left: 1.1429rem; font-size: .9286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.flow-exit .flow-plus { margin-left: auto; width: 2.2857rem; height: 2.2857rem; }
+.flow-list-done { display: flex; align-items: center; gap: .5714rem; padding: 0 1rem; font-size: 1rem; }
+.flow-list-done .flow-mark { color: var(--flow-good); }
 
-/* The mark of who answers a step, also outside the flow. */
+/* The mark of who answers a step, on a change's page. */
 .kind-badge { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-micro); font-weight: var(--weight-medium); color: var(--muted-foreground); white-space: nowrap; }
 .kind-mark { position: relative; flex: none; display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; color: var(--muted-foreground); }
 .kind-mark svg { width: 1rem; height: 1rem; }
@@ -193,43 +134,51 @@
 .kind-mark.working::after { content: ""; position: absolute; right: -.15rem; top: -.1rem; width: .45rem; height: .45rem; border-radius: 50%; background: var(--status-evaluating); animation: kind-working 1.6s ease-in-out infinite; }
 @keyframes kind-working { 50% { opacity: .35; } }
 
-/* What a proposal does, on the flow: a word on the step, the edge, and the
-   weight of the line. */
-.mark-word { flex: none; display: inline-flex; gap: .25rem; font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1.5; color: var(--foreground); white-space: nowrap; }
-.mark-word.is-added > span { color: var(--status-passed); }
-.mark-word.is-changed > span { color: var(--warning-text); }
-.mark-word.is-removed > span { color: var(--status-blocked); }
-.flow-canvas .mark-word, .flow-list .mark-word { line-height: 1.2857rem; }
-.flow-card.is-added { border-color: var(--status-passed); }
-.flow-card.is-changed { border-color: var(--status-waiting); }
-.flow-card.is-removed { border: 1px dashed var(--status-blocked); background: var(--page-canvas); }
-:is(.flow-card, .flow-station, .flow-action).is-removed :is(.flow-open, .flow-station-title, strong) { text-decoration: line-through; color: var(--muted-foreground); }
-.flow-station.is-removed .flow-node { border-style: dotted; border-color: var(--status-blocked); }
-.flow-action.is-added .flow-tile { border-color: var(--status-passed); }
-.flow-action.is-changed .flow-tile { border-color: var(--status-waiting); }
-.flow-action.is-removed .flow-tile { border: 1px dashed var(--status-blocked); }
-.flow-line.fresh { stroke: var(--status-passed); stroke-width: 3.5; }
-.flow-line.gone { stroke: var(--status-pending); stroke-width: 2; stroke-dasharray: 2 5; }
-.flow-lines .fresh > .flow-stem { stroke: var(--status-passed); }
 
-/* ---------- One step, to read ---------- */
-.step-panel { padding: var(--space-4) var(--page-gutter) var(--space-5); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-.step-panel header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: var(--control-height); }
-.step-panel h3 { min-width: 0; font-size: var(--text-title); font-weight: var(--weight-strong); line-height: 1.3; }
-.step-panel h3:focus { outline: none; }
-.step-note { max-width: 46rem; margin-top: .4286rem; color: var(--muted-foreground); }
-.step-story { max-width: 46rem; margin-top: .7143rem; font-size: 1.0714rem; line-height: 1.6; }
-.step-told { max-width: 46rem; margin-top: 1.1429rem; }
-.step-told h4 { margin-bottom: .2857rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); }
-.step-told p { white-space: pre-wrap; }
-.step-release { max-width: 46rem; margin-top: 1.1429rem; }
+/* ---------- Beside the flow, to read ---------- */
+.workflow-side { flex: none; width: 23.5714rem; max-width: 60%; overflow-y: auto; padding: var(--space-4) 1.2857rem var(--space-5); border-left: 1px solid var(--border); background: var(--page-canvas); overflow-wrap: anywhere; }
+.workflow-side > header { display: flex; align-items: flex-start; gap: .8571rem; }
+.workflow-side h3 { flex: 1; min-width: 0; padding-top: .2857rem; font-size: 1.1429rem; font-weight: var(--weight-strong); line-height: 1.4286rem; }
+.workflow-side h3:focus { outline: none; }
+.step-panel > * + *, .path-story > * + * { margin-top: var(--space-4); }
+.step-panel, .path-story { margin-top: .2857rem; }
+.step-story, .step-note { color: var(--muted-foreground); }
+.step-exits { display: grid; gap: .5714rem; margin-bottom: 0; }
+.step-exits dt { font-weight: var(--weight-strong); color: var(--muted-foreground); }
+.step-exits .yes dt { color: var(--flow-good-text); }
+.step-exits .no dt { color: var(--danger-text); }
+.step-exits dd { margin: 0; }
+.step-changes h4 { display: flex; gap: .7143rem; font-weight: 400; }
+.step-changes h4 a { color: var(--muted-foreground); }
+.step-changes h4 a.needs { color: var(--warning-text); }
+.step-changes ul, .step-release ul, .step-add ul { list-style: none; margin: 0; padding: 0; }
+.step-changes li { padding: .8571rem 0; border-top: 1px solid var(--border); }
+.step-changes ul { margin-top: .5714rem; border-bottom: 1px solid var(--border); }
+.step-changes ul + p { margin-top: .5714rem; }
+.step-change-title { font-weight: var(--weight-strong); color: var(--foreground); }
+.step-change-state { color: var(--muted-foreground); }
+.step-change-state.needs { color: var(--warning-text); }
+.step-change-state.no { color: var(--danger-text); }
+.step-change-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; color: var(--muted-foreground); }
+.step-change-pull { font-size: var(--text-caption); }
+.step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
+.step-add > summary { list-style: none; cursor: pointer; }
+.step-add > summary::-webkit-details-marker { display: none; }
+.step-add[open] { flex-basis: 100%; }
+.step-add > ul { margin-top: .5714rem; border-top: 1px solid var(--border); }
+.step-add li { border-bottom: 1px solid var(--border); }
+.step-add li button { display: grid; width: 100%; padding: .5714rem 0; border: 0; background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; }
+.step-add li button:hover strong { text-decoration: underline; text-underline-offset: .2143rem; }
+.step-add strong { font-weight: var(--weight-medium); }
+.step-add li span { font-size: var(--text-caption); color: var(--muted-foreground); }
+.step-told > summary { color: var(--muted-foreground); cursor: pointer; }
+.step-told > p { margin-top: .4286rem; white-space: pre-wrap; }
 .step-release h4 { margin-bottom: .2857rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); }
 .step-release li { display: flex; justify-content: space-between; gap: 1rem; line-height: 1.7143rem; color: var(--muted-foreground); }
 .step-release li a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
 .step-release li span:last-child { flex: none; }
 .step-release-id { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .step-release .ready { color: var(--status-passed); }
-.step-panel .facts { margin-top: 1.1429rem; }
 .step-tools { display: inline-flex; align-items: center; gap: .2857rem; margin-left: auto; flex: none; }
 .facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3571rem 1.4286rem; font-size: var(--text-label); }
 .facts > div { display: contents; }
@@ -239,25 +188,32 @@
 .facts del { display: block; color: var(--faint-foreground); }
 .facts ins { text-decoration: none; }
 
+.workflow-side .facts { margin-top: var(--space-4); grid-template-columns: minmax(0, 1fr); gap: .1429rem; }
+.workflow-side .facts dd + dt, .workflow-side .facts > div:not(:first-child) dt { margin-top: .5714rem; }
+
 /* ---------- Earlier versions ---------- */
 .version { display: flex; align-items: center; gap: 1rem; padding: .5714rem var(--page-gutter); }
 .version > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .version-ask { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem 1rem; margin-top: .4286rem; }
 .version-ask .step-tools { margin: 0; }
-.workflow-read > .access-error, .workflow-history .access-error { margin: .8571rem var(--page-gutter); }
+.workflow-history .access-error { margin: .8571rem 0; }
+.workflow-side .workflow-history { margin-top: var(--space-5); }
+.workflow-side .workflow-history .group-head { padding: 0; background: transparent; }
+.workflow-side .version { padding-inline: 0; }
 
-@media (max-width: 1240px) { .workflow-below { grid-template-columns: minmax(0, 1fr) 23rem; } }
-@media (max-width: 1100px) {
-  .workflow-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
-  /* The conversation comes before the history. */
-  .workflow-read { display: contents; }
-  .workflow-history { order: 1; }
-}
 @media (max-width: 820px) {
   .facts { grid-template-columns: minmax(0, 1fr); gap: .1429rem; }
   .facts dd + dt, .facts > div:not(:first-child) dt { margin-top: .5rem; }
 }
-@media (prefers-reduced-motion: reduce) { .kind-mark.working::after { animation: none; } }
+/* The list is as long as it is, and the details come after it. */
+@media (max-width: 700px) {
+  .flow-counts span, .flow-zoom { display: none; }
+  main > .workflow { flex: 1 0 auto; }
+  .workflow-stage { flex: none; flex-direction: column; }
+  .flow-list { flex: none; }
+  .workflow-side { width: auto; max-width: none; padding-inline: var(--page-gutter); border: 0; border-top: 1px solid var(--border); overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .kind-mark.working::after, .flow-working { animation: none; } }
 
 /* ---------- One change's own path ---------- */
 .stopped-note, .route-note { display: grid; gap: .4rem; font-size: var(--text-label); overflow-wrap: anywhere; }

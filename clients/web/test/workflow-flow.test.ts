@@ -3,20 +3,21 @@ import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { countFailure, evidenceSentence, findLabel, mismatchSentence } from "../src/renderer/model/change-history.js";
 import { fixtureHistory } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { changePathOf, pathSentence, ticketKey, type ChangePath } from "../src/renderer/model/change-path.js";
-import { flowChanges, ordinal } from "../src/renderer/model/flow-changes.js";
+import { flowChanges, ordinal, type FlowChange } from "../src/renderer/model/flow-changes.js";
 import { flowPath } from "../src/renderer/model/flow-path.js";
 import { decidingPullRequest, personHasTo, type LaterPullRequest } from "../src/renderer/model/later-pull-request.js";
-import { checkWords, countWords, jobsAfter, noWords, releaseWords, saidOf, sideActions, stepStory } from "../src/renderer/model/flow-words.js";
-import { flowLayout, linePath, type FlowBox, type FlowHang, type FlowItem, type FlowLayout, type FlowNo, type FlowSide } from "../src/renderer/model/workflow-flow.js";
+import { sideActions } from "../src/renderer/model/flow-actions.js";
+import { jobsAfter, saidOf, stepStory } from "../src/renderer/model/flow-words.js";
+import { flowLayout, linePath, tipPath, type FlowBox, type FlowLabel, type FlowLayout, type FlowLine, type FlowPoint, type LaidItem, type LaidTool, type LayInput, type LayItem, type LayStep } from "../src/renderer/model/flow-layout.js";
 import { milestone, projectSnapshot, type MilestoneSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { flowItem, flowViews } from "../src/renderer/model/flow-view.js";
+import { answeringTools, foldedTools, type FlowTool } from "../src/renderer/model/flow-tools.js";
+import { flowScene, layInput, toneOf } from "../src/renderer/model/flow-view.js";
+import type { TeamsProjectSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { proposedFlow } from "../src/renderer/model/workflow-proposal.js";
 import { fixtureActProposal, FIXTURE_JOBS, fixtureProposal } from "../src/renderer/transport/fixture/fixture-workflow.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
-/** The page beside both panels on a 1440 px screen. */
-const LAPTOP = 1093;
 const steps = (...specs: (Omit<MilestoneSpec, "title"> & { title?: string })[]): PlaybookMilestoneDto[] => specs.map((spec) => milestone({ title: spec.id, ...spec }));
 const to = (id: string, baseBranch: string) => ({ id, check: { kind: "changeReachedBranch" as const, baseBranch } });
 const way = (more: Partial<ChangePath> = {}): ChangePath => ({ kind: "releasePullRequest", tracked: ["dev", "master"], releases: [], unmatched: [], ...more });
@@ -98,106 +99,136 @@ describe("the way of a change", () => {
   });
 });
 
-const apart = (a: FlowBox, b: FlowBox) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
-const hung = (hang: FlowHang | null | undefined): FlowBox[] => hang ? [...hang.sides.map((side) => side.box), ...hang.jump ? [hang.jump.box] : []] : [];
-const noOf = (no: FlowNo | null | undefined): FlowBox[] => no ? [no.box, ...hung(no.hang)] : [];
-/** Every text and box, without the marks that stand on a line. */
-const solidOf = (flow: FlowLayout): FlowBox[] => flow.places.flatMap((place) => [
-  ...place.kind === "card" ? [place.box] : [place.label, ...place.wait ? [place.wait] : [], ...place.check ? [place.check.box, ...noOf(place.check.no)] : []],
-  ...noOf(place.no), ...hung(place.yes),
-]);
-const boxesOf = (flow: FlowLayout) => [
-  ...solidOf(flow),
-  ...flow.start ? [{ x: flow.start.x - 7, y: flow.start.y - 7, width: 14, height: 14 }] : [],
-  ...flow.places.flatMap((place) => place.kind === "merge" ? [{ x: place.node.x - 7, y: place.node.y - 7, width: 14, height: 14 }] : []),
-  ...flow.gaps.map((gap) => ({ x: gap.x - 12, y: gap.y - 12, width: 24, height: 24 })),
-  { x: flow.done.x - 16, y: flow.done.y - 13, width: 32, height: 66 },
-];
-
-function expectClean(flow: FlowLayout) {
-  const boxes = boxesOf(flow);
-  const wrong: unknown[] = [];
-  boxes.forEach((box, index) => {
-    if (box.x < 0 || box.y < 0 || box.x + box.width > flow.width || box.y + box.height > flow.height) wrong.push(["outside", box]);
-    for (const other of boxes.slice(index + 1)) if (!apart(box, other)) wrong.push([box, other]);
+const at = (box: FlowBox, name: string) => ({ name, box });
+const labelOf = (label: FlowLabel | null, name: string) => label ? [at(label.box, `${name} label`)] : [];
+const toolsOf = (tools: readonly LaidTool[], name: string) => tools.flatMap((tool, index) => [at(tool.circle, `${name} tool ${index}`), at(tool.name, `${name} tool name ${index}`)]);
+const itemOf = (item: LaidItem, name: string) => [at(item.box, name), ...labelOf(item.label, name), ...toolsOf(item.tools, name)];
+/** Every node, text, tool and button of a drawing. */
+function boxesOf(flow: FlowLayout) {
+  return [
+    at(flow.start.box, "start"), ...labelOf(flow.start.label, "start"), at(flow.done.box, "done"), ...labelOf(flow.done.label, "done"),
+    ...flow.steps.flatMap((step, index) => [
+      at(step.box, `step ${index}`), ...labelOf(step.label, `step ${index}`), ...toolsOf(step.tools, `step ${index}`),
+      ...step.waiting ? [at(step.waiting, `waiting ${index}`)] : [], ...step.noWord ? [at(step.noWord, `no word ${index}`)] : [],
+      ...step.end ? [at(step.end.box, `end ${index}`), ...step.end.label ? [at(step.end.label, `end label ${index}`)] : []] : [],
+      ...step.above.flatMap((item, place) => itemOf(item, `above ${index}.${place}`)), ...step.below.flatMap((item, place) => itemOf(item, `below ${index}.${place}`)),
+    ]),
+    ...flow.words.map((word) => at(word.box, `word of ${word.step}`)),
+  ];
+}
+const meet = (a: FlowBox, b: FlowBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+/** What a line covers: each straight run whole, a curve point by point. */
+function along(line: FlowLine): FlowBox[] {
+  if (line.curved) {
+    const [a, b, c, d] = line.points as [FlowPoint, FlowPoint, FlowPoint, FlowPoint];
+    return Array.from({ length: 41 }, (_, index) => {
+      const [t, u] = [index / 40, 1 - index / 40];
+      const mix = (of: "x" | "y") => u ** 3 * a[of] + 3 * u * u * t * b[of] + 3 * u * t * t * c[of] + t ** 3 * d[of];
+      return { x: mix("x"), y: mix("y"), width: 0, height: 0 };
+    });
+  }
+  return line.points.slice(1).map((to, index) => {
+    const from = line.points[index]!;
+    return { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
   });
-  // No line crosses a text or a box: points on it, a little short of its ends.
-  const solid = solidOf(flow);
-  for (const { from, to: end } of flow.lines) {
-    const lean = (end.x - from.x) * .62;
-    for (let t = .02; t < .99; t += .02) {
-      const u = 1 - t;
-      const x = u ** 3 * from.x + 3 * u * u * t * (from.x + lean) + 3 * u * t * t * (end.x - lean) + t ** 3 * end.x;
-      const y = (u ** 3 + 3 * u * u * t) * from.y + (3 * u * t * t + t ** 3) * end.y;
-      for (const box of solid) if (!apart(box, { x, y, width: 0, height: 0 })) wrong.push(["crossed", box, x, y]);
-    }
-  }
-  expect(wrong).toEqual([]);
 }
 
-/** What is done after an answer stands right of where it is given. */
-function expectAfter(flow: FlowLayout) {
-  for (const place of flow.places) {
-    const end = place.kind === "card" ? place.box.x + place.box.width : place.node.x;
-    for (const box of hung(place.yes)) expect(box.x).toBeGreaterThan(end);
-    const [no, begins] = place.kind === "card" ? [place.no, place.box] : place.check ? [place.check.no, place.check.box] : [place.no, { x: place.node.x - 14, y: place.node.y, height: 0 }];
-    for (const box of noOf(no)) expect([box.x >= begins.x, box.y >= begins.y + begins.height]).toEqual([true, true]);
+function problems(flow: FlowLayout): string[] {
+  const boxes = boxesOf(flow);
+  const wrong: string[] = [];
+  boxes.forEach(({ box, name }, index) => {
+    if (![box.x, box.y, box.width, box.height].every(Number.isFinite)) wrong.push(`${name} is nowhere`);
+    if (box.x < 0 || box.y < 0 || box.x + box.width > flow.width || box.y + box.height > flow.height) wrong.push(`${name} is outside`);
+    for (const other of boxes.slice(index + 1)) if (meet(box, other.box)) wrong.push(`${name} meets ${other.name}`);
+  });
+  for (const line of flow.lines) for (const run of along(line)) {
+    if (!line.curved && run.width && run.height) wrong.push(`a ${line.kind} line of ${line.step} is slanted`);
+    // A line ends on the edge of a node, never inside one.
+    for (const { box, name } of boxes) if (run.x + run.width > box.x + .5 && run.x < box.x + box.width - .5 && run.y + run.height > box.y + .5 && run.y < box.y + box.height - .5) wrong.push(`a ${line.kind} line of ${line.step} runs through ${name}`);
+    if (run.x < 0 || run.y < 0 || run.x + run.width > flow.width || run.y + run.height > flow.height) wrong.push(`a ${line.kind} line of ${line.step} is outside`);
   }
+  flow.zones.forEach((zone, index) => { const next = flow.zones[index + 1]; if (next && zone.x + zone.width > next.x) wrong.push(`zone ${index} meets the next`); });
+  return [...new Set(wrong)];
 }
 
-const item = (stop: Pick<FlowItem, "id" | "kind" | "lane" | "from" | "via">, content: Partial<FlowItem> = {}): FlowItem => ({ ...stop, title: "Is the code good?", counts: [], rows: 0, no: stop.kind === "card" ? { word: "no", label: "Waits, asked again", back: true } : stop.via === null ? null : { word: null, label: "If it differs: waits for you", back: false }, yesActions: [], noActions: [], jump: null, releases: [], check: stop.via === null ? null : "Pull request to master", marked: false, ...content });
-const laid = (list: readonly PlaybookMilestoneDto[], room: number | null, path = way(), content: (index: number) => Partial<FlowItem> = () => ({})) => {
-  const { lanes, stops } = flowPath(list, path, new Set());
-  return flowLayout(stops.map((stop, index) => item(stop, content(index))), lanes, room);
+/** Everything that happens on a branch stands in its zone. */
+function outOfZone(flow: FlowLayout, zones: readonly number[]): string[] {
+  return flow.steps.flatMap((step, index) => {
+    const zone = flow.zones[zones.filter((from) => from <= index).length - 1]!;
+    const inside = [step.box, ...step.label ? [step.label.box] : [], ...step.tools.flatMap((tool) => [tool.circle, tool.name]), ...step.above.flatMap((item) => [item.box, ...item.label ? [item.label.box] : []])];
+    return inside.every((box) => box.x >= zone.x && box.x + box.width <= zone.x + zone.width && box.y >= zone.y && box.y + box.height <= zone.y + zone.height) ? [] : [`step ${index} leaves its zone`];
+  });
+}
+
+const plain = (more: Partial<LayStep> = {}): LayStep => ({ shape: "wide", title: "PR review", lines: ["PR Reviewer"], marked: false, tools: ["Code and CI"], waiting: null, yes: null, no: { word: "no", end: { stub: "again", label: "" } }, above: [], below: [], ...more });
+const input = (list: readonly LayStep[], zones: readonly number[] = [-1]): LayInput => ({
+  start: { title: "PR opened", lines: ["to development"], to: { to: 0, word: "" } }, steps: list.map((step, index) => ({ ...step, yes: step.yes ?? { to: index + 1, word: "" } })), done: { title: "Done", lines: [] }, zones,
+});
+const sceneOf = (project: TeamsProjectSnapshot, more: Partial<Parameters<typeof flowScene>[0]> = {}) => {
+  const path = changePathOf(project);
+  return flowScene({ steps: project.playbook!.milestones, proposed: null, agents: demoSnapshot(NOW).teamAgents!.agents, path, changes: flowChanges(project, path, NOW), selected: null, environment: true, ...more });
 };
 
 describe("the drawing", () => {
-  const usual = steps({ id: "review" }, to("a", "dev"), { id: "works" }, to("b", "master"), { id: "live" });
+  const usual = [plain(), plain({ shape: "small", no: null, tools: [], waiting: "21 waiting" }), plain({ tools: ["Code and CI", "New Relic"] }), plain({ shape: "small", no: null, tools: [] })];
 
-  it("fits five steps beside both panels, whatever the way", () => {
-    expect(laid(usual, LAPTOP).width).toBeLessThanOrEqual(LAPTOP);
-    expect(laid(steps(...["a", "b", "c", "d", "e"].map((id) => ({ id }))), LAPTOP).width).toBeLessThanOrEqual(LAPTOP);
-    const twice = steps({ id: "review" }, to("a", "dev"), { id: "works" }, to("b", "master"), { id: "live" });
-    expect(laid(twice, LAPTOP, way({ kind: "pullRequestPerChange" })).width).toBeLessThanOrEqual(LAPTOP);
+  it("stands on one line, left to right, in the sizes that were chosen", () => {
+    const flow = flowLayout(input(usual, [-1, 1, 3]), 1_400);
+    expect(problems(flow)).toEqual([]);
+    const middles = [flow.start.box, ...flow.steps.map((step) => step.box), flow.done.box].map((box) => box.y + box.height / 2);
+    expect(new Set(middles).size).toBe(1);
+    expect(flow.steps[1]!.box).toMatchObject({ width: 88, height: 88 });
+    expect(flow.steps[0]!.box.width).toBeGreaterThanOrEqual(188);
+    expect(flow.zones).toHaveLength(3);
+    // The + stands behind the red exit, a little below the green one.
+    const [first] = flow.steps;
+    expect(first!.noPort!.y).toBeGreaterThan(first!.yesPort!.y);
+    expect(first!.end!.box.x).toBe(first!.noPort!.x + 28);
   });
 
-  it("uses the room there is, and scrolls at a readable size when it is too little", () => {
-    const wide = (room: number | null) => laid(usual, room).places.flatMap((place) => place.kind === "card" ? [place.box.width] : [])[0]!;
-    expect(wide(2_000)).toBeGreaterThan(wide(LAPTOP));
-    expect(wide(400)).toBe(wide(null));
-    expect(laid(usual, 400).width).toBeGreaterThan(400);
+  it("uses the room there is, and is wider than it where it is too little", () => {
+    const wide = (room: number | null) => flowLayout(input(usual), room).width;
+    expect(wide(3_000)).toBeGreaterThan(wide(1_200));
+    expect(wide(1_400)).toBeLessThanOrEqual(1_400);
+    expect(wide(200)).toBeGreaterThan(200);
   });
 
-  it("bends down where a change is merged, and dots the way to a second pull request", () => {
-    const flow = laid(steps(to("a", "dev"), to("b", "master")), LAPTOP, way({ kind: "pullRequestPerChange" }));
-    expect(flow.lines.filter((line) => line.from.y !== line.to.y).map((line) => line.dotted)).toEqual([false, true, false]);
-    expect(linePath({ from: { x: 0, y: 5 }, to: { x: 9, y: 5 } })).toBe("M0 5H9");
+  it("sends a no back below everything, and a fixer back to its own step", () => {
+    const fixer: LayItem = { form: "agent", title: "Fix the problem", lines: ["Code Fixer"], tools: ["Code"], returns: true, back: null, marked: false };
+    const flow = flowLayout(input([plain(), plain({ no: { word: "no", end: { to: 0, word: "back to PR review" } } }), plain({ below: [fixer], no: { word: "no", end: { stub: "stop", label: "Stops for you" } } })]), 1_200);
+    expect(problems(flow)).toEqual([]);
+    const back = flow.lines.find((line) => line.kind === "no" && line.step === 1 && line.item === null)!;
+    expect(back.points.at(-1)).toEqual({ x: flow.steps[0]!.box.x, y: flow.steps[0]!.noPort!.y });
+    expect(Math.max(...back.points.map((point) => point.y))).toBeGreaterThan(flow.zones[0]!.y + flow.zones[0]!.height);
+    expect(flow.lines.find((line) => line.kind === "return")!.points.at(-1)!.x).toBe(flow.steps[2]!.box.x);
+    expect(flow.words.map((word) => word.text)).toEqual(["back to PR review"]);
+    expect(flow.steps[2]!.end).toMatchObject({ kind: "stop" });
   });
 
-  it("puts what is done after a merge behind it, and the line on past it", () => {
-    const flow = laid(steps({ id: "review" }, to("a", "dev"), to("b", "master")), LAPTOP, way({ kind: "pullRequestPerChange" }), (index) => index === 1 ? { yesActions: [{ title: "Tell Dana in Chat", detail: "Agent, in Chat", marked: false }] } : {});
-    const merge = flow.places[1]!;
-    if (merge.kind !== "merge") throw new Error("no merge");
-    const [action] = merge.yes!.sides;
-    expect(action!.box.x).toBeGreaterThan(merge.node.x);
-    expect(action!.box.y).toBeGreaterThan(merge.node.y);
-    expect(merge.yes!.stem).toBeGreaterThan(merge.node.x);
-    expect(flow.lines.some((line) => line.after === 1 && line.from.y === merge.node.y && line.to.x > action!.box.x + action!.box.width)).toBe(true);
-    // Its own three steps leave room for the panel below on a laptop.
-    expect(flow.width).toBeLessThanOrEqual(LAPTOP);
-    expect(flow.height).toBeLessThan(500);
+  it("takes an action that begins a new change back to the start, dashed below everything", () => {
+    const action: LayItem = { form: "agent", title: "Fix the deploy", lines: ["Code Fixer"], tools: [], returns: false, back: "opens a new pull request", marked: true };
+    const flow = flowLayout(input([plain(), plain({ below: [action] })]), 1_200);
+    expect(problems(flow)).toEqual([]);
+    const back = flow.lines.find((line) => line.kind === "back")!;
+    expect(back.points.at(-1)!.x).toBe(flow.start.box.x + 44);
+    expect(flow.words.map((word) => word.text)).toEqual(["opens a new pull request"]);
   });
 
-  it("keeps the fixtures apart at every width, and what follows an answer behind it", () => {
+  it("rounds the corners of a line and ends it where its tip begins", () => {
+    const line = { points: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 60 }], curved: false, tip: true };
+    expect(linePath(line)).toBe("M0 0L26 0Q40 0 40 14L40 51");
+    expect(tipPath(line)).toBe("M34 50L40 60L46 50z");
+  });
+
+  it("keeps the fixtures apart at every width, with every proposal", () => {
     const { projects, teamAgents } = demoSnapshot(NOW);
-    for (const project of projects) for (const proposed of [null, ...project.playbook ? [fixtureProposal(project.playbook), fixtureActProposal(project.playbook)] : []]) {
-      const path = changePathOf(project);
-      const flow = proposed && proposedFlow(proposed, { projectId: project.project.id, playbook: project.playbook, agents: teamAgents!.agents, jobs: [] });
-      const { views, lanes, stops } = flowViews({ steps: flow?.playbook.milestones ?? project.playbook!.milestones, proposed: flow, agents: teamAgents!.agents, path, changes: flowChanges(project, path, NOW), selected: null });
-      for (const room of [null, 640, 753, 900, LAPTOP, 1_400, 2_200]) {
-        const drawn = flowLayout(views.map((view, at) => flowItem(view, stops[at]!)), lanes, room);
-        expectClean(drawn);
-        expectAfter(drawn);
+    for (const project of projects) for (const proposal of [null, ...project.playbook ? [fixtureProposal(project.playbook), fixtureActProposal(project.playbook)] : []]) {
+      const proposed = proposal && proposedFlow(proposal, { projectId: project.project.id, playbook: project.playbook, agents: teamAgents!.agents, jobs: [] });
+      if (!proposed && !project.playbook) continue;
+      const scene = sceneOf(project, { proposed, ...proposed ? { steps: proposed.playbook.milestones } : {} });
+      for (const room of [null, 640, 1_000, 1_500, 2_200]) {
+        const flow = flowLayout(layInput(scene, 12), room);
+        expect([project.project.id, room, problems(flow), outOfZone(flow, scene.zones.map((zone) => zone.from))]).toEqual([project.project.id, room, [], []]);
       }
     }
   });
@@ -205,72 +236,103 @@ describe("the drawing", () => {
   it("keeps everything apart, whatever the workflow", () => {
     let seed = 7;
     const pick = (most: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return Math.floor(seed / 65_536) % most; };
-    const words = "Works on every supported browser with the settings that our largest customers have asked about".split(" ");
-    const text = () => words.slice(0, 1 + pick(words.length)).join(" ");
-    for (let round = 0; round < 2_000; round += 1) {
-      const list = steps(...Array.from({ length: pick(11) }, (_, index) => pick(3) ? { id: `s${index}` } : to(`s${index}`, ["dev", "staging", "master"][pick(3)]!)));
-      const path = way({ kind: (["singleBranch", "releasePullRequest", "pullRequestPerChange"] as const)[pick(3)]!, tracked: ["dev", "staging", "master"] });
-      const { stops } = flowPath(list, path, new Set());
-      const side = (): FlowSide => ({ title: text(), detail: text(), marked: pick(4) === 0 });
-      const flow = laid(list, [null, 700, LAPTOP, 1_400, 3_000][pick(5)]!, path, (index) => ({
-        title: text(), counts: ["30 here", "29 need you"].slice(0, pick(3)), rows: pick(3), marked: pick(3) === 0, jump: pick(4) ? null : text(),
-        yesActions: Array.from({ length: pick(3) }, side), noActions: Array.from({ length: pick(3) }, side),
-        releases: stops[index]!.kind === "merge" ? Array.from({ length: pick(3) }, () => ({ title: "Release PR #7", detail: text() })) : [],
-        no: pick(4) ? { word: pick(2) ? "no" : null, label: text(), back: stops[index]!.kind === "card" && pick(2) === 0 } : null,
-      }));
-      expectClean(flow);
-      expectAfter(flow);
+    const words = "Works on every supported browser with the settings that our largest customers have asked about in release/2026-12-an-uncommonly-long-name".split(" ");
+    const text = () => { const from = pick(words.length); return words.slice(from, from + 1 + pick(words.length)).join(" "); };
+    const some = <T>(most: number, make: () => T) => Array.from({ length: pick(most + 1) }, make);
+    const act = (returns = false): LayItem => pick(3) || returns
+      ? { form: "agent", title: text(), lines: some(2, text), tools: some(3, text), returns, back: null, marked: pick(4) === 0 }
+      : { form: "own", title: text(), lines: some(1, text), tools: [], returns: false, back: pick(3) ? null : "opens a new pull request", marked: pick(4) === 0 };
+    const failed: unknown[] = [];
+    for (let round = 0; round < 2_000 && failed.length < 5; round += 1) {
+      const count = pick(12);
+      const exit = () => { const to = pick(count + 1); return { to, word: pick(4) ? `to ${text()}` : "" }; };
+      const zones = [-1, ...Array.from({ length: count }, (_, index) => index).filter(() => pick(4) === 0)];
+      const list = Array.from({ length: count }, (_, index): LayStep => {
+        const removed = pick(12) === 0;
+        const no = !removed && pick(5) > 0;
+        const small = pick(3) === 0;
+        const ended = pick(4);
+        return {
+          shape: small ? "small" : "wide", title: text(), lines: some(3, text), marked: pick(3) === 0, tools: small ? [] : some(3, text), waiting: pick(3) ? null : `${pick(300)} waiting`,
+          yes: removed ? null : pick(5) ? { to: index + 1, word: "" } : exit(),
+          no: !no ? null : { word: pick(5) ? "no" : "differs", end: ended === 0 ? { stub: "stop", label: "Stops for you" } : ended === 1 ? { to: pick(count), word: `back to ${text()}` } : { stub: "again", label: "" } },
+          above: some(2, act), below: !no ? [] : [...pick(4) ? [] : [act(true)], ...some(2, act)],
+        };
+      });
+      const flow = flowLayout({ start: { title: "PR opened", lines: [text()], to: { to: pick(6) ? 0 : pick(count + 1), word: "" } }, steps: list, done: { title: "Done", lines: pick(2) ? ["12 changes"] : [] }, zones }, [null, 700, 1_100, 1_400, 3_000][pick(5)]!);
+      const wrong = [...problems(flow), ...outOfZone(flow, zones)];
+      if (wrong.length) failed.push([round, wrong.slice(0, 6)]);
     }
+    expect(failed).toEqual([]);
   });
 });
 
 describe("the words on it", () => {
-  const agents = [{ id: "fixer", name: "Fixer" }];
+  const agents = [{ id: "fixer", name: "Fixer", provider: "codex" as const }];
 
-  it("says a no in a few words, and all of it in the panel", () => {
+  const one = (list: readonly PlaybookMilestoneDto[], more: Partial<Parameters<typeof flowScene>[0]> = {}) => flowScene({ steps: list, proposed: null, agents, path: way(), changes: null, selected: null, environment: true, ...more }).views;
+  const told = (...args: Parameters<typeof stepStory>) => { const { who, yes, no, unclear } = stepStory(...args); return `${who} Yes: ${yes} No: ${no}${unclear ? ` Unclear: ${unclear}` : ""}`; };
+
+  it("draws a no as what really happens, and tells all of it beside the flow", () => {
     const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
-    const card = { kind: "card", via: null } as const;
-    expect(noWords(list, 0, agents, card)).toEqual({ word: "no", label: "Fixer tries", back: true });
-    expect(noWords(list, 1, agents, card)).toEqual({ word: "no", label: "Stops for you", back: false });
-    expect(noWords(steps({ id: "a" }), 0, agents, card)).toEqual({ word: "no", label: "Waits, asked again", back: true });
+    const [first, second] = one(list);
+    expect(first!.no).toMatchObject({ word: "no", to: { kind: "step", at: 1 }, label: "If it is still no: it goes to Two", fixer: { title: "Fix the problem", sign: "codex", lines: ["Fixer", "then it is asked again"] } });
+    expect(second).toMatchObject({ yes: { kind: "step", at: 0 }, no: { to: { kind: "stop" }, label: "If no: it stops and waits for you", fixer: null } });
+    expect(one(steps({ id: "a" }))[0]!.no).toMatchObject({ to: { kind: "again" }, label: "If no: it waits and is asked again" });
     // A merge that is only waited for has no other way.
-    expect(noWords(steps(to("a", "dev")), 0, agents, { kind: "merge", via: null })).toBeNull();
-    expect(stepStory(list, 0, agents, 3, way())).toContain("If it is still no after 3 tries, it goes to Two.");
-    expect(stepStory(steps({ id: "a" }, { id: "b", title: "Works?" }), 0, [], null, way())).toContain("Yes: it goes on to Works? No: ");
-    expect(stepStory(list, 0, agents, 0, way())).toContain("fixing is turned off");
-    expect(stepStory(list, 1, agents, null, way())).toContain("Yes: it goes to One. No: it stops and waits for you.");
+    expect(one(steps(to("a", "dev")))[0]!.no).toBeNull();
+    expect(told(list, 0, agents, 3, way())).toContain("If it is still no after 3 tries, it goes to Two.");
+    expect(told(steps({ id: "a" }, { id: "b", title: "Works?" }), 0, [], null, way())).toContain("Yes: It goes on to Works? No: ");
+    expect(told(list, 0, agents, 0, way())).toContain("fixing is turned off");
+    expect(told(list, 1, agents, null, way())).toContain("Yes: It goes to One. No: It stops and waits for you.");
   });
 
   it("tells the comparison as a part of the way, and no more than the server does", () => {
     const each = way({ kind: "pullRequestPerChange" });
-    const list = steps(to("a", "dev"), to("b", "master"));
-    const compared = { kind: "merge", via: 2 } as const;
-    expect(checkWords("master")).toEqual({ title: "Pull request to master", detail: "Must match the first" });
-    expect(noWords(list, 1, [], compared)).toEqual({ word: null, label: "If it differs: waits for you", back: false });
-    expect(stepStory(list, 1, agents, null, each)).toContain("TermLoop decides that when the code is identical or all of it was cherry-picked; otherwise an agent compares the two. This check is built in.");
-    expect(stepStory(list, 1, agents, null, each)).toContain("If work is missing: it waits for you. If the agent cannot tell: it waits for you.");
+    const list = steps(to("a", "dev"), { ...to("b", "master"), title: "Merged to master" });
+    expect(one(list, { path: each })[1]).toMatchObject({ title: "Merged", lines: ["in a second PR", "must match the first", "if it differs: waits for you"], no: null, shape: "fact", sign: "github" });
+    expect(told(list, 1, agents, null, each)).toContain("TermLoop decides that when the code is identical or all of it was cherry-picked; otherwise an agent compares the two. This check is built in.");
+    expect(told(list, 1, agents, null, each)).toContain("No: It waits for you. Unclear: It waits for you.");
     const exits = steps({ id: "Review" }, { ...to("b", "master"), onNo: { kind: "goTo", milestoneId: "Review" } });
-    expect(noWords(exits, 1, [], compared)).toEqual({ word: null, label: "If it differs: goes to Review", back: false });
+    expect(one(exits, { path: each })[1]!.no).toMatchObject({ word: "differs", label: "If it differs from the first: it goes to Review" });
     // Only missing work is a no; an unclear one never takes the exit.
-    expect(stepStory(exits, 1, agents, null, each)).toContain("If work is missing: it goes to Review. If the agent cannot tell: it waits for you.");
+    expect(told(exits, 1, agents, null, each)).toContain("No: It goes to Review. Unclear: It waits for you.");
   });
 
-  it("names what is done beside the way by who does it and where, and tells it where it happens", () => {
+  it("draws what an agent does as an agent, its services only from its tools, and an unknown kind by its name", () => {
     const act = (name: string, tools: string[]) => ({ kind: "agent" as const, name, instructions: "x", tools });
-    const [step] = steps({ id: "a", onYesActions: [{ kind: "comment", text: "x" }, act("Tell Dana", ["mcp__claude_ai_Slack__send", "mcp__claude_ai_Slack__find"])], onNoActions: [act("File <b>it</b>\u202e", ["mcp__one__a", "mcp__two__a", "mcp__three__a"])] });
-    expect(sideActions(step!, "yes", [], null).map(({ title, detail }) => [title, detail])).toEqual([["Post a comment", "TermLoop, on the pull request"], ["Tell Dana", "Agent, in Slack"]]);
-    expect(sideActions(step!, "no", [], null)[0]).toMatchObject({ title: "File <b>it</b>", detail: "Agent, in one and 2 more" });
-    for (const told of [saidOf([step!], 0, []), stepStory([step!], 0, [], null, way())]) {
-      expect(told.indexOf('does "Tell Dana"')).toBeLessThan(told.search(/If no:|No:/));
-      expect(told.indexOf('does "File')).toBeGreaterThan(told.search(/If no:|No:/));
-      expect(told).toContain('does "Tell Dana"');
+    const [step] = steps({ id: "a", onYesActions: [{ kind: "comment", text: "x" }, act("Tell Dana in Slack", ["mcp__claude_ai_Wiki__send", "mcp__claude_ai_Wiki__find"])], onNoActions: [act("File <b>it</b>\u202e", ["mcp__claude_ai_Slack__a", "mcp__New_Relic__a", "mcp__jira__a"])] });
+    const [comment, tell] = sideActions(step!, "yes", [], null);
+    expect(comment).toMatchObject({ form: "own", sign: "github", title: "Comment", tools: [] });
+    // Named after a service it does not hold.
+    expect(tell).toMatchObject({ form: "agent", sign: "claude", title: "Tell Dana in Slack", lines: ["Acts, no answer"], tools: [{ mark: "service", name: "Wiki", detail: "Wiki: send, find" }] });
+    expect(sideActions(step!, "no", [], null)[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });
+    for (const words of [saidOf([step!], 0, []), told([step!], 0, [], null, way())]) {
+      expect(words.indexOf('does "Tell Dana')).toBeLessThan(words.search(/If no:|No:/));
+      expect(words.indexOf('does "File')).toBeGreaterThan(words.search(/If no:|No:/));
+      expect(words).toContain('does "Tell Dana');
     }
+    const later = { ...step!, onYesActions: [{ kind: "somethingNew", name: "Fix the deploy" }] } as unknown as PlaybookMilestoneDto;
+    expect(sideActions(later, "yes", [], null)).toMatchObject([{ form: "own", sign: "action", title: "Fix the deploy", tools: [] }]);
   });
 
-  it("counts in few words", () => {
-    expect([countWords(30, 29, "here"), countWords(1, 1, "waiting"), countWords(2, 0, "here")]).toEqual([{ here: "30 here", needs: "29 need you" }, { here: "1 waiting", needs: "1 needs you" }, { here: "2 here", needs: null }]);
-    const release = { number: 7, title: "x", url: null, draft: true, complete: false, unlisted: 1, carries: [{ taskId: "a", label: "#1", title: "x", ready: true }] };
-    expect(releaseWords(release)).toEqual({ title: "Release PR #7, draft", detail: "At least 2 changes, 1 ready" });
+  it("hangs at an agent only what it can use here", () => {
+    const names = (tools: readonly FlowTool[]) => tools.map((tool) => tool.name);
+    const agent = (permission: "read" | "run", ...outsideTools: string[]) => ({ permission, outsideTools });
+    expect(names(answeringTools(agent("read"), true))).toEqual(["Code and CI"]);
+    expect(names(answeringTools(agent("run"), true))).toEqual(["Code and CI", "Commands"]);
+    expect(names(answeringTools(agent("run"), false))).toEqual(["Code and CI"]);
+    const many = foldedTools(answeringTools(agent("run", "mcp__Logs__a", "mcp__Logs__b", "mcp__Wiki__a"), true));
+    expect(names(many)).toEqual(["Code and CI", "Logs", "+2"]);
+    expect(many[2]).toMatchObject({ mark: null, detail: "Wiki: a; Runs commands in the Project's run environment" });
+  });
+
+  it("colours a step by what its changes need", () => {
+    const change = (tone: FlowChange["tone"], no: boolean): FlowChange => ({ taskId: "t", label: "#1", title: "x", text: "", tone, no, pull: null, reason: "" });
+    expect(toneOf([])).toBe("good");
+    expect(toneOf([change("busy", false)])).toBe("good");
+    expect(toneOf([change("needs", true)])).toBe("no");
+    expect(toneOf([change("needs", true), change("needs", false)])).toBe("needs");
   });
 
   it("offers nothing about an open pull request once it is merged", () => {
@@ -292,15 +354,13 @@ describe("the words on it", () => {
     expect(Object.fromEntries(later)).toEqual({
       "PAY-77": "Needs you, compare #317", "PAY-79": "Needs you, #318 misses work", "PAY-72": "Needs you, #314 was taken back", "PAY-74": "#316 is not merged yet",
     });
-    // Beside the label there is room for little.
-    expect(flowChanges(billing, path, NOW)!.at.get("in-master")!.map((change) => change.short).sort()).toEqual(["#314 was taken back", "#316 open", "#318 differs", "compare #317"]);
     // Its own pull request may be the one to that branch.
     const direct = flowChanges({
       ...billing,
       tasks: billing.tasks.map((task) => ({ ...task, change_pull_requests: [] })),
       pullRequestCandidates: billing.pullRequestCandidates.map((candidate) => ({ ...candidate, baseBranch: "master" })),
     }, path, NOW)!.at.get("in-master")!.find((change) => change.label === "PAY-74")!;
-    expect([direct.text, direct.short]).toEqual(["#305 is not merged yet", "#305 open"]);
+    expect(direct.text).toBe("#305 is not merged yet");
     // One that matches several changes, until those are through.
     expect(flowChanges(billing, path, NOW)!.unmatched).toMatchObject([{ number: 340, ownTaskId: "task-both", changes: [{ label: "PAY-86" }, { label: "PAY-85" }] }]);
     const settled = { ...billing, tasks: billing.tasks.filter((task) => task.id !== "task-discount" && task.id !== "task-retry") };

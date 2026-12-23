@@ -12,7 +12,7 @@ const KINDS: Record<StepKind, Readonly<{ word: string; hint: string; glyph: Glyp
   branch: { word: "Branch", hint: "Waits for the change to reach a branch", glyph: "branch" },
 };
 
-export function KindMark(props: { kind: StepKind; working?: boolean }) {
+function KindMark(props: { kind: StepKind; working?: boolean }) {
   return <span className={`kind-mark kind-${props.kind}${props.working ? " working" : ""}`} aria-hidden="true"><Glyph name={KINDS[props.kind].glyph} /></span>;
 }
 

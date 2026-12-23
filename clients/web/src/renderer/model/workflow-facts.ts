@@ -21,7 +21,7 @@ export const STEP_ENTRIES_DEFAULT = 3;
 const RETRY_DEFAULT_SECONDS = 600;
 const TEXT_MAX = 9_300;
 
-export type NamedAgents = readonly Pick<TeamAgentDto, "id" | "name" | "outsideTools">[];
+export type NamedAgents = readonly (Pick<TeamAgentDto, "id" | "name" | "outsideTools"> & Partial<Pick<TeamAgentDto, "provider" | "permission">>)[];
 
 export function agentName(id: string, agents: NamedAgents): string {
   return cleanLine(agents.find((agent) => agent.id === id)?.name ?? id, 80) || "Unnamed agent";

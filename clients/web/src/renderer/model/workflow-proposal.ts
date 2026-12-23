@@ -3,7 +3,7 @@ import { pathWords } from "./change-path.js";
 import { READING_TOOLS_ONLY, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
-import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
+import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact, type NamedAgents } from "./workflow-facts.js";
 import { stepActions } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
@@ -103,7 +103,8 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
 }
 
 function changedActions(old: PlaybookMilestoneDto, step: PlaybookMilestoneDto): ChangedAction[] {
-  return (["yes", "no"] as const).flatMap((answer) => (["comment", "agent"] as const).flatMap((kind): ChangedAction[] => {
+  const kinds = [...new Set([old, step].flatMap((value) => [...stepActions(value, "yes"), ...stepActions(value, "no")]).map((action) => action.kind))];
+  return (["yes", "no"] as const).flatMap((answer) => kinds.flatMap((kind): ChangedAction[] => {
     const [was, is] = [old, step].map((value) => stepActions(value, answer).find((action) => action.kind === kind));
     if (JSON.stringify(was) === JSON.stringify(is)) return [];
     return [{ stepId: step.id, answer, kind, mark: !was ? "added" : is ? "changed" : "removed", removed: is ? null : was ?? null }];
@@ -124,7 +125,7 @@ function leadsTo(steps: readonly PlaybookMilestoneDto[], index: number): string 
   return target.kind === "step" ? steps[target.index]!.id : target.kind;
 }
 
-function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDto[]): readonly Pick<TeamAgentDto, "id" | "name" | "outsideTools">[] {
+function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDto[]): NamedAgents {
   return [...proposal.content.teamAgents ?? [], ...agents];
 }
 

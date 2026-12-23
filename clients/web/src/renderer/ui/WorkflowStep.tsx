@@ -1,19 +1,21 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { READS_ONLY_HERE } from "../model/change-model.js";
-import type { FlowRelease } from "../model/flow-changes.js";
-import { stepStory } from "../model/flow-words.js";
+import type { FlowChange, FlowRelease } from "../model/flow-changes.js";
+import { addRequest, stepStory, type AddOffer } from "../model/flow-words.js";
 import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
-import { stepLabel } from "../model/workflow-exits.js";
 import { routeHref } from "../state/route.js";
+import type { Loaded } from "./parts.js";
 
 /** Facts the story above them tells already. */
 const TOLD: ReadonlySet<string> = new Set(["Needs", "Answered by", "If yes", "Does on no", "If no", "If not fixed"]);
 
-/** One step below the flow: what it does in prose, then what its agents are
-    told in full. Changing it is asked for. */
+/** Changes named in the details; the list of the board has all of them. */
+const NAMED = 20;
+
+/** One step beside the flow: what it does, the changes that stand there, and
+    what its agents are told in full. Changing it is asked for. */
 export function StepPanel(props: Readonly<{
-  id: string;
   steps: readonly PlaybookMilestoneDto[];
   index: number;
   agents: NamedAgents;
@@ -21,6 +23,8 @@ export function StepPanel(props: Readonly<{
   attempts: number | null;
   path: ChangePath;
   projectId: string;
+  /** The changes that stand here now. */
+  here: readonly FlowChange[];
   /** The release pull requests that lead to the branch it waits for. */
   releases: readonly FlowRelease[];
   /** Its agent may run commands, but only reads in this Project. */
@@ -29,25 +33,67 @@ export function StepPanel(props: Readonly<{
   entries: number;
   /** Absent for someone who may only look. */
   onAsk: (() => void) | null;
+  /** What could come behind it; choosing only writes the request. */
+  add: Readonly<{ offers: readonly AddOffer[]; jobs: Loaded<unknown>; onRequest: (request: string) => void }> | null;
 }>) {
   const { steps, index, agents } = props;
   const step = steps[index]!;
+  const story = stepStory(steps, index, agents, props.attempts, props.path);
   const facts = stepFacts(steps, index, agents).filter((fact) => !TOLD.has(fact.label));
   const quoted = (fact: Fact) => fact.quoted === true || fact.label === "Told to";
-  return <section id={props.id} className="step-panel" aria-label="Selected step">
-    <header>
-      <h3 tabIndex={-1}>{stepLabel(steps, index)}</h3>
-      {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
-    </header>
-    <p className="step-story">{stepStory(steps, index, agents, props.attempts, props.path)}</p>
+  return <div className="step-panel">
+    <p className="step-story">{story.who}</p>
     {props.readingOnly ? <p className="step-note">{READS_ONLY_HERE}</p> : null}
+    <dl className="step-exits">
+      <div className="yes"><dt>Yes</dt><dd>{story.yes}</dd></div>
+      <div className="no"><dt>{story.unclear === null ? "No" : "Work is missing"}</dt><dd>{story.no}</dd></div>
+      {story.unclear === null ? null : <div><dt>The agent cannot tell</dt><dd>{story.unclear}</dd></div>}
+    </dl>
+    <ChangesHere here={props.here} stepId={step.id} projectId={props.projectId} />
     {props.releases.map((release) => <ReleaseCarries key={release.number} release={release} projectId={props.projectId} />)}
-    {facts.filter(quoted).map((fact) => <section key={fact.label} className="step-told">
-      <h4>{heading(step, fact, agents)}</h4>
+    {props.onAsk || props.add ? <div className="step-asks">
+      {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
+      {props.add ? <AddAfter {...props.add} step={step} /> : null}
+    </div> : null}
+    {facts.filter(quoted).map((fact) => <details key={fact.label} className="step-told">
+      <summary>{heading(step, fact, agents)}</summary>
       <p>{fact.text}</p>
-    </section>)}
+    </details>)}
     <FactList facts={[...facts.filter((fact) => !quoted(fact)), { label: "At most", text: `A change comes to one step ${props.entries} ${props.entries === 1 ? "time" : "times"}, then it stops and waits for you` }]} />
+  </div>;
+}
+
+/** Each with where it stands and what was said about it. What a person can do
+    about one is on its own page. */
+function ChangesHere(props: { here: readonly FlowChange[]; stepId: string; projectId: string }) {
+  const { here, projectId } = props;
+  if (!here.length) return null;
+  const needs = here.filter((change) => change.tone === "needs").length;
+  const href = (attentionOnly: boolean) => routeHref({ view: "board", projectId, attentionOnly, layout: "list", step: props.stepId });
+  return <section className="step-changes">
+    <h4><a href={href(false)}>{here.length} here</a>{needs ? <a className="needs" href={href(true)}>{needs} {needs === 1 ? "needs" : "need"} you</a> : null}</h4>
+    <ul>
+      {here.slice(0, NAMED).map((change) => <li key={change.taskId}>
+        <a className="step-change-title" href={routeHref({ view: "change", projectId, taskId: change.taskId })}>{change.label === change.title ? change.title : `${change.label} ${change.title}`}</a>
+        <p className={`step-change-state ${change.no ? "no" : change.tone}`}>{change.text}</p>
+        {change.reason ? <p className="step-change-reason">{change.reason}</p> : null}
+        {change.pull ? <a className="step-change-pull" href={change.pull.url} target="_blank" rel="noopener noreferrer nofollow">#{change.pull.number} on GitHub</a> : null}
+      </li>)}
+    </ul>
+    {here.length > NAMED ? <p><a href={href(false)}>All {here.length}</a></p> : null}
   </section>;
+}
+
+function AddAfter(props: { step: PlaybookMilestoneDto; offers: readonly AddOffer[]; jobs: Loaded<unknown>; onRequest: (request: string) => void }) {
+  const { jobs } = props;
+  return <details className="step-add">
+    <summary className="button">Add after this</summary>
+    {jobs.kind === "loading" ? <p className="quiet">Loading…</p> : jobs.kind === "failed" ? <p className="quiet">{jobs.message}</p> : null}
+    <ul>
+      {props.offers.map((offer) => <li key={offer.id}><button type="button" onClick={() => props.onRequest(offer.request)}><strong>{offer.name}</strong><span>{offer.hint}</span></button></li>)}
+      <li><button type="button" onClick={() => props.onRequest(addRequest(props.step))}>Something else</button></li>
+    </ul>
+  </details>;
 }
 
 /** Every change a release pull request carries; the flow only counts them. */

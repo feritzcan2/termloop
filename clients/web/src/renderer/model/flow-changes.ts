@@ -11,10 +11,14 @@ export type FlowChange = Readonly<{
   label: string;
   title: string;
   text: string;
-  /** The same in the few words that fit beside the label. */
-  short?: string;
   /** `needs`: nothing moves until a person does something. */
   tone: "busy" | "idle" | "needs";
+  /** Its step answered no, and that is why it stands here. */
+  no: boolean;
+  /** Its pull request at GitHub. */
+  pull: Readonly<{ number: number; url: string }> | null;
+  /** What was said about it at this step last, in the agent's own words. */
+  reason: string;
 }>;
 
 export type FlowRelease = Readonly<{
@@ -66,7 +70,7 @@ const NEEDS: Record<Exclude<Attention["kind"], "blocked">, string> = {
 /** Waits of a fixer that end by themselves. */
 const FIXER_WAITS_ALONE: ReadonlySet<string | undefined> = new Set([undefined, "evaluationCapacity", "githubUnavailable"]);
 
-function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: string, later: string | null, now: number): Omit<FlowChange, "taskId" | "label" | "title"> {
+function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: string, later: string | null, now: number): Pick<FlowChange, "text" | "tone"> {
   const deciding = later === null ? null : decidingPullRequest(change.later, later);
   const found = deciding?.comparison?.result;
   const differs = found === "missing" ? `#${deciding!.number} misses work` : found === "unclear" ? `compare #${deciding!.number}` : null;
@@ -84,16 +88,15 @@ function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: str
     const why = attention.kind === "blocked" || attention.kind === "stopped"
       ? differs ?? (tries ? `after ${tries} ${tries === 1 ? "try" : "tries"}` : attention.kind === "blocked" ? "answered no" : NEEDS.stopped)
       : attention.kind === "reverted" && deciding ? `#${deciding.number} was taken back` : NEEDS[attention.kind];
-    const short = why === differs && found === "missing" ? `#${deciding!.number} differs` : why;
-    return { text: `Needs you, ${why}`, short, tone: "needs" };
+    return { text: `Needs you, ${why}`, tone: "needs" };
   }
   if (later !== null) {
     const closed = change.later.find((pull) => pull.branch === later);
     const own = change.pullRequest;
-    if (!deciding && own?.baseBranch === later) return { text: `#${own.number} is not merged yet`, short: `#${own.number} open`, tone: "idle" };
-    if (!deciding) return closed ? { text: `#${closed.number} was closed, no other yet`, short: `#${closed.number} closed`, tone: "idle" } : { text: `No pull request to ${later} found yet`, short: "no PR yet", tone: "idle" };
-    if (deciding.proven) return deciding.state === "merged" ? { text: "Its first pull request is not merged", short: "first PR open", tone: "idle" } : { text: `#${deciding.number} is not merged yet`, short: `#${deciding.number} open`, tone: "idle" };
-    return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, short: `checking #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, short: `#${deciding.number} unchecked`, tone: "idle" };
+    if (!deciding && own?.baseBranch === later) return { text: `#${own.number} is not merged yet`, tone: "idle" };
+    if (!deciding) return closed ? { text: `#${closed.number} was closed, no other yet`, tone: "idle" } : { text: `No pull request to ${later} found yet`, tone: "idle" };
+    if (deciding.proven) return deciding.state === "merged" ? { text: "Its first pull request is not merged", tone: "idle" } : { text: `#${deciding.number} is not merged yet`, tone: "idle" };
+    return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
   }
   if (change.verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };
   if (step?.nextAttemptAtEpochMs != null) return { text: `Looks again ${until(step.nextAttemptAtEpochMs, now)}`, tone: "idle" };
@@ -116,7 +119,15 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
     if (position.kind !== "step" && position.kind !== "stopped") continue;
     if (position.index < 0) { astray += 1; continue; }
     const list = at.get(position.milestoneId) ?? [];
-    list.push({ taskId: change.taskId, label: labelOf(change), title: change.title, ...standing(change, project, position.milestoneId, laterBranch(steps[position.index]!, path), now) });
+    const later = laterBranch(steps[position.index]!, path);
+    const pr = change.pullRequest;
+    list.push({
+      taskId: change.taskId, label: labelOf(change), title: change.title, ...standing(change, project, position.milestoneId, later, now),
+      // Work a later pull request misses is for a person to look at.
+      no: change.verdict === "blocked" && later === null,
+      pull: pr?.url ? { number: pr.number, url: pr.url } : null,
+      reason: change.steps[position.index]?.evidence ?? "",
+    });
     at.set(position.milestoneId, list.sort((left, right) => Number(right.tone === "needs") - Number(left.tone === "needs")));
   }
   const releases = new Map<string, FlowRelease[]>();
