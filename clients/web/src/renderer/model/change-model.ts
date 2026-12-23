@@ -17,6 +17,7 @@ import type {
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { stepActionRuns, type ActionRunView } from "./action-model.js";
 import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
+import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
@@ -34,7 +35,7 @@ export type StepState = "passed" | "waiting" | "blocked" | "notReached" | "notRe
     `stopped`: an answer ended its walk before Done, until a person moves it. */
 export type CurrentVerdict = "passed" | "waiting" | "blocked" | "evaluating" | "pending" | "done" | "stopped" | "closedUnmerged";
 
-export type AttentionKind = "closedUnmerged" | "stopped" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate";
+export type AttentionKind = "closedUnmerged" | "stopped" | "blocked" | "noEvaluator" | "cannotEvaluate" | "humanGate" | "reverted";
 
 export type Attention = Readonly<{ kind: AttentionKind; label: string }>;
 
@@ -105,8 +106,9 @@ export type LandingView = Readonly<{
   commit: string | null;
   pullRequestNumber: number;
   /** `own`: the Task's own pull request merged it here. `promotion`: a pull
-      request between two tracked branches carried it on. */
-  carrier: "own" | "promotion";
+      request between two tracked branches carried it on. `later`: one of its
+      own did. */
+  carrier: "own" | "later" | "promotion";
   landedAtEpochMs: number;
 }>;
 
@@ -153,6 +155,8 @@ export type ChangeView = Readonly<{
   landings: readonly LandingView[];
   /** The branch the change reached last, or null when it reached none. */
   furthestBranch: string | null;
+  /** The pull requests that bring it to later branches, the newest first. */
+  later: readonly LaterPullRequest[];
   /** The Task's pull request was closed without merging; the Task stays open. */
   closedUnmerged: boolean;
   lastManualMove: ManualMoveView | null;
@@ -239,7 +243,7 @@ export function gateKind(milestone: PlaybookMilestoneDto): GateKind {
 
 /** The branch an automatic step waits for a change to reach, when its check
     names one. */
-export function awaitedBranch(milestone: PlaybookMilestoneDto): string | null {
+export function awaitedBranch(milestone: Pick<PlaybookMilestoneDto, "deterministicCheck">): string | null {
   const check = milestone.deterministicCheck;
   if (!check?.baseBranch) return null;
   return check.kind === "changeReachedBranch" || check.kind === "pullRequestMerged" || check.kind === "branchCommitted"
@@ -372,6 +376,7 @@ const CLOSED_UNMERGED_ATTENTION: Attention = {
 export function landingViews(
   landings: readonly TaskPullRequestLandingDto[] | undefined,
   ownPullRequestNumber: number | null,
+  later: readonly number[] = [],
 ): LandingView[] {
   return [...landings ?? []]
     .map((landing, index) => ({ landing, index }))
@@ -380,7 +385,7 @@ export function landingViews(
       branch: cleanLine(landing.branch, 200) || "unnamed branch",
       commit: shortCommit(landing.short_oid) ?? shortCommit(landing.commit_oid),
       pullRequestNumber: landing.pull_request_number,
-      carrier: (ownPullRequestNumber !== null ? landing.pull_request_number === ownPullRequestNumber : index === 0) ? "own" : "promotion",
+      carrier: (ownPullRequestNumber !== null ? landing.pull_request_number === ownPullRequestNumber : index === 0) ? "own" : later.includes(landing.pull_request_number) ? "later" : "promotion",
       landedAtEpochMs: landing.landed_at_epoch_ms,
     }));
 }
@@ -448,7 +453,10 @@ export function changeView(
 
   const closed = task.status === "closed" || task.archived_at_epoch_ms !== null;
   const closedUnmerged = task.pull_request_closed_unmerged === true;
-  const landings = landingViews(task.pull_request_landings, candidate?.number ?? null);
+  const later = (task.change_pull_requests ?? []).map(laterPullRequest).sort((left, right) => right.number - left.number);
+  const awaited = currentMilestone && awaitedBranch(currentMilestone);
+  const takenBack = awaited ? decidingPullRequest(later, awaited) : null;
+  const landings = landingViews(task.pull_request_landings, candidate?.number ?? null, later.map((pull) => pull.number));
   const manualMove = snapshot.runtime?.lastManualMoves?.find((move) => move.taskId === task.id);
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
@@ -479,7 +487,9 @@ export function changeView(
     sinceEpochMs,
     attention: closedUnmerged && !closed ? CLOSED_UNMERGED_ATTENTION
       : stop && !closed ? { kind: "stopped", label: `Stopped at ${stop.stepTitle}` }
-      : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation) : null,
+      : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation)
+        ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
+      : null,
     verdictOnOlderCommit: current?.reviewedOlderCommit ?? false,
     steps,
     route: changeRoute(route, path, milestones),
@@ -488,6 +498,7 @@ export function changeView(
     removedStepFixes: removedStepFixes(milestones, task.id, snapshot, repository),
     landings,
     furthestBranch: landings.at(-1)?.branch ?? null,
+    later,
     closedUnmerged,
     lastManualMove: manualMove ? manualMoveView(manualMove, milestones, snapshot.playbook?.revision ?? null) : null,
     decisionBasis: snapshot.playbook && snapshot.runtime && currentIndex >= 0

@@ -158,7 +158,7 @@ describe("an agent's runs", () => {
     const gone: PlaybookEvaluationRecordDto = { ...records.find((record) => record.teamAgentId === "pr-reviewer")!, id: "gone", taskId: "task-gone", taskTitle: "Old\u202e change", pullRequestNumber: 5 };
     const runs = recordedRuns(SNAPSHOT, "pr-reviewer", [{ ...gone, commands: { ran: 2, failed: 1, lastExitCode: 1 } }, unnamed, ...records]);
     expect(runs.length).toBeGreaterThan(2);
-    expect(new Set(runs.map((run) => run.stepTitle))).toEqual(new Set(["PR review", "Is the code good?", "Same change as on dev?"]));
+    expect(new Set(runs.map((run) => run.stepTitle))).toEqual(new Set(["PR review", "Is the code good?"]));
     expect(runs[0]).toMatchObject({ changeExists: false, changeTitle: "Old change", pullRequest: "#5" });
     expect(runs.some((run) => run.label === "Running")).toBe(true);
     const html = renderToStaticMarkup(createElement(RunList, { runs, now: NOW, empty: "none" }));

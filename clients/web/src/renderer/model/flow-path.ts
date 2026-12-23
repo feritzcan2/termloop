@@ -1,5 +1,6 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
-import { mergeBranch, type ChangePath } from "./change-path.js";
+import { awaitedBranch } from "./change-model.js";
+import { laterBranch, laterName, type ChangePath } from "./change-path.js";
 
 /** The workflow told as branches: which lanes there are, and on which one a
     change is at each step. */
@@ -22,7 +23,8 @@ export type FlowStop = Readonly<{
   lane: number;
   /** The lane the change comes from. */
   from: number;
-  /** The second pull request it passes on the way, where no step stands. */
+  /** The later pull request it passes on the way. No step stands there:
+      whether it is the same change is a part of this one. */
   via: number | null;
   /** The branch a merge leads to. */
   branch: string | null;
@@ -36,30 +38,26 @@ const secondKey = (branch: string) => `second:${branch}`;
 
 /** A step in `removed` keeps its place but moves nothing to another lane. */
 export function flowPath(steps: readonly PlaybookMilestoneDto[], path: ChangePath, removed: ReadonlySet<string>): FlowPath {
-  const merges = steps.map((step) => removed.has(step.id) ? null : mergeBranch(step));
+  const merges = steps.map((step) => removed.has(step.id) ? null : awaitedBranch(step));
   const branches = [...new Set(merges.filter((branch) => branch !== null))];
   const seconds = new Set<string>();
   let at = PULL;
   const walked = steps.map((step, index) => {
     const from = at;
     const branch = merges[index]!;
-    const next = merges.slice(index).find((value) => value !== null) ?? null;
-    // From a branch, a change goes on in a pull request of its own.
-    const again = path.kind === "pullRequestPerChange" && at.startsWith("branch:") && next !== null && at !== branchKey(next);
     let via: string | null = null;
     if (branch !== null) {
-      if (again) seconds.add(via = secondKey(branch));
+      // A change goes on in a pull request of its own.
+      if (laterBranch(step, path) !== null && at !== branchKey(branch)) seconds.add(via = secondKey(branch));
       at = branchKey(branch);
-    } else if (again && path.secondPullRequestSteps.has(step.id)) {
-      seconds.add(at = secondKey(next!));
     }
-    return { id: step.id, kind: mergeBranch(step) === null ? "card" as const : "merge" as const, lane: at, from, via, branch: mergeBranch(step) };
+    return { id: step.id, kind: awaitedBranch(step) === null ? "card" as const : "merge" as const, lane: at, from, via, branch: awaitedBranch(step) };
   });
   const target = branches[0] !== undefined && path.tracked.includes(branches[0]) ? branches[0] : path.tracked[0] ?? branches[0];
   const lanes: FlowLane[] = [
     { key: PULL, kind: "pull", name: "Pull request", detail: target ? `to ${target}` : "open", tone: "pull" },
     ...branches.flatMap((branch, index): FlowLane[] => [
-      ...seconds.has(secondKey(branch)) ? [{ key: secondKey(branch), kind: "second" as const, name: "Second pull request", detail: `to ${branch}`, tone: "pull" as const }] : [],
+      ...seconds.has(secondKey(branch)) ? [{ key: secondKey(branch), kind: "second" as const, name: laterName(branch, path.tracked), detail: `to ${branch}`, tone: "pull" as const }] : [],
       { key: branchKey(branch), kind: "branch", name: branch, detail: "", tone: index % 2 ? "next" : "first" },
     ]),
   ];

@@ -1,4 +1,8 @@
 import type {
+  PlaybookChangePath,
+  ReleasePullRequestDto,
+  TaskChangePullRequestDto,
+  UnmatchedPullRequestDto,
   PlaybookActionRunDto,
   PlaybookDeterministicCheckDto,
   PlaybookDto,
@@ -17,7 +21,6 @@ import type {
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
-import type { ChangePathInputs } from "../../model/change-path.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** Builders that turn a compact fixture description into complete generated
@@ -82,6 +85,8 @@ export type ChangeSpec = Readonly<{
   headOid?: string;
   /** Oldest first, as `TaskDto.pull_request_landings`. */
   landings?: readonly LandingSpec[];
+  /** The pull requests that bring it to later branches. */
+  later?: readonly TaskChangePullRequestDto[];
   /** The pull request was closed without merging (`pull_request_closed_unmerged`). */
   closedUnmerged?: boolean;
   /** A Task Agent reported on this milestone and is still running. */
@@ -104,8 +109,9 @@ export type ProjectSpec = Readonly<{
   trackedBranches: readonly string[];
   sourceState?: TaskSourcePullRequestDto["runtimeState"];
   sourceFailure?: TaskSourcePullRequestDto["failureReason"];
-  /** What a server that knows change paths would report. */
-  changePath?: ChangePathInputs;
+  changePath?: PlaybookChangePath;
+  releasePullRequests?: readonly ReleasePullRequestDto[];
+  unmatchedPullRequests?: readonly UnmatchedPullRequestDto[];
   /** Its results are written to its pull requests. */
   publishResults?: boolean;
 }>;
@@ -178,6 +184,7 @@ function task(spec: ChangeSpec, project: ProjectSpec, rank: number, now: number)
     ...(spec.landings?.length ? {
       pull_request_landings: spec.landings.map((landing) => ({ ...landing, short_oid: landing.commit_oid.slice(0, 7) })),
     } : {}),
+    ...(spec.later?.length ? { change_pull_requests: [...spec.later] } : {}),
     ...(spec.closedUnmerged ? { pull_request_closed_unmerged: true } : {}),
   };
 }
@@ -268,6 +275,7 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     revision: FIXTURE_PLAYBOOK_REVISION,
     activePipelineName: project.pipelineName,
     milestones,
+    ...(project.changePath ? { changePath: project.changePath } : {}),
     savedPipelines: [],
     watches: [],
     updatedAtEpochMs: now - 14 * 86_400_000,
@@ -333,6 +341,8 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     failureReason: project.sourceFailure ?? null,
     lastSuccessfulAtEpochMs: project.sourceFailure ? now - 3 * 3_600_000 : now - 90_000,
     candidateCount: candidates.length,
+    ...(project.releasePullRequests ? { releasePullRequests: [...project.releasePullRequests] } : {}),
+    ...(project.unmatchedPullRequests ? { unmatchedPullRequests: [...project.unmatchedPullRequests] } : {}),
   };
   const changeFacts = Object.fromEntries(project.changes.flatMap((change) =>
     change.headOid ? [[change.taskId, { headOid: change.headOid }]] : []));
@@ -344,7 +354,6 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     pullRequestSources: [source],
     pullRequestCandidates: candidates,
     changeFacts,
-    ...(project.changePath ? { changePath: project.changePath } : {}),
     sessions: open.flatMap((change) => [
       ...(change.evaluating && !change.evaluationReason ? [fixtureSession(project, change, "evaluator")] : []),
       ...(change.agentAt ? [fixtureSession(project, change, "agent")] : []),

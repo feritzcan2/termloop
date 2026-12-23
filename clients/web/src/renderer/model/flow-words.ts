@@ -1,6 +1,6 @@
 import type { PlaybookJobDto, PlaybookMilestoneDto } from "@termloop/contract/current";
-import { checkLabel, deterministicCheckLabel } from "./change-model.js";
-import { mergeBranch } from "./change-path.js";
+import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-model.js";
+import { laterBranch, type ChangePath } from "./change-path.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { stepComment } from "./workflow-actions.js";
@@ -63,18 +63,36 @@ export function noWords(steps: Steps, index: number, agents: NamedAgents): NoWor
   };
 }
 
+/** What a later pull request has to be, where a merge passes one. It is a
+    part of that step, never one of its own. */
+export function checkWords(steps: Steps, index: number, path: ChangePath): Readonly<{ title: string; notes: readonly string[] }> {
+  const target = noTarget(steps, index);
+  const comments = stepComment(steps[index]!, "no") === null ? "" : "posts a comment, then ";
+  return {
+    title: `Same change as on ${path.tracked[0]}?`,
+    notes: [
+      "Identical code: TermLoop decides",
+      "Otherwise: an agent compares",
+      ...target.kind === "stay" && !comments ? ["Work missing or unclear: waits for you"] : [
+        `Work missing: ${comments}${target.kind === "step" || target.kind === "done" ? `goes to ${targetLabel(steps, target)}` : "waits for you"}`,
+        "Unclear: waits for you",
+      ],
+    ],
+  };
+}
+
 /** What a merge waits for, beside its curve. */
-export function mergeWords(steps: Steps, index: number, stop: FlowStop, lanes: readonly FlowLane[]): Readonly<{ title: string; notes: readonly string[] }> {
+export function mergeWords(steps: Steps, index: number, stop: FlowStop, lanes: readonly FlowLane[], path: ChangePath): Readonly<{ title: string; notes: readonly string[] }> {
   const step = steps[index]!;
-  const together = lanes[stop.from]?.kind === "branch" && stop.via === null && stop.from !== stop.lane;
+  const onward = lanes[stop.from]?.kind === "branch" && stop.via === null;
   const target = noTarget(steps, index);
   const comments = stepComment(step, "no") !== null;
   return {
-    title: `Waits for the ${together ? "release" : "merge"} to ${stop.branch}`,
+    title: !onward ? `Waits for the merge to ${stop.branch}` : path.kind === "releasePullRequest" ? `Waits for the release to ${stop.branch}` : `Waits for the change to reach ${stop.branch}`,
     notes: [
       `Looks every ${duration(step.retryDelaySeconds, true)}`,
       ...yesNote(steps, index),
-      ...target.kind === "stay" && !comments ? [] : [`No: ${[comments ? "posts a comment" : null, target.kind === "stay" ? null : target.kind === "stopped" ? "stops and waits for you" : `goes to ${targetLabel(steps, target)}`].filter(Boolean).join(", ")}`],
+      ...stop.via !== null || (target.kind === "stay" && !comments) ? [] : [`No: ${[comments ? "posts a comment" : null, target.kind === "stay" ? null : target.kind === "stopped" ? "stops and waits for you" : `goes to ${targetLabel(steps, target)}`].filter(Boolean).join(", ")}`],
     ],
   };
 }
@@ -96,12 +114,14 @@ function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
 
 /** What a step does, as somebody would tell it. `attempts` is how often its
     fixer may try, where that is known. */
-export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null): string {
+export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath): string {
   const step = steps[index]!;
   const every = duration(step.retryDelaySeconds);
-  const branch = mergeBranch(step);
+  const branch = awaitedBranch(step);
   const agent = step.teamAgentId ? agentName(step.teamAgentId, agents) : DEFAULT_AGENT;
-  const who = branch !== null ? `TermLoop looks every ${every} whether the change has reached ${branch}. No agent runs.`
+  const later = laterBranch(step, path);
+  const who = later !== null ? `TermLoop looks every ${every} whether the change has reached ${later}. It gets there in its own pull request to ${later}, which has to be the same change as on ${path.tracked[0]}. TermLoop decides that when the code is identical or all of it was cherry-picked; otherwise an agent compares the two. This check is built in.`
+    : branch !== null ? `TermLoop looks every ${every} whether the change has reached ${branch}. No agent runs.`
     : !agentDecides(step) ? `TermLoop reads this itself every ${every}: ${checkLabel(step)}. No agent runs.`
     : step.gate === "human" ? `${cleanLine(step.approver, 80) || "A person"} has to approve. ${agent} reads whether that happened.`
     : `${agent} answers. While it cannot tell yet, it looks again after ${every}.`;
@@ -112,13 +132,18 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
 
   const target = noTarget(steps, index);
   const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? "it waits and is asked again" : `it goes to ${targetLabel(steps, target)}`}`;
+  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.`);
   const fixer = fixerOf(step, agents);
   const job = cleanLine(step.fixerJob?.name, 80);
   const onNo = !fixer ? `No: ${ends}.`
     : attempts === 0 ? `No: ${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
     : `No: ${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
-  // A name may end the sentence with a sign of its own.
-  return `${who} ${onYes} ${onNo}`.replace(/([?!])\.(?= |$)/g, "$1");
+  return ended(`${who} ${onYes} ${onNo}`);
+}
+
+/** A name may end a sentence with a sign of its own. */
+function ended(text: string): string {
+  return text.replace(/([?!])\.(?= |$)/g, "$1");
 }
 
 export type AddOffer = Readonly<{ id: string; name: string; hint: string; request: string }>;
@@ -145,7 +170,7 @@ export function jobsAfter(jobs: readonly PlaybookJobDto[], steps: Steps, index: 
       case "ask": return offer(cleanLine(cleanText(job.question, 400).replace(/\s+/g, " "), 160), `${addRequest(step)}ask "${title}".`);
       case "wait": {
         const check = job.deterministicCheck;
-        const branch = check ? mergeBranch({ deterministicCheck: check }) : null;
+        const branch = check ? awaitedBranch({ deterministicCheck: check }) : null;
         if (branch === null ? !open : reached.has(branch)) return [];
         return offer(`${check ? deterministicCheckLabel(check) : "Waits"}. No agent.`, `${addRequest(step)}wait for "${title}".`);
       }

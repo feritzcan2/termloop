@@ -1,7 +1,8 @@
-import { useId } from "react";
+import { Fragment, useId } from "react";
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { stepKind } from "../model/change-model.js";
-import type { FlowChange, FlowRelease } from "../model/flow-changes.js";
+import type { FlowChange, FlowRelease, FlowUnmatched } from "../model/flow-changes.js";
+import { UNMATCHED_NEEDS } from "../model/later-pull-request.js";
 import type { NoWords } from "../model/flow-words.js";
 import { MARK_WORDS, type ChangeMark } from "../model/workflow-proposal.js";
 import { stepName } from "../model/workflow-exits.js";
@@ -23,6 +24,8 @@ export type StepView = Readonly<{
   title: string;
   notes: readonly string[];
   no: NoWords | null;
+  /** The part of a merge that is on its later pull request. */
+  check: Readonly<{ title: string; notes: readonly string[] }> | null;
   freshNo: boolean;
   /** Whether a yes goes on along the line. */
   onward: boolean;
@@ -82,7 +85,19 @@ export function MergeWords(props: { view: StepView; projectId: string; fitted?: 
     {view.notes.map((note, index) => <p key={note} title={note} className="flow-beside-note" style={clamped(fitted?.noteLines?.[index])}>{note}</p>)}
     {view.releases.map((release) => <ReleaseCard key={release.number} release={release} projectId={projectId} />)}
     {view.chips.length ? <ul className="flow-chips" aria-label="Waiting">{view.chips.map((change) => <li key={change.taskId}><a href={routeHref({ view: "change", projectId, taskId: change.taskId })} title={`${change.title}\n${change.text}`}>{change.label}<span className="visually-hidden">, {change.title}, {change.text}</span></a></li>)}</ul> : null}
-    <ChangeRows view={view} projectId={projectId} {...(fitted?.rowLines ? { lineCounts: fitted.rowLines } : {})} />
+    {view.check ? null : <ChangeRows view={view} projectId={projectId} {...(fitted?.rowLines ? { lineCounts: fitted.rowLines } : {})} />}
+  </div>;
+}
+
+/** Whether a later pull request is the same change. Built in: it opens the
+    step it belongs to, and is no step to change or remove. */
+export function CheckCard(props: { view: StepView; fitted?: Fitted; style?: React.CSSProperties }) {
+  const { view: { check, step }, fitted } = props;
+  if (!check) return null;
+  return <div className="flow-check" role="note" aria-label={`Built in, part of ${stepName(step)}`} style={props.style}>
+    <p className="flow-check-title" title={check.title} style={clamped(fitted?.titleLines)}>{check.title}</p>
+    <p className="flow-by"><span>Built in, not a step</span></p>
+    <div className="flow-notes">{check.notes.map((note, index) => <p key={note} title={note} style={clamped(fitted?.noteLines?.[index])}>{note}</p>)}</div>
   </div>;
 }
 
@@ -91,16 +106,17 @@ function ReleaseCard(props: { release: FlowRelease; projectId: string }) {
   const shown = release.carries.slice(0, RELEASE_ROWS);
   const hidden = release.carries.length - shown.length + release.unlisted;
   return <section className="flow-release" aria-label={`Release pull request ${release.number}`}>
-    <h4>Release PR #{release.number}</h4>
+    <h4>{release.url ? <a href={release.url} title={release.title} target="_blank" rel="noopener noreferrer nofollow">Release PR #{release.number}</a> : `Release PR #${release.number}`}{release.draft ? <span className="draft-tag">Draft</span> : null}</h4>
     <ul>
       {shown.map((change) => <li key={change.taskId}><a href={routeHref({ view: "change", projectId, taskId: change.taskId })} title={change.title}>{change.label}<span className="visually-hidden">, {change.title}</span></a><span className={change.ready ? "ready" : undefined}>{change.ready ? "ready" : "not tested yet"}</span></li>)}
       {hidden ? <li className="quiet">{hidden} more</li> : null}
+      {release.complete ? null : <li className="quiet" title="Some changes could not be checked yet, so it may carry more.">Some not checked yet</li>}
     </ul>
   </section>;
 }
 
 export function releaseLines(release: FlowRelease): number {
-  return Math.min(release.carries.length, RELEASE_ROWS) + (release.carries.length > RELEASE_ROWS || release.unlisted ? 1 : 0);
+  return Math.min(release.carries.length, RELEASE_ROWS) + (release.carries.length > RELEASE_ROWS || release.unlisted ? 1 : 0) + (release.complete ? 0 : 1);
 }
 
 export function ChangeRows(props: { view: StepView; projectId: string; lineCounts?: readonly number[]; style?: React.CSSProperties }) {
@@ -126,4 +142,11 @@ export function DoneMark(props: { count: number | null; projectId: string; style
     <strong>Done</strong>
     {props.count ? <a href={routeHref({ view: "board", projectId: props.projectId, attentionOnly: false, layout: "list" })}>{props.count}<span className="visually-hidden"> {props.count === 1 ? "change" : "changes"}</span></a> : null}
   </div>;
+}
+
+/** A pull request a person has to place. */
+export function Unmatched(props: { pull: FlowUnmatched; projectId: string }) {
+  const { pull, projectId } = props;
+  const link = (taskId: string, label: string, title?: string) => <a href={routeHref({ view: "change", projectId, taskId })} title={title}>{label}</a>;
+  return <p className="flow-unmatched"><span className="status-dot" />{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">#{pull.number}</a> : `#${pull.number}`} matches several changes: {pull.changes.map((change, index) => <Fragment key={change.taskId}>{index ? ", " : ""}{link(change.taskId, change.label, change.title)}</Fragment>)}. {UNMATCHED_NEEDS}{pull.ownTaskId ? <> TermLoop follows it as {link(pull.ownTaskId, "a change of its own")}.</> : null}</p>;
 }

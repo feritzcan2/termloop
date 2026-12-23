@@ -43,6 +43,12 @@
 .path-facts dt { color: var(--muted-foreground); }
 .path-facts dd { margin: 0; overflow-wrap: anywhere; }
 .evidence { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; padding: .5714rem .8571rem; background: var(--surface); border-radius: var(--radius-lg); }
+.later-pull { display: grid; gap: .5714rem; padding: .8571rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.later-pull:first-of-type { padding-top: 0; border-top: 0; }
+.later-pull-title { display: flex; flex-wrap: wrap; gap: 0 .5rem; }
+.later-pull-state { margin-left: auto; color: var(--muted-foreground); }
+.later-pull-todo { display: flex; align-items: baseline; gap: .5rem; color: var(--warning-text); }
+.later-pull-todo .status-dot { background: var(--status-waiting); }
 .step-fix { display: grid; gap: .4286rem; padding: .7143rem .8571rem; overflow-wrap: anywhere; border: 1px solid var(--surface-border); border-radius: var(--radius-lg); }
 .step-fix-title { display: flex; align-items: center; gap: .4286rem; }
 .removed-step-fixes { display: grid; gap: .5714rem; margin-top: 1rem; }

@@ -1,4 +1,5 @@
 import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { pathWords } from "./change-path.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
@@ -55,8 +56,8 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
     ...step, routineId: before.find((old) => old.id === step.id)?.routineId ?? "", agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}),
   }));
   const playbook: PlaybookDto = {
-    ...base.playbook ?? { projectId: base.projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: 0 },
-    activePipelineName: workflow.name, milestones: steps, ...(workflow.maxStepEntries === null ? {} : { maxStepEntries: workflow.maxStepEntries }),
+    ...unsaid(base.playbook) ?? { projectId: base.projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: 0 },
+    activePipelineName: workflow.name, milestones: steps, ...(workflow.maxStepEntries === null ? {} : { maxStepEntries: workflow.maxStepEntries }), ...(workflow.changePath ? { changePath: workflow.changePath } : {}),
   };
 
   const agents = agentsAfter(proposal, base.agents);
@@ -83,6 +84,14 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
     if (stepComment(old, "yes") !== stepComment(step, "yes")) newExits.add(`${step.id}:yes`);
   });
   return { playbook, drawn, marks, newExits };
+}
+
+/** The playbook without what a proposal says anew: absent there means not
+    set. */
+function unsaid(playbook: PlaybookDto | null): Omit<PlaybookDto, "changePath" | "maxStepEntries"> | null {
+  if (!playbook) return null;
+  const { changePath: _path, maxStepEntries: _entries, ...rest } = playbook;
+  return rest;
 }
 
 /** Which step a yes leads to, by id, so a mere renumbering is no change. */
@@ -127,6 +136,8 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
     const facts: (Fact & { before?: string })[] = [];
     const [was, is] = [base.playbook?.maxStepEntries ?? STEP_ENTRIES_DEFAULT, workflow.maxStepEntries ?? STEP_ENTRIES_DEFAULT];
     if (was !== is) facts.push({ label: "A step is entered at most", text: times(is), before: times(was) });
+    const [pathWas, pathIs] = [pathWords(base.playbook?.changePath), pathWords(workflow.changePath)];
+    if (pathWas !== pathIs) facts.push({ label: "How changes reach the next branch", text: pathIs, ...(base.playbook ? { before: pathWas } : {}) });
     const common = (steps: readonly PlaybookMilestoneDto[], others: readonly PlaybookMilestoneDto[]) => steps.filter((step) => others.some((other) => other.id === step.id));
     const [order, now] = [common(before, flow.playbook.milestones), common(flow.playbook.milestones, before)];
     if (order.some((step, index) => step.id !== now[index]!.id)) facts.push({ label: "Order", text: now.map(stepName).join(", "), before: order.map(stepName).join(", ") });

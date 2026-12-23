@@ -35,12 +35,21 @@ export function fixtureProposal(playbook: PlaybookDto | null): WorkflowProposalD
     id: "proposal-tests", title: "Ask for tests after the review", state: "open", movedOn: false,
     attention: [{ kind: "permission", teamAgentId: TEST_WRITER.id, teamAgentName: TEST_WRITER.name, to: "write" }],
     content: {
-      workflow: { name: playbook?.activePipelineName ?? "Pull requests", maxStepEntries: playbook?.maxStepEntries ?? null, steps: [...steps.slice(0, 1), tests, ...steps.slice(1)] },
+      workflow: { name: playbook?.activePipelineName ?? "Pull requests", maxStepEntries: playbook?.maxStepEntries ?? null, changePath: playbook?.changePath ?? null, steps: [...steps.slice(0, 1), tests, ...steps.slice(1)] },
       teamAgents: [TEST_WRITER],
     },
   };
 }
 
+/** What the assistant proposes when it is told how changes go on. */
+export function fixturePathProposal(playbook: PlaybookDto): WorkflowProposalDto {
+  return {
+    id: "proposal-path", title: "Each change in a second pull request", state: "open", movedOn: false, attention: [],
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: "pullRequestPerChange", steps: playbook.milestones.map(draftOf) } },
+  };
+}
+
+const PATH_REPLY = "Each change now goes on in a second pull request. TermLoop finds it by itself and checks that it is the same change. The steps stay as they are.";
 const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
 const REPLY = "After the review, a second question asks whether tests cover what the pull request changes. If they do not, a new agent, Test Writer, writes them and pushes a commit; then the question is asked again. Nothing else moves.\n\nTest Writer may write code, so look at its instructions before you apply this.";
 
@@ -85,7 +94,9 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
   const answer = (projectId: string, turnId: string) => {
     const current = talk(projectId);
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal: fixtureProposal(playbookOf(projectId)), messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: REPLY, sentAtEpochMs: now(), proposalId: "proposal-tests" }] });
+    const playbook = playbookOf(projectId);
+    const proposal = playbook && current.messages.at(-1)?.text.startsWith("This is how changes reach") ? fixturePathProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? PATH_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {
@@ -119,7 +130,7 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
       if (workflow) {
         if (before && !versions.has(projectId)) keep(before, "", []);
         const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({ ...step, routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));
-        const playbook = { ...before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() }, activePipelineName: workflow.name, milestones: steps };
+        const playbook = { ...before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() }, activePipelineName: workflow.name, milestones: steps, ...(workflow.changePath ? { changePath: workflow.changePath } : {}) };
         keep(playbook, proposal.title, teamAgents.map((agent) => `Agent ${agent.name}`));
         options.putAgents(teamAgents);
         options.putPlaybook(playbook);

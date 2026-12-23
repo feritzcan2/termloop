@@ -9,6 +9,8 @@ import { AgentWorkView, type AgentWorkAccess } from "./AgentWork.js";
 import { BoardView } from "./Board.js";
 import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
 import { UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
+import { changePathOf } from "../model/change-path.js";
+import { flowChanges } from "../model/flow-changes.js";
 import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
 import { OverviewView } from "./Overview.js";
 import { AddProjectView } from "./AddProject.js";
@@ -160,5 +162,6 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
       <p><a href={boardHref}>Back to the board</a></p>
     </StatePanel></PanelPage>;
   }
-  return <ChangeDetailView change={change} now={now} decide={props.decide} terminals={props.terminals} />;
+  const unmatched = flowChanges(project, changePathOf(project), now)?.unmatched.filter((pull) => pull.ownTaskId === change.taskId || pull.changes.some((value) => value.taskId === change.taskId));
+  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} decide={props.decide} terminals={props.terminals} />;
 }

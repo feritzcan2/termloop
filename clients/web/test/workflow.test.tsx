@@ -7,7 +7,7 @@ import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
 import type { WorkflowPort } from "../src/renderer/state/workflow.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
@@ -112,7 +112,7 @@ describe("the flow", () => {
     await show({ project: project("proj-storefront") });
     const release = host.querySelector(".flow-release")!;
     expect(release.querySelector("h4")!.textContent).toBe("Release PR #1215");
-    expect([...release.querySelectorAll("li")].map((line) => line.lastElementChild!.textContent)).toEqual(["ready", "not tested yet"]);
+    expect([...release.querySelectorAll("li")].map((line) => (line.lastElementChild ?? line).textContent)).toEqual(["ready", "not tested yet", "Some not checked yet"]);
     // Not a second time beside it.
     expect(cards()[3]!.querySelector(".flow-chips")).toBeNull();
   });
@@ -122,8 +122,30 @@ describe("the flow", () => {
     expect(lanes()).toEqual(["Pull request to development", "development", "Second pull request to master", "master"]);
     expect(host.querySelectorAll(".flow-line.dotted")).toHaveLength(1);
     expect(cards()[0]!.textContent).toContain("PAY-88 Number invoices per country. Fixing, 2nd try");
-    expect(cards()[3]!.querySelector(".flow-change")!.textContent).toContain("Needs you, 1 file missing on master");
-    expect(host.querySelector(".flow-top p")!.textContent).toBe("Every change goes to master in its own second pull request. The two are matched by ticket.");
+    // The comparison is a part of the way, with nothing to press or remove.
+    const check = cards()[3]!.querySelector(".flow-check")!;
+    expect(check.textContent).toContain("Same change as on development?Built in, not a step");
+    expect(check.querySelector("button, a")).toBeNull();
+    expect(host.querySelectorAll(".flow-check")).toHaveLength(1);
+    expect(cards()[3]!.querySelector(".flow-change")!.textContent).toContain("Needs you, compare #317");
+    expect(cards()[3]!.querySelector(".flow-chips")!.textContent).toContain("PAY-74");
+    expect(host.querySelector(".flow-top p")!.textContent).toBe("Every change goes to master in a second pull request of its own. TermLoop matches the two by commits, code or ticket.");
+    expect(host.querySelector(".flow-unmatched")!.textContent).toBe("#340 matches several changes: PAY-86, PAY-85. Decide which one it belongs to. Once it is merged, pass the step of that change by hand. TermLoop follows it as a change of its own.");
+  });
+
+  it("states no way to the next branch until it is chosen, and offers to ask for it", async () => {
+    const sent: string[] = [];
+    const port: Partial<WorkflowPort> = { send: async (_project, text) => { sent.push(text); return { ok: false, message: "" }; } };
+    await show({ port });
+    expect(host.querySelector(".flow-top p")!.textContent).toContain("How changes reach master is not chosen yet.");
+    expect(host.querySelector(".flow-check")).toBeNull();
+    await press(button("Tell the assistant how changes reach master"));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    expect(box().value).toBe("This is how changes reach master: ");
+    expect(sent).toEqual([]);
+    await act(async () => root.render(null));
+    await show({ admin: false });
+    expect(button("Tell the assistant how changes reach master")).toBeUndefined();
   });
 
   it("starts with the first step, tells what it does, and asks the assistant about it", async () => {
@@ -243,6 +265,16 @@ describe("a proposal", () => {
     expect(host.querySelector(".proposal-attention")!.textContent).toBe("New agent Test Writer may write code and have it pushed to pull requests.");
     expect(host.querySelector(".proposal-changes")!.textContent).toContain(PROPOSAL.content.teamAgents![0]!.instructions);
     expect(host.querySelectorAll(".button.primary")).toHaveLength(1);
+  });
+
+  it("shows the way to the next branch before and after", async () => {
+    await show({ port: talk(fixturePathProposal(PAYMENTS.playbook!)) });
+    expect(host.querySelector(".flow-top p")!.textContent).toContain("Before: Not chosen.");
+    expect(host.querySelector(".flow-top p")!.textContent).toContain("Every change goes to master in a second pull request of its own.");
+    expect(host.querySelectorAll(".flow-check")).toHaveLength(1);
+    expect(host.querySelector(".proposal-changes")!.textContent).toContain("How changes reach the next branch");
+    await press(button("Current"));
+    expect(host.querySelector(".flow-check")).toBeNull();
   });
 
   it("is applied or discarded only on a click", async () => {

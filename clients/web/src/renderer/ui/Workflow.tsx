@@ -142,7 +142,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   /** Added to what is being written; only the person sends it. */
   const request = (value: string) => { setText((known) => known.trim() ? `${known.trimEnd()}\n${value}` : value); setError(null); setFocus((count) => count + 1); };
 
-  const stepPanel = panel ? <StepPanel key={panel.id} {...panel} id={PANEL_ID} agents={names} attempts={attempts} onAsk={asksOf(panel.id)} /> : null;
+  const stepPanel = panel ? <StepPanel key={panel.id} {...panel} id={PANEL_ID} agents={names} attempts={attempts} path={shown ? { ...path, kind: shown.playbook.changePath ?? null } : path} onAsk={asksOf(panel.id)} /> : null;
   return <>
     <PageHead crumbs={[
       { label: "Overview", href: routeHref({ view: "overview" }) },

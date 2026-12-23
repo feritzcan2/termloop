@@ -123,3 +123,34 @@ describe("a pull request closed without merging", () => {
     expect(markup).toContain("closed without merging, so nothing landed");
   });
 });
+
+describe("a change's second pull request", () => {
+  const page = (taskId: string, value = snapshot) => renderToStaticMarkup(createElement(ChangeDetailView, { change: findChange(value, "proj-billing", taskId)!, now: NOW }));
+
+  it("shows its number, state, match and what an agent found", () => {
+    const markup = page("task-credit");
+    expect(markup).toContain('href="https://github.com/acme/billing/pull/318"');
+    expect(markup).toContain("Only the ticket is the same");
+    expect(markup).toContain("No, work is missing");
+    expect(markup).toContain("Its test CreditPriceTest is missing");
+    expect(markup).toContain("Add the missing work to #318");
+  });
+
+  it("says what a person has to do, and nothing when there is nothing to do", () => {
+    expect(page("task-iban")).toContain("Compare the two pull requests yourself.");
+    expect(page("task-reminder")).toContain("Taken back by #329");
+    expect(page("task-reminder")).toContain("Open a new pull request to master.");
+    for (const done of ["task-vat", "task-export"]) expect(page(done)).not.toContain("later-pull-todo");
+    expect(page("task-export")).toContain("its own later pull request");
+    expect(page("task-dunning")).not.toContain("later-heading");
+  });
+
+  it("renders the evidence and the link as untrusted", () => {
+    const hostile = { ...snapshot, projects: snapshot.projects.map((project) => ({ ...project, tasks: project.tasks.map((task) => task.id !== "task-credit" ? task : {
+      ...task, change_pull_requests: task.change_pull_requests!.map((pull) => ({ ...pull, url: "javascript:alert(1)", comparison: { ...pull.comparison!, evidence: "<img src=x> \u202e [a](https://evil.test)" } })),
+    }) })) };
+    const markup = page("task-credit", hostile);
+    expect(markup).toContain("&lt;img src=x&gt;");
+    expect(markup).not.toMatch(/<img|javascript:|\u202e|href="https:\/\/evil/);
+  });
+});
