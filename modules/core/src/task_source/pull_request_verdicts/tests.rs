@@ -200,6 +200,7 @@ impl Fixture {
                 revision,
                 40,
                 publish,
+                None,
             )
             .unwrap();
     }
@@ -830,6 +831,7 @@ fn only_tasks_of_an_enabled_publishing_source_are_written() {
             revision,
             50,
             None,
+            None,
         )
         .unwrap();
     fixture.agent_verdict_unchecked();
@@ -941,6 +943,7 @@ impl crate::task_source::pull_request_landing::PullRequestLandingHost for Merged
             merge_commit_oid: MERGE_RESULT.into(),
             head_oid: self.head.into(),
             merged_at_epoch_ms: NOW + 50,
+            opened_by: None,
         };
         Ok(termloop_providers::TrackedBranchMerges {
             merged: vec![merged.clone()],
@@ -1486,4 +1489,34 @@ fn turning_independent_lines_on_publishes_nothing_by_itself() {
         assert_eq!(fixture.pass(&host, NOW + 100_000), 0);
         assert!(host.calls().is_empty());
     }
+}
+
+#[test]
+fn nothing_is_published_while_the_developer_is_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixture = Fixture::new(true);
+    only_the_author(&mut fixture.runtime, &fixture.root, NOW);
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "Broken.", NOW + 10);
+    switch(&mut fixture.runtime, AUTHOR, false, NOW + 20);
+    let host = FakeHost::default();
+    assert_eq!(fixture.pass(&host, NOW + 30), 0);
+    assert!(host.calls().is_empty());
+    // The pull request is open: it goes on where it stood.
+    switch(&mut fixture.runtime, AUTHOR, true, NOW + 40);
+    assert!(fixture.pass(&host, NOW + 50) > 0);
+}
+
+#[test]
+fn nothing_is_published_late_about_a_pull_request_that_merged_while_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixture = Fixture::new(true);
+    only_the_author(&mut fixture.runtime, &fixture.root, NOW);
+    fixture.agent_verdict(PlaybookStepVerdict::Blocked, "Broken.", NOW + 10);
+    switch(&mut fixture.runtime, AUTHOR, false, NOW + 20);
+    fixture.refresh_merged(HEAD_A, NOW + 60);
+    assert!(fixture.landed_on_main(), "what GitHub says is recorded");
+    switch(&mut fixture.runtime, AUTHOR, true, NOW + 70);
+    let host = FakeHost::default();
+    assert_eq!(fixture.pass(&host, NOW + 80), 0);
+    assert!(host.calls().is_empty());
 }

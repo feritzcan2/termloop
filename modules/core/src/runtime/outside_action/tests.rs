@@ -552,3 +552,50 @@ fn tickets_and_logins_have_room_for_no_words() {
         assert!(!is_github_login(wrong));
     }
 }
+
+#[test]
+fn an_agent_does_not_act_for_a_developer_who_was_turned_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixture = Fixture::new();
+    let root = fixture.run.root.clone();
+    let now = termloop_platform::current_epoch_ms();
+    only_the_author(fixture.runtime(), &root, now);
+    fixture.answer(PlaybookStepVerdict::Passed, now + HOUR);
+    assert_eq!(fixture.view()["state"], "waiting");
+    switch(fixture.runtime(), AUTHOR, false, now + 2 * HOUR);
+    assert!(fixture.nothing_starts(now + 3 * HOUR));
+    assert_eq!(fixture.view()["reason"], "noLongerNeeded");
+    let again = json!({"projectId": fixture.run.project, "actionRunId": fixture.view()["id"]});
+    assert!(matches!(
+        fixture
+            .runtime()
+            .handle("playbook.actionRunAgain", again.clone()),
+        Err(CoreError::DeveloperIsOff)
+    ));
+    // Turned on, it stays dropped until a person asks for it.
+    switch(fixture.runtime(), AUTHOR, true, now - 1);
+    assert!(fixture.nothing_starts(now + 4 * HOUR));
+    fixture
+        .runtime()
+        .handle("playbook.actionRunAgain", again)
+        .unwrap();
+    fixture.plan(now + 5 * HOUR);
+}
+
+#[test]
+fn an_agent_that_acts_already_finishes_after_its_developer_was_turned_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixture = Fixture::new();
+    let root = fixture.run.root.clone();
+    only_the_author(fixture.runtime(), &root, NOW);
+    fixture.answer(PlaybookStepVerdict::Passed, NOW + HOUR);
+    fixture.start(NOW + HOUR);
+    switch(fixture.runtime(), AUTHOR, false, NOW + HOUR + 1);
+    fixture
+        .report(
+            json!({"outcome": "done", "message": "Wrote Dana."}),
+            NOW + HOUR + 2,
+        )
+        .unwrap();
+    assert_eq!(fixture.view()["state"], "done");
+}

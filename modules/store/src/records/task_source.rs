@@ -3,6 +3,7 @@ use termloop_domain::{
 };
 
 use super::super::{CoreWriteAuthority, Store, StoreError};
+use super::project_developer;
 
 /// The current Jira content for one source-linked Task, observed by a refresh.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,7 +46,10 @@ impl Store {
             return Err(StoreError::ConstraintViolation);
         }
         let previous = self.state.clone();
+        let (project_id, now) = (source.project_id.clone(), source.updated_at_epoch_ms);
+        let chosen = project_developer::chosen_only(&previous, &project_id);
         self.state.task_source_configurations.push(source);
+        project_developer::follow_choice(&mut self.state, &project_id, chosen, now);
         self.commit_or_restore(previous)
     }
 
@@ -72,7 +76,10 @@ impl Store {
             return Ok(self.state.revision);
         }
         let previous = self.state.clone();
+        let (project_id, now) = (source.project_id.clone(), source.updated_at_epoch_ms);
+        let chosen = project_developer::chosen_only(&previous, &project_id);
         self.state.task_source_configurations[index] = source;
+        project_developer::follow_choice(&mut self.state, &project_id, chosen, now);
         self.commit_or_restore(previous)
     }
 
@@ -80,6 +87,7 @@ impl Store {
         &mut self,
         _authority: &CoreWriteAuthority,
         source_id: &str,
+        now_epoch_ms: u64,
     ) -> Result<TaskSourceConfiguration, StoreError> {
         let index = self
             .state
@@ -89,6 +97,12 @@ impl Store {
             .ok_or(StoreError::NotFound)?;
         let previous = self.state.clone();
         let deleted = self.state.task_source_configurations.remove(index);
+        project_developer::follow_choice(
+            &mut self.state,
+            &deleted.project_id,
+            project_developer::chosen_only(&previous, &deleted.project_id),
+            now_epoch_ms,
+        );
         self.state
             .unmatched_change_pull_requests
             .retain(|record| record.source_id != source_id);

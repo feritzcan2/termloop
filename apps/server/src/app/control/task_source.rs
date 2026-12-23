@@ -521,6 +521,9 @@ pub(super) async fn delete(params: Value, state: &AppState) -> Result<Value, Cor
     drop(escrow);
     forget_credential_state(state, &params.source_id);
     publish(state, deleted.state_revision, 0).await;
+    if deleted.only_enabled_developers {
+        super::task_source_pull_request::publish_developers(state, deleted.state_revision, 0).await;
+    }
     Ok(json!({
         "sourceId": deleted.source_id,
         "deleted": true,
@@ -586,6 +589,14 @@ pub(super) async fn refresh(params: Value, state: &AppState) -> Result<Value, Co
         .fetch_max(applied.observation_sequence, Ordering::Relaxed);
     let state_revision = state.core.lock().await.state_revision();
     publish(state, state_revision, applied.observation_sequence).await;
+    if applied.developers_changed {
+        super::task_source_pull_request::publish_developers(
+            state,
+            state_revision,
+            applied.observation_sequence,
+        )
+        .await;
+    }
     let imported = if failure.is_none() {
         let mut core = state.core.lock().await;
         Some(super::super::task_automation::auto_import_after_refresh(

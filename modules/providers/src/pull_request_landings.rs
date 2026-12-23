@@ -12,6 +12,7 @@
 //! compare endpoint, because GraphQL can only compare from a ref. Its path
 //! carries only a validated owner, repository, and two full commit ids.
 
+use super::tracked_branch_pull_requests::PullRequestOpener;
 use super::*;
 use crate::github_app::AppAccess;
 
@@ -36,6 +37,7 @@ pub struct MergedPullRequest {
     /// The head commit at merge time. Full lowercase hex.
     pub head_oid: String,
     pub merged_at_epoch_ms: u64,
+    pub opened_by: Option<PullRequestOpener>,
 }
 
 /// The current state of one followed pull request.
@@ -253,7 +255,7 @@ fn merges_body(
         }))
         .collect::<String>();
     let query = format!(
-        "query TermLoopTrackedBranchMerges($owner:String!,$name:String!{declarations}){{repository(owner:$owner,name:$name){{{aliases}}} rateLimit{{remaining resetAt}}}} fragment TermLoopMergedPullRequest on PullRequest{{number state merged isCrossRepository baseRefName headRefName headRefOid headRepository{{nameWithOwner}} mergeCommit{{oid}} mergedAt}}"
+        "query TermLoopTrackedBranchMerges($owner:String!,$name:String!{declarations}){{repository(owner:$owner,name:$name){{{aliases}}} rateLimit{{remaining resetAt}}}} fragment TermLoopMergedPullRequest on PullRequest{{number state merged isCrossRepository baseRefName headRefName headRefOid headRepository{{nameWithOwner}} mergeCommit{{oid}} mergedAt createdAt author{{__typename login}}}}"
     );
     let mut variables = serde_json::Map::new();
     variables.insert("owner".into(), json!(repository.owner));
@@ -394,6 +396,7 @@ pub(crate) fn normalize_merged(node: &Value) -> Option<MergedPullRequest> {
         merge_commit_oid: oid(node.pointer("/mergeCommit/oid"))?,
         head_oid: oid(node.get("headRefOid"))?,
         merged_at_epoch_ms: parse_rfc3339_epoch_ms(node.get("mergedAt")?.as_str()?)?,
+        opened_by: PullRequestOpener::parse(node),
     })
 }
 

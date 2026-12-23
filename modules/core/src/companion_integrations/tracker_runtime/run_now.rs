@@ -124,6 +124,9 @@ impl CoreRuntime {
         if task_id.is_some() && !on_demand {
             return Err(CoreError::InvalidParams("taskId".into()));
         }
+        if let Some(task_id) = task_id {
+            self.require_change_is_on(task_id)?;
+        }
         // Each Task's check is independent. Only that Task's own running
         // check makes a Task-specific "Run now" redundant.
         if let Some(task_id) = task_id

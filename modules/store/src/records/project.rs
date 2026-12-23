@@ -175,6 +175,9 @@ impl Store {
             .playbook_pull_request_watches
             .retain(|watch| !task_ids.contains(&watch.task_id));
         self.state
+            .project_developers
+            .retain(|record| record.project_id != project_id);
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         let sources = &self.state.task_source_configurations;

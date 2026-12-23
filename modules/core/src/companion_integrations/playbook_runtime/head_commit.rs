@@ -56,7 +56,7 @@ impl CoreRuntime {
         let Some(standing) = self
             .task_line_standings(task_id)
             .into_iter()
-            .find(|standing| !standing.line.starts_on_branch && standing.asks)
+            .find(|standing| !standing.line.starts_on_branch && standing.open)
         else {
             return Ok(());
         };
@@ -254,9 +254,9 @@ impl CoreRuntime {
         let Some(standing) = standings.iter().find(|standing| standing.line == *line) else {
             return;
         };
-        let (position, asks) = (standing.position, standing.asks);
+        let (position, asks, open) = (standing.position, standing.asks, standing.open);
         if let PlaybookPosition::At(index) = previous_position
-            && (position != previous_position || !asks)
+            && (position != previous_position || !open)
         {
             self.tracker_runtime
                 .cancel_step_task_check(&playbook.milestones[index].routine_id, task_id);

@@ -19,8 +19,8 @@ use termloop_domain::{
 };
 use termloop_gitio::{GitRefName, GitRunner};
 use termloop_providers::{
-    GitHubClient, GitHubRepository, JiraSearchRequest, ProviderFailure, PullRequestState,
-    TrackedBranchPullRequestList,
+    GitHubClient, GitHubRepository, JiraSearchRequest, ProviderFailure, PullRequestOpener,
+    PullRequestState, TrackedBranchPullRequestList,
 };
 
 use super::change_pull_requests::{
@@ -146,7 +146,7 @@ pub struct TaskSourcePullRequestFacts {
     /// this candidate is bound to it.
     pub head: TaskBranchBinding,
     pub draft: bool,
-    pub author: Option<String>,
+    pub opened_by: Option<PullRequestOpener>,
     /// The pull request's head commit, when the provider reported one.
     pub head_oid: Option<String>,
 }
@@ -376,7 +376,10 @@ pub(super) fn pull_request_candidates(
                 title: summary.title,
                 description: None,
                 status_name: if draft { "Draft" } else { "Open" }.into(),
-                assignee_display: pull_request.author.clone(),
+                assignee_display: pull_request
+                    .opened_by
+                    .as_ref()
+                    .map(|opener| opener.login.clone()),
                 updated_at: summary.updated_at_epoch_ms.to_string(),
                 issue_type_name: None,
                 epic_key: None,
@@ -391,7 +394,7 @@ pub(super) fn pull_request_candidates(
                         name: summary.head_branch,
                     },
                     draft,
-                    author: pull_request.author,
+                    opened_by: pull_request.opened_by,
                     head_oid: pull_request
                         .head_oid
                         .filter(|oid| termloop_domain::valid_commit_oid(oid)),
@@ -503,6 +506,7 @@ impl CoreRuntime {
         expected_revision: u64,
         now_epoch_ms: u64,
         publish_verdicts: bool,
+        only_enabled_developers: bool,
     ) -> Result<TaskSourceMutation, CoreError> {
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
@@ -528,6 +532,7 @@ impl CoreRuntime {
             branch_naming: TaskSourceBranchNaming::Title,
             tracked_branches: tracked_branch_list(tracked_branches)?,
             publish_verdicts,
+            only_enabled_developers,
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -557,6 +562,7 @@ impl CoreRuntime {
         expected_revision: u64,
         now_epoch_ms: u64,
         publish_verdicts: Option<bool>,
+        only_enabled_developers: Option<bool>,
     ) -> Result<TaskSourceMutation, CoreError> {
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
@@ -582,6 +588,7 @@ impl CoreRuntime {
         let next_import_policy = source_import_policy(import_policy)?;
         // A client that does not know the setting leaves it as it is.
         let next_publish_verdicts = publish_verdicts.unwrap_or(source.publish_verdicts);
+        let next_only_enabled = only_enabled_developers.unwrap_or(source.only_enabled_developers);
         if source.name == next_name
             && source.enabled == enabled
             && source.tracked_branches == next_branches
@@ -589,6 +596,7 @@ impl CoreRuntime {
             && source.auto_import_active_task_limit == auto_import_active_task_limit
             && source.refresh_interval_seconds == refresh_interval_seconds
             && source.publish_verdicts == next_publish_verdicts
+            && source.only_enabled_developers == next_only_enabled
         {
             return Ok(TaskSourceMutation {
                 source,
@@ -606,6 +614,7 @@ impl CoreRuntime {
         source.auto_import_active_task_limit = auto_import_active_task_limit;
         source.refresh_interval_seconds = refresh_interval_seconds;
         source.publish_verdicts = next_publish_verdicts;
+        source.only_enabled_developers = next_only_enabled;
         source.generation = source
             .generation
             .checked_add(1)
@@ -820,6 +829,14 @@ pub(super) mod tests {
         }
     }
 
+    fn opened_by(login: &str) -> Option<PullRequestOpener> {
+        Some(PullRequestOpener {
+            login: login.into(),
+            bot: false,
+            opened_at_epoch_ms: Some(1),
+        })
+    }
+
     pub(crate) fn tracked(
         number: u64,
         association: PullRequestAuthorAssociation,
@@ -854,7 +871,7 @@ pub(super) mod tests {
             },
             cross_repository,
             author_association: association,
-            author: Some("octo-cat".into()),
+            opened_by: opened_by("octo-cat"),
             head_oid: None,
         }
     }
@@ -1044,6 +1061,7 @@ pub(super) mod tests {
                     revision,
                     10,
                     false,
+                    false,
                 )
                 .unwrap()
         }
@@ -1154,8 +1172,7 @@ pub(super) mod tests {
                     300,
                     revision,
                     10,
-                    false,
-                ),
+                    false, false),
                 Err(CoreError::InvalidParams(field)) if field == "trackedBranches"
             ));
         }
@@ -1200,6 +1217,7 @@ pub(super) mod tests {
                 revision,
                 20,
                 None,
+                None,
             )
             .unwrap();
         assert_eq!(updated.source.generation, 2);
@@ -1217,6 +1235,7 @@ pub(super) mod tests {
                 fixture.runtime.state_revision(),
                 30,
                 None,
+                None
             ),
             Err(CoreError::RevisionConflict)
         ));

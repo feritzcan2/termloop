@@ -159,6 +159,7 @@ impl Fixture {
                 revision,
                 40,
                 Some(publish),
+                None,
             )
             .unwrap();
     }
@@ -522,4 +523,21 @@ fn a_written_version_of_the_playbook_is_the_whole_of_it() {
         .milestones[0];
     assert!(step.on_yes_actions.is_empty());
     assert_eq!(step.on_no_actions, comment("Please look again."));
+}
+
+#[test]
+fn a_comment_that_waits_is_dropped_when_its_developer_is_turned_off() {
+    use crate::task_source::developers::tests::{AUTHOR, only_the_author, switch};
+    let mut fixture = Fixture::new();
+    only_the_author(&mut fixture.runtime, &fixture.root, NOW);
+    fixture.answer(PlaybookStepVerdict::Passed, NOW + HOUR);
+    assert_eq!(fixture.run()["state"], "waiting");
+    // Off and on again before the server looked: still not sent late.
+    switch(&mut fixture.runtime, AUTHOR, false, NOW + 2 * HOUR);
+    switch(&mut fixture.runtime, AUTHOR, true, NOW + 3 * HOUR);
+    let host = FakeHost::default();
+    assert!(!fixture.round(&host, NOW + 4 * HOUR));
+    assert_eq!(fixture.run()["reason"], "noLongerNeeded");
+    assert!(!fixture.round(&host, NOW + 100 * HOUR));
+    assert_eq!(*host.creates.borrow(), 0);
 }

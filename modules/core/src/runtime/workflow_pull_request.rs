@@ -33,7 +33,9 @@ use termloop_domain::{
 
 use crate::CoreRuntime;
 use crate::companion_integrations::playbook_watch_admission::bounded;
-use crate::task_source::pull_request_actions::{ActionSubject, Obstacle, given_up, waiting_for};
+use crate::task_source::pull_request_actions::{
+    ActionSubject, Obstacle, dropped, given_up, waiting_for,
+};
 use crate::team_agents::TEAM_AGENT_MISSING;
 
 mod following;
@@ -85,6 +87,10 @@ impl CoreRuntime {
             }
         }
         for run in waiting {
+            if !self.action_may_start(&run) {
+                changed |= self.settle_pull_request_run(dropped(run, now), now);
+                continue;
+            }
             let next = match self.ready_pull_request(&run, now) {
                 Ok(Ok(ready)) => {
                     changed |= self.start_pull_request(run, ready, now);
@@ -478,7 +484,14 @@ impl CoreRuntime {
                 && now.saturating_sub(work.created_at_epoch_ms) >= QUEUED_MAX_MS;
             let reason = unwanted.or(late.then_some(PlaybookActionReason::NotStartedInTime))?;
             // One being pushed right now ends with its push.
-            return self.stop_agent_work(&work.id).then(|| failed(reason, None));
+            let is_dropped = !self.action_may_start(run);
+            return self.stop_agent_work(&work.id).then(|| {
+                if is_dropped {
+                    dropped(run.clone(), now)
+                } else {
+                    failed(reason, None)
+                }
+            });
         }
         let detail = work.detail.as_deref();
         Some(match work.state {
@@ -557,6 +570,14 @@ impl CoreRuntime {
         }) else {
             return Some(PlaybookActionReason::NoLongerNeeded);
         };
+        // An agent at work finishes; one that never started does not start.
+        if matches!(
+            work.state,
+            AgentWorkState::Queued | AgentWorkState::Preparing
+        ) && !self.action_may_start(run)
+        {
+            return Some(PlaybookActionReason::NoLongerNeeded);
+        }
         match self.action_subject(run) {
             Err(Obstacle::Final(reason) | Obstacle::Wait(reason)) => return Some(reason),
             Ok(subject) => {

@@ -230,6 +230,22 @@ pub(crate) fn given_up(
     }
 }
 
+/// The run after its developer was turned off before anything started for it.
+/// A change that would have waited for its pull request does not.
+pub(crate) fn dropped(run: PlaybookActionRun, now: u64) -> PlaybookActionRun {
+    if run.kind == PlaybookStepActionKind::PullRequest {
+        PlaybookActionRun {
+            state: PlaybookActionState::Done,
+            reason: Some(PlaybookActionReason::NoLongerNeeded),
+            unconfirmed: false,
+            finished_at_epoch_ms: Some(now),
+            ..run
+        }
+    } else {
+        given_up(run, PlaybookActionReason::NoLongerNeeded, now)
+    }
+}
+
 /// The run while it waits for something a person must set up.
 pub(crate) fn waiting_for(
     run: PlaybookActionRun,
@@ -292,6 +308,9 @@ impl CoreRuntime {
         for_fixer: bool,
         now_epoch_ms: u64,
     ) -> Vec<PlaybookActionRun> {
+        if !self.change_is_on(&answer.task_id) {
+            return Vec::new();
+        }
         let Some((index, given)) = self.given_answer(project_id, answer, for_fixer, now_epoch_ms)
         else {
             return Vec::new();
@@ -386,6 +405,10 @@ impl CoreRuntime {
             .collect::<Vec<_>>();
         due.sort_by_key(|run| run.created_at_epoch_ms);
         for run in due {
+            if !self.action_may_start(&run) {
+                self.keep_action_run(dropped(run, now_epoch_ms));
+                continue;
+            }
             let planned = if run.attempts >= VERDICT_PUBLICATION_ATTEMPTS_MAX {
                 Err(Obstacle::Final(PlaybookActionReason::OutcomeUnknown))
             } else {

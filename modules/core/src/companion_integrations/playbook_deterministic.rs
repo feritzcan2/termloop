@@ -164,6 +164,9 @@ impl CoreRuntime {
         // an earlier step opted to restart on.
         let watch = self.restart_watch(capability);
         let task_id = self.claimed_step_task_id(capability)?;
+        if !self.change_is_on(&task_id) {
+            return None;
+        }
         let passed_over = self.pull_request_past_step(&capability.project_id, &task_id, milestone);
         if check.is_none() && watch.is_none() && passed_over.is_none() {
             return None;

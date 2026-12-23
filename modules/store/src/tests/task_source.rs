@@ -25,6 +25,7 @@ fn source(id: &str) -> TaskSourceConfiguration {
         branch_naming: TaskSourceBranchNaming::Title,
         tracked_branches: vec![],
         publish_verdicts: false,
+        only_enabled_developers: false,
         created_at_epoch_ms: 1,
         updated_at_epoch_ms: 1,
     }
@@ -138,7 +139,7 @@ fn source_import_is_atomic_durable_and_dedupes_stable_issue_identity() {
         Some("10042")
     );
     reopened
-        .delete_task_source_configuration(&authority, "source-1")
+        .delete_task_source_configuration(&authority, "source-1", 9)
         .unwrap();
     assert_eq!(reopened.issue_links().len(), 1);
     drop(reopened);
@@ -399,7 +400,7 @@ fn remote_task_update_is_atomic_and_durable() {
     let _ = std::fs::remove_file(path);
 }
 
-fn pull_request_source(id: &str) -> TaskSourceConfiguration {
+pub(super) fn pull_request_source(id: &str) -> TaskSourceConfiguration {
     TaskSourceConfiguration {
         provider: TaskSourceProvider::GithubPullRequests,
         name: "Pull requests".into(),
@@ -407,11 +408,17 @@ fn pull_request_source(id: &str) -> TaskSourceConfiguration {
         scope: TaskSourceScope::All,
         tracked_branches: vec!["main".into()],
         publish_verdicts: false,
+        only_enabled_developers: false,
         ..source(id)
     }
 }
 
-fn pull_request_link(task_id: &str, source_id: &str, repository: &str, number: u64) -> IssueLink {
+pub(super) fn pull_request_link(
+    task_id: &str,
+    source_id: &str,
+    repository: &str,
+    number: u64,
+) -> IssueLink {
     IssueLink {
         head_oid: None,
         pull_request_closed_unmerged: false,
@@ -426,7 +433,7 @@ fn pull_request_link(task_id: &str, source_id: &str, repository: &str, number: u
     }
 }
 
-fn bound_task(id: &str, branch: &str) -> TaskRecord {
+pub(super) fn bound_task(id: &str, branch: &str) -> TaskRecord {
     TaskRecord {
         branch: Some(termloop_domain::TaskBranchBinding {
             repository_root: "/project".into(),
@@ -436,7 +443,7 @@ fn bound_task(id: &str, branch: &str) -> TaskRecord {
     }
 }
 
-fn temp_state_path(label: &str) -> std::path::PathBuf {
+pub(super) fn temp_state_path(label: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
         "termloop-store-{label}-{}-{}.json",
         std::process::id(),
@@ -447,7 +454,7 @@ fn temp_state_path(label: &str) -> std::path::PathBuf {
     ))
 }
 
-fn store_with_project(path: &std::path::Path) -> (Store, CoreWriteAuthority) {
+pub(super) fn store_with_project(path: &std::path::Path) -> (Store, CoreWriteAuthority) {
     let authority = issue_core_write_authority_for_composition();
     let mut store = Store::open(path).unwrap();
     store

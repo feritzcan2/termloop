@@ -281,6 +281,7 @@ fn status_shows_public_facts_and_every_following_project_and_no_secret() {
                 expected,
                 NOW,
                 false,
+                false,
             )
             .unwrap();
         }

@@ -110,6 +110,9 @@ pub fn task_source_pull_request_view_json(view: &TaskSourceView) -> Value {
     });
     // Both fields appear only while the source publishes, so a source that
     // does not keeps its exact released shape.
+    if view.configuration.only_enabled_developers {
+        value["onlyEnabledDevelopers"] = json!(true);
+    }
     if view.configuration.publish_verdicts {
         value["publishVerdicts"] = Value::Bool(true);
         if let Some(publication) = &view.verdict_publication {
@@ -174,7 +177,7 @@ pub fn task_source_pull_request_candidate_json(
         "baseBranch": facts.base_branch,
         "headBranch": facts.head.name,
         "draft": facts.draft,
-        "authorLogin": facts.author,
+        "authorLogin": facts.opened_by.as_ref().map(|opener| &opener.login),
         "updatedAtEpochMs": candidate.candidate.updated_at.parse::<u64>().unwrap_or(0),
         "state": candidate.state,
         "taskId": candidate.task_id,

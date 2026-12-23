@@ -295,6 +295,7 @@ fn a_viewer_learns_no_repository_that_is_not_a_project() {
         revision,
         1,
         false,
+        false,
     )
     .unwrap();
     assert!(named(&core));

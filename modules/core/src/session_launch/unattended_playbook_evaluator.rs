@@ -254,6 +254,7 @@ mod tests {
                 revision,
                 10,
                 false,
+                false,
             )
             .unwrap();
         runtime

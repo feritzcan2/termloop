@@ -37,6 +37,7 @@
       "playbookCheck.list",
       "teamAgent.list",
       "agentWork.list",
+      "developer.list",
       "agentRun.list",
       "agentRun.get",
       "playbookJob.list",
@@ -1787,6 +1788,14 @@
       "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
       "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
     },
+    "developer.list": {
+      "params": { "$ref": "#/$defs/developerListParams" },
+      "result": { "$ref": "#/$defs/developerListResult" }
+    },
+    "developer.setEnabled": {
+      "params": { "$ref": "#/$defs/developerSetEnabledParams" },
+      "result": { "$ref": "#/$defs/developerListResult" }
+    },
     "agentWork.start": {
       "params": { "$ref": "#/$defs/agentWorkStartParams" },
       "result": { "$ref": "#/$defs/agentWorkStartResult" }
@@ -2876,6 +2885,8 @@
         "outsideTool.list",
         "outsideTool.update",
         "playbook.actionRunAgain",
+        "developer.list",
+        "developer.setEnabled",
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
@@ -4717,6 +4728,52 @@
       "x-codegen-name": "AgentWorkStartRefusal",
       "type": "string",
       "enum": ["baseBranchNotTracked", "teamAgentMissing", "teamAgentCannotWrite", "tooManyOpen"]
+    },
+    "developerListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": { "projectId": { "type": "string", "minLength": 1, "maxLength": 256 } }
+    },
+    "developerSetEnabledParams": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperSetEnabledParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "login", "enabled"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "login": { "description": "A login from developer.list; its case does not matter.", "type": "string", "minLength": 1, "maxLength": 100 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "developerDto": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["login", "bot", "enabled", "openPullRequests"],
+      "properties": {
+        "login": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "bot": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "openPullRequests": { "type": "integer", "minimum": 0 },
+        "lastPullRequestAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "developerListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperListResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "onlyEnabled", "developers"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "onlyEnabled": { "description": "Whether the Project works only on changes of the developers that are on.", "type": "boolean" },
+        "developers": { "description": "Those on first, then by latest pull request.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/developerDto" } }
+      }
     },
     "agentWorkListParams": {
       "x-codegen": true,
@@ -17921,6 +17978,10 @@
           "type": "boolean",
           "description": "Present and true only while the source publishes its Tasks' Playbook verdicts to their pull requests as commit statuses and one comment. Absent means off."
         },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Present and true only while the Project works only on changes of the developers an admin turned on. Absent means off."
+        },
         "verdictPublication": { "$ref": "#/$defs/taskSourceVerdictPublicationDto" },
         "releasePullRequests": {
           "description": "The open pull requests from one tracked branch to another last seen, when the Playbook's changePath is releasePullRequest. They gate nothing. Absent when there are none.",
@@ -18047,6 +18108,10 @@
         "publishVerdicts": {
           "type": "boolean",
           "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Work only on changes of the developers an admin turned on, see developer.list. Turning it on turns everybody off. Omitted means off on create and unchanged on update."
         }
       }
     },
@@ -18085,6 +18150,10 @@
         "publishVerdicts": {
           "type": "boolean",
           "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Work only on changes of the developers an admin turned on, see developer.list. Turning it on turns everybody off. Omitted means off on create and unchanged on update."
         }
       }
     },
@@ -20577,6 +20646,12 @@
           "type": "array",
           "maxItems": 512,
           "items": { "$ref": "#/$defs/playbookTaskLinesDto" }
+        },
+        "offTaskIds": {
+          "description": "Open changes whose developer is off: nothing starts for them, and none needs a person. Present only while the Project works only for the developers an admin turned on.",
+          "type": "array",
+          "maxItems": 512,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
         },
         "lastManualMoves": {
           "description": "The last time a person set each of this Project's Tasks' position by hand, one entry per Task that has one. Omitted when no Task was moved by hand.",

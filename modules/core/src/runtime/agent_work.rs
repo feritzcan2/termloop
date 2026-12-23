@@ -283,6 +283,8 @@ impl CoreRuntime {
             .agent_work()
             .iter()
             .filter(|work| work.state == AgentWorkState::Queued)
+            // Its developer was turned off: the workflow takes it back.
+            .filter(|work| !self.agent_work_is_dropped(work))
             .cloned()
             .collect::<Vec<_>>();
         self.agent_work
@@ -437,6 +439,16 @@ impl CoreRuntime {
             self.end_fixer_workspace(&run_id);
             return None;
         };
+        if self.agent_work_is_dropped(&work) {
+            // Back in the queue, from where the workflow takes it back.
+            let queued = AgentWorkRecord {
+                state: AgentWorkState::Queued,
+                ..work
+            };
+            let _ = self.store.advance_agent_work(&self.write_authority, queued);
+            self.end_fixer_workspace(&run_id);
+            return None;
+        }
         let started = outcome.and_then(|(destination, prepared)| {
             self.start_prepared_agent_work(&run_id, &work, destination, prepared)
                 .map_err(Stop::Wait)
@@ -470,6 +482,18 @@ impl CoreRuntime {
         }
         self.end_fixer_workspace(&run_id);
         None
+    }
+
+    /// Whether the developer of the change this work is for was turned off
+    /// before it started.
+    fn agent_work_is_dropped(&self, work: &AgentWorkRecord) -> bool {
+        work.origin.as_ref().is_some_and(|origin| {
+            self.store
+                .playbook_action_runs()
+                .iter()
+                .find(|run| run.id == origin.action_run_id)
+                .is_some_and(|run| !self.action_may_start(run))
+        })
     }
 
     fn start_prepared_agent_work(

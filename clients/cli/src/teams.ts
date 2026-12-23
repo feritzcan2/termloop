@@ -20,6 +20,7 @@ import type {
   TermLoopControlClient,
 } from "@termloop/contract/current";
 import { CHANGE_PATHS, EXAMPLE_PLAYBOOK, playbookDocumentFrom, playbookProblems } from "./teams-playbook.js";
+import { DEVELOPERS_METHOD, parseDevelopersArgs, runDevelopers, type DevelopersParams } from "./developers.js";
 import { WORK_METHODS, isWorkCommand, isWorkParams, parseWorkArgs, runWork, type WorkCommand, type WorkParams } from "./work.js";
 
 /// The commands an admin needs to set up a TermLoop Teams Project from a shell.
@@ -28,6 +29,7 @@ export type TeamsCommand =
   | "playbook-apply" | "playbook-show" | "playbook-runtime"
   | "evaluator-show" | "evaluator-set" | "evaluator-clear"
   | "teams-status"
+  | "developers"
   | WorkCommand;
 
 export const TEAMS_COMMANDS: TeamsCommand[] = [
@@ -35,6 +37,7 @@ export const TEAMS_COMMANDS: TeamsCommand[] = [
   "playbook-apply", "playbook-show", "playbook-runtime",
   "evaluator-show", "evaluator-set", "evaluator-clear",
   "teams-status",
+  "developers",
   "work-start", "work-list", "work-cancel",
 ];
 
@@ -59,7 +62,8 @@ export type SourceChanges = {
 
 export type TeamsParams =
   | WorkParams
-  | { command: "source-create"; projectId: string; name: string; trackedBranches: string[]; importPolicy: TaskSourceImportPolicy; autoImportActiveTaskLimit: number; refreshIntervalSeconds: number; publishVerdicts: boolean }
+  | DevelopersParams
+  | { command: "source-create"; projectId: string; name: string; trackedBranches: string[]; importPolicy: TaskSourceImportPolicy; autoImportActiveTaskLimit: number; refreshIntervalSeconds: number; publishVerdicts: boolean; onlyEnabledDevelopers: boolean }
   | { command: "source-update"; sourceId: string; changes: SourceChanges }
   | { command: "source-delete" | "source-refresh"; sourceId: string }
   | { command: "playbook-apply"; projectId: string; file: string }
@@ -116,6 +120,8 @@ export function parseTeamsArgs(command: TeamsCommand, argv: string[]): TeamsPara
         autoImportActiveTaskLimit: integer("--active-task-limit", 1, 50) ?? 5,
         refreshIntervalSeconds: integer("--refresh-interval", 60, 86_400) ?? 300,
         publishVerdicts: onOff("--publish-verdicts") ?? false,
+        // An admin chooses whose changes to work on, see `developers`.
+        onlyEnabledDevelopers: true,
       };
     }
     case "source-update": {
@@ -143,6 +149,8 @@ export function parseTeamsArgs(command: TeamsCommand, argv: string[]): TeamsPara
     case "source-delete":
     case "source-refresh":
       return { command, sourceId: required("--source") };
+    case "developers":
+      return parseDevelopersArgs(option, argv, required("--project"));
     case "playbook-apply":
       if (argv.includes("--print-example")) return { command, printExample: true };
       return { command, projectId: required("--project"), file: required("--file") };
@@ -186,6 +194,7 @@ export const TEAMS_METHODS: Record<TeamsCommand, Method | undefined> = {
   "evaluator-set": "project.taskAutomationSet",
   "evaluator-clear": "project.taskAutomationSet",
   "teams-status": undefined,
+  developers: DEVELOPERS_METHOD,
   ...WORK_METHODS,
 };
 
@@ -199,6 +208,8 @@ export function examplePlaybookText(): string {
 export async function runTeams(client: ControlCaller, params: TeamsParams, readFile: FileReader): Promise<TeamsOutput> {
   if (isWorkParams(params)) return runWork(client, params, readFile);
   switch (params.command) {
+    case "developers":
+      return runDevelopers(client, params);
     case "source-create": {
       const { stateRevision } = await client.call("taskSource.list", { projectId: params.projectId });
       const { command: _command, ...create } = params;
@@ -437,6 +448,7 @@ function sourceLines(source: TaskSourcePullRequestDto): string[] {
     `  Last successful refresh: ${when(source.lastSuccessfulAtEpochMs)}; last attempt: ${when(source.lastAttemptAtEpochMs)}; pull requests seen: ${source.candidateCount}${source.truncated ? " (truncated)" : ""}`,
     `  Failure: ${source.failureReason ? failureText(source.failureReason) : "none"}${source.retryAfterEpochMs ? `; retry after ${when(source.retryAfterEpochMs)}` : ""}`,
     `  Verdict publication: ${source.publishVerdicts ? "on" : "off"}`,
+    ...(source.onlyEnabledDevelopers ? [`  Developers: only those turned on (termloopctl developers --project ${plain(source.projectId)})`] : []),
   ];
   if (source.publishVerdicts && publication) {
     lines.push(`  Last published: ${when(publication.lastPublishedAtEpochMs)}; last failure: ${publication.failureReason ? `${PUBLICATION_FAILURES[publication.failureReason] ?? "failed"} (${plain(publication.failureReason)}), ${publication.failedTaskCount} Task${publication.failedTaskCount === 1 ? "" : "s"} affected` : "none"}`);

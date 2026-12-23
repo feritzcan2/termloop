@@ -26,7 +26,7 @@ use termloop_domain::{
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::task_source::outside_action_tickets;
 use crate::task_source::pull_request_actions::{
-    ActionSubject, Obstacle, due_at_epoch_ms, given_up, waiting_for,
+    ActionSubject, Obstacle, dropped, due_at_epoch_ms, given_up, waiting_for,
 };
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
@@ -138,6 +138,10 @@ impl CoreRuntime {
         let mut plans = Vec::new();
         let mut changed = false;
         for run in waiting {
+            if !self.action_may_start(&run) {
+                changed |= self.keep_action_run(dropped(run, now));
+                continue;
+            }
             let ready = match self.ready_outside_action(&run) {
                 Ok(ready) => ready,
                 Err(obstacle) => {
@@ -314,7 +318,8 @@ impl CoreRuntime {
                 .filter(|branch| valid_tracked_branch_name(branch)),
             head_commit: run.head_commit.clone(),
             author: facts
-                .and_then(|facts| facts.author.clone())
+                .and_then(|facts| facts.opened_by.as_ref())
+                .map(|opener| opener.login.clone())
                 .filter(|author| is_github_login(author)),
             tickets: outside_action_tickets(&named),
         })
@@ -488,8 +493,11 @@ impl CoreRuntime {
                     .into(),
             ));
         }
+        self.require_change_is_on(&run.task_id)?;
+        // One from before its developer was turned on is asked for anew now.
+        let asked_at = (!self.action_may_start(run)).then(termloop_platform::current_epoch_ms);
         self.store
-            .repeat_playbook_action_run(&self.write_authority, &project_id, &run_id)
+            .repeat_playbook_action_run(&self.write_authority, &project_id, &run_id, asked_at)
             .map_err(store_error)?;
         Ok(json!({ "stateRevision": self.store.revision() }))
     }

@@ -101,6 +101,9 @@ pub(super) struct CommittedTaskCreations {
     impact: CommitImpact,
     state_revision: Option<u64>,
     actions: Vec<TaskAutomationAction>,
+    /// The Project works for chosen developers only: which changes are off is
+    /// part of what clients read of its Playbook.
+    only_enabled_developers: bool,
 }
 
 impl CommittedTaskCreations {
@@ -146,6 +149,7 @@ impl<T> TaskCreationOutcome<T> {
             impact,
             state_revision: None,
             actions: Vec::new(),
+            only_enabled_developers: false,
         };
         let result = command(&mut committed);
         Self { committed, result }
@@ -177,11 +181,14 @@ impl<T> TaskCreationOutcome<T> {
         dispatch: impl FnOnce(Vec<TaskAutomationAction>),
     ) -> Result<T, CoreError> {
         if let Some(revision) = self.committed.state_revision {
-            queue_invalidation(
-                sender,
-                commit_invalidation(self.committed.impact, revision, observation_sequence),
-            )
-            .await;
+            let mut invalidation =
+                commit_invalidation(self.committed.impact, revision, observation_sequence);
+            if self.committed.only_enabled_developers {
+                invalidation
+                    .topics
+                    .push(protocol::ProjectionTopic::Playbook);
+            }
+            queue_invalidation(sender, invalidation).await;
             // A new Task may stand at a Playbook step; the Routine loop is
             // parked until told.
             wake_tracker_runtime_after(tracker_wake, self.committed.impact);
@@ -266,6 +273,7 @@ pub(super) fn import_candidate(
             termloop_platform::generate_uuid_v4(),
             super::current_epoch_ms(),
         )?;
+        committed.only_enabled_developers = core.only_enabled_developers(&source.project_id);
         committed.record_import(&imported, before_revision, automation);
         Ok(json!({"task": imported.task, "stateRevision": imported.state_revision}))
     })
@@ -323,6 +331,7 @@ pub(super) fn auto_import_after_refresh(
                 termloop_platform::generate_uuid_v4(),
                 super::current_epoch_ms(),
             )?;
+            committed.only_enabled_developers = core.only_enabled_developers(&source.project_id);
             committed.record_import(&imported, before_revision, automation.clone());
         }
         Ok(())
@@ -1017,7 +1026,7 @@ mod tests {
                 base_branch: "main".into(),
                 head: termloop_domain_binding(number),
                 draft: false,
-                author: None,
+                opened_by: None,
             }),
         }
     }
@@ -1061,6 +1070,7 @@ mod tests {
             300,
             revision,
             10,
+            false,
             false,
         )
         .unwrap();
@@ -1179,6 +1189,7 @@ mod tests {
             300,
             revision,
             20,
+            false,
             false,
         )
         .unwrap();

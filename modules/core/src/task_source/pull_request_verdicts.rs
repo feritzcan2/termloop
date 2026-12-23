@@ -43,7 +43,7 @@ use attribution::agent_description;
 use sha2::{Digest, Sha256};
 use termloop_domain::{
     IssueLink, IssueLinkProvider, PlaybookPosition, PlaybookStepEvaluator, PlaybookStepVerdict,
-    PublishedVerdictState, PublishedVerdictStatus, PullRequestVerdictPublication,
+    PublishedVerdictState, PublishedVerdictStatus, PullRequestVerdictPublication, TaskRecord,
     TaskSourceConfiguration, TaskSourceProvider, VerdictCommentAuthor,
     github_pull_request_repository, valid_commit_oid,
 };
@@ -572,6 +572,22 @@ impl CoreRuntime {
         }
     }
 
+    /// Whether anything may be published about this change: not while its
+    /// developer is off, and nothing late about a pull request that was over
+    /// before they were turned on.
+    fn verdicts_are_due(&self, task: &TaskRecord) -> bool {
+        match self.task_on_since(task) {
+            None => false,
+            Some(0) => true,
+            Some(since) => {
+                !self.pull_request_is_over(&task.id)
+                    || self.store.playbook_step_progress().iter().any(|answer| {
+                        answer.task_id == task.id && answer.decided_at_epoch_ms > since
+                    })
+            }
+        }
+    }
+
     fn verdict_publication_plan(
         &self,
         source: &TaskSourceConfiguration,
@@ -593,6 +609,9 @@ impl CoreRuntime {
                     .next_attempt_at_epoch_ms
                     .is_some_and(|next| next > now_epoch_ms)
         }) {
+            return None;
+        }
+        if !self.verdicts_are_due(task) {
             return None;
         }
         // The repository must be the one this source currently observes.

@@ -8,6 +8,8 @@ use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::runtime::agent_work::tests::{COMMIT, TOKEN, Working, pushed};
 use crate::task_source::{OwnPullRequest, PullRequestLandingObservation};
 
+mod developers;
+
 const LANDED: &str = "dddddddddddddddddddddddddddddddddddddddd";
 const FIXED: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 const TASK: &str = "pr-task";

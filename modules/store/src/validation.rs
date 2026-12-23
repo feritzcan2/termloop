@@ -122,6 +122,10 @@ const STATE_RULES: &[StateRule] = &[
     ("agent plans", agent_plans_are_invalid),
     ("issue links", issue_links_are_invalid),
     (
+        "project developers",
+        super::records::project_developer::records_are_invalid,
+    ),
+    (
         "task landings",
         super::records::task_landing::landing_records_are_invalid,
     ),

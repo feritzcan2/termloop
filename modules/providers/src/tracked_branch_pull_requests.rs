@@ -54,6 +54,31 @@ impl PullRequestAuthorAssociation {
     }
 }
 
+/// Who opened a pull request, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequestOpener {
+    pub login: String,
+    pub bot: bool,
+    pub opened_at_epoch_ms: Option<u64>,
+}
+
+impl PullRequestOpener {
+    /// `None` when the account is gone or the answer does not name it.
+    pub(crate) fn parse(node: &Value) -> Option<Self> {
+        Some(Self {
+            login: node
+                .pointer("/author/login")
+                .and_then(Value::as_str)
+                .and_then(author_label)?,
+            bot: node.pointer("/author/__typename").and_then(Value::as_str) == Some("Bot"),
+            opened_at_epoch_ms: node
+                .get("createdAt")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_epoch_ms),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackedBranchPullRequest {
     pub summary: PullRequestSummary,
@@ -61,7 +86,7 @@ pub struct TrackedBranchPullRequest {
     /// repository (a fork).
     pub cross_repository: bool,
     pub author_association: PullRequestAuthorAssociation,
-    pub author: Option<String>,
+    pub opened_by: Option<PullRequestOpener>,
     /// The head commit, lowercase hex, when GitHub reported a valid one.
     pub head_oid: Option<String>,
 }
@@ -151,7 +176,7 @@ fn tracked_branch_body(
         })
         .collect::<String>();
     let query = format!(
-        "query TermLoopTrackedBranchPullRequests($owner:String!,$name:String!{declarations}){{repository(owner:$owner,name:$name){{{aliases}}} rateLimit{{remaining resetAt}}}} fragment TermLoopTrackedPullRequest on PullRequest{{number title state isDraft isCrossRepository authorAssociation baseRefName headRefName headRefOid headRepository{{nameWithOwner}} author{{login}} mergeCommit{{oid}} updatedAt mergeable reviewDecision commits(last:1){{nodes{{commit{{statusCheckRollup{{state}}}}}}}}}}"
+        "query TermLoopTrackedBranchPullRequests($owner:String!,$name:String!{declarations}){{repository(owner:$owner,name:$name){{{aliases}}} rateLimit{{remaining resetAt}}}} fragment TermLoopTrackedPullRequest on PullRequest{{number title state isDraft isCrossRepository authorAssociation baseRefName headRefName headRefOid headRepository{{nameWithOwner}} author{{__typename login}} mergeCommit{{oid}} createdAt updatedAt mergeable reviewDecision commits(last:1){{nodes{{commit{{statusCheckRollup{{state}}}}}}}}}}"
     );
     let mut variables = serde_json::Map::new();
     variables.insert("owner".into(), json!(repository.owner));
@@ -264,10 +289,7 @@ fn normalize_tracked_node(
         summary,
         cross_repository,
         author_association,
-        author: node
-            .pointer("/author/login")
-            .and_then(Value::as_str)
-            .and_then(author_label),
+        opened_by: PullRequestOpener::parse(node),
         head_oid,
     })
 }
@@ -295,7 +317,8 @@ mod tests {
             "headRefName": format!("feature/{number}"),
             "headRefOid": "ABCDEF0123456789abcdef0123456789ABCDEF01",
             "headRepository": head_repository,
-            "author": { "login": "octo-cat" },
+            "author": { "__typename": "User", "login": "octo-cat" },
+            "createdAt": "2026-01-02T00:00:00Z",
             "mergeCommit": null,
             "updatedAt": format!("2026-10-2{}T10:00:00Z", number % 10),
             "mergeable": "MERGEABLE",
@@ -403,7 +426,14 @@ mod tests {
             member.head_oid.as_deref(),
             Some("abcdef0123456789abcdef0123456789abcdef01")
         );
-        assert_eq!(member.author.as_deref(), Some("octo-cat"));
+        assert_eq!(
+            member.opened_by,
+            Some(PullRequestOpener {
+                login: "octo-cat".into(),
+                bot: false,
+                opened_at_epoch_ms: Some(1_767_312_000_000),
+            })
+        );
         let fork = by_number(2);
         assert!(fork.cross_repository);
         assert_eq!(fork.summary.head_repository_owner, "stranger");
@@ -482,5 +512,20 @@ mod tests {
             parse_tracked_branch_response(&repository(), 1, &missing, 0).unwrap_err(),
             (ProviderFailure::ProviderFailure, None)
         );
+    }
+
+    #[test]
+    fn an_opener_is_a_person_a_bot_or_not_known() {
+        let bot = json!({"author": {"__typename": "Bot", "login": "octo-bot"}});
+        assert_eq!(
+            PullRequestOpener::parse(&bot),
+            Some(PullRequestOpener {
+                login: "octo-bot".into(),
+                bot: true,
+                opened_at_epoch_ms: None,
+            })
+        );
+        // A deleted account.
+        assert_eq!(PullRequestOpener::parse(&json!({"author": null})), None);
     }
 }

@@ -2123,6 +2123,12 @@ async fn dispatch_inner(
             Err(termloop_core::CoreError::NotFound) => {
                 response_error(request.id, ErrorCode::NotFound, "record not found")
             }
+            Err(error @ termloop_core::CoreError::DeveloperUnknown) => {
+                response_error(request.id, ErrorCode::NotFound, &error.to_string())
+            }
+            Err(error @ termloop_core::CoreError::DeveloperIsOff) => {
+                response_error(request.id, ErrorCode::Conflict, &error.to_string())
+            }
             Err(termloop_core::CoreError::RevisionConflict) => response_error(
                 request.id,
                 ErrorCode::Conflict,

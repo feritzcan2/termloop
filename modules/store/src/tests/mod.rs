@@ -167,6 +167,7 @@ pub(crate) mod playbook_evaluation;
 mod playbook_fixer;
 mod project;
 mod project_branch_cleanup;
+mod project_developer;
 mod project_run_environment;
 mod provisioning;
 mod recovery;
