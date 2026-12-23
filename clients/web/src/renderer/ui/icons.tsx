@@ -64,15 +64,13 @@ export function GateIcon(props: { gate: GateKind }) {
   }
 }
 
-export type GlyphName = "overview" | "attention" | "project" | "board" | "list" | "branch" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment" | "panel" | "work" | "settings" | "outside" | "send";
+export type GlyphName = "close" | "less" | "overview" | "attention" | "project" | "board" | "list" | "branch" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment" | "panel" | "work" | "settings" | "outside";
 
 export function Glyph(props: { name: GlyphName }) {
   const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   switch (props.name) {
     case "outside":
       return <svg {...BOX}><path d="M11.5 8v2.7a1 1 0 0 1-1 1H3.3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1H6M8.6 2.3h3.1v3.1M11.5 2.5 6.8 7.2" {...stroke} /></svg>;
-    case "send":
-      return <svg {...BOX}><path d="M12 2 6.4 7.6M12 2 8.5 12 6.4 7.6 2 5.5Z" {...stroke} /></svg>;
     case "overview":
       return <svg {...BOX}><rect x="2" y="2" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="7.8" y="2" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="2" y="7.8" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="7.8" y="7.8" width="4.2" height="4.2" rx="1" {...stroke} /></svg>;
     case "attention":
@@ -111,6 +109,10 @@ export function Glyph(props: { name: GlyphName }) {
       return <svg {...BOX}><rect x="1.8" y="1.8" width="5.4" height="3.2" rx=".9" {...stroke} /><rect x="1.8" y="9" width="5.4" height="3.2" rx=".9" {...stroke} /><path d="M4.5 5v4M7.2 10.6h2.6c.9 0 1.6-.7 1.6-1.6V5c0-.9-.7-1.6-1.6-1.6H8.4" {...stroke} /></svg>;
     case "again":
       return <svg {...BOX}><path d="M11.6 7a4.6 4.6 0 1 1-1.5-3.4M11.8 1.9v2.5H9.3" {...stroke} /></svg>;
+    case "close":
+      return <svg {...BOX}><path d="M3.2 3.2l7.6 7.6M10.8 3.2l-7.6 7.6" {...stroke} /></svg>;
+    case "less":
+      return <svg {...BOX}><path d="M2.5 7h9" {...stroke} /></svg>;
     case "tick":
       return <svg {...BOX}><path d="M3 7.4 5.8 10.2 11 4.4" {...stroke} /></svg>;
     case "comment":

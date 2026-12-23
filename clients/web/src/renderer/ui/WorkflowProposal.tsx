@@ -13,33 +13,47 @@ export type ProposalControls = Readonly<{
   onRedo: () => void;
 }>;
 
-/** Everything an open proposal would change, and the only place it is
-    applied from. `controls` is null for someone who may only look. */
-export function ProposalPanel(props: { proposal: WorkflowProposalDto; base: ProposalBase; controls: ProposalControls | null }) {
-  const { proposal, base, controls } = props;
-  const changes = useMemo(() => proposalChanges(proposal, base), [proposal, base]);
+/** An open proposal under the flow: what it is, what must not be overlooked,
+    and the only place it is applied from. `controls` is null for someone who
+    may only look. */
+export function ProposalBar(props: Readonly<{
+  proposal: WorkflowProposalDto; controls: ProposalControls | null;
+  /** Opens everything it would change. */
+  onShow: () => void; shown: boolean; panelId: string;
+  /** Switches between the two drawings. */
+  children?: React.ReactNode;
+}>) {
+  const { proposal, controls } = props;
   return <section className="proposal" aria-labelledby="proposal-title">
-    <header>
-      <div>
-        <p className="proposal-kicker">Proposal, not applied</p>
-        <h3 id="proposal-title">{cleanLine(proposal.title, 200)}</h3>
-      </div>
-      {controls ? <span className="step-tools">
-        <button type="button" className="button quiet" disabled={controls.busy} onClick={controls.onDiscard}>Discard</button>
+    <div className="proposal-text">
+      <p><strong id="proposal-title">{cleanLine(proposal.title, 200)}</strong> <span>Proposal. Nothing changes until {controls ? "you apply" : "an admin applies"} it.</span></p>
+      {proposal.movedOn ? <p className="proposal-moved" role="status">The workflow changed since this was proposed, so it cannot be applied.</p> : null}
+      {proposal.attention.length ? <ul className="proposal-attention" aria-label="Look at this before applying">
+        {proposal.attention.map((attention, index) => <li key={index} className={attention.kind}><span className="status-dot" />{attentionLabel(attention)}</li>)}
+      </ul> : null}
+    </div>
+    <div className="proposal-tools">
+      {props.children}
+      <button type="button" className="button quiet" aria-expanded={props.shown} aria-controls={props.panelId} onClick={props.onShow}>All changes</button>
+      {controls ? <>
+        <button type="button" className="button" disabled={controls.busy} onClick={controls.onDiscard}>Discard</button>
         {proposal.movedOn
           ? <button type="button" className="button primary" disabled={controls.busy} onClick={controls.onRedo}>Have it redone</button>
           : <button type="button" className="button primary" disabled={controls.busy} onClick={controls.onApply}>Apply</button>}
-      </span> : null}
-    </header>
-    {proposal.movedOn ? <p className="proposal-moved" role="status">The workflow changed since this was proposed, so it cannot be applied.</p> : null}
-    {proposal.attention.length ? <ul className="proposal-attention" aria-label="Look at this before applying">
-      {proposal.attention.map((attention, index) => <li key={index} className={attention.kind}><span className="status-dot" />{attentionLabel(attention)}</li>)}
-    </ul> : null}
-    <ul className="proposal-changes" aria-label="Changes">
-      {changes.map((change) => <li key={change.key}>
-        <p className="proposal-change"><MarkWord mark={change.mark} /><strong>{change.title}</strong><span className="proposal-what">{change.what}</span></p>
-        {change.facts.length ? <FactList facts={change.facts} /> : null}
-      </li>)}
-    </ul>
+      </> : null}
+    </div>
   </section>;
+}
+
+/** Everything an open proposal would change, in full. */
+export function ProposalChanges(props: { proposal: WorkflowProposalDto; base: ProposalBase }) {
+  const { proposal, base } = props;
+  const changes = useMemo(() => proposalChanges(proposal, base), [proposal, base]);
+  return <ul className="proposal-changes" aria-label="Changes">
+    {changes.map((change) => <li key={change.key}>
+      <p className="proposal-change"><MarkWord mark={change.mark} /><span className="proposal-what">{change.what}</span></p>
+      <strong>{change.title}</strong>
+      {change.facts.length ? <FactList facts={change.facts} /> : null}
+    </li>)}
+  </ul>;
 }

@@ -114,7 +114,7 @@ describe("a Team agent with outside tools", () => {
   it("is not described as one that only reads the repository", () => {
     const step = { ...PLAYBOOK.milestones[0]!, teamAgentId: "a" };
     const path = { kind: null, tracked: [], releases: [], unmatched: [] };
-    const story = (outsideTools: string[]) => stepStory([step], 0, [{ id: "a", name: "Usage Checker", outsideTools }], null, path);
+    const story = (outsideTools: string[]) => stepStory([step], 0, [{ id: "a", name: "Usage Checker", outsideTools }], null, path).who;
     expect(story(["mcp__claude_ai_Logs__query_logs"])).toContain("Usage Checker answers. It also reads outside TermLoop, with Logs: query_logs. While");
     expect(story([])).toContain("Usage Checker answers. While");
   });

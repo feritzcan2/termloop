@@ -1,23 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PlaybookDto, PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
+import type { PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
 import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
 import { awaitedBranch, readsOnlyHere } from "../model/change-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
-import { agentDecides, STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
+import { flowScene } from "../model/flow-view.js";
+import { jobsAfter, noRequest } from "../model/flow-words.js";
+import { stepLabel } from "../model/workflow-exits.js";
+import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { proposedFlow } from "../model/workflow-proposal.js";
 import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
+import { ZOOM } from "./FlowCanvas.js";
+import { Glyph } from "./icons.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
-import { PathFactLines } from "./PathFacts.js";
+import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import { WorkflowFlow } from "./WorkflowFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
-import { ProposalPanel } from "./WorkflowProposal.js";
+import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
 import { StepPanel } from "./WorkflowStep.js";
 
 /** What the Workflow page may do: anyone reads, only a connection the server
@@ -60,20 +65,26 @@ function useWorkflowReads(project: TeamsProjectSnapshot, access: WorkflowAccess)
   return { jobs, conversation, show };
 }
 
-/** How often a step's fixer may try, or null while that is not known. */
-function useFixAttempts(projectId: string, access: RunEnvironmentAccess | undefined, wanted: boolean): number | null {
-  const [attempts, setAttempts] = useState<number | null>(null);
-  const port = wanted && access?.connected ? access.port : null;
+/** What the Project's run environment allows, or null while that is not
+    known. */
+function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined): Readonly<{ enabled: boolean; attempts: number | null }> | null {
+  const [known, setKnown] = useState<Readonly<{ enabled: boolean; attempts: number | null }> | null>(null);
+  const port = access?.connected ? access.port : null;
   useEffect(() => {
     if (!port) return;
     let current = true;
-    void port.read(projectId).then((result) => { if (current && result.ok) setAttempts(result.value.configuration.fixerAttemptsMax ?? null); });
+    void port.read(projectId).then((result) => { if (current && result.ok) setKnown({ enabled: result.value.configuration.enabled, attempts: result.value.configuration.fixerAttemptsMax ?? null }); });
     return () => { current = false; };
   }, [port, projectId]);
-  return attempts;
+  return known;
 }
 
-const PANEL_ID = "workflow-step";
+const PANEL_ID = "workflow-details";
+const NONE: PathFacts = { history: null, mismatch: null, counting: false, failure: null };
+
+/** What stands beside the flow: a step, how changes travel, or everything a
+    proposal would change. */
+type Details = Readonly<{ kind: "step"; id: string }> | Readonly<{ kind: "start" | "changes" }>;
 
 /** One Project's steps, where each answer leads, and the assistant that
     changes them. */
@@ -82,20 +93,30 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
   const { jobs, conversation, show } = useWorkflowReads(props.project, access);
-  const [picked, setPicked] = useState<string | null>(null);
   const [asCurrent, setAsCurrent] = useState(false);
   const [text, setText] = useState(props.ask === "new-agent" ? NEW_AGENT_REQUEST : "");
   const [subject, setSubject] = useState<WorkflowSubject | null>(typeof props.ask === "object" ? props.ask : null);
   const [focus, setFocus] = useState(props.ask ? 1 : 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [talking, setTalking] = useState(!playbook);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const scale = useRef(1);
 
   const port = access.admin ? access.port : null;
-  const known = useMemo(() => jobs.kind === "ready" ? jobs.value : [], [jobs]);
+  const knownJobs = useMemo(() => jobs.kind === "ready" ? jobs.value : [], [jobs]);
   const assistant = conversation.kind === "ready" ? conversation.value : null;
   const proposal = assistant?.proposal?.state === "open" ? assistant.proposal : null;
-  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: known }), [project.id, playbook, agents, known]);
+  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs }), [project.id, playbook, agents, knownJobs]);
   const proposed = useMemo(() => proposal ? proposedFlow(proposal, base) : null, [proposal, base]);
+
+  // Everything a new proposal would change is open until something else is.
+  const [opened, setOpened] = useState<Readonly<{ under: string | null; details: Details | null }>>({ under: null, details: null });
+  const under = proposal?.id ?? null;
+  const details: Details | null = opened.under === under ? opened.details : under ? { kind: "changes" } : opened.details?.kind === "changes" ? null : opened.details;
+  const setDetails = (next: Details | null) => setOpened({ under, details: next });
+  // It is what the conversation was about.
+  useEffect(() => { if (under) setTalking(false); }, [under]);
 
   const run = (what: () => Promise<AssistantResult>, then?: () => void) => {
     if (busy) return;
@@ -110,9 +131,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     });
   };
   const send = (message: string, about: WorkflowSubject | null, then?: () => void) => {
-    if (port) run(() => port.send(project.id, message.trim(), about), then);
+    if (port) run(() => port.send(project.id, message.trim(), about), () => { setTalking(true); then?.(); });
   };
-  const facts: PathFacts = { history: assistant?.changeHistory ?? null, mismatch: assistant?.changePathMismatch ?? null, counting: countingNow(assistant?.turn), failure: failedCount(assistant?.turn) };
+  const facts: PathFacts = assistant ? { history: assistant.changeHistory ?? null, mismatch: assistant.changePathMismatch ?? null, counting: countingNow(assistant.turn), failure: failedCount(assistant.turn) } : NONE;
   // One question at a time: while one is answered nothing else starts.
   const findPath = port && access.connected && assistant && !busy && !turnRuns(assistant.turn) ? () => run(() => port.findChangePath(project.id)) : null;
   const ask = (about: WorkflowSubject) => { setSubject(about); setFocus((value) => value + 1); };
@@ -120,78 +141,110 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     : agents.find((value) => value.id === id)?.name, 120) || null;
   // Something that is not there (any more) is not asked about.
   const subjectName = subject && nameOf(subject);
-
-  const shown = proposed && !asCurrent ? proposed : null;
-  const drawn = shown?.playbook ?? playbook;
-  // A step a proposal removes is told as it is now. The first one is shown
-  // until another is picked, so the page is not empty.
-  const found = (id: string | undefined) => [drawn, playbook].flatMap((from) => {
-    const index = from?.milestones.findIndex((step) => step.id === id) ?? -1;
-    return from && index >= 0 ? [{ id: id!, steps: from.milestones, index, entries: from.maxStepEntries ?? STEP_ENTRIES_DEFAULT }] : [];
-  })[0];
-  const panel = found(picked ?? undefined) ?? found(drawn?.milestones[0]?.id);
-  const asksOf = (id: string) => port && playbook?.milestones.some((step) => step.id === id) ? () => ask({ kind: "step", id }) : null;
-  const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
-  const attempts = useFixAttempts(project.id, props.runEnvironment, Boolean(drawn?.milestones.some((step) => agentDecides(step) && step.fixerTeamAgentId)));
-  const path = useMemo(() => changePathOf(props.project), [props.project]);
-  const changes = useMemo(() => flowChanges(props.project, path, now), [props.project, path, now]);
-  const working = useMemo(() => atWork(props.project), [props.project]);
-  const below = useRef<HTMLDivElement>(null);
-  const select = (id: string) => {
-    setPicked(id);
-    // On a phone what it does is far below the step.
-    requestAnimationFrame(() => {
-      const heading = below.current?.querySelector<HTMLElement>(".step-panel h3");
-      if (heading && heading.getBoundingClientRect().top > window.innerHeight) heading.focus();
-    });
-  };
   /** Added to what is being written; only the person sends it. */
   const request = (value: string) => { setText((known) => known.trim() ? `${known.trimEnd()}\n${value}` : value); setError(null); setFocus((count) => count + 1); };
 
-  // Known about the workflow as it is, not about an agent a proposal names.
-  const shownStep = panel?.steps[panel.index];
-  const readingOnly = shownStep !== undefined && readsOnlyHere(props.project, shownStep)
-    && playbook?.milestones.find((step) => step.id === shownStep.id)?.teamAgentId === shownStep.teamAgentId;
+  const shown = proposed && !asCurrent ? proposed : null;
+  const drawn = shown?.playbook ?? playbook;
+  // A step a proposal removes is told as it is now.
+  const found = (id: string) => [drawn, playbook].flatMap((from) => {
+    const index = from?.milestones.findIndex((step) => step.id === id) ?? -1;
+    return from && index >= 0 ? [{ steps: from.milestones, index, entries: from.maxStepEntries ?? STEP_ENTRIES_DEFAULT }] : [];
+  })[0];
+  const step = details?.kind === "step" ? found(details.id) : undefined;
+  const selected = step?.steps[step.index];
 
-  const stepPanel = panel ? <StepPanel key={panel.id} {...panel} id={PANEL_ID} agents={names} attempts={attempts} readingOnly={readingOnly} projectId={project.id} releases={changes?.releases.get(awaitedBranch(panel.steps[panel.index]!) ?? "") ?? []} path={shown ? { ...path, kind: shown.playbook.changePath ?? null } : path} onAsk={asksOf(panel.id)} /> : null;
+  const environment = useEnvironment(project.id, props.runEnvironment);
+  const standingPath = useMemo(() => changePathOf(props.project), [props.project]);
+  // A proposal says anew how changes go on.
+  const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
+  const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);
+  const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
+  const working = useMemo(() => atWork(props.project), [props.project]);
+  const enabled = environment?.enabled ?? false;
+  const scene = useMemo(() => drawn && flowScene({ steps: drawn.milestones, proposed: shown, agents: names, path, changes, selected: selected?.id ?? null, environment: enabled }), [drawn, shown, names, path, changes, selected?.id, enabled]);
+
+  const side = useRef<HTMLElement>(null);
+  const open = (next: Details) => {
+    setDetails(next);
+    // On a phone the details are far below what opens them.
+    requestAnimationFrame(() => {
+      const heading = side.current?.querySelector<HTMLElement>("h3");
+      if (heading && heading.getBoundingClientRect().top > window.innerHeight) heading.focus();
+    });
+  };
+  const canAsk = port !== null && access.connected;
+  const afterNo = (id: string) => { const at = playbook?.milestones.find((value) => value.id === id); if (at) request(noRequest(at)); };
+  // Known about the workflow as it is, not about an agent a proposal names.
+  const standing = playbook?.milestones.find((value) => value.id === selected?.id);
+  const readingOnly = selected !== undefined && readsOnlyHere(props.project, selected) && standing?.teamAgentId === selected.teamAgentId;
+  const pathProps = { facts, path, now: standingPath.kind, branches: scene?.branches ?? path.tracked, onFind: findPath };
+
+  const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
+  const zoomBy = (by: number) => setZoom(Math.min(ZOOM.most, Math.max(ZOOM.least, Math.round((scale.current + by) * 100) / 100)));
   return <>
     <PageHead crumbs={[
       { label: "Overview", href: routeHref({ view: "overview" }) },
       { label: cleanLine(project.name, 120) || "Unnamed Project", href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
       { label: "Workflow" },
-    ]}>{drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} in the flow{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}</PageHead>
+    ]}>
+      {drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} in the flow{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}
+      {drawn ? <span className="flow-zoom" role="group" aria-label="Zoom">
+        <button type="button" className="button" aria-label="Zoom out" onClick={() => zoomBy(-ZOOM.step)}><Glyph name="less" /></button>
+        <button type="button" className="button" aria-pressed={zoom === null} onClick={() => setZoom(null)}>Fit</button>
+        <button type="button" className="button" aria-label="Zoom in" onClick={() => zoomBy(ZOOM.step)}><Glyph name="add" /></button>
+      </span> : null}
+    </PageHead>
     <h2 className="visually-hidden">Workflow</h2>
     <div className="workflow">
-      {drawn ? <div className="workflow-flow">
-        <WorkflowFlow
-          playbook={drawn} proposed={shown} agents={names} path={path} changes={changes} working={working} selected={panel?.id ?? null} panelId={PANEL_ID} onSelect={select}
-          facts={facts} onFind={findPath}
-          add={port && access.connected ? { jobs, onRequest: request } : null}
+      {scene ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
+      <div className="workflow-stage">
+        {scene ? <WorkflowFlow
+          scene={scene} label={shown ? "Workflow as proposed" : "Workflow"} zoom={zoom} scale={scale} panelId={PANEL_ID} projectId={project.id} working={working} done={changes?.done ?? null}
+          onSelect={(id) => open({ kind: "step", id })} onStart={() => open({ kind: "start" })} startOpen={details?.kind === "start"}
+          onAfterNo={canAsk && !shown ? afterNo : null}
+        /> : <div className="workflow-none">
+          <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
+          <FlowNotices {...pathProps} changes={null} projectId={project.id} />
+          <PathStory {...pathProps} />
+        </div>}
+        {details && title !== null ? <aside
+          id={PANEL_ID} className="workflow-side" aria-label={title} ref={side} key={details.kind === "step" ? details.id : details.kind}
+          onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); setDetails(null); } }}
         >
-          {proposed && playbook ? <span className="segmented" role="group" aria-label="Show the workflow">
-            <button type="button" aria-pressed={!asCurrent} onClick={() => setAsCurrent(false)}>Proposed</button>
-            <button type="button" aria-pressed={asCurrent} onClick={() => setAsCurrent(true)}>Current</button>
-          </span> : null}
-        </WorkflowFlow>
-      </div> : <div className="workflow-none">
-        <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
-        <PathFactLines facts={facts} path={path} chosen={false} branches={path.tracked} onFind={findPath} />
-      </div>}
-      <div className="workflow-below" ref={below}>
-        <div className="workflow-read">
-          {picked || !proposal ? stepPanel : null}
-          {jobs.kind === "failed" && (proposal?.content.jobs?.length || proposal?.content.removedJobIds?.length) ? <p className="access-error" role="alert">{jobs.message}</p> : null}
-          {proposal ? <ProposalPanel proposal={proposal} base={base} controls={port ? {
+          <header>
+            <h3 tabIndex={-1}>{title}</h3>
+            <button type="button" className="icon-button" aria-label="Close details" onClick={() => setDetails(null)}><Glyph name="close" /></button>
+          </header>
+          {step ? <StepPanel
+            {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
+            here={changes?.at.get(selected!.id) ?? []} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
+            onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
+            add={canAsk && !shown && scene ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index, scene.lanes, scene.stops) : [] } : null}
+          /> : details.kind === "changes" ? <>
+            {jobs.kind === "failed" && (proposal?.content.jobs?.length || proposal?.content.removedJobIds?.length) ? <p className="access-error" role="alert">{jobs.message}</p> : null}
+            <ProposalChanges proposal={proposal!} base={base} />
+          </> : <>
+            <PathStory {...pathProps} />
+            {port ? <WorkflowHistory projectId={project.id} port={port} connected={access.connected} now={now} changed={playbook?.revision} /> : null}
+          </>}
+        </aside> : null}
+      </div>
+      {access.port ? <footer className="workflow-foot">
+        {proposal ? <ProposalBar
+          proposal={proposal} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
+          controls={port ? {
             busy: busy || !access.connected,
             onApply: () => run(() => port.apply(project.id, proposal.id), () => setAsCurrent(false)),
             onDiscard: () => run(() => port.discard(project.id, proposal.id)),
             onRedo: () => send(REDO_REQUEST, null),
-          } : null} /> : null}
-          {picked || !proposal ? null : stepPanel}
-          {port ? <WorkflowHistory projectId={project.id} port={port} connected={access.connected} now={now} changed={playbook?.revision} /> : null}
-        </div>
-        {access.port ? <AssistantChat
-          conversation={conversation} error={error} now={now} examples={playbook ? EXAMPLE_REQUESTS : FIRST_WORKFLOW_REQUESTS}
+          } : null}
+        >{proposed && playbook ? <span className="segmented" role="group" aria-label="Show the workflow">
+          <button type="button" aria-pressed={!asCurrent} onClick={() => setAsCurrent(false)}>Proposed</button>
+          <button type="button" aria-pressed={asCurrent} onClick={() => setAsCurrent(true)}>Current</button>
+        </span> : null}</ProposalBar> : null}
+        <AssistantChat
+          conversation={conversation} error={error} now={now} examples={playbook ? EXAMPLE_REQUESTS : FIRST_WORKFLOW_REQUESTS} open={talking} onOpen={setTalking}
           composer={port ? {
             text, focus, subject: subjectName, disabled: busy || !access.connected,
             onText: (value) => { setText(value); setError(null); },
@@ -206,8 +259,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             },
             onClear: () => run(() => port.clear(project.id)),
           } : null}
-        /> : null}
-      </div>
+        />
+      </footer> : null}
     </div>
   </>;
 }

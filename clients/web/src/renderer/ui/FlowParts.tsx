@@ -1,142 +1,69 @@
-import { Fragment, useId } from "react";
-import { stepKind } from "../model/change-model.js";
+import { Fragment } from "react";
 import type { FlowUnmatched } from "../model/flow-changes.js";
+import type { FlowMark, FlowTool } from "../model/flow-tools.js";
 import type { StepView } from "../model/flow-view.js";
 import { UNMATCHED_NEEDS } from "../model/later-pull-request.js";
-import { countWords, releaseWords, type NoWords, type SideAction } from "../model/flow-words.js";
 import { MARK_WORDS, type ChangeMark } from "../model/workflow-proposal.js";
-import { stepName } from "../model/workflow-exits.js";
 import { routeHref } from "../state/route.js";
-import { Glyph } from "./icons.js";
-import { KindMark } from "./StepKind.js";
+import { Mark } from "./FlowMark.js";
 
-/** What the drawing and the list for a phone are both made of. Only names
-    and results stand here; the step's panel says the rest. */
+/** What the drawing and the list for a phone are both made of. */
 
-type Placing = Readonly<{ style?: React.CSSProperties }>;
-type Picking = Readonly<{ panelId: string; onSelect: () => void }>;
+const clamped = (lines: number | undefined): React.CSSProperties | undefined => lines === undefined ? undefined : { WebkitLineClamp: lines };
 
-const clamped = (lines: number | undefined) => lines === undefined ? undefined : { WebkitLineClamp: lines };
-
-/** What the proposal does to a step, in a sign and a word. */
+/** What the proposal does to something, in a sign and a word. */
 export function MarkWord(props: { mark: ChangeMark }) {
   return <span className={`mark-word is-${props.mark}`}><span aria-hidden="true">{{ added: "+", changed: "~", removed: "−" }[props.mark]}</span>{MARK_WORDS[props.mark]}</span>;
 }
 
-/** How many changes stand at a step, each number a link to exactly those. */
-function Counts(props: { view: StepView; projectId: string; word: "here" | "waiting" }) {
-  const { view, projectId } = props;
-  if (!view.here) return null;
-  const words = countWords(view.here, view.needs, props.word);
-  const href = (attentionOnly: boolean) => routeHref({ view: "board", projectId, attentionOnly, layout: "list", step: view.step.id });
-  const at = <span className="visually-hidden"> at {stepName(view.step)}</span>;
-  return <p className="flow-count"><a href={href(false)}>{words.here}{at}</a>{words.needs ? <a className="needs" href={href(true)}>{words.needs}{at}</a> : null}</p>;
+/** A name and the few words below it. `titleLines` is what the layout has
+    room for; a list needs no limit. */
+export function NodeText(props: { title: string; lines: readonly string[]; mark?: ChangeMark | null; titleLines?: number; lineLines?: readonly number[] }) {
+  return <span className="flow-text">
+    {props.mark ? <MarkWord mark={props.mark} /> : null}
+    <strong style={clamped(props.titleLines)}>{props.title}</strong>
+    {props.lines.map((line, index) => <Fragment key={index}><span className="visually-hidden">, </span><small style={clamped(props.titleLines === undefined ? undefined : props.lineLines?.[index] ?? 2)}>{line}</small></Fragment>)}
+  </span>;
 }
 
-function Foot(props: { view: StepView; projectId: string; word: "here" | "waiting" }) {
-  const { view, projectId } = props;
-  if (!view.here) return null;
-  return <div className="flow-foot">
-    <Counts view={view} projectId={projectId} word={props.word} />
-    {view.rows.length ? <ul className="flow-rows">{view.rows.map((change) => {
-      const needs = change.tone === "needs";
-      return <li key={change.taskId}><a className={`flow-change ${change.tone}`} href={routeHref({ view: "change", projectId, taskId: change.taskId })} title={`${change.title}\n${change.text}`}>
-        <span className="status-dot" /><span className="flow-change-id">{change.label}</span> <span className="visually-hidden">{change.title}. {needs ? "Needs you, " : ""}</span>{change.short ?? change.text}
-      </a></li>;
-    })}</ul> : null}
-  </div>;
-}
+export type NodeShape = "start" | "wide" | "small" | "item" | "own";
 
-export function StepCard(props: { view: StepView; projectId: string; titleLines?: number; compact?: boolean; working: boolean } & Picking & Placing) {
-  const { view } = props;
-  const id = useId();
-  const mark = <KindMark kind={stepKind(view.step)} working={props.working} />;
-  return <article className={`flow-card${view.selected ? " selected" : ""}${view.mark ? ` is-${view.mark}` : ""}${props.compact ? " compact" : ""}`} style={props.style}>
-    <div className="flow-card-head">
-      {props.compact ? null : mark}
-      <div>
-        {view.mark ? <MarkWord mark={view.mark} /> : null}
-        <h3><button type="button" className="flow-open stretched" style={clamped(props.titleLines)} title={view.title} aria-pressed={view.selected} aria-controls={props.panelId} aria-describedby={id} onClick={props.onSelect}>{view.title}</button></h3>
-        <p className="flow-by" title={view.answerer}>{props.compact ? mark : null}<span>{view.answerer}</span>{props.working ? <span className="visually-hidden">, at work now</span> : null}</p>
-      </div>
-    </div>
-    <p id={id} className="visually-hidden">{view.said}</p>
-    <Foot view={view} projectId={props.projectId} word="here" />
-  </article>;
-}
-
-/** The later pull request of a change. Comparing it is built in, and no step
-    to change or remove: it opens the merge it belongs to. */
-export function CheckCard(props: { view: StepView; projectId: string; titleLines?: number; working: boolean } & Picking & Placing) {
-  const { view } = props;
-  if (!view.check) return null;
-  return <article className={`flow-card flow-check compact${view.selected ? " belongs" : ""}`} style={props.style}>
-    <div className="flow-card-head"><div>
-      <h3><button type="button" className="flow-open stretched" style={clamped(props.titleLines)} aria-controls={props.panelId} onClick={props.onSelect}>{view.check.title}<span className="visually-hidden">. Part of {stepName(view.step)}</span></button></h3>
-      <p className="flow-by"><KindMark kind="deterministic" working={props.working} /><span>{view.check.detail}</span>{props.working ? <span className="visually-hidden">, at work now</span> : null}</p>
-    </div></div>
-    <Foot view={view} projectId={props.projectId} word="waiting" />
-  </article>;
-}
-
-/** Where a change comes onto a branch: the mark on its line, and the name of
-    the step that waits for it. The mark stands at `node`. */
-export function Station(props: { view: StepView; tone: string; titleLines?: number; node?: React.CSSProperties; label?: React.CSSProperties } & Picking & Placing) {
-  const { view } = props;
-  const id = useId();
-  // A phone has no lane beside it that would name the branch.
-  const named = view.branch !== null && view.title.includes(view.branch);
-  return <>
-    <button type="button" className={`flow-station tone-${props.tone}${view.selected ? " selected" : ""}${view.mark ? ` is-${view.mark}` : ""}`} style={props.style} title={view.branch === null || named ? view.title : `${view.title}\n${view.branch}`} aria-pressed={view.selected} aria-controls={props.panelId} aria-describedby={id} onClick={props.onSelect}>
-      <span className="flow-node" style={props.node} />
-      <span className="flow-station-name" style={props.label}>{view.mark ? <MarkWord mark={view.mark} /> : null}<span className="flow-station-title" style={clamped(props.titleLines)}>{view.title}</span>{props.node || named ? null : <span className="flow-station-branch">{view.branch}</span>}</span>
-    </button>
-    <p id={id} className="visually-hidden">{view.said}</p>
-  </>;
-}
-
-/** What waits for a merge, and what will bring it there. */
-export function Waiting(props: { view: StepView; projectId: string } & Placing) {
-  const { view, projectId } = props;
-  return <div className="flow-wait" style={props.style}>
-    {view.check ? null : <Counts view={view} projectId={projectId} word="waiting" />}
-    {view.releases.map((release) => {
-      const { title, detail } = releaseWords(release);
-      return <div key={release.number} className="flow-release">
-        <p>{release.url ? <a href={release.url} title={release.title} target="_blank" rel="noopener noreferrer nofollow">{title}</a> : title}</p>
-        <p className="flow-release-detail">{detail}</p>
-      </div>;
-    })}
-  </div>;
-}
-
-/** Something a step does beside the way. It opens its step, whose panel has
-    all of it. */
-export function ActionNode(props: { action: SideAction; view: StepView; titleLines?: number; detailLines?: number } & Picking & Placing) {
-  const { action, view } = props;
-  return <button type="button" className={`flow-action${action.mark ? ` is-${action.mark}` : ""}`} style={props.style} title={`${action.title}\n${action.detail}`} aria-controls={props.panelId} onClick={props.onSelect}>
-    <span className="flow-tile" aria-hidden="true"><Glyph name={action.kind === "comment" ? "comment" : "send"} /></span>
-    <span className="flow-action-text">
-      {action.mark ? <MarkWord mark={action.mark} /> : null}
-      <strong style={clamped(props.titleLines)}>{action.title}</strong><span className="visually-hidden">. </span>
-      <span className="flow-action-by" style={clamped(props.detailLines)}>{action.detail}</span>
-      <span className="visually-hidden">. After a {action.answer} at {stepName(view.step)}. The change does not wait for it.</span>
-    </span>
+/** Everything on the flow that opens its details. `outside` are the words of
+    a node that has no room for them inside. */
+export function Node(props: {
+  shape: NodeShape; tone: string; sign: FlowMark; label: string; describedBy?: string; pressed?: boolean; panelId: string; onSelect: () => void;
+  mark?: ChangeMark | null; working?: boolean; badge?: number; style?: React.CSSProperties; children?: React.ReactNode; title?: string;
+}) {
+  const { mark } = props;
+  return <button
+    type="button" className={`flow-node ${props.shape} tone-${props.tone}${props.pressed ? " selected" : ""}${mark ? ` is-${mark}` : ""}`} style={props.style} title={props.title ?? props.label}
+    aria-label={props.label} aria-describedby={props.describedBy} aria-pressed={props.pressed} aria-controls={props.panelId} onClick={props.onSelect}
+  >
+    <Mark mark={props.sign} />
+    {props.children}
+    {props.badge ? <span className="flow-badge">{props.badge}</span> : null}
+    {props.working ? <span className="flow-working" title="At work now" /> : null}
   </button>;
 }
 
-/** What follows a no. Its step says the same to a screen reader. */
-export function NoLabel(props: { no: NoWords; fresh: boolean; lines?: number } & Placing) {
-  return <p className={`flow-no${props.fresh ? " fresh" : ""}`} style={{ ...props.style, ...clamped(props.lines) }} title={props.no.label} aria-hidden="true">{props.no.word ? <><span className="no">{props.no.word}</span> </> : null}{props.no.label}</p>;
+/** Everything a step's node says, in one name. */
+export function nodeLabel(view: Pick<StepView, "title" | "lines" | "mark">, working = false): string {
+  return [view.title, ...view.lines, ...view.mark ? [MARK_WORDS[view.mark]] : [], ...working ? ["at work now"] : []].join(", ");
 }
 
-export function DoneMark(props: { count: number | null; projectId: string } & Placing) {
-  return <div className="flow-done" style={props.style}>
-    <span className="flow-done-mark" aria-hidden="true"><Glyph name="tick" /></span>
-    <strong>Done</strong>
-    {props.count ? <a href={routeHref({ view: "board", projectId: props.projectId, attentionOnly: false, layout: "list" })}>{props.count}<span className="visually-hidden"> {props.count === 1 ? "change" : "changes"}</span></a> : null}
-  </div>;
+/** What the drawing says in colour, numbers and circles, for a screen reader. */
+export function StepSaid(props: { id: string; view: StepView }) {
+  const { view } = props;
+  const count = view.here ? ` ${view.here} ${view.here === 1 ? "change" : "changes"} here${view.needs ? `, ${view.needs} ${view.needs === 1 ? "needs" : "need"} you` : ""}.` : "";
+  return <p id={props.id} className="visually-hidden">{view.said}{view.tools.length ? ` Uses: ${view.tools.map((tool) => tool.detail).join("; ")}.` : ""}{count}</p>;
 }
+
+export function ToolMark(props: { tool: FlowTool }) {
+  return props.tool.mark ? <Mark mark={props.tool.mark} /> : <span className="flow-more">{props.tool.name}</span>;
+}
+
+/** What a mark that counts others stands for is only its number. */
+export const toolWord = (tool: FlowTool) => tool.mark ? tool.name : "more tools";
 
 /** A pull request a person has to place. */
 export function Unmatched(props: { pull: FlowUnmatched; projectId: string }) {

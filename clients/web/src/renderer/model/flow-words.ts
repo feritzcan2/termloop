@@ -1,106 +1,25 @@
-import type { PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer } from "@termloop/contract/current";
+import type { PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepAnswer } from "@termloop/contract/current";
 import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
-import type { FlowRelease } from "./flow-changes.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
-import { toolParts } from "./outside-tools.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { actionName, stepActions, stepAgentAction, stepComment } from "./workflow-actions.js";
+import { actionName, stepAgentAction, stepComment } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
 import { toolsLabel } from "./outside-tools.js";
-import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
-import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
+import { agentDecides, agentName, capitalized, duration, type NamedAgents } from "./workflow-facts.js";
 
 type Steps = readonly PlaybookMilestoneDto[];
 
 const DEFAULT_AGENT = "The default agent";
 
-function fixerOf(step: PlaybookMilestoneDto, agents: NamedAgents): string | null {
+export function fixerOf(step: PlaybookMilestoneDto, agents: NamedAgents): string | null {
   return agentDecides(step) && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
-}
-
-/** Whose answer a card waits for. */
-export function answererName(step: PlaybookMilestoneDto, agents: NamedAgents): string {
-  if (!agentDecides(step)) return "TermLoop, no agent";
-  if (step.gate === "human") return cleanLine(step.approver, 80) || "A person";
-  return step.teamAgentId ? agentName(step.teamAgentId, agents) : "Default agent";
 }
 
 /** Whether a yes simply goes on along the line. */
 export function yesGoesOn(steps: Steps, index: number): boolean {
   const target = yesTarget(steps, index);
   return target.kind === "done" ? index === steps.length - 1 : target.kind === "step" && target.index === index + 1;
-}
-
-/** Where a yes leads that does not simply go on. */
-export function jumpWords(steps: Steps, index: number): string | null {
-  return yesGoesOn(steps, index) ? null : `Goes to ${targetLabel(steps, yesTarget(steps, index))}`;
-}
-
-/** What a step does beside the way after one answer, as a thing of its own. */
-export type SideAction = Readonly<{
-  kind: PlaybookStepActionDto["kind"];
-  answer: PlaybookStepAnswer;
-  title: string;
-  /** Who does it, and where. */
-  detail: string;
-  mark: ChangeMark | null;
-}>;
-
-/** Where an agent acts, by the services of its tools. */
-function places(action: PlaybookStepActionDto): string {
-  const services = [...new Set((action.tools ?? []).map((tool) => toolParts(tool).service).filter(Boolean))];
-  return services.length ? `in ${services.length > 2 ? `${services[0]} and ${services.length - 1} more` : services.join(" and ")}` : "outside TermLoop";
-}
-
-export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents: NamedAgents, changed: ProposedFlow["actions"] | null): SideAction[] {
-  const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => action.kind === "comment"
-    ? { kind: action.kind, answer, mark, title: "Post a comment", detail: "TermLoop, on the pull request" }
-    : { kind: action.kind, answer, mark, title: actionName(action), detail: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Agent"}, ${places(action)}` };
-  const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
-  return [
-    ...stepActions(step, answer).map((action) => side(action, known.find((value) => value.kind === action.kind)?.mark ?? null)),
-    ...known.flatMap((value) => value.removed ? [side(value.removed, "removed")] : []),
-  ];
-}
-
-export type NoWords = Readonly<{ /** Null where the label says itself when it holds. */ word: "no" | null; label: string; /** The question is asked again after it. */ back: boolean }>;
-
-/** What follows a no, in a few words; null where a merge is only waited
-    for. The step's panel says the rest. */
-export function noWords(steps: Steps, index: number, agents: NamedAgents, stop: Pick<FlowStop, "kind" | "via">): NoWords | null {
-  const step = steps[index]!;
-  const target = noTarget(steps, index);
-  const fixer = stop.kind === "card" ? fixerOf(step, agents) : null;
-  if (fixer) return { word: "no", label: `${fixer} tries`, back: true };
-  // Here no question was asked that a bare "no" could answer. Work a later
-  // pull request misses is for a person.
-  if (stop.via !== null) return { word: null, label: `If it differs: ${target.kind === "stopped" ? "stops for you" : target.kind === "stay" ? "waits for you" : `goes to ${targetLabel(steps, target)}`}`, back: false };
-  if (target.kind === "stopped") return { word: "no", label: "Stops for you", back: false };
-  if (target.kind !== "stay") return { word: "no", label: `Goes to ${targetLabel(steps, target)}`, back: false };
-  if (stop.kind === "merge") return stepActions(step, "no").length ? { word: "no", label: "Waits, asked again", back: false } : null;
-  return { word: "no", label: "Waits, asked again", back: true };
-}
-
-/** The later pull request of a change, which has to be the same change. A
-    part of the merge it stands before, never a step of its own. */
-export function checkWords(branch: string): Readonly<{ title: string; detail: string }> {
-  return { title: `Pull request to ${branch}`, detail: "Must match the first" };
-}
-
-/** How many changes stand at a step. */
-export function countWords(here: number, needs: number, word: "here" | "waiting"): Readonly<{ here: string; needs: string | null }> {
-  return { here: `${here} ${word}`, needs: needs ? `${needs} ${needs === 1 ? "needs" : "need"} you` : null };
-}
-
-/** What a release pull request carries, in one line. */
-export function releaseWords(release: FlowRelease): Readonly<{ title: string; detail: string }> {
-  const count = release.carries.length + release.unlisted;
-  const ready = release.carries.filter((change) => change.ready).length;
-  return {
-    title: `Release PR #${release.number}${release.draft ? ", draft" : ""}`,
-    detail: `${release.complete ? "" : "At least "}${count} ${count === 1 ? "change" : "changes"}, ${ready} ready`,
-  };
 }
 
 /** Who answers a step and where both answers lead, for a screen reader. */
@@ -130,9 +49,12 @@ function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
   return `${step.gate === "human" ? `Needs the approval of ${cleanLine(step.approver, 80) || "a person"}. ` : ""}Answered by ${agent}.${readsOutside(step, agents)}`;
 }
 
-/** What a step does, as somebody would tell it. `attempts` is how often its
-    fixer may try, where that is known. */
-export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath): string {
+/** What a step does, as somebody would tell it: who finds the answer, and
+    what follows each. */
+export type StepStory = Readonly<{ who: string; yes: string; no: string; /** What follows where it cannot be told. */ unclear: string | null }>;
+
+/** `attempts` is how often its fixer may try, where that is known. */
+export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath): StepStory {
   const step = steps[index]!;
   const every = duration(step.retryDelaySeconds);
   const branch = awaitedBranch(step);
@@ -146,17 +68,18 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
 
   const yes = yesTarget(steps, index);
   const says = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "a comment is posted on the pull request, then ";
-  const onYes = `Yes: ${says("yes")}${yes.kind === "done" ? "the change is done" : `it ${yesGoesOn(steps, index) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.${outside(step, "yes", agents)}`;
+  const onYes = `${says("yes")}${yes.kind === "done" ? "the change is done" : `it ${yesGoesOn(steps, index) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.${outside(step, "yes", agents)}`;
 
   const target = noTarget(steps, index);
   const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? `it waits and is asked again${branch === null ? ` after ${every}` : ""}` : `it goes to ${targetLabel(steps, target)}`}`;
-  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.${outside(step, "no", agents)}`);
+  const told = (no: string, unclear: string | null = null): StepStory => ({ who: ended(who), yes: ended(capitalized(onYes)), no: ended(capitalized(no)), unclear });
+  if (later !== null) return told(`${target.kind === "stay" ? `${says("no")}it waits for you` : ends}.${outside(step, "no", agents)}`, "It waits for you.");
   const fixer = fixerOf(step, agents);
   const job = cleanLine(step.fixerJob?.name, 80);
-  const onNo = !fixer ? `No: ${ends}.`
-    : attempts === 0 ? `No: ${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
-    : `No: ${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
-  return ended(`${who} ${onYes} ${onNo}${outside(step, "no", agents)}`);
+  const onNo = !fixer ? `${ends}.`
+    : attempts === 0 ? `${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
+    : `${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
+  return told(`${onNo}${outside(step, "no", agents)}`);
 }
 
 /** A name may end a sentence with a sign of its own. */
@@ -169,6 +92,11 @@ export type AddOffer = Readonly<{ id: string; name: string; hint: string; reques
 /** The start of a request to put something behind a step. */
 export function addRequest(step: PlaybookMilestoneDto): string {
   return `After "${stepName(step)}", `;
+}
+
+/** The start of a request about what a no should lead to. */
+export function noRequest(step: PlaybookMilestoneDto): string {
+  return `When "${stepName(step)}" says no, `;
 }
 
 /** The Jobs that make sense behind a step: no question that is already asked,

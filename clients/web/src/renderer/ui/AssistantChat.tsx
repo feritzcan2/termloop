@@ -5,6 +5,7 @@ import { messageAuthor, proposalStanding, turnFailure, turnNeedsGitHub, turnNeed
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import { routeHref } from "../state/route.js";
 import { MESSAGE_MAX_BYTES } from "../state/workflow.js";
+import { Glyph } from "./icons.js";
 import { Elapsed, type Loaded } from "./parts.js";
 
 /** The message being written. Null for someone who may only read. */
@@ -24,33 +25,55 @@ export type Composer = Readonly<{
   onClear: () => void;
 }>;
 
-/** The conversation in which a workflow is changed. */
-export function AssistantChat(props: { conversation: Loaded<WorkflowAssistantDto>; composer: Composer | null; examples: readonly string[]; error: string | null; now: number }) {
-  const { conversation, composer, now } = props;
+/** Where a workflow is changed: one line to write in, and above it, while it
+    is open, the conversation. */
+export function AssistantChat(props: {
+  conversation: Loaded<WorkflowAssistantDto>; composer: Composer | null; examples: readonly string[]; error: string | null; now: number;
+  open: boolean; onOpen: (open: boolean) => void;
+}) {
+  const { conversation, composer, now, open, onOpen } = props;
   const assistant = conversation.kind === "ready" ? conversation.value : null;
   const messages = assistant?.messages ?? [];
   const running = turnRuns(assistant?.turn);
   const log = useRef<HTMLDivElement>(null);
-  // The newest is at the bottom, where the box is.
-  useEffect(() => { log.current?.scrollTo?.({ top: log.current.scrollHeight }); }, [messages.length, assistant?.turn?.state]);
-  return <section className="chat" aria-labelledby="assistant-title">
-    <header>
-      <h3 id="assistant-title">Assistant</h3>
-      {composer && messages.length && !running ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={composer.onClear}>Clear</button> : null}
-    </header>
-    <div className="chat-log" ref={log} role="log" aria-label="Conversation" tabIndex={0}>
-      {conversation.kind === "loading" ? <p className="quiet">Loading…</p> : null}
-      {conversation.kind === "failed" ? <p className="access-error" role="alert">{conversation.message}</p> : null}
-      {assistant && !messages.length ? composer
-        ? <div className="chat-start">
-          <p>Say what should happen to a pull request. You see the change before it is applied.</p>
-          <ul>{props.examples.map((example) => <li key={example}><button type="button" onClick={() => composer.onExample(example)}>{example}</button></li>)}</ul>
-        </div>
-        : <p className="quiet">Nobody has asked for a change yet.</p> : null}
-      {messages.map((message) => <Message key={message.id} message={message} assistant={assistant!} now={now} />)}
-      {assistant?.turn ? <Turn turn={assistant.turn} message={messages.find((message) => message.id === assistant.turn!.messageId)} composer={composer} /> : null}
+  const toggle = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  // The newest is at the bottom, where the line is.
+  useEffect(() => { log.current?.scrollTo?.({ top: log.current.scrollHeight }); }, [open, messages.length, assistant?.turn?.state]);
+  const turn = assistant?.turn ? <Turn turn={assistant.turn} message={messages.find((message) => message.id === assistant.turn!.messageId)} composer={composer} /> : null;
+  return <section
+    className="chat" aria-label="Assistant"
+    onKeyDown={(event) => {
+      if (event.key !== "Escape" || !open || event.defaultPrevented) return;
+      // Escape would leave the page.
+      event.preventDefault();
+      onOpen(false);
+      toggle.current?.focus();
+    }}
+  >
+    {open ? <div id={id} className="chat-panel">
+      <header>
+        <h3>Assistant</h3>
+        {composer && messages.length && !running ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={composer.onClear}>Clear</button> : null}
+        <button type="button" className="icon-button" aria-label="Close the conversation" onClick={() => onOpen(false)}><Glyph name="close" /></button>
+      </header>
+      <div className="chat-log" ref={log} role="log" aria-label="Conversation" tabIndex={0}>
+        {conversation.kind === "loading" ? <p className="quiet">Loading…</p> : null}
+        {assistant && !messages.length ? composer
+          ? <div className="chat-start">
+            <p>Say what should happen to a pull request. You see the change before it is applied.</p>
+            <ul>{props.examples.map((example) => <li key={example}><button type="button" onClick={() => composer.onExample(example)}>{example}</button></li>)}</ul>
+          </div>
+          : <p className="quiet">Nobody has asked for a change yet.</p> : null}
+        {messages.map((message) => <Message key={message.id} message={message} assistant={assistant!} now={now} />)}
+        {turn}
+      </div>
+    </div> : turn}
+    {conversation.kind === "failed" ? <p className="access-error" role="alert">{conversation.message}</p> : null}
+    <div className="chat-line">
+      <button ref={toggle} type="button" className="button chat-toggle" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}><Glyph name="comment" />{messages.length ? "Conversation" : composer ? "Examples" : "Conversation"}</button>
+      {composer ? <Box composer={composer} running={running} error={props.error} /> : <p className="chat-viewer">Only an admin can ask for changes.</p>}
     </div>
-    {composer ? <Box composer={composer} running={running} error={props.error} /> : <p className="chat-viewer">Only an admin can ask for changes.</p>}
   </section>;
 }
 
@@ -102,18 +125,18 @@ function Box(props: { composer: Composer; running: boolean; error: string | null
     {props.error ? <p className="access-error" role="alert">{props.error}</p> : null}
     {composer.subject ? <p className="chat-subject"><span>About <strong>{composer.subject}</strong></span><button type="button" className="link-button" onClick={composer.onDropSubject}>Remove</button></p> : null}
     <label className="visually-hidden" htmlFor={id}>Message to the assistant</label>
-    <textarea
-      id={id} ref={box} rows={3} value={composer.text} placeholder="What should change?" aria-invalid={over || undefined}
-      onChange={(event) => composer.onText(event.target.value)}
-      onKeyDown={(event) => {
-        // Escape would leave the page.
-        if (event.key === "Escape") { event.preventDefault(); event.currentTarget.blur(); }
-        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!blocked) composer.onSend(); }
-      }}
-    />
     <div className="chat-send">
-      <span className={`field-hint${over ? " over" : ""}`}>{over ? "This message is too long." : "Everyone on this server can read it"}</span>
-      <button type="submit" className="button" disabled={blocked}>Send</button>
+      <textarea
+        id={id} ref={box} rows={1} value={composer.text} placeholder="What should change?" aria-invalid={over || undefined} aria-describedby={`${id}-hint`}
+        onChange={(event) => composer.onText(event.target.value)}
+        onKeyDown={(event) => {
+          // Escape would leave the page.
+          if (event.key === "Escape") { event.preventDefault(); event.currentTarget.blur(); }
+          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!blocked) composer.onSend(); }
+        }}
+      />
+      <button type="submit" className="button" disabled={blocked}>Ask</button>
     </div>
+    <p id={`${id}-hint`} className={`field-hint${over ? " over" : ""}`}>{over ? "This message is too long." : "Everyone on this server can read it"}</p>
   </form>;
 }
