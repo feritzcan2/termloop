@@ -16,7 +16,7 @@ pub(super) const PLAYBOOK_EVALUATOR_RETRY_TEMPLATE: PromptTemplate = PromptTempl
 
 pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-task-context",
-    version: 6,
+    version: 7,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-task-context.md"
     ),
@@ -24,7 +24,7 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
 
 pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-headless",
-    version: 4,
+    version: 5,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
     ),
@@ -40,7 +40,7 @@ pub(super) const PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE: PromptTemplate = PromptTem
 
 pub(super) const PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-change-comparison",
-    version: 1,
+    version: 2,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-change-comparison.md"
     ),
@@ -206,6 +206,12 @@ pub struct PlaybookEvaluatorTaskContext {
     pub checkout: PlaybookEvaluatorCheckout,
     /// What CI reported for that commit, the same for every provider.
     pub ci_results: PlaybookEvaluatorCiResults,
+    /// What the pull request says about itself.
+    pub pull_request: PlaybookPullRequest,
+    /// Whether the run may use the server's own `gh` login. Never where the
+    /// server reads the repository as its App or with a stored token: `gh`
+    /// would fail there, or act as somebody else.
+    pub github_cli: bool,
     /// What reviewers still ask for; only for a step that is kept watched.
     pub review_feedback: Option<PlaybookReviewFeedback>,
     /// The Team agent the step names, when it names one.
@@ -414,6 +420,7 @@ pub fn playbook_evaluator_headless(
             .run_environment
             .as_ref()
             .map(|environment| command_answer_seconds(environment.command_timeout_seconds)),
+        context.github_cli,
     )?;
     let context_template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
     let run_template = &run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE;
@@ -479,12 +486,20 @@ pub(super) fn resolve_headless_manifest(
     managed_worktree: bool,
     approved_tools: &[&str],
     mcp_tool_timeout_seconds: Option<u32>,
+    github_cli: bool,
 ) -> Result<ResolvedLaunchManifest, InvocationError> {
+    let mut allowed_rules = PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED.to_vec();
+    let mut denied_rules = PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED.to_vec();
+    if !github_cli {
+        allowed_rules.retain(|rule| !rule.starts_with("Bash(gh "));
+        // Print mode's own list of read-only commands knows `gh` too.
+        denied_rules.extend(["Bash(gh)", "Bash(gh *)"]);
+    }
     resolve_headless_manifest_with(
         termloop_launch::ClaudePrintPolicy {
             tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
-            allowed_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED,
-            denied_rules: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
+            allowed_rules: &allowed_rules,
+            denied_rules: &denied_rules,
         },
         agent_id,
         cwd,
@@ -609,6 +624,12 @@ fn bind_task_context(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
+    pull_request::append_pull_request(
+        &context.pull_request,
+        context.github_cli,
+        &mut bindings,
+        &mut rendered,
+    )?;
     review_feedback::append_review_feedback(
         context.review_feedback.as_ref(),
         &mut bindings,

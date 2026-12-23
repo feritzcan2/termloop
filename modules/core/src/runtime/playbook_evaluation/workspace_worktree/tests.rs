@@ -76,6 +76,7 @@ impl Fixture {
             commit,
             tracked_branches: vec!["main".into()],
             merged_as: None,
+            known_bases: Vec::new(),
         }
     }
 }
@@ -324,11 +325,26 @@ fn a_comparison_stands_at_the_second_head_and_holds_the_first() {
     let workspace = fixture.pool().prepare(&request(&second)).unwrap();
     assert_eq!(workspace.commit, second);
     assert_eq!(workspace.base_commit, Some(master));
-    assert_eq!(workspace.compared_base_commit, Some(base));
+    assert_eq!(workspace.compared_base_commit, Some(base.clone()));
     assert_eq!(
         read(&workspace.directory, "change.txt").as_deref(),
         Some("change, adapted\n")
     );
+    // Without a tracked branch that shows where a change begins, the commit
+    // GitHub names does; without that either it stays unknown.
+    let untracked = |known_bases| EvaluationWorkspaceRequest {
+        merged_as: None,
+        tracked_branches: vec![],
+        known_bases,
+        ..request(&second)
+    };
+    let named = fixture
+        .pool()
+        .prepare(&untracked(vec![(7, base.clone())]))
+        .unwrap();
+    assert_eq!(named.compared_base_commit, Some(base.clone()));
+    let unknown = fixture.pool().prepare(&untracked(vec![])).unwrap();
+    assert_eq!(unknown.compared_base_commit, None);
     // The agent reads the first change here too.
     let shown = test_support::git(
         &fixture.runner,

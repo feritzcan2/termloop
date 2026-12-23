@@ -14,7 +14,7 @@ pub(crate) struct FakeCi {
 }
 
 impl FakeCi {
-    fn new(checks: Vec<CommitCheck>) -> Self {
+    pub(crate) fn reporting(checks: Vec<CommitCheck>) -> Self {
         Self {
             checks: Ok(CommitChecks {
                 checks,
@@ -26,7 +26,7 @@ impl FakeCi {
     }
 
     pub(crate) fn failing_build() -> Self {
-        Self::new(vec![
+        Self::reporting(vec![
             check("lint", CommitCheckState::Passed, Some(1)),
             check("build", CommitCheckState::Failed, Some(2)),
         ])
@@ -91,7 +91,7 @@ fn logs(results: PlaybookEvaluatorCiResults) -> Vec<PlaybookEvaluatorCiLog> {
 fn only_failed_actions_jobs_get_a_log_and_only_a_few() {
     use PlaybookEvaluatorCiLog as Log;
     let excerpt = || Log::Excerpt("3 tests failed".into());
-    let ci = FakeCi::new(vec![
+    let ci = FakeCi::reporting(vec![
         check("lint", CommitCheckState::Passed, Some(1)),
         check("build", CommitCheckState::Failed, Some(2)),
         check("jenkins", CommitCheckState::Failed, None),
@@ -141,7 +141,7 @@ fn a_log_that_cannot_be_read_is_said_to_be_unavailable() {
 #[test]
 fn nothing_reported_differs_from_nothing_read() {
     assert_eq!(
-        FakeCi::new(vec![]).read(),
+        FakeCi::reporting(vec![]).read(),
         PlaybookEvaluatorCiResults::NoneReported
     );
     for failure in [
@@ -150,12 +150,12 @@ fn nothing_reported_differs_from_nothing_read() {
         ProviderFailure::RateLimited,
         ProviderFailure::Offline,
     ] {
-        let mut ci = FakeCi::new(vec![]);
+        let mut ci = FakeCi::reporting(vec![]);
         ci.checks = Err(failure);
         assert_eq!(ci.read(), PlaybookEvaluatorCiResults::Unavailable);
     }
     // Checks exist, but none could be read.
-    let mut ci = FakeCi::new(vec![]);
+    let mut ci = FakeCi::reporting(vec![]);
     ci.checks = Ok(CommitChecks {
         checks: vec![],
         complete: false,

@@ -282,6 +282,7 @@ impl CoreRuntime {
         if self.playbook_watches.fingerprints.len() > WATCH_FINGERPRINTS_MAX {
             self.playbook_watches.fingerprints.clear();
         }
+        self.forget_answered_steps(&changed);
         !changed.is_empty() && self.nudge_playbook_steps(&changed, now_epoch_ms)
     }
 

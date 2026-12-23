@@ -86,6 +86,10 @@ impl Fixing {
     fn judge(&mut self, verdict: PlaybookStepVerdict) {
         self.sweep();
         let task = "pr-task".to_owned();
+        // An unchanged commit is judged again only when something is new.
+        self.run
+            .runtime
+            .forget_answered_steps(std::slice::from_ref(&task));
         let routines = self.run.runtime.store.tracker_configurations().to_vec();
         for routine in routines {
             self.run

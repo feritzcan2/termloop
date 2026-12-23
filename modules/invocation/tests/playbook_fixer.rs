@@ -18,6 +18,8 @@ fn context() -> PlaybookFixerContext {
                 reason: PlaybookEvaluatorCheckoutReason::PullRequestHead,
             },
             ci_results: PlaybookEvaluatorCiResults::NoneReported,
+            pull_request: PlaybookPullRequest::Unavailable,
+            github_cli: true,
             review_feedback: None,
             team_agent: Some(PlaybookEvaluatorTeamAgent {
                 name: "Fixer".into(),
@@ -206,4 +208,23 @@ fn review_feedback_is_listed_as_data_only_when_the_step_is_watched() {
             .unwrap()
             .contains("- Review state: `notRead`")
     );
+}
+
+#[test]
+fn a_fixer_reads_the_pull_request_from_its_prompt_and_gets_gh_only_with_the_servers_login() {
+    let mut context = context();
+    let offered = |context: &PlaybookFixerContext| {
+        let launch = launch("claude", "plan", context).unwrap();
+        let allowed = launch
+            .args()
+            .windows(2)
+            .any(|pair| pair[0] == "--allowedTools" && pair[1].contains("Bash(gh pr view *)"));
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(prompt.contains("- Description state: `notRead`"));
+        assert_eq!(prompt.contains("gh pr"), allowed);
+        allowed
+    };
+    assert!(offered(&context));
+    context.task.github_cli = false;
+    assert!(!offered(&context));
 }

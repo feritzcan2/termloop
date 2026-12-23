@@ -667,6 +667,23 @@ impl CoreRuntime {
     }
 }
 
+impl CoreRuntime {
+    /// Address, state, and review decision of each pull request GitHub just
+    /// showed for this Task; `None` while that is not known.
+    pub(crate) fn pull_request_standing(&self, task_id: &str) -> Option<Vec<[&str; 3]>> {
+        let projection = &self.git_host_projections.entries.get(task_id)?.projection;
+        (projection.freshness == GitHostProjectionFreshness::Fresh).then(|| {
+            let mut standing = projection
+                .matches
+                .iter()
+                .map(|read| [&*read.url, &*read.state, &*read.review_signal])
+                .collect::<Vec<_>>();
+            standing.sort_unstable();
+            standing
+        })
+    }
+}
+
 /// Whether a new projection moved a fact a Playbook step can depend on, so the
 /// Task's current step should be asked sooner. Only a successful read counts;
 /// the first observation after start has nothing to compare with.

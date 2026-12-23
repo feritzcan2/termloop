@@ -388,6 +388,15 @@ impl CoreRuntime {
             .and_then(|run_now| run_now.task_id.as_deref())
     }
 
+    /// Whether a person's "Run now" is what this Task's check at the step runs
+    /// for.
+    pub(crate) fn step_run_now_covers(&self, routine_id: &str, task_id: &str) -> bool {
+        self.tracker_runtime
+            .step_run_now
+            .get(routine_id)
+            .is_some_and(|run_now| run_now.task_id.as_deref().is_none_or(|id| id == task_id))
+    }
+
     /// Finishes one claim and decides when its Routine may be claimed again.
     /// A scheduled Routine waits out its cadence; a step check's next moment
     /// comes from the verdicts it just recorded, floored so a run that
@@ -447,12 +456,7 @@ impl CoreRuntime {
     /// A "Run now" lasts one run: the run for its exact Task, or the next run
     /// at the step when no Task was named.
     fn end_step_run_now(&mut self, routine_id: &str, task_id: &str) {
-        if self
-            .tracker_runtime
-            .step_run_now
-            .get(routine_id)
-            .is_some_and(|run_now| run_now.task_id.as_deref().is_none_or(|id| id == task_id))
-        {
+        if self.step_run_now_covers(routine_id, task_id) {
             self.tracker_runtime.step_run_now.remove(routine_id);
         }
     }

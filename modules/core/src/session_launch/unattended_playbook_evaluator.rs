@@ -202,6 +202,8 @@ impl CoreRuntime {
             pull_request_head_commit: head_oid,
             checkout,
             ci_results: prepared.ci_results.clone(),
+            pull_request: prepared.pull_request.clone(),
+            github_cli: prepared.github_cli,
             review_feedback: prepared
                 .watched_read
                 .as_ref()
@@ -217,6 +219,7 @@ impl CoreRuntime {
 mod tests {
     use super::*;
     use crate::companion_integrations::playbook_runtime::tests::pipeline_runtime;
+    use crate::runtime::playbook_evaluation::pull_request_facts::tests::{facts, install_facts};
     use crate::session_launch::{AgentMcpRole, PlaybookEvaluationLaunch};
     use serde_json::json;
     use termloop_domain::{
@@ -1149,11 +1152,208 @@ mod tests {
     }
 
     #[test]
+    fn a_run_is_given_the_pull_request_and_gh_only_with_the_servers_own_login() {
+        for own_login in [true, false] {
+            let (mut runtime, root, project) = pull_request_runtime();
+            let source = install_facts(&mut runtime, own_login);
+            let now = termloop_platform::current_epoch_ms();
+            let claim = claim_at(&mut runtime, &project, now);
+            let (plan, ..) = fresh_plan(&mut runtime, &claim);
+            let context = plan.playbook_evaluator_context.unwrap();
+            assert_eq!(context.github_cli, own_login);
+            assert!(matches!(
+                context.pull_request,
+                termloop_invocation::PlaybookPullRequest::Read { ref description, .. }
+                    if description == "Why and how"
+            ));
+            assert_eq!(*source.asked.lock().unwrap(), [7]);
+            // It is given to the run and kept nowhere.
+            let stored = format!("{:?}", runtime.store.tasks())
+                + &format!("{:?}", runtime.store.playbook_evaluations());
+            assert!(!stored.contains("Why and how"));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    /// Whether asking the step again now starts an agent.
+    fn asks_an_agent_again(runtime: &mut CoreRuntime, project: &str, check: &str) -> bool {
+        use crate::runtime::playbook_evaluation::workspace::tests::lease_for_test;
+        runtime.release_ended_evaluation_workspaces();
+        let now = termloop_platform::current_epoch_ms();
+        runtime.nudge_playbook_steps_after(&["pr-task".into()], now - 1_000, 0);
+        let claim = runtime
+            .claim_next_playbook_step_or_idle(project, check.into(), now)
+            .unwrap();
+        lease_for_test(runtime, &claim);
+        match runtime.plan_playbook_evaluation(&claim).unwrap() {
+            PlaybookEvaluationLaunch::Fresh { .. } => true,
+            PlaybookEvaluationLaunch::Skipped(result) => {
+                assert_eq!(result["status"], "idle");
+                false
+            }
+            _ => panic!("an unattended evaluator, or none"),
+        }
+    }
+
+    /// A step whose agent just answered no, and what its runs are given.
+    struct Answered {
+        runtime: CoreRuntime,
+        root: std::path::PathBuf,
+        project: String,
+        facts: std::sync::Arc<
+            crate::runtime::playbook_evaluation::pull_request_facts::tests::FakeFacts,
+        >,
+    }
+
+    impl Answered {
+        fn no() -> Self {
+            use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
+            let (mut runtime, root, project) = pull_request_runtime();
+            let facts = install_facts(&mut runtime, true);
+            install_ci(&mut runtime, FakeCi::reporting(vec![ci("unit", false)]));
+            let now = termloop_platform::current_epoch_ms();
+            let (session, first) = blocked_run(&mut runtime, &project, now, "first", "A bug.");
+            first.unwrap();
+            runtime
+                .store
+                .mark_session_exited(&runtime.write_authority, &session)
+                .unwrap();
+            Self {
+                runtime,
+                root,
+                project,
+                facts,
+            }
+        }
+
+        fn asks_again(&mut self, check: &str) -> bool {
+            asks_an_agent_again(&mut self.runtime, &self.project, check)
+        }
+    }
+
+    impl Drop for Answered {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.root).ok();
+        }
+    }
+
+    fn ci(name: &str, passed: bool) -> termloop_providers::CommitCheck {
+        use termloop_providers::CommitCheckState as State;
+        termloop_providers::CommitCheck {
+            name: name.into(),
+            state: if passed { State::Passed } else { State::Failed },
+            details_url: None,
+            actions_job_id: None,
+        }
+    }
+
+    #[test]
+    fn many_refreshes_without_news_cost_no_second_agent_run() {
+        use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
+        use termloop_providers::ProviderFailure;
+        let mut answered = Answered::no();
+        let first = step_answer(&answered.runtime);
+        for refresh in 0..20 {
+            // Reads fail now and then, which is no news.
+            *answered.facts.facts.lock().unwrap() = if refresh % 3 == 1 {
+                Err(ProviderFailure::ProviderFailure)
+            } else {
+                Ok(facts("Why and how"))
+            };
+            assert!(!answered.asks_again(&format!("refresh-{refresh}")));
+        }
+        assert!(answered.runtime.playbook_evaluation.evaluations.is_empty());
+        // The answer stands as it is and is looked at later and later.
+        let kept = step_answer(&answered.runtime);
+        assert_eq!(
+            (&kept.evidence, kept.decided_at_epoch_ms, kept.verdict),
+            (&first.evidence, first.decided_at_epoch_ms, first.verdict)
+        );
+        assert!(kept.backoff_delay_ms > first.backoff_delay_ms);
+        // The same results in another order are the same results.
+        install_ci(
+            &mut answered.runtime,
+            FakeCi::reporting(vec![ci("unit", false)]),
+        );
+        assert!(!answered.asks_again("again"));
+    }
+
+    #[test]
+    fn each_change_an_answer_depends_on_costs_exactly_one_more_run() {
+        use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
+        type Change = fn(&mut Answered);
+        let changes: [(&str, Change); 6] = [
+            ("description", |answered| {
+                *answered.facts.facts.lock().unwrap() = Ok(facts("Something else"));
+            }),
+            ("title", |answered| {
+                let mut read = facts("Why and how");
+                read.title = "Fix logout".into();
+                *answered.facts.facts.lock().unwrap() = Ok(read);
+            }),
+            ("ci", |answered| {
+                install_ci(
+                    &mut answered.runtime,
+                    FakeCi::reporting(vec![ci("unit", true)]),
+                );
+            }),
+            ("run now", |answered| {
+                let routine = step_answer(&answered.runtime).routine_id;
+                let now = termloop_platform::current_epoch_ms();
+                answered
+                    .runtime
+                    .run_task_routine_now(&routine, "pr-task", now)
+                    .unwrap();
+            }),
+            ("watched thing", |answered| {
+                answered.runtime.forget_answered_steps(&["pr-task".into()]);
+            }),
+            // Also what lets answers from before an update be given again.
+            ("restart", |answered| {
+                answered.runtime.playbook_evaluation = Default::default();
+                install_facts(&mut answered.runtime, true);
+            }),
+        ];
+        for (name, change) in changes {
+            let mut answered = Answered::no();
+            assert!(!answered.asks_again("before"), "{name}");
+            answered.runtime.release_ended_evaluation_workspaces();
+            change(&mut answered);
+            nudge_now(&mut answered.runtime);
+            let now = termloop_platform::current_epoch_ms();
+            let project = answered.project.clone();
+            // Panics unless an agent starts.
+            let (session, second) =
+                blocked_run(&mut answered.runtime, &project, now, "second", "Still.");
+            second.unwrap();
+            let runtime = &mut answered.runtime;
+            runtime
+                .store
+                .mark_session_exited(&runtime.write_authority, &session)
+                .unwrap();
+            assert!(!answered.asks_again("after"), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_run_that_ends_without_an_answer_is_tried_again() {
+        let mut answered = Answered::no();
+        *answered.facts.facts.lock().unwrap() = Ok(facts("Something else"));
+        assert!(answered.asks_again("crashes"));
+        answered.runtime.playbook_evaluation.evaluations.clear();
+        *answered.facts.facts.lock().unwrap() = Ok(facts("Why and how"));
+        answered.runtime.tracker_runtime = Default::default();
+        assert!(answered.asks_again("retry"));
+    }
+
+    #[test]
     fn a_second_run_records_evidence_with_tabs_and_carriage_returns() {
         let (mut runtime, root, project) = pull_request_runtime();
         let now = termloop_platform::current_epoch_ms();
         let (_, first) = blocked_run(&mut runtime, &project, now, "first", "gh refused the URL.");
         first.unwrap();
+        // The next run is given something new, or none would start.
+        install_facts(&mut runtime, false);
         nudge_now(&mut runtime);
         let (_, second) = blocked_run(
             &mut runtime,
@@ -1178,6 +1378,8 @@ mod tests {
         let (_, first) = blocked_run(&mut runtime, &project, now, "first", "gh refused the URL.");
         first.unwrap();
         let recorded = step_answer(&runtime);
+        // The next run is given something new, or none would start.
+        install_facts(&mut runtime, false);
         nudge_now(&mut runtime);
         // Claimed a minute ahead of the clock, so the finished record would
         // end before it started and the store refuses the write.

@@ -28,6 +28,8 @@ pub struct AgentWorkContext {
     pub checkout_commit: String,
     pub team_agent: PlaybookEvaluatorTeamAgent,
     pub run_environment: PlaybookEvaluatorRunEnvironment,
+    /// As for an evaluator: whether the server's own `gh` login may be used.
+    pub github_cli: bool,
     /// Project configuration.
     pub protected_paths: Vec<String>,
     pub files_max: usize,
@@ -103,6 +105,8 @@ pub fn agent_work_headless(
             team_agent_template: &AGENT_WORK_TEAM_AGENT_TEMPLATE,
             names: &VALUES,
             values,
+            pull_request: None,
+            github_cli: context.github_cli,
             review_feedback: None,
             team_agent: &context.team_agent,
             job: None,

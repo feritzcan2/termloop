@@ -1,7 +1,7 @@
 # Task Playbook evaluation: Task context
 
 - id: `builtin.agent.playbook-evaluator-task-context`
-- version: `6`
+- version: `7`
 
 ## This Task's context
 
@@ -112,9 +112,5 @@ When the completion rule depends on CI, judge it by these results:
 
 When the rule does not depend on CI, these results alone do not decide the step.
 
-Use `gh pr view` or `gh pr diff` with the pull request number alone, as in
-`gh pr view <number>`, only for what the checkout does not hold: the
-description, reviews, and comments. `gh` finds this repository from the
-checkout.
 `playbook_evaluation_read` stays the authority for the check ID, the step, and
 the Task; when it differs from this context, follow the read.

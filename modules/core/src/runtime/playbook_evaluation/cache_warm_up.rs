@@ -242,6 +242,7 @@ impl CoreRuntime {
                 commit,
                 tracked_branches,
                 merged_as: None,
+                known_bases: Vec::new(),
             },
             environment,
             volume,

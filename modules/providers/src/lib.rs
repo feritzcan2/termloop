@@ -15,6 +15,7 @@ mod merged_pull_requests;
 mod openai_voice;
 mod pull_request_action_comment;
 mod pull_request_changes;
+mod pull_request_facts;
 mod pull_request_landings;
 mod pull_request_people;
 mod pull_request_verdict_comment;
@@ -109,6 +110,7 @@ pub use pull_request_verdicts::{
     render_verdict_comment, verdict_status_context,
 };
 
+pub use pull_request_facts::PullRequestFacts;
 pub use pull_request_watch::{
     FailedCheck, MAX_FEEDBACK_TEXTS, MAX_WATCHED_PULL_REQUESTS, ReviewFeedback, ReviewFeedbackKind,
     WatchedPullRequest,

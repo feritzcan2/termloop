@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use super::{AgentLaunchPlan, AgentMcpRole, TaskLaunchGuard};
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::runtime::playbook_evaluation::change_comparison;
+use crate::runtime::playbook_evaluation::unchanged::AnswerFacts;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 use termloop_domain::{PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord};
 
@@ -136,6 +137,21 @@ impl CoreRuntime {
         if comparing {
             selection.permission = "plan".into();
         }
+        // Every unattended evaluator of a step; a comparison is asked once.
+        let facts = plan
+            .playbook_evaluator_context
+            .as_ref()
+            .filter(|_| !comparing)
+            .map(|context| {
+                let agent = (&plan.agent_id, &plan.interactive_options);
+                let facts = AnswerFacts::of(context, &agent, &claim.result);
+                self.complete_answer_facts(facts, claim, &task_id)
+            });
+        if let Some(facts) = &facts
+            && let Some(kept) = self.keep_unchanged_answer(claim, &task_id, facts, now)?
+        {
+            return Ok(PlaybookEvaluationLaunch::Skipped(kept));
+        }
         // The generated Session name; a fresh evaluator is not a fork.
         plan.fork_name = Some("Playbook evaluation".into());
         match self.reserve_playbook_evaluation(
@@ -157,6 +173,7 @@ impl CoreRuntime {
                 &capability.check_id,
                 &plan.session_id,
                 plan.runs_headless_playbook_evaluator(),
+                facts,
             );
         }
         if let Err(error) = self.record_playbook_evaluation_start(&plan, &capability.check_id) {

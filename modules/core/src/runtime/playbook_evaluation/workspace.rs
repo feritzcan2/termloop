@@ -30,6 +30,7 @@ use termloop_domain::{
 
 use super::change_comparison;
 use super::commit_ci::{CommitCiSource, read_commit_ci};
+use super::pull_request_facts::{PullRequestFactsSource, read_pull_request};
 use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
 use super::run_container::cache::RunCacheMount;
@@ -85,6 +86,9 @@ pub struct EvaluationWorkspaceRequest {
     pub tracked_branches: Vec<String>,
     /// The commit the pull request itself already merged as, when it has.
     pub merged_as: Option<String>,
+    /// Where GitHub says each pull request of a comparison begins, by number:
+    /// for one whose beginning the tracked branches do not show.
+    pub known_bases: Vec<(u64, String)>,
 }
 
 /// A workspace that stands at exactly `commit`.
@@ -104,6 +108,10 @@ pub struct EvaluationWorkspace {
 pub struct PreparedEvaluation {
     pub workspace: EvaluationWorkspace,
     pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
+    /// What the pull request says about itself.
+    pub pull_request: termloop_invocation::PlaybookPullRequest,
+    /// Whether the agent may use the server's own `gh` login.
+    pub github_cli: bool,
     /// What reviewers still ask for. Read only for a watched step.
     pub watched_read: Option<WatchedRunRead>,
     /// The container for the run's commands, when its agent runs any.
@@ -246,6 +254,8 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
     /// Where CI results are read. Without it they are given as not read.
     pub(super) ci_source: Option<Arc<dyn CommitCiSource>>,
+    /// Where a pull request's own text is read, and who reads it.
+    pub(super) facts_source: Option<Arc<dyn PullRequestFactsSource>>,
     /// Where the review feedback of a watched step is read.
     pub(super) watch_source: Option<Arc<dyn PullRequestWatchSource>>,
     /// By run: the step check an evaluator answers.
@@ -290,6 +300,7 @@ pub enum EvaluationWorkspaceStep {
 pub struct EvaluationWorkspacePlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
     ci_source: Option<Arc<dyn CommitCiSource>>,
+    facts_source: Option<Arc<dyn PullRequestFactsSource>>,
     /// `None` unless the step is watched.
     feedback: Option<WatchedFeedbackPlan>,
     request: EvaluationWorkspaceRequest,
@@ -314,7 +325,17 @@ impl EvaluationWorkspacePlan {
     /// CI is read next, for the commit the workspace turned out to stand at;
     /// it takes a short, bounded time and cannot fail the preparation. The
     /// container comes after it, since the run's time starts with it.
-    pub fn prepare(self) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
+    pub fn prepare(mut self) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
+        let facts = read_pull_request(
+            self.facts_source.as_deref(),
+            self.request.repository.as_deref(),
+            self.request.pull_request_number,
+            match &self.request.commit {
+                EvaluationCommit::Comparison { pair, .. } => Some(pair.second_number),
+                _ => None,
+            },
+        );
+        self.request.known_bases = facts.bases;
         let workspace = self.provider.prepare(&self.request)?;
         // Before CI: a check that turns red in between may bring the Task back
         // once more, but is never taken as known to a run nobody told.
@@ -345,6 +366,8 @@ impl EvaluationWorkspacePlan {
         Ok(PreparedEvaluation {
             workspace,
             ci_results,
+            pull_request: facts.pull_request,
+            github_cli: facts.github_cli,
             watched_read,
             run,
         })
@@ -364,14 +387,18 @@ impl CoreRuntime {
         self.playbook_evaluation.workspaces.provider = Some(provider);
     }
 
-    /// Lets unattended evaluators be given CI results and review feedback, read with the same
-    /// GitHub client, accounts, and rate-limit pauses as every other GitHub
+    /// Lets unattended evaluators be given CI results, the pull request's own
+    /// text, and review feedback, read with the same GitHub client, accounts, and rate-limit pauses as every other GitHub
     /// read. Call it once that client exists.
     pub fn configure_evaluation_ci_results(&mut self) {
         self.playbook_evaluation.workspaces.ci_source = self
             .github_client
             .clone()
             .map(|client| Arc::new(client) as Arc<dyn CommitCiSource>);
+        self.playbook_evaluation.workspaces.facts_source = self
+            .github_client
+            .clone()
+            .map(|client| Arc::new(client) as Arc<dyn PullRequestFactsSource>);
         self.playbook_evaluation.workspaces.watch_source = self
             .github_client
             .clone()
@@ -493,6 +520,7 @@ impl CoreRuntime {
             EvaluationWorkspacePlan {
                 provider,
                 ci_source: self.playbook_evaluation.workspaces.ci_source.clone(),
+                facts_source: self.playbook_evaluation.workspaces.facts_source.clone(),
                 feedback: self
                     .watched_feedback_plan(self.claimed_step_milestone(capability))
                     .filter(|_| change_comparison::pair_of(&claim.result).is_none()),
@@ -812,6 +840,7 @@ impl CoreRuntime {
                         && Some(landing.pull_request_number) == pull_request_number
                 })
                 .map(|landing| landing.commit_oid.clone()),
+            known_bases: Vec::new(),
         })
     }
 
