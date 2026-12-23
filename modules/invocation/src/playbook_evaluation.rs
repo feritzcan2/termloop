@@ -24,7 +24,7 @@ pub(super) const PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE: PromptTemplate = Prom
 
 pub(super) const PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-headless",
-    version: 5,
+    version: 6,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
     ),
@@ -316,7 +316,10 @@ pub fn playbook_evaluator_with_task_context(
     managed_worktree: bool,
     context: &PlaybookEvaluatorTaskContext,
 ) -> Result<LaunchPayload, InvocationError> {
-    if context.run_environment.is_some() || context.reading_only {
+    if context.run_environment.is_some()
+        || context.reading_only
+        || !outside_evidence::outside_tools(context).is_empty()
+    {
         return Err(InvocationError::InvalidPromptBinding);
     }
     let (bindings, rendered) = bind_task_context(context)?;
@@ -397,6 +400,8 @@ pub fn playbook_evaluator_headless(
         delivered.push_str("\n\n");
         delivered.push_str(section.trim_start());
     }
+    let outside = outside_evidence::outside_tools(context);
+    let outside_section = outside_evidence::append_outside_tools(outside, &mut delivered)?;
     let reading_only_template = &run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE;
     if context.reading_only {
         assistant::validate_template_asset(reading_only_template)?;
@@ -421,6 +426,7 @@ pub fn playbook_evaluator_headless(
             .as_ref()
             .map(|environment| command_answer_seconds(environment.command_timeout_seconds)),
         context.github_cli,
+        outside,
     )?;
     let context_template = &PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE;
     let run_template = &run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE;
@@ -430,6 +436,12 @@ pub fn playbook_evaluator_headless(
     );
     if run_environment.is_some() {
         source.push_str(&format!(" + resources/prompts/{}.md", run_template.id));
+    }
+    if outside_section.is_some() {
+        source.push_str(&format!(
+            " + resources/prompts/{}.md",
+            outside_evidence::PLAYBOOK_EVALUATOR_OUTSIDE_TOOLS_TEMPLATE.id
+        ));
     }
     if context.reading_only {
         source.push_str(&format!(
@@ -456,6 +468,9 @@ pub fn playbook_evaluator_headless(
             run_template.version.to_string(),
         );
     }
+    for (name, value) in outside_section.into_iter().flatten() {
+        resolved.add_binding(name, value);
+    }
     if context.reading_only {
         resolved.add_binding("readingOnlyTemplateRef", reading_only_template.id);
         resolved.add_binding(
@@ -473,8 +488,10 @@ pub(super) fn command_answer_seconds(command_timeout_seconds: u32) -> u32 {
 }
 
 /// The launch of an agent that runs once, read-only and unattended, and may
-/// call exactly `approved_tools` of TermLoop's MCP server. It carries the
-/// evaluator template as its provenance, by which Core knows such a Session.
+/// call exactly `approved_tools` of TermLoop's MCP server and `outside_tools`
+/// of its account's services, which load only when it names some. It carries
+/// the evaluator template as its provenance, by which Core knows such a
+/// Session.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_headless_manifest(
     agent_id: &str,
@@ -487,7 +504,9 @@ pub(super) fn resolve_headless_manifest(
     approved_tools: &[&str],
     mcp_tool_timeout_seconds: Option<u32>,
     github_cli: bool,
+    outside_tools: &[String],
 ) -> Result<ResolvedLaunchManifest, InvocationError> {
+    let mut tools = PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS.to_vec();
     let mut allowed_rules = PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED.to_vec();
     let mut denied_rules = PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED.to_vec();
     if !github_cli {
@@ -495,9 +514,13 @@ pub(super) fn resolve_headless_manifest(
         // Print mode's own list of read-only commands knows `gh` too.
         denied_rules.extend(["Bash(gh)", "Bash(gh *)"]);
     }
+    if !outside_tools.is_empty() {
+        tools.push(outside_action::TOOL_SEARCH);
+        allowed_rules.push(outside_action::TOOL_SEARCH);
+    }
     resolve_headless_manifest_with(
         termloop_launch::ClaudePrintPolicy {
-            tools: &PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
+            tools: &tools,
             allowed_rules: &allowed_rules,
             denied_rules: &denied_rules,
         },
@@ -510,6 +533,7 @@ pub(super) fn resolve_headless_manifest(
         managed_worktree,
         approved_tools,
         mcp_tool_timeout_seconds,
+        outside_tools,
     )
 }
 
@@ -526,7 +550,9 @@ pub(super) fn resolve_headless_manifest_with(
     managed_worktree: bool,
     approved_tools: &[&str],
     mcp_tool_timeout_seconds: Option<u32>,
+    outside_tools: &[String],
 ) -> Result<ResolvedLaunchManifest, InvocationError> {
+    let external = outside_tools.iter().map(String::as_str).collect::<Vec<_>>();
     if selection.permission != "plan" {
         return Err(InvocationError::UnsupportedPermission {
             agent_id: agent_id.to_owned(),
@@ -555,20 +581,24 @@ pub(super) fn resolve_headless_manifest_with(
             permission: &selection.permission,
             observation,
             claude_print: Some(claude_policy),
+            approved_external_tools: &external,
+            claude_account_services: !external.is_empty(),
             ..base
         }),
         // `codex exec` ignores the user's configuration and rules, runs every
         // command in the read-only sandbox without network access, and never
         // asks for approval. It reports no hook or App Server status, so it
         // takes no observation transport.
-        "codex" => termloop_launch::resolve(termloop_launch::LaunchRequest {
-            execution: Some(termloop_launch::CodexExecutionPolicy {
-                sandbox: termloop_launch::CodexSandbox::ReadOnly,
-                network: false,
-                web_search: false,
-            }),
-            ..base
-        }),
+        "codex" if external.is_empty() => {
+            termloop_launch::resolve(termloop_launch::LaunchRequest {
+                execution: Some(termloop_launch::CodexExecutionPolicy {
+                    sandbox: termloop_launch::CodexSandbox::ReadOnly,
+                    network: false,
+                    web_search: false,
+                }),
+                ..base
+            })
+        }
         _ => Err(InvocationError::UnsupportedAgent(agent_id.to_owned())),
     }
 }

@@ -8,7 +8,7 @@ import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 import type { TeamAccess } from "./TeamAgent.js";
 
 /** What the server's agent account can do outside TermLoop, and what an
-    admin lets agent actions use of it. */
+    admin lets agents use of it. */
 export function TeamToolsView(props: { access: TeamAccess }) {
   const { port, admin, connected } = props.access;
   const [list, setList] = useState<Loaded<OutsideToolListResult>>({ kind: "loading" });
@@ -37,7 +37,7 @@ export function TeamToolsView(props: { access: TeamAccess }) {
     <h2 className="visually-hidden">Tools</h2>
     <div className="page-body team-agent">
       {!port ? <StatePanel title="Tools are not available"><p>This dashboard has no server to ask.</p></StatePanel>
-        : !admin ? <StatePanel title="Only an admin can look at this"><p>An admin's device shows which outside tools this server's agents have, and which of them agent actions may use.</p></StatePanel>
+        : !admin ? <StatePanel title="Only an admin can look at this"><p>An admin's device shows which outside tools this server's agents have, and which of them agents may use.</p></StatePanel>
           : list.kind === "loading" ? <p className="quiet" aria-busy="true">Asking Claude on this server which tools it has…</p>
             : list.kind === "failed" ? <p className="access-error" role="alert">{list.message}</p>
               : <ToolLists list={list.value} problem={problem} {...(connected && !saving ? { onAllow: (names: readonly string[], allowed: boolean) => void allow(names, allowed) } : {})} />}
@@ -53,13 +53,13 @@ export function ToolLists(props: { list: OutsideToolListResult; problem: string 
   return <>
     <section className="detail-section" aria-labelledby="outside-tools">
       <h3 id="outside-tools" className="section-title">Outside services</h3>
-      <p>Tick what agent actions may use. They act in these services as {account ? <strong>{account}</strong> : "the server's Claude account"}, and use only the ticked tools that their step names. Agents that judge, fix or work run closed off: they use neither these services nor the skills below.</p>
+      <p>Tick what agents may use. They work in these services as {account ? <strong>{account}</strong> : "the server's Claude account"}, and only with the ticked tools that an agent action or a Team agent names. A Team agent uses its tools while it answers a step, to read. Agents that change code use none of this.</p>
       {props.problem ? <p className="access-error" role="alert">{props.problem}</p> : null}
       {list.failure ? <p className="access-error" role="alert">{FAILURES[list.failure] ?? "The tools could not be read."}</p>
         : services.length === 0 ? <p className="quiet">This account has no outside service connected.</p> : null}
       {services.map((service, index) => <Service key={`${service.name}:${index}`} service={service} allowed={list.allowed} onAllow={onAllow} />)}
       {missing.length ? <div className="tool-missing">
-        <p className="field-hint">Allowed, but not offered by the account now. An action that needs one fails.</p>
+        <p className="field-hint">Allowed, but not offered by the account now. An action that needs one fails, and an agent that needs one cannot answer its step.</p>
         <ul className="tool-list">{missing.map((name) => { const { service, tool } = toolParts(name); return <Tool key={name} name={name} label={service ? `${service}: ${tool}` : tool} checked onAllow={onAllow} />; })}</ul>
       </div> : null}
       <p className="field-hint team-note">Read from the account {formatTimestamp(list.checkedAtEpochMs)}. A service is connected or signed in to in the Claude account itself, not here.</p>

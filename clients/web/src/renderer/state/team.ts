@@ -21,7 +21,7 @@ export interface TeamPort {
   /** What the server's agent account can do outside TermLoop. The server
       answers from its last look unless `refresh` asks for a new one. */
   outsideTools(refresh: boolean): Promise<TeamResult<OutsideToolListResult>>;
-  /** Replaces the tools agent actions may use. */
+  /** Replaces the tools agent actions and Team agents may use. */
   allowOutsideTools(allowed: readonly string[], expectedRevision: number): Promise<TeamResult<OutsideToolUpdateResult>>;
   /** Has an ended agent action run once more. */
   actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;

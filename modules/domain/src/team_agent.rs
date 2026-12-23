@@ -51,6 +51,11 @@ pub struct TeamAgent {
     pub reasoning: Option<String>,
     #[serde(default)]
     pub permission: TeamAgentPermission,
+    /// Exact names of tools of its account's own services that it may use
+    /// while it decides a step, and only then. The server's allow-list has to
+    /// hold each of them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_tools: Vec<String>,
 }
 
 impl TeamAgent {
@@ -69,6 +74,30 @@ impl TeamAgent {
                 .into_iter()
                 .flatten()
                 .all(|value| one_line(value, 80))
+            && self.outside_tools_problem().is_none()
+    }
+
+    /// What is wrong with its outside tools by themselves. Whether each is
+    /// allowed is up to the server.
+    pub fn outside_tools_problem(&self) -> Option<&'static str> {
+        if self.outside_tools.is_empty() {
+            return None;
+        }
+        if self.provider != "claude" {
+            return Some("only a Team agent that runs on Claude can use outside tools");
+        }
+        if self.permission == TeamAgentPermission::Write {
+            return Some(
+                "a Team agent that writes code cannot use outside tools; they are only for an agent that answers a step",
+            );
+        }
+        if !crate::outside_action::valid_tools(&self.outside_tools, crate::OUTSIDE_ACTION_TOOLS_MAX)
+        {
+            return Some(
+                "a Team agent can have at most 12 outside tools, each once and by its exact name mcp__service__tool",
+            );
+        }
+        None
     }
 }
 
@@ -133,6 +162,44 @@ mod tests {
             model: None,
             reasoning: None,
             permission: TeamAgentPermission::Read,
+            outside_tools: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn outside_tools_are_exact_few_and_only_for_a_claude_agent_that_decides() {
+        let with = |tools: &[&str]| TeamAgent {
+            outside_tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            ..agent("log-reader")
+        };
+        const QUERY: &str = "mcp__claude_ai_Logs__query";
+        assert!(with(&[QUERY]).is_valid());
+        assert!(
+            TeamAgent {
+                permission: TeamAgentPermission::Run,
+                ..with(&[QUERY])
+            }
+            .is_valid()
+        );
+        let many = (0..13)
+            .map(|index| format!("mcp__logs__query_{index}"))
+            .collect::<Vec<_>>();
+        for broken in [
+            with(&[QUERY, QUERY]),
+            with(&["mcp__claude_ai_Logs__*"]),
+            with(&["Bash"]),
+            with(&many.iter().map(String::as_str).collect::<Vec<_>>()),
+            TeamAgent {
+                provider: "codex".into(),
+                ..with(&[QUERY])
+            },
+            TeamAgent {
+                permission: TeamAgentPermission::Write,
+                ..with(&[QUERY])
+            },
+        ] {
+            assert!(broken.outside_tools_problem().is_some(), "{broken:?}");
+            assert!(!broken.is_valid());
         }
     }
 

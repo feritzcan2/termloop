@@ -7,6 +7,7 @@ import { toolParts } from "./outside-tools.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepActions, stepAgentAction, stepComment } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
+import { toolsLabel } from "./outside-tools.js";
 import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
@@ -116,11 +117,17 @@ function outside(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents:
   return action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.` : "";
 }
 
+/** What its agent reads beside the repository and the pull request. */
+function readsOutside(step: PlaybookMilestoneDto, agents: NamedAgents): string {
+  const tools = agents.find((agent) => agent.id === step.teamAgentId)?.outsideTools ?? [];
+  return tools.length ? ` It also reads outside TermLoop, with ${toolsLabel(tools)}.` : "";
+}
+
 function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
   const check = checkLabel(step);
   if (check) return `${check}: TermLoop reads it, no agent.`;
   const agent = step.teamAgentId ? agentName(step.teamAgentId, agents) : DEFAULT_AGENT.toLowerCase();
-  return `${step.gate === "human" ? `Needs the approval of ${cleanLine(step.approver, 80) || "a person"}. ` : ""}Answered by ${agent}.`;
+  return `${step.gate === "human" ? `Needs the approval of ${cleanLine(step.approver, 80) || "a person"}. ` : ""}Answered by ${agent}.${readsOutside(step, agents)}`;
 }
 
 /** What a step does, as somebody would tell it. `attempts` is how often its
@@ -135,7 +142,7 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
     : branch !== null ? `TermLoop looks every ${every} whether the change has reached ${branch}. No agent runs.`
     : !agentDecides(step) ? `TermLoop reads this itself every ${every}: ${checkLabel(step)}. No agent runs.`
     : step.gate === "human" ? `${cleanLine(step.approver, 80) || "A person"} has to approve. ${agent} reads whether that happened.`
-    : `${agent} answers. While it cannot tell yet, it looks again after ${every}.`;
+    : `${agent} answers.${readsOutside(step, agents)} While it cannot tell yet, it looks again after ${every}.`;
 
   const yes = yesTarget(steps, index);
   const says = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "a comment is posted on the pull request, then ";

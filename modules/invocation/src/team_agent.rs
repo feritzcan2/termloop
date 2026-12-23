@@ -35,6 +35,9 @@ pub(super) const PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE: PromptTemplate = Prompt
 pub struct PlaybookEvaluatorTeamAgent {
     pub name: String,
     pub instructions: String,
+    /// Exact names of tools of its account's services. Only an unattended
+    /// Claude run that decides a step gets them.
+    pub outside_tools: Vec<String>,
 }
 
 /// The built-in Team agents as a fresh server has them, in display order.
@@ -63,6 +66,7 @@ pub fn built_in_team_agents() -> Vec<TeamAgent> {
         model: None,
         reasoning: None,
         permission: TeamAgentPermission::Read,
+        outside_tools: Vec::new(),
     })
     .collect()
 }

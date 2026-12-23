@@ -64,7 +64,7 @@ describe("the workflow on the settings page", () => {
   it("says, to a viewer too, why the workflow's agents could not work", async () => {
     await show({ admin: false, playbook: named(RUNNER.id, FIXER), environment: environment({ enabled: false }), github: github({ contentsPermission: "readOnly" }) });
     // The agent that answers reads only there, which is no warning.
-    expect(SECTION().textContent).toContain("The answering agent only reads at PR review, because this Project has no run environment turned on. It runs no tests there.");
+    expect(SECTION().textContent).toContain("The answering agent runs no tests or other commands at PR review, because this Project has no run environment turned on.");
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toContain("The agent that writes cannot run yet at: PR review.");
     expect(warnings()[0]).toContain("no run environment turned on");
@@ -74,7 +74,7 @@ describe("the workflow on the settings page", () => {
   it("still warns about an environment that is on and cannot run anything", async () => {
     await show({ playbook: named(RUNNER.id, FIXER), environment: { ...environment(), runtime: { program: "docker", state: "engineNotAnswering" } }, github: github({}) });
     expect(warnings()[0]).toContain("The answering agent runs commands, so these steps would wait: PR review.");
-    expect(SECTION().textContent).not.toContain("only reads");
+    expect(SECTION().textContent).not.toContain("runs no tests");
   });
 
   it("warns about nothing when everything is ready, and about fixing turned off", async () => {

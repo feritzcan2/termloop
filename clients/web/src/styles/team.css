@@ -30,7 +30,7 @@
 .team-run-main { min-width: 0; overflow-wrap: anywhere; }
 .team-run-evidence { margin-top: .2rem; color: var(--muted-foreground); white-space: pre-line; }
 
-/* What agent actions may use outside TermLoop. */
+/* What agents may use outside TermLoop. */
 .tool-service { border-top: 1px solid var(--border); }
 .tool-service:first-of-type { margin-top: .8rem; }
 .tool-service-head { display: grid; grid-template-columns: minmax(0, 1fr) 9rem 9rem; align-items: center; gap: .3rem .75rem; min-height: var(--row-height); font-size: var(--text-label); }

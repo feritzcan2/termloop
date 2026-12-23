@@ -44,6 +44,7 @@ impl CoreRuntime {
             team_agent: termloop_invocation::PlaybookEvaluatorTeamAgent {
                 name: agent.name,
                 instructions: agent.instructions,
+                outside_tools: Vec::new(),
             },
             run_environment: run.container.evaluator_context(&run.setup),
             github_cli: prepared.github_cli,

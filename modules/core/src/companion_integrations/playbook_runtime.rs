@@ -863,7 +863,12 @@ impl CoreRuntime {
             // slow fallback: the watch brings the check forward on a change.
             let watchable = waiting_on
                 .as_ref()
-                .is_some_and(|waiting_on| waiting_on.watch_arguments(&watches).is_some());
+                .is_some_and(|waiting_on| waiting_on.watch_arguments(&watches).is_some())
+                && !self.check_waits_for_another_look(
+                    &capability.check_id,
+                    verdict.verdict,
+                    waiting_on.as_ref(),
+                );
             let due_at_epoch_ms = (verdict.verdict != PlaybookStepVerdict::Passed)
                 .then(|| {
                     stable_due_at_epoch_ms(
@@ -1493,7 +1498,7 @@ const STALLED_AFTER_MS: u64 = 4 * 60 * 60 * 1_000;
 pub(crate) const WATCHED_WAIT_FALLBACK_DELAY_MS: u64 = 2 * 60 * 60 * 1_000;
 
 /// The nearest a declared due time can bring the next check.
-const DUE_MIN_SPACING_MS: u64 = 5 * 60 * 1_000;
+pub(crate) const DUE_MIN_SPACING_MS: u64 = 5 * 60 * 1_000;
 
 fn is_stalled(waiting_since_epoch_ms: Option<u64>, checked_at_epoch_ms: u64) -> bool {
     waiting_since_epoch_ms

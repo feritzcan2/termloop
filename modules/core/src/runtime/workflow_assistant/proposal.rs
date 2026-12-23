@@ -119,6 +119,7 @@ struct TeamAgentDraft {
     #[serde(default, deserialize_with = "present_value")]
     reasoning: Option<Option<String>>,
     permission: Option<TeamAgentPermission>,
+    outside_tools: Option<Vec<String>>,
 }
 
 /// The complete change: stored with the proposal, shown, and applied.
@@ -458,6 +459,9 @@ impl CoreRuntime {
             let mut params = json!(agent);
             if let Some(params) = params.as_object_mut() {
                 params.remove("id");
+                // An empty list is left out of a stored agent, but here it says
+                // that the agent has none.
+                params.insert("outsideTools".into(), json!(agent.outside_tools));
                 params.insert(
                     "expectedRevision".into(),
                     json!(self.store.team_agents().revision),
@@ -584,10 +588,8 @@ impl CoreRuntime {
         let agents = self.effective_team_agents();
         let mut attention = Vec::new();
         for agent in &content.team_agents {
-            let from = agents
-                .iter()
-                .find(|known| known.id == agent.id)
-                .map(|known| known.permission);
+            let known = agents.iter().find(|known| known.id == agent.id);
+            let from = known.map(|known| known.permission);
             if rank(agent.permission) > from.map_or(0, rank) {
                 let mut row = json!({
                     "kind": "permission",
@@ -600,6 +602,7 @@ impl CoreRuntime {
                 }
                 attention.push(row);
             }
+            attention.extend(actions::outside_tools_attention(agent, known));
         }
         if let Some(workflow) = &content.workflow {
             attention.extend(self.action_attention(
@@ -767,6 +770,10 @@ fn completed_agent(agents: &[TeamAgent], draft: TeamAgentDraft) -> Result<TeamAg
         permission: draft
             .permission
             .or(known.map(|agent| agent.permission))
+            .unwrap_or_default(),
+        outside_tools: draft
+            .outside_tools
+            .or_else(|| known.map(|agent| agent.outside_tools.clone()))
             .unwrap_or_default(),
         id,
     })

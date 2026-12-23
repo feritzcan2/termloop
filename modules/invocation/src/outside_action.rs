@@ -2,10 +2,9 @@
 //! Playbook step is answered, and the one that only shows which tools its
 //! account has.
 //!
-//! It is the one unattended launch that loads the services of its own
-//! account. In exchange it has nothing else: no files, no shell, no
-//! repository, one TermLoop tool that ends it, and of the services exactly
-//! the tools its action names.
+//! It loads the services of its own account, and has nothing else: no files,
+//! no shell, no repository, one TermLoop tool that ends it, and of the
+//! services exactly the tools its action names.
 
 use super::*;
 
@@ -25,7 +24,7 @@ pub(super) const OUTSIDE_TOOL_READING_TEMPLATE: PromptTemplate = PromptTemplate 
 pub const OUTSIDE_ACTION_REPORT_TOOL: &str = "outside_action_report";
 
 /// The only built-in tool: it loads the others.
-const TOOL_SEARCH: &str = "ToolSearch";
+pub(super) const TOOL_SEARCH: &str = "ToolSearch";
 
 /// What the agent is told. Nobody outside can write prose into any of it: the
 /// instructions, the Project's name, and the step's title are an admin's, and

@@ -316,3 +316,95 @@ fn whoever_changes_a_pull_request_never_decides_about_it() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+const QUERY: &str = "mcp__claude_ai_Logs__query";
+const LIST: &str = "mcp__claude_ai_Logs__list_entities";
+
+fn allow(runtime: &mut CoreRuntime, tools: &[&str]) {
+    let revision = runtime.allowed_outside_tools()["revision"].clone();
+    runtime
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": tools, "expectedRevision": revision}),
+        )
+        .unwrap();
+}
+
+/// A Claude agent with exactly these outside tools.
+fn reading(tools: Value, revision: u64) -> Value {
+    let mut params = draft("Usage Checker", revision);
+    params["provider"] = json!("claude");
+    params["model"] = json!("sonnet");
+    params["outsideTools"] = tools;
+    params
+}
+
+#[test]
+fn outside_tools_are_saved_only_while_allowed_and_only_for_a_claude_agent_that_decides() {
+    let (mut runtime, root, _) = pipeline_runtime_with_steward(false);
+    let refused = message(runtime.create_team_agent(reading(json!([QUERY]), 0)));
+    assert!(
+        refused.contains(QUERY) && refused.contains("Team page"),
+        "{refused}"
+    );
+    allow(&mut runtime, &[QUERY, LIST]);
+    for (field, value, said) in [
+        ("provider", json!("codex"), "runs on Claude"),
+        ("permission", json!("write"), "writes code"),
+        ("outsideTools", json!([QUERY, QUERY]), "each once"),
+        (
+            "outsideTools",
+            json!(["mcp__claude_ai_Logs__*"]),
+            "exact name",
+        ),
+    ] {
+        let mut params = reading(json!([QUERY]), 0);
+        params[field] = value;
+        if field == "provider" {
+            params["model"] = Value::Null;
+        }
+        let refused = message(runtime.create_team_agent(params));
+        assert!(refused.contains(said), "{field}: {refused}");
+    }
+    let created = runtime
+        .create_team_agent(reading(json!([QUERY, LIST]), 0))
+        .unwrap();
+    assert_eq!(created["agent"]["outsideTools"], json!([QUERY, LIST]));
+    // Every agent without them looks as it always did.
+    let listed = runtime.list_team_agents();
+    assert!(listed["agents"][0].get("outsideTools").is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_client_that_does_not_know_outside_tools_keeps_them_and_an_empty_list_removes_them() {
+    let (mut runtime, root, _) = pipeline_runtime_with_steward(false);
+    allow(&mut runtime, &[QUERY]);
+    let id = runtime
+        .create_team_agent(reading(json!([QUERY]), 0))
+        .unwrap()["agent"]["id"]
+        .clone();
+    let without = |revision, name: &str| {
+        let mut params = reading(Value::Null, revision);
+        params.as_object_mut().unwrap().remove("outsideTools");
+        params["id"] = id.clone();
+        params["name"] = json!(name);
+        params
+    };
+    // The tool is not allowed any more, which must not block another change.
+    allow(&mut runtime, &[]);
+    let saved = runtime.update_team_agent(without(1, "Renamed")).unwrap();
+    assert_eq!(saved["agent"]["name"], "Renamed");
+    assert_eq!(saved["agent"]["outsideTools"], json!([QUERY]));
+    // Moving it to Codex would leave tools it cannot use: said, not dropped.
+    let mut codex = without(2, "Renamed");
+    codex["provider"] = json!("codex");
+    codex["model"] = Value::Null;
+    assert!(message(runtime.update_team_agent(codex)).contains("runs on Claude"));
+
+    let mut none = without(2, "Renamed");
+    none["outsideTools"] = json!([]);
+    let saved = runtime.update_team_agent(none).unwrap();
+    assert!(saved["agent"].get("outsideTools").is_none());
+    std::fs::remove_dir_all(root).unwrap();
+}

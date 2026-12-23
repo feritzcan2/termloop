@@ -575,9 +575,236 @@ fn a_pull_request_straight_to_a_later_branch_passes_the_earlier_one_and_tells_no
     assert!(walk.runtime.store.playbook_action_runs().is_empty());
 }
 
+/// The Project's workflow becomes these steps: a title, the branch it waits
+/// for if any, and whether a named person approves it. Each yes tells Dana.
+fn walk_through(walk: &mut Walk, steps: &[(&str, Option<&str>, bool)]) {
+    tell_on(walk, "main");
+    let mut playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&walk.project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    let template = playbook.milestones[0].clone();
+    let routine = walk
+        .runtime
+        .store
+        .tracker_configurations()
+        .iter()
+        .find(|tracker| tracker.id == template.routine_id)
+        .unwrap()
+        .clone();
+    playbook.milestones = steps
+        .iter()
+        .map(|(title, branch, approved)| {
+            let id = title.to_lowercase().replace(' ', "-");
+            let mut routine = routine.clone();
+            routine.id = format!("routine-{id}");
+            let revision = walk.runtime.state_revision();
+            walk.runtime
+                .store
+                .set_tracker_configuration(&walk.runtime.write_authority, routine, revision)
+                .unwrap();
+            let mut step = template.clone();
+            step.routine_id = format!("routine-{id}");
+            step.id = id;
+            step.title = (*title).into();
+            step.deterministic_check = branch.map(|branch| PlaybookDeterministicCheck {
+                kind: PlaybookDeterministicCheckKind::ChangeReachedBranch,
+                base_branch: Some(branch.into()),
+            });
+            if *approved {
+                step.gate = termloop_domain::PlaybookGateKind::Human;
+                step.approver = Some("Dana".into());
+            }
+            step
+        })
+        .collect();
+    let revision = walk.runtime.state_revision();
+    walk.runtime
+        .store
+        .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
+        .unwrap();
+}
+
+/// Follows pull request 8, which goes straight to `master`, alone.
+fn follow_late(walk: &mut Walk) {
+    walk.runtime
+        .store
+        .set_task_status(
+            &walk.runtime.write_authority,
+            "pr-task",
+            TaskStatus::Closed,
+            40,
+        )
+        .unwrap();
+    walk.import("8", "late-task").unwrap();
+}
+
+#[test]
+fn steps_about_a_landing_that_never_happens_are_passed_without_an_agent_or_an_action() {
+    let mut walk = Walk::new(PER_CHANGE);
+    walk_through(
+        &mut walk,
+        &[
+            ("Reviewed", None, false),
+            ("On main", Some("main"), false),
+            ("Deployed", None, false),
+            ("Used without errors", None, false),
+            ("On master", Some("master"), false),
+            ("Released", None, false),
+        ],
+    );
+    follow_late(&mut walk);
+    let position = |walk: &Walk| walk.runtime.task_playbook_position("late-task").unwrap().0;
+    let advance = |walk: &mut Walk| {
+        walk.runtime
+            .nudge_playbook_steps_after(&["late-task".into()], now(), 0);
+        walk.check().1
+    };
+
+    // The review is about the pull request itself and is asked as ever.
+    let first = claim(&mut walk.runtime, &walk.project, "review");
+    let capability = first.capability.clone().unwrap();
+    assert!(
+        walk.runtime
+            .plan_deterministic_step_check(&capability)
+            .is_none()
+    );
+    walk.runtime
+        .tracker_runtime
+        .cancel_tracker_check("routine-reviewed");
+    let revision = walk.runtime.state_revision();
+    let project = walk.project.clone();
+    let playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&project)
+        .unwrap()
+        .revision;
+    walk.runtime
+        .set_task_playbook_position(&project, "late-task", 1, playbook, revision, now())
+        .unwrap();
+
+    for step in 1..4 {
+        assert_eq!(position(&walk), PlaybookPosition::At(step));
+        assert!(matches!(
+            advance(&mut walk),
+            DeterministicStepOutcome::Recorded { .. }
+        ));
+    }
+    for step in ["deployed", "used-without-errors"] {
+        let answer = walk
+            .runtime
+            .store
+            .playbook_step_progress()
+            .iter()
+            .find(|answer| answer.task_id == "late-task" && answer.milestone_id == step)
+            .unwrap();
+        assert_eq!(answer.verdict, PlaybookStepVerdict::Passed);
+        assert_eq!(
+            answer.evidence,
+            "PR #8 goes straight to master, so it never lands on main and there is nothing to check there."
+        );
+    }
+    assert!(walk.runtime.store.playbook_evaluations().is_empty());
+    assert!(walk.runtime.store.playbook_action_runs().is_empty());
+
+    // The branch it does go to is waited for, and what comes after is asked.
+    assert_eq!(position(&walk), PlaybookPosition::At(4));
+    let past = |walk: &Walk, step: usize| {
+        let playbook = walk
+            .runtime
+            .store
+            .playbook_for_project(&walk.project)
+            .unwrap();
+        walk.runtime
+            .pull_request_past_step(&walk.project, "late-task", &playbook.milestones[step])
+    };
+    assert_eq!(past(&walk, 4), None);
+    assert_eq!(past(&walk, 5), None);
+    assert_eq!(past(&walk, 2), Some(("main".into(), "master".into())));
+}
+
+#[test]
+fn a_person_still_approves_and_a_change_that_does_land_is_still_asked_about() {
+    let steps = [
+        ("On main", Some("main"), false),
+        ("Approved", None, true),
+        ("Deployed", None, false),
+    ];
+    let past = |walk: &Walk, task: &str, step: usize| {
+        let playbook = walk
+            .runtime
+            .store
+            .playbook_for_project(&walk.project)
+            .unwrap();
+        walk.runtime
+            .pull_request_past_step(&walk.project, task, &playbook.milestones[step])
+            .is_some()
+    };
+    let mut walk = Walk::new(PER_CHANGE);
+    walk_through(&mut walk, &steps);
+    // Pull request 7 goes to `main`, before and after it is merged.
+    assert!(!(0..3).any(|step| past(&walk, "pr-task", step)));
+    walk.merge_first();
+    assert!(!(0..3).any(|step| past(&walk, "pr-task", step)));
+    follow_late(&mut walk);
+    assert_eq!(
+        [0, 1, 2].map(|step| past(&walk, "late-task", step)),
+        [true, false, true]
+    );
+}
+
+#[test]
+fn a_step_after_the_merge_is_given_what_ci_reported_for_the_commit_that_landed() {
+    use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
+    let mut walk = Walk::new(PER_CHANGE);
+    walk_through(
+        &mut walk,
+        &[("On main", Some("main"), false), ("Deployed", None, false)],
+    );
+    walk.merge_first();
+    let ci = install_ci(&mut walk.runtime, FakeCi::failing_build());
+    walk.runtime
+        .nudge_playbook_steps_after(&["pr-task".into()], now(), 0);
+    walk.check();
+    assert_eq!(walk.position(), PlaybookPosition::At(1));
+    let asked = claim(&mut walk.runtime, &walk.project, "deployed");
+    lease_for_test(&mut walk.runtime, &asked);
+    let PlaybookEvaluationLaunch::Fresh { plan, .. } =
+        walk.runtime.plan_playbook_evaluation(&asked).unwrap()
+    else {
+        panic!("an agent answers it");
+    };
+    // The merge commit, not the pull request's head, `HEAD_A`.
+    assert_eq!(plan.evaluator().2.checkout.commit, MERGE_ONE);
+    assert_eq!(
+        ci.asked.lock().unwrap()[0],
+        format!("checks acme/widgets {MERGE_ONE}")
+    );
+}
+
 #[test]
 fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     let mut walk = Walk::new(PER_CHANGE);
+    // The step's own Team agent, whatever it may use, does not compare.
+    let mut playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&walk.project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    for step in &mut playbook.milestones {
+        step.team_agent_id = Some("pr-reviewer".into());
+    }
+    let revision = walk.runtime.state_revision();
+    walk.runtime
+        .store
+        .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
+        .unwrap();
     walk.merge_first();
     let record = merged(second(ChangePullRequestMatch::Ticket, false));
     walk.found(record.clone());
@@ -587,6 +814,7 @@ fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     let (claim, plan) = walk.compare();
     let (forked, permission, context) = plan.evaluator();
     assert_eq!((forked, permission), (false, "plan"));
+    assert!(context.team_agent.is_none());
     assert_eq!(context.checkout.commit, SECOND_A);
     for named in [HEAD_A, SECOND_A, "number 7", "number 8", "`master`"] {
         assert!(context.complete_when.contains(named), "{named}");

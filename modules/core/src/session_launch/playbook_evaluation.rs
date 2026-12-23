@@ -413,6 +413,21 @@ impl CoreRuntime {
                 })
                 .ok_or(CoreError::TrackerReportStale)?;
             self.validate_playbook_evaluation(evaluation, termloop_platform::current_epoch_ms())?;
+            // An admin may have taken a tool back since the run was planned.
+            let outside_tools = plan
+                .playbook_evaluator_context
+                .as_ref()
+                .and_then(|context| context.team_agent.as_ref())
+                .map_or(&[][..], |agent| &agent.outside_tools);
+            if !outside_tools.is_empty()
+                && !self
+                    .assigned_team_agent(&evaluation.capability.project_id, &evaluation.assignment)
+                    .is_some_and(|agent| {
+                        agent.is_ok_and(|(agent, _)| agent.outside_tools == outside_tools)
+                    })
+            {
+                return Err(CoreError::TrackerReportStale);
+            }
         }
         Ok(())
     }

@@ -227,7 +227,7 @@ describe("the flow", () => {
     expect(panel().querySelector(".step-story")!.textContent).toBe("PR Reviewer answers. While it cannot tell yet, it looks again after 10 minutes. Yes: it goes on to Merged to main. No: Code Fixer fixes the problem and pushes a commit, then the question is asked again. If that does not help, a comment is posted on the pull request, then it stops and waits for you.");
     for (const text of ["What Code Fixer is toldResolve what", "Comments if not fixed{{step}} answered {{answer}}.", "A change comes to one step 3 times"]) expect(panel().textContent).toContain(text);
     // Its agent may run commands, and this Project has no run environment.
-    expect(panel().querySelector(".step-note")!.textContent).toBe("This agent only reads here: the Project has no run environment turned on, so it runs no tests or other commands.");
+    expect(panel().querySelector(".step-note")!.textContent).toBe("This agent runs no tests or other commands here, because the Project has no run environment turned on. It answers from what it reads.");
     expect(forms()).toBe(0);
     await open(1);
     expect(panel().querySelector(".step-note")).toBeNull();

@@ -815,6 +815,24 @@ impl PlaybookConfiguration {
                 .is_none_or(|max| (1..=crate::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
     }
 
+    /// The last branch a step before `step_id` waits for the change to be on:
+    /// what comes after it is about the change as it landed there.
+    pub fn last_awaited_branch_before(&self, step_id: &str) -> Option<&str> {
+        self.milestones
+            .iter()
+            .take_while(|step| step.id != step_id)
+            .filter_map(|step| step.deterministic_check.as_ref())
+            .filter(|check| {
+                matches!(
+                    check.kind,
+                    PlaybookDeterministicCheckKind::ChangeReachedBranch
+                        | PlaybookDeterministicCheckKind::PullRequestMerged
+                )
+            })
+            .filter_map(|check| check.base_branch.as_deref())
+            .last()
+    }
+
     /// How often exits may bring one Task into the same step.
     pub fn step_entries_max(&self) -> u32 {
         self.max_step_entries

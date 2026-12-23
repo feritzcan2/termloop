@@ -45,6 +45,7 @@ impl CoreRuntime {
         task.team_agent = Some(termloop_invocation::PlaybookEvaluatorTeamAgent {
             name: agent.name,
             instructions: agent.instructions,
+            outside_tools: Vec::new(),
         });
         task.run_environment = Some(run.container.evaluator_context(&run.setup));
         let Some(mut plan) = self.plan_evaluator_launch_in(
