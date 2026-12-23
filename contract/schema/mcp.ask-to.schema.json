@@ -2982,6 +2982,10 @@
             "$ref": "#/$defs/workflowProposalCommentInput"
           }
         },
+        "keepWatching": {
+          "description": "true: once a pull request passed this step, TermLoop keeps reading it until it is merged or closed. Failing CI, a merge conflict, requested changes, or a new review comment then sends it back here from any later step, counted by maxStepEntries. For a step an agent answers or TermLoop reads, never one that needs a person's approval.",
+          "type": "boolean"
+        },
         "retryDelaySeconds": {
           "description": "The pause before the step is asked again.",
           "type": "integer",

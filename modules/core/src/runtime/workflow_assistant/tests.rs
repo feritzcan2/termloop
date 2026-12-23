@@ -444,6 +444,31 @@ fn a_change_while_the_agent_thinks_makes_it_read_again() {
 }
 
 #[test]
+fn a_step_can_be_told_to_keep_watching_and_keeps_it() {
+    let mut talk = Talk::asked("Look after the pull requests");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps[0]["keepWatching"] = json!(true);
+    let answer = talk.propose(json!({"title": "Watch", "workflow": {"steps": steps}}));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(talk.playbook()["milestones"][0]["keepWatching"], true);
+    // A later proposal that does not mention it leaves it on.
+    talk.send("Rename the first step");
+    talk.start();
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps[0]["title"] = json!("Healthy");
+    talk.propose(json!({"title": "Rename", "workflow": {"steps": steps}}));
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    let step = &talk.playbook()["milestones"][0];
+    assert_eq!(
+        (&step["title"], &step["keepWatching"]),
+        (&json!("Healthy"), &json!(true))
+    );
+}
+
+#[test]
 fn raised_permissions_and_new_public_comments_are_called_out() {
     let mut talk = Talk::asked("Do it");
     talk.read();

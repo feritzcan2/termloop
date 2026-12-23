@@ -39,6 +39,12 @@ describe("what a proposal changes", () => {
     expect(proposedFlow(value, BASE)!.newExits.has(`${REVIEW!.id}:no`)).toBe(true);
   });
 
+  it("tells that a step keeps watching, and not that one still does not", () => {
+    const facts = (keepWatching: boolean) => proposalChanges(workflow([{ ...REVIEW!, keepWatching }, ...DRAFTS.slice(1)]), BASE).flatMap((change) => change.facts.map((fact) => fact.label));
+    expect(facts(true)).toEqual(["Keeps watching"]);
+    expect(facts(false)).toEqual([]);
+  });
+
   it("keeps a removed step in its place, and leads past it", () => {
     const flow = proposedFlow(workflow(DRAFTS.filter((step) => step !== DEV)), BASE)!;
     expect(flow.drawn.map((step) => step.id)).toEqual(DRAFTS.map((step) => step.id));

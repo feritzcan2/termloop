@@ -10,6 +10,7 @@ export const EXAMPLE_REQUESTS: readonly string[] = [
 ];
 export const FIRST_WORKFLOW_REQUESTS: readonly string[] = [
   "Propose a first workflow for this repository.",
+  "Look after each pull request until it is merged: CI, conflicts and review comments.",
   "Review each pull request, wait for green CI, then follow it until it is merged.",
 ];
 export const NEW_AGENT_REQUEST = "Add an agent that ";

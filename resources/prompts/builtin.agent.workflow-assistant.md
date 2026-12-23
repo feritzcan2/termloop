@@ -32,6 +32,10 @@ question and gets a yes or a no.
 - After a no it stays and is asked again after a new commit, goes to a step you
   name, or stops until a person looks. A step it can come back to needs a sensible
   limit on how often it may enter.
+- A step can keep watching (`keepWatching`): when a pull request that passed it
+  gets a failing check, a merge conflict, or new review feedback before it is
+  merged, it goes back to that step. This is what "look after my pull requests"
+  means; put it on the step that judges whether the pull request is healthy.
 - Every step must be reachable from the first one and must be able to reach the
   end.
 
