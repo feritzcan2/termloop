@@ -469,6 +469,33 @@ impl CoreRuntime {
             .unwrap_or(LaterPullRequest::None)
     }
 
+    /// When a later pull request that may have brought the change of `task_id`
+    /// to `branch` merged, while an agent or a person still has to say whether
+    /// it did. Like a landing it counts only once the change's own pull request
+    /// merged.
+    pub(crate) fn merged_undecided_change(&self, task_id: &str, branch: &str) -> Option<u64> {
+        let number = match self.later_pull_request(task_id, branch) {
+            LaterPullRequest::NeedsComparison(pair) => pair.second_number,
+            LaterPullRequest::Compared { number, .. } => number,
+            LaterPullRequest::None
+            | LaterPullRequest::Proven { .. }
+            | LaterPullRequest::Unread { .. }
+            | LaterPullRequest::Reverted { .. } => return None,
+        };
+        let own = self.own_pull_request_number(task_id)?;
+        self.own_landing(task_id, own)?;
+        self.store
+            .task_change_pull_requests()
+            .iter()
+            .find(|record| {
+                record.task_id == task_id
+                    && record.number == number
+                    && record.target_branch == branch
+                    && record.state == ChangePullRequestState::Merged
+            })?
+            .merged_at_epoch_ms
+    }
+
     /// Keeps what an agent found for exactly this pair and lands the change
     /// when that proves it. Refused when either head has moved since.
     pub(crate) fn record_change_comparison(

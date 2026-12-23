@@ -325,7 +325,12 @@ impl CoreRuntime {
         };
         let entry = self
             .store
-            .playbook_task_route(&answer.task_id)
+            .playbook_for_project(project_id)
+            .and_then(|playbook| {
+                let line = playbook.line_of(&step.id)?;
+                self.store
+                    .playbook_line_route(&answer.task_id, line.key(&playbook.milestones))
+            })
             .map_or(0, |route| route.entries_of(&step.id));
         actions
             .iter()

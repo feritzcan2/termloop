@@ -21,18 +21,21 @@ pub(crate) use exits::exit_line;
 pub(crate) use exits::tests as exit_tests;
 mod hand_decision;
 mod head_commit;
+mod lines;
 pub(crate) use hand_decision::project as project_hand_decision;
 mod rewind;
 pub(crate) mod steward_request;
 mod watching;
+pub(crate) use lines::LineProgress;
 pub(crate) use rewind::RestartWatch;
 
 use termloop_domain::{
-    PendingRoutineFinding, PlaybookConfiguration, PlaybookGateKind, PlaybookMilestone,
-    PlaybookPosition, PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStewardWake,
-    PlaybookStewardWakeReason, PlaybookTaskRoute, ROUTINE_PENDING_FINDINGS_MAX,
-    ROUTINE_RECENT_SOURCE_KEYS_MAX, ROUTINE_RELATED_TASKS_MAX, RoutineActionHandling, TaskRecord,
-    TaskStatus, TrackerConfiguration, TrackerReport, TrackerReportKind, playbook_task_position,
+    PendingRoutineFinding, PlaybookConfiguration, PlaybookGateKind, PlaybookLine,
+    PlaybookMilestone, PlaybookPosition, PlaybookStepEvaluator, PlaybookStepProgress,
+    PlaybookStewardWake, PlaybookStewardWakeReason, PlaybookTaskRoute,
+    ROUTINE_PENDING_FINDINGS_MAX, ROUTINE_RECENT_SOURCE_KEYS_MAX, ROUTINE_RELATED_TASKS_MAX,
+    RoutineActionHandling, TaskRecord, TaskStatus, TrackerConfiguration, TrackerReport,
+    TrackerReportKind,
 };
 
 /// One Task standing at a question, and when it may be asked about again.
@@ -100,14 +103,21 @@ pub struct StewardStepVerdict {
     pub waiting_on: Option<termloop_domain::PlaybookWaitingOn>,
 }
 
-/// One open Task, where it stands on its Project's pipeline, and the answers
-/// that put it there.
-struct PipelineStanding<'a> {
-    task: &'a TaskRecord,
-    position: PlaybookPosition,
-    answers: Vec<&'a PlaybookStepProgress>,
+/// One open Task, where it stands in one line of its Project's pipeline, and
+/// the answers that put it there. See `lines`.
+#[derive(Clone)]
+pub(crate) struct PipelineStanding<'a> {
+    pub(crate) task: &'a TaskRecord,
+    pub(crate) line: PlaybookLine,
+    pub(crate) progress: LineProgress,
+    /// Whether the step it stands at is asked.
+    pub(crate) asks: bool,
+    /// Counted from the first step of the Playbook, whatever the line.
+    pub(crate) position: PlaybookPosition,
+    /// Of every line.
+    pub(crate) answers: Vec<&'a PlaybookStepProgress>,
     /// The Task's path, when it walks a Playbook with exits.
-    route: Option<&'a PlaybookTaskRoute>,
+    pub(crate) route: Option<&'a PlaybookTaskRoute>,
 }
 
 impl<'a> PipelineStanding<'a> {
@@ -138,7 +148,7 @@ impl<'a> PipelineStanding<'a> {
                 .steps_before(&milestones[index].id)
                 .filter_map(|id| milestones.iter().find(|milestone| milestone.id == id))
                 .collect(),
-            None => milestones.iter().take(index).collect(),
+            None => milestones[self.line.start..index].iter().collect(),
         };
         earlier
             .into_iter()
@@ -188,6 +198,10 @@ impl CoreRuntime {
     /// imported from a pull request it holds for the current head commit only.
     /// The move takes no exit, so it spends no step entry and forgets none,
     /// except that a stopped Task starts counting again.
+    ///
+    /// With independent lines the move stays in the line the change is said
+    /// to stand in, see `moved_line`, and every other line keeps its answers
+    /// and its path.
     #[allow(clippy::too_many_arguments)]
     pub fn set_task_playbook_position_by(
         &mut self,
@@ -244,15 +258,26 @@ impl CoreRuntime {
             .filter(|answer| answer.task_id == task_id)
             .cloned()
             .collect::<Vec<_>>();
-        let current_answer_refs = current_answers.iter().collect::<Vec<_>>();
-        let known_route = self.store.playbook_task_route(task_id);
-        let previous_position =
-            playbook_task_position(&playbook.milestones, &current_answer_refs, known_route);
+        let standing =
+            lines::moved_line(self.task_line_standings(task_id), passed_milestone_count)?;
+        let line = standing.line;
+        // On its branch already, the line's first step answers itself.
+        let passed_milestone_count = if passed_milestone_count == line.start
+            && line.starts_on_branch
+            && standing.progress == LineProgress::Started
+            && standing.position != PlaybookPosition::At(line.start)
+        {
+            line.start + 1
+        } else {
+            passed_milestone_count
+        };
+        let previous_position = standing.position;
         let was_stopped = previous_position == PlaybookPosition::Stopped;
         let from_passed = match previous_position {
             PlaybookPosition::At(index) => index,
-            PlaybookPosition::Done => playbook.milestones.len(),
-            PlaybookPosition::Stopped => known_route
+            PlaybookPosition::Done => line.end,
+            PlaybookPosition::Stopped => standing
+                .route
                 .and_then(|route| route.last_exit.as_ref())
                 .and_then(|exit| {
                     playbook
@@ -260,17 +285,21 @@ impl CoreRuntime {
                         .iter()
                         .position(|milestone| milestone.id == exit.milestone_id)
                 })
-                .unwrap_or(0),
+                .unwrap_or(line.start),
         };
         let route = self
-            .walking_route(&playbook, task_id, previous_position)
+            .walking_route(&playbook, &line, task_id, previous_position)
             .map(|known| PlaybookTaskRoute {
                 entries: if was_stopped {
                     Vec::new()
                 } else {
                     known.entries
                 },
-                ..PlaybookTaskRoute::in_order(task_id, &playbook.milestones, passed_milestone_count)
+                ..line.route_in_order(
+                    task_id,
+                    &playbook.milestones,
+                    passed_milestone_count - line.start,
+                )
             });
         // A person passing a pull request's step vouches for the commit they
         // looked at, exactly like an agent's verdict.
@@ -278,10 +307,12 @@ impl CoreRuntime {
             .pull_request_task_head_oid(task_id)
             .filter(|oid| termloop_domain::valid_commit_oid(oid))
             .map(str::to_owned);
-        let answers = playbook
-            .milestones
+        let of_other_lines = current_answers
             .iter()
-            .take(passed_milestone_count)
+            .filter(|answer| line.leaves_out(&playbook.milestones, &answer.milestone_id))
+            .cloned();
+        let answers = playbook.milestones[line.start..passed_milestone_count]
+            .iter()
             .map(|milestone| {
                 current_answers
                     .iter()
@@ -324,7 +355,9 @@ impl CoreRuntime {
                         }
                     })
             })
+            .chain(of_other_lines)
             .collect::<Vec<_>>();
+        let next_step = playbook.milestones[..line.end].get(passed_milestone_count);
         // Answers keep attribution only on the steps this decision newly
         // passes; the Task's last manual move records every hand-given move,
         // backward and same-position ones included.
@@ -350,12 +383,10 @@ impl CoreRuntime {
             .map_err(crate::store_error)?;
         // The manually passed steps took their held requests over; only the
         // step the Task now stands at may still be waiting for its first answer.
-        self.pending_playbook_steward_requests.release_task(
+        self.pending_playbook_steward_requests.release_steps(
             task_id,
-            playbook
-                .milestones
-                .get(passed_milestone_count)
-                .map(|milestone| milestone.id.as_str()),
+            line.steps(&playbook.milestones),
+            next_step.map(|milestone| milestone.id.as_str()),
         );
 
         // A report claimed before this explicit user decision must not arrive
@@ -367,7 +398,7 @@ impl CoreRuntime {
             self.tracker_runtime
                 .cancel_step_task_check(&playbook.milestones[index].routine_id, task_id);
         }
-        if let Some(milestone) = playbook.milestones.get(passed_milestone_count) {
+        if let Some(milestone) = next_step {
             self.tracker_runtime
                 .schedule_tracker_now(&milestone.routine_id, decided_at_epoch_ms);
         }
@@ -383,58 +414,103 @@ impl CoreRuntime {
         Ok(result)
     }
 
-    /// Where every open Task of this Project stands, from one pass over the
-    /// stored answers. Every question of the pipeline is read from this, so
-    /// each Task's position is derived once rather than once per Routine.
-    fn pipeline_standings<'a>(
+    /// Where every open Task of this Project stands in every line, from one
+    /// pass over the stored answers. Every question of the pipeline is read
+    /// from this, so each Task's position is derived once rather than once per
+    /// Routine.
+    pub(crate) fn pipeline_standings<'a>(
         &'a self,
         playbook: &PlaybookConfiguration,
     ) -> Vec<PipelineStanding<'a>> {
-        let mut by_task: HashMap<&str, Vec<&PlaybookStepProgress>> = HashMap::new();
-        for progress in self.store.playbook_step_progress() {
-            by_task
-                .entry(progress.task_id.as_str())
-                .or_default()
-                .push(progress);
-        }
-        self.store
+        self.standings_of(playbook, |_| true)
+    }
+
+    fn standings_of<'a>(
+        &'a self,
+        playbook: &PlaybookConfiguration,
+        of: impl Fn(&TaskRecord) -> bool,
+    ) -> Vec<PipelineStanding<'a>> {
+        self.standings_of_any(playbook, |task| {
+            task.status == TaskStatus::Open && task.archived_at_epoch_ms.is_none() && of(task)
+        })
+    }
+
+    /// The same for Tasks that are closed or archived too.
+    fn standings_of_any<'a>(
+        &'a self,
+        playbook: &PlaybookConfiguration,
+        of: impl Fn(&TaskRecord) -> bool,
+    ) -> Vec<PipelineStanding<'a>> {
+        let tasks = self
+            .store
             .tasks()
             .iter()
-            .filter(|task| {
-                task.project_id == playbook.project_id
-                    && task.status == TaskStatus::Open
-                    && task.archived_at_epoch_ms.is_none()
-            })
-            .map(|task| {
+            .filter(|task| task.project_id == playbook.project_id && of(task))
+            .collect::<Vec<_>>();
+        let mut by_task: HashMap<&str, Vec<&PlaybookStepProgress>> = tasks
+            .iter()
+            .map(|task| (task.id.as_str(), Vec::new()))
+            .collect();
+        for progress in self.store.playbook_step_progress() {
+            if let Some(answers) = by_task.get_mut(progress.task_id.as_str()) {
+                answers.push(progress);
+            }
+        }
+        let lines = playbook.lines();
+        tasks
+            .into_iter()
+            .flat_map(|task| {
                 let answers = by_task.remove(task.id.as_str()).unwrap_or_default();
-                let route = self.store.playbook_task_route(&task.id);
-                PipelineStanding {
-                    task,
-                    position: playbook_task_position(&playbook.milestones, &answers, route),
-                    answers,
-                    route,
-                }
+                lines
+                    .iter()
+                    .map(|line| self.line_standing(playbook, *line, task, answers.clone()))
+                    .collect::<Vec<_>>()
             })
             .collect()
     }
 
-    /// Where one open Task stands on its Project's active pipeline, with the
-    /// answers that position was derived from.
+    fn line_standing<'a>(
+        &'a self,
+        playbook: &PlaybookConfiguration,
+        line: PlaybookLine,
+        task: &'a TaskRecord,
+        answers: Vec<&'a PlaybookStepProgress>,
+    ) -> PipelineStanding<'a> {
+        let route = self
+            .store
+            .playbook_line_route(&task.id, line.key(&playbook.milestones));
+        let (progress, asks) = self.line_progress(playbook, &line, &task.id, &answers, route);
+        PipelineStanding {
+            task,
+            line,
+            progress,
+            asks,
+            position: if progress == LineProgress::Started {
+                line.position(&playbook.milestones, &answers, route)
+            } else {
+                PlaybookPosition::At(line.start)
+            },
+            answers,
+            route,
+        }
+    }
+
+    /// The one position of an open Task on its Project's active pipeline, with
+    /// its answers. With independent lines this is only what a client without
+    /// them is told: what acts on a step asks for the line of that step.
     pub(crate) fn task_playbook_position(
         &self,
         task_id: &str,
     ) -> Option<(PlaybookPosition, Vec<PlaybookStepProgress>)> {
-        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-        let playbook = self.store.playbook_for_project(&task.project_id)?;
-        self.pipeline_standings(playbook)
-            .into_iter()
-            .find(|standing| standing.task.id == task_id)
-            .map(|standing| {
-                (
-                    standing.position,
-                    standing.answers.into_iter().cloned().collect(),
-                )
-            })
+        let standings = self.task_line_standings(task_id);
+        if standings.is_empty() {
+            return None;
+        }
+        let standing = lines::single_standing(standings);
+        Some((
+            standing.position,
+            standing.answers.into_iter().cloned().collect(),
+        ))
     }
 
     /// The evaluator models of the step this Task stands at, when that step
@@ -445,38 +521,39 @@ impl CoreRuntime {
         task_id: &str,
         routine_id: &str,
     ) -> Option<termloop_domain::PlaybookStepEvaluatorModels> {
-        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-        let playbook = self.store.playbook_for_project(&task.project_id)?;
-        let (PlaybookPosition::At(index), _) = self.task_playbook_position(task_id)? else {
-            return None;
-        };
-        playbook
-            .milestones
-            .get(index)
-            .filter(|milestone| milestone.routine_id == routine_id)?
+        self.task_line_standings(task_id)
+            .iter()
+            .filter_map(|standing| self.step_at(standing))
+            .find(|milestone| milestone.routine_id == routine_id)?
             .evaluator_models
             .clone()
     }
 
-    /// The automatic step this open Task stands at right now, as its Routine
-    /// and its own stored due time. Human gates and finished Tasks have none.
+    /// The automatic steps this open Task is asked right now, one in each of
+    /// its lines at most, as their Routines and their own stored due times.
+    /// Human gates and finished lines have none.
+    pub(crate) fn playbook_automatic_steps_for_task(&self, task_id: &str) -> Vec<(String, u64)> {
+        self.task_line_standings(task_id)
+            .iter()
+            .filter(|standing| standing.asks)
+            .filter_map(|standing| {
+                let milestone = self.step_at(standing)?;
+                (milestone.gate == PlaybookGateKind::Automatic).then(|| {
+                    (
+                        milestone.routine_id.clone(),
+                        standing.due_at_epoch_ms(&milestone.id),
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// The first of them, which is the only one without independent lines.
+    #[cfg(test)]
     pub(crate) fn playbook_automatic_step_for_task(&self, task_id: &str) -> Option<(String, u64)> {
-        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-        let playbook = self.store.playbook_for_project(&task.project_id)?;
-        let standing = self
-            .pipeline_standings(playbook)
+        self.playbook_automatic_steps_for_task(task_id)
             .into_iter()
-            .find(|standing| standing.task.id == task_id)?;
-        let PlaybookPosition::At(index) = standing.position else {
-            return None;
-        };
-        let milestone = &playbook.milestones[index];
-        (milestone.gate == PlaybookGateKind::Automatic).then(|| {
-            (
-                milestone.routine_id.clone(),
-                standing.due_at_epoch_ms(&milestone.id),
-            )
-        })
+            .next()
     }
 
     /// The pipeline this Routine's Project is walking, if both still exist.
@@ -503,7 +580,7 @@ impl CoreRuntime {
         if let Some(task_id) = self.step_run_now_task_id(routine_id)
             && !self.step_task_is_checked(routine_id, task_id)
         {
-            return self.playbook_step_assignment_for_task(routine_id, task_id);
+            return self.askable_step_assignment(routine_id, task_id);
         }
         let playbook = self.routine_playbook(routine_id)?;
         let standings = self.pipeline_standings(playbook);
@@ -514,9 +591,12 @@ impl CoreRuntime {
             };
             let milestone = &playbook.milestones[index];
             if milestone.routine_id != routine_id
+                || !standing.asks
                 || self.step_task_is_checked(routine_id, &standing.task.id)
                 || self.playbook_task_left_out(&playbook.project_id, &standing.task.id)
-                || self.held_by_pull_request(&standing.task.id).is_some()
+                || self
+                    .held_by_pull_request(&standing.task.id, milestone)
+                    .is_some()
             {
                 continue;
             }
@@ -561,8 +641,19 @@ impl CoreRuntime {
         focused.map(|(_, assignment)| assignment)
     }
 
+    /// The same, while the question may be asked anew. A check that already
+    /// runs may still answer one that is not: its pull request merged since.
+    pub(crate) fn askable_step_assignment(
+        &self,
+        routine_id: &str,
+        task_id: &str,
+    ) -> Option<PlaybookStepAssignment> {
+        self.playbook_step_assignment_for_task(routine_id, task_id)
+            .filter(|assignment| self.step_is_asked(task_id, &assignment.milestone.id))
+    }
+
     /// The current question for one explicitly selected Task, provided this
-    /// Routine owns that exact question. Used only by Task-detail Run Now.
+    /// Routine owns that exact question.
     pub(crate) fn playbook_step_assignment_for_task(
         &self,
         routine_id: &str,
@@ -570,16 +661,17 @@ impl CoreRuntime {
     ) -> Option<PlaybookStepAssignment> {
         let playbook = self.routine_playbook(routine_id)?;
         let standing = self
-            .pipeline_standings(playbook)
+            .standings_of(playbook, |task| task.id == task_id)
             .into_iter()
-            .find(|standing| standing.task.id == task_id)?;
+            .find(|standing| {
+                standing.progress == LineProgress::Started
+                    && standing.stands_at_routine(&playbook.milestones, routine_id)
+            })?;
         let PlaybookPosition::At(index) = standing.position else {
             return None;
         };
         let milestone = &playbook.milestones[index];
-        if milestone.routine_id != routine_id
-            || self.playbook_task_left_out(&playbook.project_id, task_id)
-        {
+        if self.playbook_task_left_out(&playbook.project_id, task_id) {
             return None;
         }
         let due_at_epoch_ms = standing.due_at_epoch_ms(&milestone.id);
@@ -640,30 +732,23 @@ impl CoreRuntime {
         let Some(playbook) = self.store.playbook_for_project(&configuration.project_id) else {
             return false;
         };
-        let task_id = &finding.related_task_ids[0];
-        self.pipeline_standings(playbook)
+        self.standings_of(playbook, |task| task.id == finding.related_task_ids[0])
             .into_iter()
-            .find(|standing| standing.task.id == *task_id)
-            .and_then(|standing| match standing.position {
-                PlaybookPosition::At(index) => {
-                    let milestone = playbook.milestones.get(index)?;
-                    if milestone.routine_id != configuration.id {
-                        return Some(false);
-                    }
-                    if super::tracker_runtime::is_routine_problem_source_key(&finding.source_key) {
-                        return Some(true);
-                    }
-                    let answer = standing.answer_for(&milestone.id)?;
-                    Some(
-                        matches!(
-                            answer.verdict,
-                            PlaybookStepVerdict::Waiting | PlaybookStepVerdict::Blocked
-                        ) && answer.evidence == finding.evidence,
-                    )
-                }
-                PlaybookPosition::Done | PlaybookPosition::Stopped => None,
+            .find(|standing| {
+                standing.asks && standing.stands_at_routine(&playbook.milestones, &configuration.id)
             })
-            .unwrap_or(false)
+            .is_some_and(|standing| {
+                super::tracker_runtime::is_routine_problem_source_key(&finding.source_key)
+                    || self
+                        .step_at(&standing)
+                        .and_then(|milestone| standing.answer_for(&milestone.id))
+                        .is_some_and(|answer| {
+                            matches!(
+                                answer.verdict,
+                                PlaybookStepVerdict::Waiting | PlaybookStepVerdict::Blocked
+                            ) && answer.evidence == finding.evidence
+                        })
+            })
     }
 
     /// The steps the Task of a current step-waiting finding has already
@@ -679,14 +764,13 @@ impl CoreRuntime {
         }
         let playbook = self.store.playbook_for_project(&configuration.project_id)?;
         let standing = self
-            .pipeline_standings(playbook)
+            .standings_of(playbook, |task| task.id == finding.related_task_ids[0])
             .into_iter()
-            .find(|standing| standing.task.id == finding.related_task_ids[0])?;
+            .find(|standing| standing.stands_at_routine(&playbook.milestones, &configuration.id))?;
         let PlaybookPosition::At(index) = standing.position else {
             return None;
         };
-        (playbook.milestones[index].routine_id == configuration.id)
-            .then(|| standing.passed_earlier_steps(&playbook.milestones, index))
+        Some(standing.passed_earlier_steps(&playbook.milestones, index))
     }
 
     /// Records one run's answer for its exact focused Task and finishes the
@@ -1231,7 +1315,7 @@ impl CoreRuntime {
             }
         }
         if exit_taken.is_some() {
-            self.ask_step_after_exit(&task_id, completed_at_epoch_ms);
+            self.ask_step_after_exit(&task_id, &milestone_id, completed_at_epoch_ms);
         }
         self.push_runtime_report(report);
         // The pull request may have moved on while this answer was being
@@ -1286,7 +1370,11 @@ impl CoreRuntime {
         };
         let mut waiting_at = vec![Vec::<String>::new(); playbook.milestones.len()];
         let mut done_task_ids = Vec::new();
-        for standing in self.pipeline_standings(playbook) {
+        // Whoever knows lines reads them in `taskLines`; the rest of the view
+        // gives each Task its one position.
+        let every_line = self.pipeline_standings(playbook);
+        let singles = lines::single_standings(&every_line);
+        for standing in &singles {
             match standing.position {
                 PlaybookPosition::At(index) => waiting_at[index].push(standing.task.id.clone()),
                 PlaybookPosition::Done => done_task_ids.push(standing.task.id.clone()),
@@ -1345,10 +1433,15 @@ impl CoreRuntime {
                         row
                     })
                     .collect::<Vec<_>>();
+                let standing_here = every_line
+                    .iter()
+                    .filter(|standing| standing.position == PlaybookPosition::At(index))
+                    .map(|standing| standing.task.id.clone())
+                    .collect::<Vec<_>>();
                 let mut step = json!({
                     "milestoneId": milestone.id,
                     "routineId": milestone.routine_id,
-                    "agentReports": self.agent_step_report_projections(milestone, &waiting_at[index]),
+                    "agentReports": self.agent_step_report_projections(milestone, &standing_here),
                     "waitingTaskIds": waiting_at[index],
                     "progress": progress,
                     "nextAttemptAtEpochMs": self
@@ -1405,7 +1498,8 @@ impl CoreRuntime {
         if !last_manual_moves.is_empty() {
             view["lastManualMoves"] = json!(last_manual_moves);
         }
-        self.project_routes(playbook, &mut view);
+        self.project_routes(&singles, &mut view);
+        self.project_lines(playbook, &every_line, &mut view);
         self.project_playbook_fixers(&project_id, &mut view);
         self.project_playbook_actions(&project_id, &mut view);
         Ok(view)
@@ -1869,6 +1963,7 @@ pub(crate) mod tests {
                     watches: Vec::new(),
                     max_step_entries: None,
                     change_path: None,
+                    independent_lines: None,
                 },
                 revision,
             )

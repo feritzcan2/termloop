@@ -31,7 +31,9 @@ pub struct PlaybookApply {
 }
 
 /// Replaces every current answer of one Task in `next`, and drops every
-/// on-demand finding about it. The caller validates and commits.
+/// on-demand finding about it. With independent lines a finding stays when the
+/// answer it is about does: another line moved. The caller validates and
+/// commits.
 pub(crate) fn replace_task_answers(
     next: &mut CurrentState,
     project_id: &str,
@@ -50,11 +52,20 @@ pub(crate) fn replace_task_answers(
     {
         return Err(StoreError::ConstraintViolation);
     }
+    let untouched = if super::playbook_route::has_independent_lines(next, task_id) {
+        next.playbook_step_progress
+            .iter()
+            .filter(|known| known.task_id == task_id && answers.contains(known))
+            .map(|known| known.routine_id.clone())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     next.playbook_step_progress
         .retain(|progress| progress.task_id != task_id);
     next.playbook_step_progress.extend(answers.iter().cloned());
     for routine in &mut next.tracker_configurations {
-        if !routine.trigger_mode.is_scheduled() {
+        if !routine.trigger_mode.is_scheduled() && !untouched.contains(&routine.id) {
             routine
                 .pending_routine_findings
                 .retain(|finding| !finding.related_task_ids.iter().any(|id| id == task_id));
@@ -258,6 +269,12 @@ impl Store {
             let task_id = route.task_id.clone();
             super::playbook_route::set_route(&mut next, &task_id, Some(route));
         }
+        // Paths belong to lines: one whose line the document no longer has
+        // goes with it.
+        let project_task_ids = self.project_task_ids(&apply.configuration.project_id);
+        next.playbook_task_routes.retain(|route| {
+            !project_task_ids.contains(&route.task_id) || apply.configuration.has_line_of(route)
+        });
 
         // The snapshot helpers expect the Playbook-to-Routine relation to have
         // already passed validation. Validate the candidate before recording

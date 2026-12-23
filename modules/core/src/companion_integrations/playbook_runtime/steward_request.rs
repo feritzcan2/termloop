@@ -3,8 +3,8 @@
 //! of inferring it from the Agent's message queue.
 
 use termloop_domain::{
-    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PlaybookPosition, PlaybookStewardRequest,
-    PlaybookStewardRequestKind, playbook_task_position,
+    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PlaybookMilestone, PlaybookStewardRequest,
+    PlaybookStewardRequestKind,
 };
 
 use std::collections::HashMap;
@@ -66,11 +66,19 @@ impl PendingPlaybookStewardRequests {
         self.by_step.retain(|(task, _), _| live(task));
     }
 
-    /// Drops every request held for `task_id` except the one at `keep`, the
-    /// step the Task still stands at, if any.
-    pub(crate) fn release_task(&mut self, task_id: &str, keep: Option<&str>) {
+    /// Drops every request held for `task_id` at `steps`, those of the line it
+    /// moved in, except the one at `keep`, the step the Task still stands at,
+    /// if any.
+    pub(crate) fn release_steps(
+        &mut self,
+        task_id: &str,
+        steps: &[PlaybookMilestone],
+        keep: Option<&str>,
+    ) {
         self.by_step.retain(|(task, milestone), _| {
-            task != task_id || keep.is_some_and(|keep| keep == milestone)
+            task != task_id
+                || keep.is_some_and(|keep| keep == milestone)
+                || !steps.iter().any(|step| step.id == *milestone)
         });
     }
 }
@@ -117,11 +125,42 @@ impl CoreRuntime {
     /// Records a request the Steward just delivered to `task_id`'s Agent on
     /// that Task's current step. Returns whether one was recorded: a Task with
     /// no Playbook or past its last step has no step to attach it to. A step
-    /// not yet answered holds the request until its first answer.
+    /// not yet answered holds the request until its first answer. Of several
+    /// independent lines it is the furthest one that is asked.
     pub fn record_playbook_steward_request(
         &mut self,
         project_id: &str,
         task_id: &str,
+        kind: PlaybookStewardRequestKind,
+        session_id: &str,
+        message: &str,
+        sent_at_epoch_ms: u64,
+    ) -> Result<bool, CoreError> {
+        let step = self
+            .task_line_standings(task_id)
+            .iter()
+            .rev()
+            .filter(|standing| standing.asks)
+            .find_map(|standing| self.step_at(standing))
+            .map(|milestone| milestone.id.clone());
+        self.record_playbook_steward_request_at(
+            project_id,
+            task_id,
+            step.as_deref(),
+            kind,
+            session_id,
+            message,
+            sent_at_epoch_ms,
+        )
+    }
+
+    /// The same for a request about one step, when the Task still stands there.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_playbook_steward_request_at(
+        &mut self,
+        project_id: &str,
+        task_id: &str,
+        milestone_id: Option<&str>,
         kind: PlaybookStewardRequestKind,
         session_id: &str,
         message: &str,
@@ -135,26 +174,19 @@ impl CoreRuntime {
         {
             return Err(CoreError::NotFound);
         }
-        let Some(playbook) = self.store.playbook_for_project(project_id) else {
-            return Ok(false);
-        };
-        let answers = self
-            .store
-            .playbook_step_progress()
-            .iter()
-            .filter(|answer| answer.task_id == task_id)
-            .collect::<Vec<_>>();
-        let route = self.store.playbook_task_route(task_id);
-        let PlaybookPosition::At(index) =
-            playbook_task_position(&playbook.milestones, &answers, route)
+        let Some(milestone_id) =
+            milestone_id.filter(|milestone_id| self.step_is_asked(task_id, milestone_id))
         else {
             return Ok(false);
         };
-        let milestone = &playbook.milestones[index];
-        let answered = answers.iter().any(|answer| {
-            answer.milestone_id == milestone.id && answer.routine_id == milestone.routine_id
+        let Some(standing) = self.task_line_of_step(task_id, milestone_id) else {
+            return Ok(false);
+        };
+        let answered = self.step_at(&standing).is_some_and(|milestone| {
+            standing.answers.iter().any(|answer| {
+                answer.milestone_id == milestone.id && answer.routine_id == milestone.routine_id
+            })
         });
-        let milestone_id = milestone.id.clone();
         let request = PlaybookStewardRequest {
             kind,
             session_id: session_id.to_owned(),
@@ -178,7 +210,7 @@ impl CoreRuntime {
             self.pending_playbook_steward_requests
                 .retain_tasks(|task_id| open.contains(task_id));
             self.pending_playbook_steward_requests
-                .hold(task_id, &milestone_id, request);
+                .hold(task_id, milestone_id, request);
             return Ok(true);
         }
         let revision = self.store.revision();
@@ -186,7 +218,7 @@ impl CoreRuntime {
             .record_playbook_steward_request(
                 &self.write_authority,
                 task_id,
-                &milestone_id,
+                milestone_id,
                 request,
                 revision,
             )

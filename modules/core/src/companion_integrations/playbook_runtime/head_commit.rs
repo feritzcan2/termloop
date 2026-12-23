@@ -13,8 +13,8 @@
 //! releases nothing.
 
 use termloop_domain::{
-    PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookPosition, PlaybookStepProgress,
-    PlaybookStepVerdict,
+    PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookLine, PlaybookPosition,
+    PlaybookStepProgress, PlaybookStepVerdict,
 };
 
 use crate::runtime::pull_request_task::short_commit_oid;
@@ -52,13 +52,20 @@ impl CoreRuntime {
         let Some(playbook) = self.store.playbook_for_project(&project_id).cloned() else {
             return Ok(());
         };
-        let Some((previous_position, answers)) = self.task_playbook_position(task_id) else {
+        // A commit concerns the line of the pull request, while it is open.
+        let Some(standing) = self
+            .task_line_standings(task_id)
+            .into_iter()
+            .find(|standing| !standing.line.starts_on_branch && standing.asks)
+        else {
             return Ok(());
         };
+        let (line, previous_position) = (standing.line, standing.position);
         // A person decides about a stopped Task, whatever is pushed meanwhile.
         if previous_position == PlaybookPosition::Stopped {
             return Ok(());
         }
+        let answers = standing.answers.into_iter().cloned().collect::<Vec<_>>();
         // An answer the Task left a step with, yes or no, held for its commit
         // only. One of a step its path no longer goes through is dropped.
         let route = self.store.playbook_task_route(task_id).cloned();
@@ -75,6 +82,7 @@ impl CoreRuntime {
                 .reviewed_head_oid
                 .as_deref()
                 .is_some_and(|reviewed| reviewed != current)
+                && !line.leaves_out(&playbook.milestones, &answer.milestone_id)
         };
         let off_path = |answer: &PlaybookStepProgress| {
             route.as_ref().is_some_and(|route| {
@@ -110,16 +118,19 @@ impl CoreRuntime {
                     revision,
                 )
                 .map_err(crate::store_error)?;
-            self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+            self.follow_released_position(
+                &playbook,
+                &line,
+                task_id,
+                previous_position,
+                now_epoch_ms,
+            );
             return Ok(());
         }
         let released = answers
             .into_iter()
             .filter(|answer| {
-                answer
-                    .reviewed_head_oid
-                    .as_deref()
-                    .is_some_and(|reviewed| reviewed != current)
+                superseded(answer)
                     && playbook.milestones.iter().any(|milestone| {
                         milestone.id == answer.milestone_id
                             && milestone.routine_id == answer.routine_id
@@ -137,7 +148,7 @@ impl CoreRuntime {
         self.store
             .record_playbook_step_progress(&self.write_authority, &project_id, released, revision)
             .map_err(crate::store_error)?;
-        self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+        self.follow_released_position(&playbook, &line, task_id, previous_position, now_epoch_ms);
         Ok(())
     }
 
@@ -162,16 +173,45 @@ impl CoreRuntime {
         let Some(playbook) = self.store.playbook_for_project(&project_id).cloned() else {
             return Ok(());
         };
-        let Some((previous_position, answers)) = self.task_playbook_position(task_id) else {
+        for line in playbook.lines() {
+            self.reopen_reached_branch_in(
+                &playbook,
+                &line,
+                task_id,
+                branch,
+                &evidence,
+                now_epoch_ms,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn reopen_reached_branch_in(
+        &mut self,
+        playbook: &PlaybookConfiguration,
+        line: &PlaybookLine,
+        task_id: &str,
+        branch: &str,
+        evidence: &str,
+        now_epoch_ms: u64,
+    ) -> Result<(), CoreError> {
+        let Some(standing) = self
+            .task_line_standings(task_id)
+            .into_iter()
+            .find(|standing| standing.line == *line)
+        else {
             return Ok(());
         };
+        let previous_position = standing.position;
         if previous_position == PlaybookPosition::Stopped {
             return Ok(());
         }
-        let reopened = answers
+        let reopened = standing
+            .answers
             .into_iter()
             .filter(|answer| {
-                answer.verdict == PlaybookStepVerdict::Passed
+                !line.leaves_out(&playbook.milestones, &answer.milestone_id)
+                    && answer.verdict == PlaybookStepVerdict::Passed
                     && answer.hand_decision.is_none()
                     && playbook.milestones.iter().any(|milestone| {
                         milestone.id == answer.milestone_id
@@ -182,16 +222,21 @@ impl CoreRuntime {
                             })
                     })
             })
-            .map(|answer| waiting_again(answer, evidence.clone(), now_epoch_ms))
+            .map(|answer| waiting_again(answer.clone(), evidence.to_owned(), now_epoch_ms))
             .collect::<Vec<_>>();
         if reopened.is_empty() {
             return Ok(());
         }
         let revision = self.store.revision();
         self.store
-            .record_playbook_step_progress(&self.write_authority, &project_id, reopened, revision)
+            .record_playbook_step_progress(
+                &self.write_authority,
+                &playbook.project_id,
+                reopened,
+                revision,
+            )
             .map_err(crate::store_error)?;
-        self.follow_released_position(&playbook, task_id, previous_position, now_epoch_ms);
+        self.follow_released_position(playbook, line, task_id, previous_position, now_epoch_ms);
         Ok(())
     }
 
@@ -200,20 +245,25 @@ impl CoreRuntime {
     fn follow_released_position(
         &mut self,
         playbook: &PlaybookConfiguration,
+        line: &PlaybookLine,
         task_id: &str,
         previous_position: PlaybookPosition,
         now_epoch_ms: u64,
     ) {
-        let position = self
-            .task_playbook_position(task_id)
-            .map(|(position, _)| position);
+        let standings = self.task_line_standings(task_id);
+        let Some(standing) = standings.iter().find(|standing| standing.line == *line) else {
+            return;
+        };
+        let (position, asks) = (standing.position, standing.asks);
         if let PlaybookPosition::At(index) = previous_position
-            && position != Some(previous_position)
+            && (position != previous_position || !asks)
         {
             self.tracker_runtime
                 .cancel_step_task_check(&playbook.milestones[index].routine_id, task_id);
         }
-        if let Some(PlaybookPosition::At(index)) = position {
+        if let PlaybookPosition::At(index) = position
+            && asks
+        {
             self.tracker_runtime
                 .schedule_tracker_now(&playbook.milestones[index].routine_id, now_epoch_ms);
         }

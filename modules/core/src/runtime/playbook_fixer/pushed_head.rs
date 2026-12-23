@@ -41,7 +41,7 @@ impl CoreRuntime {
         self.cancel_step_checks_at_head(&task_id, &replaced);
         // A check that failed to start at the old commit does not hold back
         // the first one at this commit.
-        if let Some((routine_id, _)) = self.playbook_automatic_step_for_task(&task_id) {
+        for (routine_id, _) in self.playbook_automatic_steps_for_task(&task_id) {
             self.release_step_retry_floor(&routine_id, &task_id);
         }
     }

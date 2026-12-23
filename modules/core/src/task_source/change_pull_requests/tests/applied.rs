@@ -1198,3 +1198,68 @@ fn open_release_pull_requests_are_shown_as_last_seen_and_gate_nothing() {
     walk.apply(observed(&walk, vec![]));
     assert!(shown(&walk).get("releasePullRequests").is_none());
 }
+
+#[test]
+fn with_independent_lines_a_branch_the_change_goes_past_is_not_started() {
+    let mut walk = Walk::new(PER_CHANGE);
+    walk.import("8", "straight").unwrap();
+    let mut playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&walk.project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    let branch = |branch: &str| {
+        Some(PlaybookDeterministicCheck {
+            kind: PlaybookDeterministicCheckKind::ChangeReachedBranch,
+            base_branch: Some(branch.into()),
+        })
+    };
+    playbook.milestones[0].deterministic_check = branch("main");
+    playbook.milestones[1].deterministic_check = branch("master");
+    playbook.independent_lines = Some(termloop_domain::PlaybookIndependentLines::from(500));
+    let revision = walk.runtime.state_revision();
+    walk.runtime
+        .store
+        .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
+        .unwrap();
+    let landing = TaskLanding {
+        task_id: "straight".into(),
+        branch: "master".into(),
+        commit_oid: MERGE_ONE.into(),
+        pull_request_number: 8,
+        landed_at_epoch_ms: 900,
+    };
+    walk.refresh(
+        HEAD_A,
+        Some(PullRequestLandingObservation {
+            landings: vec![landing],
+            ..Default::default()
+        }),
+        None,
+    );
+    // The first is never asked: the only question left is the later branch.
+    let steps = walk.runtime.playbook_automatic_steps_for_task("straight");
+    assert_eq!(steps.len(), 1);
+    let view = walk
+        .runtime
+        .playbook_runtime(serde_json::json!({ "projectId": walk.project }))
+        .unwrap();
+    let lines = view["taskLines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["taskId"] == "straight")
+        .unwrap()["lines"]
+        .clone();
+    assert_eq!(lines[0]["state"], "notStarted");
+    assert!(
+        !walk
+            .runtime
+            .store
+            .playbook_step_progress()
+            .iter()
+            .any(|answer| answer.task_id == "straight" && answer.milestone_id == "pr-open")
+    );
+}

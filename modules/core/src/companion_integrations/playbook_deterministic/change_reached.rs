@@ -56,7 +56,10 @@ impl CoreRuntime {
                 })
             }
             (DeterministicDecision::Waiting(evidence), _) => {
-                if let Some(target) = self.pull_request_past_branch(task_id, branch) {
+                if let Some(target) = self
+                    .pull_request_past_branch(task_id, branch)
+                    .filter(|_| !self.task_has_independent_lines(task_id))
+                {
                     return DeterministicDecision::Passed(super::bounded_evidence(format!(
                         "PR #{own} goes straight to {target}, so there is no merge into {branch} to wait for."
                     )));
@@ -94,12 +97,18 @@ impl CoreRuntime {
     /// for the commit its agent would judge; one that reads a branch of its
     /// own has to be passed there too. A step that needs a named person is
     /// never passed: that approval is not TermLoop's to give.
+    ///
+    /// Independent lines pass over nothing: the line of a branch the change
+    /// does not go to is simply not started.
     pub(crate) fn pull_request_past_step(
         &self,
         project_id: &str,
         task_id: &str,
         step: &PlaybookMilestone,
     ) -> Option<(String, String)> {
+        if self.task_has_independent_lines(task_id) {
+            return None;
+        }
         let own = step
             .deterministic_check
             .as_ref()

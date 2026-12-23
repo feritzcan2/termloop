@@ -107,6 +107,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
         watches: Vec::new(),
         max_step_entries: None,
         change_path: None,
+        independent_lines: None,
     }
 }
 
@@ -1720,6 +1721,70 @@ fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
         .delete_project_and_related_records(&authority, "project-a")
         .unwrap();
     assert!(store.playbook_task_routes().is_empty());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn a_task_keeps_one_path_in_each_independent_line() {
+    let (path, mut store, authority) = project_with_pipeline("lines");
+    let mut playbook = store.playbook_for_project("project-a").unwrap().clone();
+    playbook.independent_lines = Some(termloop_domain::PlaybookIndependentLines::from(5));
+    playbook.milestones[0].on_no = termloop_domain::PlaybookNoExit::Stop;
+    let milestones = playbook.milestones.clone();
+    let revision = store.revision();
+    store
+        .set_playbook_configuration(&authority, playbook, revision)
+        .unwrap();
+    let blocked = answer("task-1", PlaybookStepVerdict::Blocked);
+    let mut settle = |line_start: Option<&str>| {
+        let mut route = termloop_domain::PlaybookTaskRoute::in_order("task-1", &milestones, 0);
+        route.line_start = line_start.map(str::to_owned);
+        let moved = route
+            .leave(
+                &milestones,
+                0,
+                termloop_domain::PlaybookStepAnswer::No,
+                "Broken.",
+                3,
+                20,
+            )
+            .unwrap();
+        let revision = store.revision();
+        store
+            .settle_playbook_answer(
+                &authority,
+                "project-a",
+                "task-1",
+                vec![blocked.clone()],
+                Some(moved.clone()),
+                Vec::new(),
+                revision,
+            )
+            .unwrap();
+        moved.route
+    };
+    let of_the_pull_request = settle(None);
+    let of_the_branch = settle(Some("master"));
+    settle(Some("master"));
+
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_task_routes().len(), 2);
+    assert_eq!(
+        store.playbook_task_route("task-1"),
+        Some(&of_the_pull_request)
+    );
+    assert_eq!(
+        store.playbook_line_route("task-1", Some("master")),
+        Some(&of_the_branch)
+    );
+    assert!(
+        store
+            .playbook_for_project("project-a")
+            .unwrap()
+            .independent_lines
+            .is_some()
+    );
     let _ = std::fs::remove_file(path);
 }
 

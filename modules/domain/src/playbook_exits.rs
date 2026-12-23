@@ -98,6 +98,9 @@ pub enum PlaybookExitProblemKind {
     Unreachable,
     /// No path from this step reaches the end "done".
     NeverDone,
+    /// The exit, or the send-back rule when no exit is named, leads into
+    /// another of the Playbook's independent lines.
+    LeavesLine,
 }
 
 impl std::fmt::Display for PlaybookExitProblem {
@@ -119,6 +122,11 @@ impl std::fmt::Display for PlaybookExitProblem {
             PlaybookExitProblemKind::Unreachable => write!(
                 formatter,
                 "step \"{title}\" is never reached from the first step"
+            ),
+            PlaybookExitProblemKind::LeavesLine => write!(
+                formatter,
+                "{} of step \"{title}\" leads into another line; with independent lines every way from a step stays in the steps between two \"change reached branch\" steps",
+                if answer.is_empty() { "rewind" } else { answer }
             ),
             PlaybookExitProblemKind::NeverDone => {
                 write!(formatter, "no path from step \"{title}\" reaches done")
@@ -327,6 +335,10 @@ pub struct PlaybookStepEntries {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlaybookTaskRoute {
     pub task_id: String,
+    /// The step that starts the independent line this path is in. `None` for
+    /// the line of the pull request, and always while a Playbook has one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_start: Option<String>,
     /// The steps that led to where the Task stands, each at most once: going
     /// back to one drops what came after it.
     pub path: Vec<PlaybookRouteStep>,
@@ -395,6 +407,7 @@ impl PlaybookTaskRoute {
     pub fn in_order(task_id: &str, milestones: &[PlaybookMilestone], passed: usize) -> Self {
         Self {
             task_id: task_id.to_owned(),
+            line_start: None,
             path: milestones
                 .iter()
                 .take(passed.saturating_add(1))
@@ -722,6 +735,10 @@ impl PlaybookTaskRoute {
             })
         };
         !self.task_id.trim().is_empty()
+            && self
+                .line_start
+                .as_ref()
+                .is_none_or(|id| !id.trim().is_empty() && id.len() <= STEP_ID_MAX_BYTES)
             && self.path.len() <= PLAYBOOK_MILESTONES_MAX
             && self.entries.len() <= PLAYBOOK_MILESTONES_MAX
             && unique(

@@ -11,10 +11,11 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use termloop_domain::{
     PlaybookActiveHours, PlaybookAgentAction, PlaybookConfiguration, PlaybookDeterministicCheck,
-    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookPullRequestAction,
-    PlaybookStepAction, PlaybookStepFixerJob, PlaybookStepProgress, PlaybookStepVerdict,
-    RoutineActionHandling, RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES,
-    TaskStatus, TrackerConfiguration,
+    PlaybookGateKind, PlaybookIndependentLines, PlaybookMilestone, PlaybookPipeline,
+    PlaybookPosition, PlaybookPullRequestAction, PlaybookStepAction, PlaybookStepFixerJob,
+    PlaybookStepProgress, PlaybookStepVerdict, PlaybookTaskRoute, RoutineActionHandling,
+    RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus,
+    TrackerConfiguration,
 };
 use termloop_store::PlaybookApply;
 
@@ -39,6 +40,9 @@ struct PlaybookUpdateDraft {
     /// Absent keeps the current path; `null` clears it.
     #[serde(default, deserialize_with = "present_value")]
     change_path: Option<Option<termloop_domain::PlaybookChangePath>>,
+    /// Absent keeps the current setting.
+    #[serde(default)]
+    independent_lines: Option<bool>,
     expected_playbook_revision: u64,
     expected_revision: u64,
 }
@@ -349,6 +353,17 @@ impl CoreRuntime {
             Some(path) => path,
             None => current.as_ref().and_then(|value| value.change_path),
         };
+        let independent_lines = draft
+            .independent_lines
+            .unwrap_or_else(|| {
+                current
+                    .as_ref()
+                    .is_some_and(|value| value.independent_lines.is_some())
+            })
+            .then(|| match &current {
+                Some(current) => current.independent_lines_with(&milestones, updated_at_epoch_ms),
+                None => PlaybookIndependentLines::from(updated_at_epoch_ms),
+            });
         if max_step_entries
             .is_some_and(|max| !(1..=termloop_domain::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
         {
@@ -381,6 +396,7 @@ impl CoreRuntime {
                 || value.watches != watches
                 || value.max_step_entries != max_step_entries
                 || value.change_path != change_path
+                || value.independent_lines != independent_lines
                 || value.active_pipeline_name != draft.active_pipeline_name
                 || value.milestones != milestones
                 || value.saved_pipelines != saved_pipelines
@@ -413,13 +429,20 @@ impl CoreRuntime {
             watches,
             max_step_entries,
             change_path,
+            independent_lines,
         };
         // Named before the document's own bounds, which could only say that
         // something about it is wrong. Kept pipelines are checked too: one
         // that cannot be walked would only break once it is switched to.
         if let Some(problem) = std::iter::once(&configuration.milestones)
             .chain(configuration.saved_pipelines.iter().map(|p| &p.milestones))
-            .find_map(|milestones| termloop_domain::playbook_exit_problem(milestones))
+            .find_map(|milestones| {
+                if configuration.independent_lines.is_some() {
+                    termloop_domain::playbook_lines_problem(milestones)
+                } else {
+                    termloop_domain::playbook_exit_problem(milestones)
+                }
+            })
         {
             return Err(CoreError::PlaybookExitInvalid(problem));
         }
@@ -461,19 +484,20 @@ impl CoreRuntime {
                 )
             })
             .unwrap_or_default();
+        let (route_updates, progress_removals) = current
+            .as_ref()
+            .map(|current| self.routes_after_update(current, &configuration))
+            .unwrap_or_default();
         let progress_inserts = current
             .as_ref()
             .map(|current| {
                 self.passes_for_steps_added_behind_tasks(
                     current,
-                    &configuration.milestones,
+                    &configuration,
+                    &route_updates,
                     updated_at_epoch_ms,
                 )
             })
-            .unwrap_or_default();
-        let (route_updates, progress_removals) = current
-            .as_ref()
-            .map(|current| self.routes_after_update(current, &configuration.milestones))
             .unwrap_or_default();
         let progress_updates = progress_updates
             .into_iter()
@@ -528,12 +552,17 @@ impl CoreRuntime {
     /// that has started the pipeline, and every new step counts as passed for
     /// a Task that had finished it. A Task that has not passed any step yet is
     /// asked new steps normally, and the user can still move a Task back.
+    ///
+    /// Independent lines each say this for themselves, and a line that is new
+    /// has nothing behind a Task yet. `routes` are the paths this save gives.
     fn passes_for_steps_added_behind_tasks(
         &self,
         current: &PlaybookConfiguration,
-        next_milestones: &[PlaybookMilestone],
+        next: &PlaybookConfiguration,
+        routes: &[PlaybookTaskRoute],
         decided_at_epoch_ms: u64,
     ) -> Vec<PlaybookStepProgress> {
+        let next_milestones = &next.milestones;
         let same_step = |left: &PlaybookMilestone, right: &PlaybookMilestone| {
             left.id == right.id && left.routine_id == right.routine_id
         };
@@ -541,47 +570,85 @@ impl CoreRuntime {
             .iter()
             .enumerate()
             .filter(|(_, next)| !current.milestones.iter().any(|old| same_step(old, next)))
+            .filter(|(index, _)| {
+                next.independent_lines.is_none()
+                    || next.lines().iter().any(|line| {
+                        line.contains(*index)
+                            && (!line.starts_on_branch
+                                || current
+                                    .milestones
+                                    .iter()
+                                    .any(|old| same_step(old, &next_milestones[line.start])))
+                    })
+            })
             .collect::<Vec<_>>();
         if added.is_empty() {
             return Vec::new();
         }
-        let mut answers_by_task: HashMap<&str, Vec<&PlaybookStepProgress>> = HashMap::new();
-        for answer in self.store.playbook_step_progress() {
-            answers_by_task
-                .entry(answer.task_id.as_str())
-                .or_default()
-                .push(answer);
-        }
+        // Independent lines are compared one by one; every other save looks at
+        // the one chain.
+        let by_line = current.independent_lines.is_some() && next.independent_lines.is_some();
+        let has_path = |task_id: &str, line_start: Option<&str>| {
+            // A Task with a path of its own never walks by order.
+            self.store
+                .playbook_line_route(task_id, line_start)
+                .is_some()
+                || routes.iter().any(|route| {
+                    route.task_id == task_id
+                        && (!by_line || route.line_start.as_deref() == line_start)
+                })
+        };
         let mut inserts = Vec::new();
-        for task in self.store.tasks().iter().filter(|task| {
-            task.project_id == current.project_id
-                && task.status == termloop_domain::TaskStatus::Open
-                && task.archived_at_epoch_ms.is_none()
-                // A Task with a path of its own never walks by order.
-                && self.store.playbook_task_route(&task.id).is_none()
-        }) {
-            let answers = answers_by_task
-                .get(task.id.as_str())
-                .map(Vec::as_slice)
-                .unwrap_or_default();
+        for standing in self.pipeline_standings(current) {
+            let task = standing.task;
+            let (old_steps, range) = if by_line {
+                let key = standing.line.key(&current.milestones);
+                let Some(line) = next
+                    .lines()
+                    .into_iter()
+                    .find(|line| line.key(next_milestones) == key)
+                else {
+                    continue;
+                };
+                (standing.line.start..standing.line.end, line.start..line.end)
+            } else if standing.line.start == 0 {
+                (0..current.milestones.len(), 0..next_milestones.len())
+            } else {
+                continue;
+            };
+            let line_start = by_line
+                .then(|| standing.line.key(&current.milestones))
+                .flatten();
+            if has_path(&task.id, line_start) {
+                continue;
+            }
             // Where the Task stands in the next pipeline: before the first kept
             // step it has not passed. A finished Task stands past every step.
-            let standing_at = match termloop_domain::pipeline_position(&current.milestones, answers)
-            {
-                termloop_domain::PlaybookPosition::Done
-                | termloop_domain::PlaybookPosition::Stopped => next_milestones.len(),
-                termloop_domain::PlaybookPosition::At(0) => continue,
-                termloop_domain::PlaybookPosition::At(index) => {
-                    let Some(at) = current.milestones[index..].iter().find_map(|old| {
-                        next_milestones.iter().position(|next| same_step(old, next))
-                    }) else {
+            let position = if by_line {
+                standing.position
+            } else {
+                termloop_domain::pipeline_position(&current.milestones, &standing.answers)
+            };
+            let standing_at = match position {
+                PlaybookPosition::Done | PlaybookPosition::Stopped => range.end,
+                PlaybookPosition::At(index) if index == old_steps.start => continue,
+                PlaybookPosition::At(index) => {
+                    let Some(at) =
+                        current.milestones[index..old_steps.end]
+                            .iter()
+                            .find_map(|old| {
+                                next_milestones[range.clone()]
+                                    .iter()
+                                    .position(|next| same_step(old, next))
+                            })
+                    else {
                         continue;
                     };
-                    at
+                    range.start + at
                 }
             };
             for (index, milestone) in &added {
-                if *index < standing_at {
+                if range.start <= *index && *index < standing_at {
                     inserts.push(PlaybookStepProgress {
                         reviewed_head_oid: None,
                         hand_decision: None,
@@ -736,6 +803,29 @@ impl CoreRuntime {
         if let Some(runtime) = runtime.as_object_mut() {
             runtime.remove("taskRoutes");
             runtime.remove("actionRuns");
+        }
+        // Whoever decides about a step needs every Task that stands there, in
+        // whatever line; the lines themselves would grow the result again.
+        let lines = runtime
+            .as_object_mut()
+            .and_then(|runtime| runtime.remove("taskLines"));
+        for task in lines.iter().flat_map(|lines| lines.as_array()).flatten() {
+            let here = task["lines"].as_array().into_iter().flatten();
+            for step_id in here
+                .filter(|line| line["state"] == "at")
+                .map(|line| &line["milestoneId"])
+            {
+                let step = runtime["steps"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                    .find(|step| step["milestoneId"] == *step_id);
+                if let Some(waiting) = step.and_then(|step| step["waitingTaskIds"].as_array_mut())
+                    && !waiting.contains(&task["taskId"])
+                {
+                    waiting.push(task["taskId"].clone());
+                }
+            }
         }
         let mut detailed = detail_milestone_ids.iter().cloned().collect::<HashSet<_>>();
         for step in runtime["steps"].as_array_mut().into_iter().flatten() {
@@ -1197,6 +1287,9 @@ fn playbook_projection(
     }
     if let Some(path) = configuration.change_path {
         projected["changePath"] = json!(path);
+    }
+    if configuration.independent_lines.is_some() {
+        projected["independentLines"] = json!(true);
     }
     Ok(projected)
 }

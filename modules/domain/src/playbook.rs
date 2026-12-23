@@ -435,6 +435,10 @@ pub struct PlaybookConfiguration {
     /// not said, and behaves as a Playbook always did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change_path: Option<PlaybookChangePath>,
+    /// Set while each branch the change reaches starts a line of steps of its
+    /// own. `None` walks all steps as one chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub independent_lines: Option<crate::PlaybookIndependentLines>,
     pub updated_at_epoch_ms: u64,
 }
 
@@ -814,6 +818,10 @@ impl PlaybookConfiguration {
             && self
                 .max_step_entries
                 .is_none_or(|max| (1..=crate::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
+            && self
+                .independent_lines
+                .as_ref()
+                .is_none_or(|lines| lines.added.len() <= PLAYBOOK_MILESTONES_MAX)
     }
 
     /// The last branch a step before `step_id` waits for the change to be on:
@@ -952,6 +960,7 @@ mod tests {
             watches: Vec::new(),
             max_step_entries: None,
             change_path: None,
+            independent_lines: None,
         }
     }
 

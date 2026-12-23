@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::CoreError;
+use crate::{CoreError, CoreRuntime};
 use termloop_domain::{
     TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_PR_REVIEWER_ID, TeamAgentPermission,
 };
@@ -49,8 +49,20 @@ struct TemplateParams {
     tracked_branches: Vec<String>,
 }
 
-/// `playbook.template`: pure, reads and writes nothing.
-pub(crate) fn playbook_template(params: Value) -> Result<Value, CoreError> {
+impl CoreRuntime {
+    /// `playbook.template` as this server gives it: the one that serves the
+    /// dashboard shows independent lines, so a new workflow starts with them.
+    pub(crate) fn playbook_template(&self, params: Value) -> Result<Value, CoreError> {
+        let mut document = playbook_template(params)?;
+        if self.store.keeps_run_history() {
+            document["independentLines"] = json!(true);
+        }
+        Ok(document)
+    }
+}
+
+/// Pure, reads and writes nothing.
+fn playbook_template(params: Value) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<TemplateParams>(params)
         .map_err(|_| CoreError::InvalidParams("playbook.template".into()))?;
     build_playbook_template(params.template, &params.tracked_branches)
@@ -448,6 +460,15 @@ mod tests {
                 "trackedBranches": ["development", "master"],
             }))
             .unwrap();
+            // Only the server that shows lines hands them out.
+            let params =
+                json!({"template": template, "trackedBranches": ["development", "master"]});
+            let served = runtime.playbook_template(params.clone()).unwrap();
+            assert!(served.get("independentLines").is_none());
+            runtime.keep_run_history(true);
+            let served = runtime.playbook_template(params).unwrap();
+            assert_eq!(served["independentLines"], true);
+            document["independentLines"] = json!(true);
             let watched = document["milestones"][1]["keepWatching"].clone();
             document.as_object_mut().unwrap().remove("neededAgents");
             document["projectId"] = project["id"].clone();

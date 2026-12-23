@@ -212,12 +212,18 @@ impl CoreRuntime {
         completed_at_epoch_ms: u64,
     ) -> Result<(), CoreError> {
         let target = &playbook.milestones[send.target_index];
-        let position = self
-            .task_playbook_position(send.task_id)
-            .map(|(position, _)| position)
+        // Only the line of the two steps is walked again.
+        let standing = self
+            .task_line_of_step(send.task_id, &target.id)
+            .filter(|standing| {
+                !standing
+                    .line
+                    .leaves_out(&playbook.milestones, send.answering_milestone_id)
+            })
             .ok_or(CoreError::TrackerReportStale)?;
+        let line = standing.line;
         let route = self
-            .walking_route(playbook, send.task_id, position)
+            .walking_route(playbook, &line, send.task_id, standing.position)
             .map(|route| route.sent_back(send.answering_milestone_id, &target.id));
         let mut answers = self
             .store
@@ -225,16 +231,17 @@ impl CoreRuntime {
             .iter()
             .filter(|answer| {
                 answer.task_id == send.task_id
-                    && match &route {
-                        Some(route) => route
-                            .steps_before(&target.id)
-                            .any(|id| id == answer.milestone_id),
-                        None => playbook
-                            .milestones
-                            .iter()
-                            .position(|milestone| milestone.id == answer.milestone_id)
-                            .is_some_and(|index| index < send.target_index),
-                    }
+                    && (line.leaves_out(&playbook.milestones, &answer.milestone_id)
+                        || match &route {
+                            Some(route) => route
+                                .steps_before(&target.id)
+                                .any(|id| id == answer.milestone_id),
+                            None => playbook
+                                .milestones
+                                .iter()
+                                .position(|milestone| milestone.id == answer.milestone_id)
+                                .is_some_and(|index| index < send.target_index),
+                        })
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -277,8 +284,11 @@ impl CoreRuntime {
             .map_err(crate::store_error)?;
         // The Task now stands at the target, which has no answer yet, so no
         // request held for any of its steps still applies.
-        self.pending_playbook_steward_requests
-            .release_task(send.task_id, None);
+        self.pending_playbook_steward_requests.release_steps(
+            send.task_id,
+            line.steps(&playbook.milestones),
+            None,
+        );
         self.finish_steward_step_check(capability, completed_at_epoch_ms, &configuration);
         self.settle_agent_step_report(
             send.task_id,
@@ -318,14 +328,17 @@ impl CoreRuntime {
             .milestones
             .iter()
             .position(|milestone| milestone.id == step_id)?;
-        let earlier: Vec<&termloop_domain::PlaybookMilestone> =
-            match self.store.playbook_task_route(&task_id) {
-                Some(route) => route
-                    .steps_before(&step_id)
-                    .filter_map(|id| playbook.milestones.iter().find(|step| step.id == id))
-                    .collect(),
-                None => playbook.milestones[..index].iter().collect(),
-            };
+        let line = playbook.line_of(&step_id)?;
+        let earlier: Vec<&termloop_domain::PlaybookMilestone> = match self
+            .store
+            .playbook_line_route(&task_id, line.key(&playbook.milestones))
+        {
+            Some(route) => route
+                .steps_before(&step_id)
+                .filter_map(|id| playbook.milestones.iter().find(|step| step.id == id))
+                .collect(),
+            None => playbook.milestones[line.start..index].iter().collect(),
+        };
         let watched = earlier
             .into_iter()
             .rev()
@@ -406,7 +419,11 @@ impl CoreRuntime {
         };
         let step_index = index_of(&step_id).ok_or(CoreError::TrackerReportStale)?;
         // On a path through exits an earlier step may come later in order.
-        let has_route = self.store.playbook_task_route(task_id).is_some();
+        let has_route = playbook.line_of(&step_id).is_some_and(|line| {
+            self.store
+                .playbook_line_route(task_id, line.key(&playbook.milestones))
+                .is_some()
+        });
         let target_index = index_of(watched_milestone_id)
             .filter(|index| has_route || *index < step_index)
             .ok_or(CoreError::TrackerReportStale)?;

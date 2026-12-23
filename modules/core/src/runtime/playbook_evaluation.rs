@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use termloop_agents::{AgentObservation, AgentState};
 
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
+use crate::companion_integrations::tracker_runtime::pull_request_nudge::NUDGE_DEBOUNCE_MS;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
@@ -152,9 +153,7 @@ impl CoreRuntime {
             .filter(|((routine, task_id), wait)| {
                 routine == routine_id
                     && !self.step_task_is_checked(routine_id, task_id)
-                    && self
-                        .playbook_step_assignment_for_task(routine_id, task_id)
-                        .is_some()
+                    && self.askable_step_assignment(routine_id, task_id).is_some()
                     && self
                         .store
                         .tracker_configurations()
@@ -350,13 +349,12 @@ impl CoreRuntime {
         ) {
             return;
         }
-        let mut released = false;
-        for routine in routines {
-            released |= self.release_step_retry_floor(&routine, task_id);
-        }
-        if released {
-            self.nudge_playbook_steps(&[task_id.to_owned()], now);
-        }
+        let released = routines
+            .into_iter()
+            .filter(|routine| self.release_step_retry_floor(routine, task_id))
+            .map(|routine| (routine, task_id.to_owned()))
+            .collect::<Vec<_>>();
+        self.nudge_steps_after(&released, now, NUDGE_DEBOUNCE_MS);
     }
 
     /// Observed working time and last contribution of one current Task Agent,

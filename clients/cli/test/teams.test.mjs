@@ -512,6 +512,32 @@ test("playbook show, apply and runtime know a step's exits", async () => {
   assert.match(runtime.human, /Stopped, needs a person: Fix login \(t1\) at PR review: the step was answered no \(stepAnsweredNo\)/);
 });
 
+test("playbook show, apply and runtime know independent lines", async () => {
+  const [review, merged, verified] = EXAMPLE_PLAYBOOK.milestones;
+  const independent = { ...EXAMPLE_PLAYBOOK, independentLines: true };
+  assert.equal(playbookDocumentFrom(JSON.stringify(independent)).independentLines, true);
+  assert.equal("independentLines" in playbookDocumentFrom(JSON.stringify(EXAMPLE_PLAYBOOK)), false);
+  assert.match(playbookProblems({ ...independent, independentLines: "yes" }).join("\n"), /independentLines must be true or false/);
+  const playbook = { ...independent, revision: 1 };
+  const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
+  assert.match(shown.human, /Lines: independent/);
+  const runtime = await runTeams(fakeClient({
+    "playbook.get": { playbook, stateRevision: 1 },
+    "playbook.runtime": {
+      processingTaskIds: [], activePipelineName: "PR", evaluation: null, processingTaskId: null, doneTaskIds: [], stateRevision: 1, evaluations: [], steps: [],
+      taskLines: [{ taskId: "t1", lines: [
+        { startMilestoneId: null, state: "stopped", milestoneId: review.id },
+        { startMilestoneId: merged.id, state: "at", milestoneId: verified.id, startedAtEpochMs: 0 },
+        { startMilestoneId: "gone", state: "notFollowed" },
+      ] }],
+    },
+    "task.list": { items: [{ id: "t1", title: "Fix login" }] },
+  }), parseTeamsArgs("playbook-runtime", ["--project", PROJECT]), noFile);
+  assert.match(runtime.human, /Lines: independent\.\n  Fix login \(t1\)\n    Pull request: stopped at .*, needs a person\n/);
+  assert.ok(runtime.human.includes(`    ${merged.title}: at ${verified.title}, started `));
+  assert.match(runtime.human, /    gone: not followed, the change was there before its steps were/);
+});
+
 test("a recorded result stays visible while a later attempt could not run", async () => {
   const client = fakeClient({
     "playbook.get": { playbook: { revision: 1, activePipelineName: "PR", milestones: [{ id: "a", title: "PR review" }], savedPipelines: [] }, stateRevision: 1 },

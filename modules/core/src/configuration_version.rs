@@ -65,6 +65,9 @@ struct PlaybookSnapshot {
     /// Absent in versions that said nothing about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     change_path: Option<termloop_domain::PlaybookChangePath>,
+    /// Absent in versions with one chain of steps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    independent_lines: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -278,6 +281,7 @@ impl TryFrom<LegacyPlaybookSnapshot> for PlaybookSnapshot {
             watches: None,
             max_step_entries: None,
             change_path: None,
+            independent_lines: None,
         })
     }
 }
@@ -713,6 +717,7 @@ impl CoreRuntime {
                         "watches": snapshot.watches,
                         "maxStepEntries": snapshot.max_step_entries,
                         "changePath": snapshot.change_path,
+                        "independentLines": snapshot.independent_lines.unwrap_or(false),
                         "expectedPlaybookRevision": current.map_or(0, |value| value.revision),
                         "expectedRevision": self.store.revision(),
                     }),

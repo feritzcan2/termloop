@@ -748,7 +748,7 @@ impl CoreRuntime {
         let now = termloop_platform::current_epoch_ms();
         for (routine_id, task_id) in waiting {
             self.release_step_retry_floor(&routine_id, &task_id);
-            self.nudge_playbook_steps_after(&[task_id], now, 0);
+            self.nudge_steps_after(&[(routine_id, task_id)], now, 0);
         }
     }
 

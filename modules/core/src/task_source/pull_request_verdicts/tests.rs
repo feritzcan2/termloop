@@ -1458,3 +1458,32 @@ fn a_stop_leaves_no_status_pending() {
     );
     assert!(Fixture::last_comment(&host).contains("needs a person"));
 }
+
+#[test]
+fn turning_independent_lines_on_publishes_nothing_by_itself() {
+    let turn_on = |fixture: &mut Fixture| {
+        let mut playbook = fixture
+            .runtime
+            .store
+            .playbook_for_project(&fixture.project_id)
+            .unwrap()
+            .clone();
+        playbook.revision += 1;
+        playbook.independent_lines = Some(termloop_domain::PlaybookIndependentLines::from(NOW));
+        let revision = fixture.runtime.state_revision();
+        fixture
+            .runtime
+            .store
+            .set_playbook_configuration(&fixture.runtime.write_authority, playbook, revision)
+            .unwrap();
+    };
+    for publish in [false, true] {
+        let mut fixture = Fixture::new(publish);
+        fixture.agent_verdict(PlaybookStepVerdict::Passed, "Reviewed.", NOW);
+        assert_eq!(fixture.pass(&FakeHost::default(), NOW + 10) > 0, publish);
+        turn_on(&mut fixture);
+        let host = FakeHost::default();
+        assert_eq!(fixture.pass(&host, NOW + 100_000), 0);
+        assert!(host.calls().is_empty());
+    }
+}

@@ -8,7 +8,7 @@ use super::*;
 
 pub(super) const WORKFLOW_ASSISTANT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.workflow-assistant",
-    version: 7,
+    version: 8,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.workflow-assistant.md"),
 };
 

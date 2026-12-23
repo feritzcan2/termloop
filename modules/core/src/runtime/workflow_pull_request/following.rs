@@ -11,32 +11,58 @@ impl CoreRuntime {
     /// A change that waited is asked again at once when what it waited for
     /// changed its commit, else when its step is due.
     pub(super) fn go_on_after_pull_request(&mut self, task_id: &str, now: u64) {
-        if self.held_by_pull_request(task_id).is_some() {
+        let standings = self.task_line_standings(task_id);
+        let going_on = standings
+            .iter()
+            .filter(|standing| standing.asks)
+            .filter_map(|standing| self.step_at(standing))
+            .filter(|step| step.gate == termloop_domain::PlaybookGateKind::Automatic)
+            .filter(|step| self.held_by_pull_request(task_id, step).is_none())
+            .map(|step| {
+                (
+                    step.routine_id.clone(),
+                    self.waited_for_a_merge(task_id, step),
+                )
+            })
+            .collect::<Vec<_>>();
+        if going_on.is_empty() {
             return;
         }
-        let Some((routine_id, _)) = self.playbook_automatic_step_for_task(task_id) else {
-            return;
-        };
-        let landed = self.store.playbook_action_runs().iter().any(|run| {
-            run.task_id == task_id
-                && run.waits
-                && run
-                    .pull_request
-                    .as_ref()
-                    .is_some_and(|opened| opened.state == PlaybookActionPullRequestState::Merged)
-        });
-        if landed {
+        for (routine_id, _) in going_on.into_iter().filter(|(_, landed)| *landed) {
             self.release_step_retry_floor(&routine_id, task_id);
             self.forget_answered_steps(&[task_id.to_owned()]);
-            self.nudge_playbook_steps_after(&[task_id.to_owned()], now, 0);
+            self.nudge_steps_after(&[(routine_id, task_id.to_owned())], now, 0);
         }
         self.initialize_routine_schedules();
     }
 
-    /// The run whose pull request the Task waits for at its step, so that the
+    /// Whether a pull request that `step`'s line waited for merged.
+    fn waited_for_a_merge(&self, task_id: &str, step: &PlaybookMilestone) -> bool {
+        let playbook = self
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == task_id)
+            .and_then(|task| self.store.playbook_for_project(&task.project_id));
+        self.store.playbook_action_runs().iter().any(|run| {
+            run.task_id == task_id
+                && run.waits
+                && playbook.is_none_or(|playbook| playbook.same_line(&run.milestone_id, &step.id))
+                && run
+                    .pull_request
+                    .as_ref()
+                    .is_some_and(|opened| opened.state == PlaybookActionPullRequestState::Merged)
+        })
+    }
+
+    /// The run whose pull request the Task waits for at `step`, so that the
     /// step is not asked by itself. A person who moves the Task, or asks its
     /// step now, does not wait.
-    pub(crate) fn held_by_pull_request(&self, task_id: &str) -> Option<&PlaybookActionRun> {
+    pub(crate) fn held_by_pull_request(
+        &self,
+        task_id: &str,
+        step: &PlaybookMilestone,
+    ) -> Option<&PlaybookActionRun> {
         let mut waiting = self
             .store
             .playbook_action_runs()
@@ -44,7 +70,6 @@ impl CoreRuntime {
             .filter(|run| run.waits && run.task_id == task_id)
             .peekable();
         waiting.peek()?;
-        let step = self.step_of_task(task_id)?;
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let playbook = self.store.playbook_for_project(&task.project_id)?;
         let head = self.pull_request_task_head_oid(task_id);
@@ -52,6 +77,7 @@ impl CoreRuntime {
             head.is_none_or(|head| head == run.head_commit)
                 && !self.was_moved_by_hand_since(run)
                 && workflow_still_waits(playbook, run)
+                && playbook.same_line(&run.milestone_id, &step.id)
                 && holds(run, step)
         })
     }
@@ -295,7 +321,8 @@ impl CoreRuntime {
     ) {
         row["waits"] = json!(run.waits);
         if self
-            .held_by_pull_request(&run.task_id)
+            .step_of_task(&run.task_id, &run.milestone_id)
+            .and_then(|step| self.held_by_pull_request(&run.task_id, step))
             .is_some_and(|held| held.id == run.id)
         {
             row["holds"] = json!(true);

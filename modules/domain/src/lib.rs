@@ -165,6 +165,7 @@ mod playbook_check;
 mod playbook_evaluation;
 mod playbook_exits;
 mod playbook_job;
+mod playbook_lines;
 mod playbook_waiting;
 mod playbook_watching;
 pub use playbook_check::{
@@ -188,6 +189,10 @@ pub use playbook_exits::{
 pub use playbook_job::{
     PLAYBOOK_JOB_INSTRUCTIONS_MAX_BYTES, PlaybookJob, PlaybookJobContent, PlaybookStepFixerJob,
     valid_playbook_job_instructions,
+};
+pub use playbook_lines::{
+    PlaybookIndependentLines, PlaybookLine, PlaybookLineAdded, PlaybookWalkedLine,
+    playbook_independent_lines, playbook_lines_problem, route_without_lines,
 };
 pub use playbook_waiting::{
     PLAYBOOK_ON_ENTER_DELAY_MAX_SECONDS, PLAYBOOK_ON_ENTER_INSTRUCTION_MAX_BYTES,

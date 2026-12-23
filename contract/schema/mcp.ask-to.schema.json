@@ -3259,6 +3259,10 @@
                     { "type": "null" }
                   ]
                 },
+                "independentLines": {
+                  "description": "True: the pull request and every branch the change reaches each start a line of steps of their own, and none waits for another. Left out: stays.",
+                  "type": "boolean"
+                },
                 "steps": {
                   "description": "Every step of the changed workflow, in order. A step you leave out is removed. For an existing id only the fields you give change; the others stay.",
                   "type": "array",

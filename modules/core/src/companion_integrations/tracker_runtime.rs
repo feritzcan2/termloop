@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod agent_step_report;
-mod pull_request_nudge;
+pub(crate) mod pull_request_nudge;
 mod report;
 mod run_now;
 mod step_claims;

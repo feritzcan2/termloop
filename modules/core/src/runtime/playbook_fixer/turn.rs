@@ -27,6 +27,7 @@ impl CoreRuntime {
     ) -> bool {
         if self.fixer_milestone(project_id, milestone_id).is_none()
             || !self.task_is_pull_request_import(task_id)
+            || !self.fixer_may_push_for(task_id, milestone_id)
         {
             return false;
         }
@@ -48,5 +49,12 @@ impl CoreRuntime {
             < self
                 .effective_run_environment(project_id)
                 .effective_fixer_attempts_max()
+    }
+
+    /// With independent lines a branch's own steps are asked while a fixer has
+    /// nothing to push to: only an open pull request takes a commit.
+    pub(crate) fn fixer_may_push_for(&self, task_id: &str, milestone_id: &str) -> bool {
+        self.task_line_of_step(task_id, milestone_id)
+            .is_some_and(|standing| standing.asks && !standing.line.starts_on_branch)
     }
 }

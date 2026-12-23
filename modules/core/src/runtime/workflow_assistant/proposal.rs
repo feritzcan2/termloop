@@ -68,6 +68,8 @@ struct WorkflowDraft {
     max_step_entries: Option<Option<u32>>,
     #[serde(default, deserialize_with = "present_value")]
     change_path: Option<Option<PlaybookChangePath>>,
+    #[serde(default)]
+    independent_lines: Option<bool>,
     steps: Vec<StepDraft>,
 }
 
@@ -143,6 +145,9 @@ struct ProposedWorkflow {
     max_step_entries: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     change_path: Option<PlaybookChangePath>,
+    /// Absent in proposals kept before lines existed, and for one chain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    independent_lines: bool,
     steps: Vec<PlaybookMilestoneDraft>,
 }
 
@@ -315,6 +320,11 @@ impl CoreRuntime {
             current.as_ref().and_then(|current| current.change_path),
             draft.change_path,
         )?;
+        let independent_lines = draft.independent_lines.unwrap_or_else(|| {
+            current
+                .as_ref()
+                .is_some_and(|current| current.independent_lines)
+        });
         let steps = draft
             .steps
             .into_iter()
@@ -341,6 +351,7 @@ impl CoreRuntime {
             name,
             max_step_entries,
             change_path,
+            independent_lines,
             steps,
         };
         let unchanged = current.is_some_and(|current| json!(current) == json!(proposed));
@@ -400,6 +411,7 @@ impl CoreRuntime {
                 .and_then(|max| u32::try_from(max).ok()),
             change_path: serde_json::from_value(value["changePath"].take())
                 .map_err(|error| error.to_string())?,
+            independent_lines: value["independentLines"] == true,
             steps: serde_json::from_value(steps).map_err(|error| error.to_string())?,
         }))
     }
@@ -495,6 +507,7 @@ impl CoreRuntime {
                 "savedPipelines": if saved.is_null() { json!([]) } else { saved },
                 "maxStepEntries": workflow.max_step_entries,
                 "changePath": workflow.change_path,
+                "independentLines": workflow.independent_lines,
                 "expectedPlaybookRevision": current["revision"].as_u64().unwrap_or(0),
                 "expectedRevision": self.store.revision(),
             }),
@@ -696,6 +709,7 @@ impl CoreRuntime {
         Ok(json!({
             "conversation": messages,
             "workflow": self.current_workflow(project_id).map_err(CoreError::Store)?,
+            "lines": self.workflow_lines_reading(project_id),
             "jobs": jobs,
             "teamAgents": team_agents,
             "allowedOutsideTools": self.store.outside_tools().allowed,
@@ -712,6 +726,39 @@ impl CoreRuntime {
                 .change_history_reading(project_id, termloop_platform::current_epoch_ms()),
             "lastProposal": last_proposal,
         }))
+    }
+}
+
+impl CoreRuntime {
+    /// The independent lines as the agent has to think of them: what starts
+    /// each and which steps it holds. `null` while there is one chain.
+    fn workflow_lines_reading(&self, project_id: &str) -> Value {
+        let Some(playbook) = self
+            .store
+            .playbook_for_project(project_id)
+            .filter(|playbook| playbook.independent_lines.is_some())
+        else {
+            return Value::Null;
+        };
+        playbook
+            .lines()
+            .iter()
+            .map(|line| {
+                let steps = line.steps(&playbook.milestones);
+                let branch = steps
+                    .first()
+                    .filter(|_| line.starts_on_branch)
+                    .and_then(|step| step.deterministic_check.as_ref())
+                    .and_then(|check| check.base_branch.as_deref());
+                json!({
+                    "startsWhen": match branch {
+                        Some(branch) => format!("the change reaches {branch}"),
+                        None => "the pull request opens".into(),
+                    },
+                    "stepIds": steps.iter().map(|step| &step.id).collect::<Vec<_>>(),
+                })
+            })
+            .collect()
     }
 }
 

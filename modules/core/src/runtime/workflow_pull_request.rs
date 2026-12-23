@@ -25,7 +25,7 @@ use termloop_domain::{
     PULL_REQUEST_ACTIONS_PER_SERVER_AT_ONCE, PULL_REQUEST_ACTIONS_PERIOD_MS,
     PlaybookActionPullRequest, PlaybookActionPullRequestState, PlaybookActionReason,
     PlaybookActionRun, PlaybookActionState, PlaybookActionWork, PlaybookDecisionActor,
-    PlaybookDeterministicCheckKind, PlaybookMilestone, PlaybookPosition, PlaybookPullRequestAction,
+    PlaybookDeterministicCheckKind, PlaybookMilestone, PlaybookPullRequestAction,
     PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer, TeamAgentPermission,
     github_pull_request_repository, is_workflow_branch, outside_action_message,
     valid_agent_work_title,
@@ -361,25 +361,34 @@ impl CoreRuntime {
         run.is_fix()
             && (self.was_moved_by_hand_since(run)
                 || self
-                    .step_of_task(&run.task_id)
+                    .step_of_task(&run.task_id, &run.milestone_id)
                     .is_none_or(|step| step.id != run.milestone_id))
     }
 
     fn was_moved_by_hand_since(&self, run: &PlaybookActionRun) -> bool {
         self.store
             .playbook_manual_move(&run.task_id)
-            .is_some_and(|moved| moved.moved_at_epoch_ms > run.created_at_epoch_ms)
+            .is_some_and(|moved| {
+                moved.moved_at_epoch_ms > run.created_at_epoch_ms
+                    && self
+                        .store
+                        .playbook_for_project(&run.project_id)
+                        .and_then(|playbook| playbook.line_of(&run.milestone_id))
+                        .is_none_or(|line| {
+                            // One in another line says nothing about this one.
+                            let within = |count: u32| {
+                                usize::try_from(count)
+                                    .is_ok_and(|count| (line.start..=line.end).contains(&count))
+                            };
+                            within(moved.from_passed_milestone_count)
+                                && within(moved.to_passed_milestone_count)
+                        })
+            })
     }
 
-    fn step_of_task(&self, task_id: &str) -> Option<&PlaybookMilestone> {
-        let (PlaybookPosition::At(index), _) = self.task_playbook_position(task_id)? else {
-            return None;
-        };
-        let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
-        self.store
-            .playbook_for_project(&task.project_id)?
-            .milestones
-            .get(index)
+    /// The step the Task stands at in the line of `milestone_id`.
+    fn step_of_task(&self, task_id: &str, milestone_id: &str) -> Option<&PlaybookMilestone> {
+        self.step_at(&self.task_line_of_step(task_id, milestone_id)?)
     }
 
     /// Records that it starts, with the work it asks for. Nothing starts when

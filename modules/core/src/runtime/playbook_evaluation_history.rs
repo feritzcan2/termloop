@@ -115,14 +115,19 @@ impl CoreRuntime {
         // An exit is told by the check that took it. The last one is told on its
         // own when no check did: TermLoop's own read, a trusted Agent report,
         // or a no that first waited for the step's fixer.
-        if let Some(exit) = self
+        for exit in self
             .store
-            .playbook_task_route(&task_id)
-            .and_then(|route| route.last_exit.as_ref())
-            && !evaluations
+            .playbook_task_routes()
+            .iter()
+            .filter(|route| route.task_id == task_id)
+            .filter_map(|route| route.last_exit.as_ref())
+        {
+            if evaluations
                 .iter()
                 .any(|record| record.exit_taken.as_ref() == Some(exit))
-        {
+            {
+                continue;
+            }
             entries.push((
                 exit.taken_at_epoch_ms,
                 json!({
