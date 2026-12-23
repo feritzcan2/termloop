@@ -13,7 +13,7 @@ mod playbook_evaluation;
 mod playbook_fixer;
 mod profiles;
 mod workflow_assistant;
-pub use agent_work::{AgentWorkContext, agent_work_headless};
+pub use agent_work::{AgentWorkAnswer, AgentWorkContext, agent_work_headless};
 pub use ci_results::{
     PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
     PLAYBOOK_EVALUATOR_CI_LOG_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOGS_TOTAL_MAX_BYTES,
@@ -354,10 +354,13 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
+        workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
         outside_action::OUTSIDE_ACTION_TEMPLATE,
         outside_action::OUTSIDE_TOOL_READING_TEMPLATE,
         agent_work::AGENT_WORK_TEMPLATE,
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
+        agent_work::AGENT_WORK_WORKFLOW_TEMPLATE,
+        agent_work::AGENT_WORK_CAUSE_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,

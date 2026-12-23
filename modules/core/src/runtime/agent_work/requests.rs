@@ -1,6 +1,8 @@
 //! Asking for work, cancelling it, and what the clients and the pull request
 //! import read of the requests.
 
+use termloop_domain::PlaybookActionPullRequestState;
+
 use super::*;
 
 impl CoreRuntime {
@@ -14,6 +16,10 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         let params: StartParams = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("agent work".into()))?;
+        // Only an answered step is one.
+        if params.source == AgentWorkSource::Workflow {
+            return Err(CoreError::InvalidParams("source".into()));
+        }
         let title = params.title.trim().to_owned();
         let instructions = params.instructions.replace("\r\n", "\n");
         if !valid_agent_work_title(&title) {
@@ -55,6 +61,8 @@ impl CoreRuntime {
             failure: None,
             detail: None,
             commands: None,
+            origin: None,
+            finding: None,
         };
         if let Some(known) = self
             .store
@@ -171,7 +179,7 @@ impl CoreRuntime {
         }))
     }
 
-    pub(super) fn agent_work_record(&self, work_id: &str) -> Option<&AgentWorkRecord> {
+    pub(crate) fn agent_work_record(&self, work_id: &str) -> Option<&AgentWorkRecord> {
         self.store
             .agent_work()
             .iter()
@@ -181,9 +189,19 @@ impl CoreRuntime {
     pub(super) fn project_agent_work(&self, work: &AgentWorkRecord) -> Value {
         let mut row = json!(work);
         if let Some(fields) = row.as_object_mut() {
-            for private in ["requestId", "repository", "baseCommit"] {
+            for private in ["requestId", "repository", "baseCommit", "origin"] {
                 fields.remove(private);
             }
+        }
+        if let Some(origin) = &work.origin {
+            // An admin's words, and whoever may read the workflow finds them
+            // there.
+            row["instructions"] = json!("What the workflow's step says.");
+            row["workflow"] = json!({
+                "milestoneTitle": origin.milestone_title,
+                "answer": origin.answer,
+                "pullRequestNumber": origin.pull_request_number,
+            });
         }
         if work.state == AgentWorkState::Queued
             && let Some(wait) = self.agent_work.waits.get(&work.id)
@@ -205,35 +223,52 @@ impl CoreRuntime {
         row
     }
 
-    /// The Task the pull request of `work` was imported as.
-    pub(super) fn task_of_agent_work(&self, work: &AgentWorkRecord) -> Option<&str> {
-        let number = work.pull_request_number?.to_string();
-        let repository = work.repository.as_deref()?;
-        self.store
-            .issue_links()
-            .iter()
-            .filter(|link| {
-                link.provider == IssueLinkProvider::PullRequest
-                    && link.external_id.as_deref() == Some(&number)
-                    && link
-                        .url
-                        .as_deref()
-                        .and_then(github_pull_request_repository)
-                        .is_some_and(|found| found.eq_ignore_ascii_case(repository))
-            })
-            .map(|link| link.task_id.as_str())
-            .find(|task_id| {
-                self.store
-                    .tasks()
-                    .iter()
-                    .any(|task| task.id == *task_id && task.project_id == work.project_id)
-            })
+    pub(crate) fn agent_work_wait_reason(&self, work_id: &str) -> Option<&'static str> {
+        self.agent_work.waits.get(work_id).map(|wait| wait.reason)
     }
 
-    /// Whether `team_agent_id` wrote the pull request this Task follows.
+    /// Stops work nobody needs any more, unless it is over or being pushed.
+    pub(crate) fn stop_agent_work(&mut self, work_id: &str) -> bool {
+        let Some(project_id) = self
+            .agent_work_record(work_id)
+            .map(|work| work.project_id.clone())
+        else {
+            return false;
+        };
+        self.cancel_agent_work(json!({"projectId": project_id, "id": work_id}))
+            .is_ok_and(|answer| answer["cancelled"] == true)
+    }
+
+    /// The Task the pull request of `work` was imported as.
+    pub(super) fn task_of_agent_work(&self, work: &AgentWorkRecord) -> Option<&str> {
+        self.task_of_pull_request(
+            Some(&work.project_id),
+            work.repository.as_deref()?,
+            work.pull_request_number?,
+        )
+    }
+
+    /// Whether `team_agent_id` wrote the pull request this Task follows, or
+    /// one it waited for and that its steps are now asked about.
     pub(crate) fn wrote_pull_request_of(&self, team_agent_id: &str, task_id: &str) -> bool {
         self.store.agent_work().iter().any(|work| {
-            work.team_agent_id == team_agent_id && self.task_of_agent_work(work) == Some(task_id)
+            work.team_agent_id == team_agent_id
+                && (self.task_of_agent_work(work) == Some(task_id)
+                    || self.waited_for_work(task_id, work))
+        })
+    }
+
+    fn waited_for_work(&self, task_id: &str, work: &AgentWorkRecord) -> bool {
+        let (Some(repository), Some(number)) = (&work.repository, work.pull_request_number) else {
+            return false;
+        };
+        self.store.playbook_action_runs().iter().any(|run| {
+            run.waits
+                && run.task_id == task_id
+                && run.pull_request.as_ref().is_some_and(|opened| {
+                    opened.is(repository, number)
+                        && opened.state == PlaybookActionPullRequestState::Merged
+                })
         })
     }
 

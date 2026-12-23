@@ -1794,6 +1794,9 @@ fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
         finished_at_epoch_ms: None,
         name: None,
         message: None,
+        waits: false,
+        work: None,
+        pull_request: None,
     };
     for id in ["run-1", "run-2"] {
         let revision = store.revision();

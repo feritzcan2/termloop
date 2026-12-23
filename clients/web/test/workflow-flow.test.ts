@@ -240,7 +240,7 @@ describe("the drawing", () => {
     const text = () => { const from = pick(words.length); return words.slice(from, from + 1 + pick(words.length)).join(" "); };
     const some = <T>(most: number, make: () => T) => Array.from({ length: pick(most + 1) }, make);
     const act = (returns = false): LayItem => pick(3) || returns
-      ? { form: "agent", title: text(), lines: some(2, text), tools: some(3, text), returns, back: null, marked: pick(4) === 0 }
+      ? { form: "agent", title: text(), lines: some(2, text), tools: some(3, text), returns, back: returns || pick(3) ? null : "opens a new pull request", marked: pick(4) === 0 }
       : { form: "own", title: text(), lines: some(1, text), tools: [], returns: false, back: pick(3) ? null : "opens a new pull request", marked: pick(4) === 0 };
     const failed: unknown[] = [];
     for (let round = 0; round < 2_000 && failed.length < 5; round += 1) {

@@ -1,6 +1,7 @@
-//! Work a person asks a Team agent for.
+//! Work a person or a workflow asks a Team agent for.
 //!
-//! One operation starts it, whoever calls: the request is recorded and waits
+//! One operation starts it for every person, and `workflow_pull_request.rs`
+//! for a step that was answered: the request is recorded and waits
 //! its turn, in the order requests were made, with a typed reason a person can
 //! act on. When everything it needs is there it gets a workspace at the newest
 //! commit of its base branch and a container of its own, exactly as a step's
@@ -20,10 +21,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX, AGENT_WORK_OPEN_MAX,
-    AgentLaunchSelection, AgentWorkFailure, AgentWorkRecord, AgentWorkSource, AgentWorkState,
-    IssueLinkProvider, PlaybookDecisionActor, PlaybookRunCommands, ProjectRunEnvironment,
+    AgentLaunchSelection, AgentWorkFailure, AgentWorkFinding, AgentWorkRecord, AgentWorkSource,
+    AgentWorkState, PlaybookDecisionActor, PlaybookRunCommands, ProjectRunEnvironment,
     TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch, fold_case,
-    github_pull_request_repository, valid_agent_work_instructions, valid_agent_work_title,
+    may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
 };
 use termloop_providers::GitHubAppFailure;
 
@@ -44,9 +45,9 @@ use crate::team_agents::{TEAM_AGENT_MISSING, TEAM_AGENT_UNAVAILABLE};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
 mod requests;
-mod submission;
+pub(crate) mod submission;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use submission::{WorkDestination, WorkHost, WorkOrigin};
 pub use submission::{WorkOutcome, WorkRefusal, WorkSubmission};
@@ -74,7 +75,7 @@ pub(crate) struct AgentWorkRuntime {
     /// By run, as its workspace is leased.
     pub(crate) runs: HashMap<String, WorkRun>,
     /// Stands in for GitHub in tests.
-    host: Option<Arc<dyn WorkHost>>,
+    pub(crate) host: Option<Arc<dyn WorkHost>>,
 }
 
 struct WorkWait {
@@ -119,6 +120,8 @@ pub struct AgentWorkPreparation {
     run_id: String,
     host: Arc<dyn WorkHost>,
     project_folder: PathBuf,
+    /// What a workflow answered about lies there, so nowhere else will do.
+    only_repository: Option<String>,
     base_branch: String,
     branch: String,
     kept_branches: Vec<String>,
@@ -155,6 +158,11 @@ impl AgentWorkPreparation {
     fn prepare_workspace(self) -> Result<(WorkDestination, PreparedEvaluation), Stop> {
         let repository = observe_project_github_repository(&self.project_folder)
             .map_err(|_| Stop::Wait(REPOSITORY_UNAVAILABLE))?;
+        if self.only_repository.as_ref().is_some_and(|only| {
+            !only.eq_ignore_ascii_case(&format!("{}/{}", repository.owner, repository.name))
+        }) {
+            return Err(Stop::Wait(REPOSITORY_UNAVAILABLE));
+        }
         may_push_to(&*self.host, &repository).map_err(Stop::Wait)?;
         match self.host.may_open_pull_requests(&repository) {
             Ok(true) => {}
@@ -201,6 +209,7 @@ struct WorkEnd {
     pushed_commit: Option<String>,
     pull_request_number: Option<u64>,
     summary: Option<String>,
+    finding: Option<AgentWorkFinding>,
 }
 
 impl WorkEnd {
@@ -234,7 +243,7 @@ struct CancelParams {
 }
 
 impl CoreRuntime {
-    fn is_tracked_base(&self, project_id: &str, branch: &str) -> bool {
+    pub(crate) fn is_tracked_base(&self, project_id: &str, branch: &str) -> bool {
         self.store
             .task_source_configurations()
             .iter()
@@ -369,8 +378,9 @@ impl CoreRuntime {
             run_id,
             host,
             project_folder,
+            only_repository: self.repository_of_workflow_work(work),
             base_branch: work.base_branch.clone(),
-            branch: agent_work_branch(&work.id, &work.title),
+            branch: agent_work_branch(&work.id, &work.title, work.source),
             kept_branches: self.kept_branches(&work.project_id),
             workspace,
         })
@@ -534,6 +544,7 @@ impl CoreRuntime {
     fn work_run_is_current(&self, run: &WorkRun) -> bool {
         self.agent_work_record(&run.work_id)
             .filter(|work| work.state == AgentWorkState::Working)
+            .filter(|work| self.workflow_no_longer_asks_for(work).is_none())
             .and_then(|work| self.agent_work_needs(work).ok())
             .is_some_and(|(_, environment)| environment == *run.container.environment())
     }
@@ -560,6 +571,47 @@ impl CoreRuntime {
             .ok_or(CoreError::CapabilityDenied)
     }
 
+    /// What the caller's own run says about the cause it looked for. `None`
+    /// goes on to submit its change; otherwise the run ended with nothing read
+    /// from its container and nothing pushed, and this is its answer.
+    pub fn settle_work_cause(
+        &mut self,
+        token: &str,
+        outcome: Option<&str>,
+        summary: &str,
+    ) -> Result<Option<Value>, CoreError> {
+        let refused = CoreError::ChangeSubmissionRefused;
+        let unavailable = || refused(ChangeSubmissionRefusal::NotAvailable);
+        let (run_id, run) = self.work_run_of_token(token).map_err(|_| unavailable())?;
+        let finds_cause = self
+            .agent_work_record(&run.work_id)
+            .and_then(|work| work.origin.as_ref())
+            .is_some_and(|origin| origin.finds_cause);
+        if run.submitting {
+            return Err(refused(ChangeSubmissionRefusal::Busy));
+        }
+        let finding = match (finds_cause, outcome) {
+            (_, Some("change")) | (false, None) => return Ok(None),
+            (false, Some(_)) => return Err(refused(ChangeSubmissionRefusal::OutcomeNotAsked)),
+            (true, Some("notCausedByThisChange")) => AgentWorkFinding::NotCausedByChange,
+            (true, Some("unsure")) => AgentWorkFinding::Unsure,
+            (true, _) => return Err(refused(ChangeSubmissionRefusal::OutcomeMissing)),
+        };
+        let reason = clean_summary(summary).ok_or(refused(ChangeSubmissionRefusal::Summary))?;
+        let commands = self.noted_run_commands(&run_id);
+        self.finish_work_run(
+            &run_id,
+            AgentWorkState::NothingToSubmit,
+            WorkEnd {
+                detail: Some(reason),
+                finding: Some(finding),
+                ..WorkEnd::default()
+            },
+            commands,
+        );
+        Ok(Some(json!({"status": "noted", "submissionsLeft": 0})))
+    }
+
     /// Plans the submission of what the caller's own run changed.
     pub fn plan_work_submission(
         &mut self,
@@ -576,6 +628,11 @@ impl CoreRuntime {
             return Err(refused(ChangeSubmissionRefusal::Busy));
         }
         let summary = clean_summary(summary).ok_or(refused(ChangeSubmissionRefusal::Summary))?;
+        // It read what others can influence, and nobody looks before it is
+        // public.
+        if work.origin.is_some() && may_not_be_public(&summary) {
+            return Err(refused(ChangeSubmissionRefusal::NotForThePublic));
+        }
         let submission = WorkSubmission {
             run_id: run_id.clone(),
             container: run.container.clone(),
@@ -600,6 +657,7 @@ impl CoreRuntime {
                 team_agent: work.team_agent_name.clone(),
                 title: work.title.clone(),
                 instructions: work.instructions.clone(),
+                answered: work.origin.clone(),
             },
         };
         let commands = self.noted_run_commands(&run_id);
@@ -837,6 +895,7 @@ impl CoreRuntime {
                     pushed_commit: end.pushed_commit,
                     pull_request_number: end.pull_request_number,
                     summary: end.summary,
+                    finding: end.finding,
                     commands,
                     ..work
                 },

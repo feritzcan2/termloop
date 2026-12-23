@@ -17,6 +17,7 @@ pub(crate) mod provider_runtime;
 pub(crate) mod pull_request_task;
 mod session_retirement;
 pub(crate) mod steward_change;
+pub(crate) mod workflow_pull_request;
 
 use crate::{CoreError, CoreRuntime};
 use serde_json::Value;

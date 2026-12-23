@@ -193,14 +193,16 @@ function actionProblems(milestone: PlaybookMilestoneDraftDto): string[] {
       problems.push(`${field} must be a list`);
       continue;
     }
-    for (const kind of ["comment", "agent"]) {
-      if (actions.filter((action) => isRecord(action) && action.kind === kind).length > 1) problems.push(`${field}: only one ${kind === "agent" ? "agent action" : "comment"} per answer is possible`);
+    for (const kind of ["comment", "agent", "pullRequest"]) {
+      if (actions.filter((action) => isRecord(action) && action.kind === kind).length > 1) problems.push(`${field}: only one ${kind === "agent" ? "agent action" : kind === "pullRequest" ? "pull request" : "comment"} per answer is possible`);
     }
     for (const action of actions as unknown[]) {
       if (isRecord(action) && action.kind === "agent") {
         problems.push(...agentActionProblems(field, action));
+      } else if (isRecord(action) && action.kind === "pullRequest") {
+        problems.push(...pullRequestActionProblems(field, action));
       } else if (!isRecord(action) || action.kind !== "comment") {
-        problems.push(`${field}.kind must be "comment" or "agent"${isRecord(action) && action.kind === "fix" ? "; a fix is the step's fixerTeamAgentId" : ""}`);
+        problems.push(`${field}.kind must be "comment", "agent" or "pullRequest"${isRecord(action) && action.kind === "fix" ? "; a fix is the step's fixerTeamAgentId" : ""}`);
       } else if (typeof action.text !== "string" || !action.text.trim() || bytes(action.text) > 2_048) {
         problems.push(`${field}.text must be 1-2048 bytes of text`);
       } else if (action.text.replace(/\{\{(?:step|answer)\}\}/g, "").includes("{{")) {
@@ -211,11 +213,24 @@ function actionProblems(milestone: PlaybookMilestoneDraftDto): string[] {
   return problems;
 }
 
-/// The daemon also refuses a tool an admin has not allowed.
-function agentActionProblems(field: string, action: Record<string, unknown>): string[] {
+function namedActionProblems(field: string, action: Record<string, unknown>): string[] {
   const problems: string[] = [];
   if (typeof action.name !== "string" || !action.name.trim()) problems.push(`${field}.name must be text`);
   if (typeof action.instructions !== "string" || !action.instructions.trim() || bytes(action.instructions) > 4_096) problems.push(`${field}.instructions must be 1-4096 bytes of text`);
+  return problems;
+}
+
+/// The daemon also refuses an agent that may not write or answers the step.
+function pullRequestActionProblems(field: string, action: Record<string, unknown>): string[] {
+  const problems = namedActionProblems(field, action);
+  if (typeof action.teamAgentId !== "string" || !action.teamAgentId) problems.push(`${field}.teamAgentId must name the Team agent that writes`);
+  if (typeof action.waits !== "boolean") problems.push(`${field}.waits must be true (the change waits until it is merged) or false`);
+  return problems;
+}
+
+/// The daemon also refuses a tool an admin has not allowed.
+function agentActionProblems(field: string, action: Record<string, unknown>): string[] {
+  const problems = namedActionProblems(field, action);
   if (!Array.isArray(action.tools) || !action.tools.length || !action.tools.every((tool) => typeof tool === "string" && tool.startsWith("mcp__"))) {
     problems.push(`${field}.tools must name at least one outside tool, such as "mcp__<service>__<tool>"`);
   }

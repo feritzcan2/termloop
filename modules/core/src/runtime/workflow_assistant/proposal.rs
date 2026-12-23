@@ -700,6 +700,7 @@ impl CoreRuntime {
             "teamAgents": team_agents,
             "allowedOutsideTools": self.store.outside_tools().allowed,
             "canRunCommands": self.enabled_run_environment(project_id).is_ok(),
+            "pullRequestNeeds": self.pull_request_needs(project_id),
             "trackedBranches": self
                 .store
                 .task_source_configurations()

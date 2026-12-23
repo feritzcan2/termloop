@@ -1043,6 +1043,8 @@ fn a_task_imported_from_a_pull_request_source_gates_on_its_head_branch() {
                 watched: None,
                 changes: None,
                 releases: None,
+                opened: Vec::new(),
+                opened_failure: None,
             })),
             20,
         )

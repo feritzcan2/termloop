@@ -3,7 +3,7 @@ import { checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { toolsLabel } from "./outside-tools.js";
 import { engineLabel, permissionLabel } from "./team-model.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { actionName, stepAgentAction, stepComment } from "./workflow-actions.js";
+import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepLabel, targetLabel, yesTarget } from "./workflow-exits.js";
 
 /** What a step, a Job or an agent does, as one list of facts. The read-only
@@ -56,11 +56,23 @@ export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number,
     ...optional(no !== null, { label: fixer ? "Comments if not fixed" : "Comments on no", text: cleanText(no, 2_100), quoted: true }),
     { label: fixer ? "If not fixed" : "If no", text: leadsTo(steps, noTarget(steps, index)) },
     ...actionFacts(step, "yes", agents), ...actionFacts(step, "no", agents),
+    ...pullRequestFacts(step, "yes", agents), ...pullRequestFacts(step, "no", agents),
     ...optional(step.keepWatching, { label: "Keeps watching", text: "Comes back here if CI fails, a conflict appears or a reviewer objects before the merge" }),
     ...optional(rewind, { label: "May send back", text: `to ${back >= 0 ? stepLabel(steps, back) : "a step that was removed"}, when: ${cleanLine(rewind?.when, 600)}` }),
     ...optional(step.retryDelaySeconds !== RETRY_DEFAULT_SECONDS, { label: "Asks again after", text: duration(step.retryDelaySeconds) }),
     ...optional(step.whileWaiting.mode !== "off", { label: "While waiting", text: cleanText(step.whileWaiting.instructions, TEXT_MAX), quoted: true }),
     ...optional(step.evaluatorModels, { label: "Models", text: "its own choice for this step" }),
+  ];
+}
+
+/** The pull request an agent opens after one answer. */
+function pullRequestFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agents: NamedAgents): Fact[] {
+  const action = stepPullRequest(step, answer);
+  if (!action) return [];
+  return [
+    { label: `Opens a pull request on ${answer}`, text: `${agentName(action.teamAgentId ?? "", agents)}: ${actionName(action)}` },
+    { label: "Meanwhile", text: action.waits ? "The change waits until it is merged" : "The change goes on without it" },
+    told(`Told to for it on ${answer}`, action.instructions),
   ];
 }
 
@@ -95,12 +107,12 @@ export function duration(seconds: number, short = false): string {
   return short ? `${value} ${unit === "hour" ? "h" : unit.slice(0, 3)}` : `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
-const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell", act: "Act outside TermLoop" };
+const JOB_KINDS: Record<PlaybookJobKind, string> = { ask: "Ask", do: "Do", wait: "Wait", tell: "Tell", act: "Act outside TermLoop", pullRequest: "Open a pull request" };
 
 /** What a Job says, in its own words. */
 function jobText(job: PlaybookJobDto): string {
   if (job.kind === "wait" && job.deterministicCheck) return `${deterministicCheckLabel(job.deterministicCheck)}.`;
-  if (job.kind === "act" && job.instructions === undefined) return "Only an admin can read this";
+  if ((job.kind === "act" || job.kind === "pullRequest") && job.instructions === undefined) return "Only an admin can read this";
   return cleanText(job.question ?? job.instructions ?? job.text, TEXT_MAX);
 }
 

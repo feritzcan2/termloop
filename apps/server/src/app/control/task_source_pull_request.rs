@@ -241,6 +241,8 @@ mod tests {
                 watched: None,
                 changes: None,
                 releases: None,
+                opened: Vec::new(),
+                opened_failure: None,
             })),
             20,
         )

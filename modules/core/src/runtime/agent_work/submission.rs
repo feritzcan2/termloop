@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use termloop_domain::{AgentWorkFailure, fold_case};
+use termloop_domain::{AgentWorkFailure, AgentWorkOrigin, PlaybookStepAnswer, fold_case};
 use termloop_gitio::{ObjectId, PreparedRepository, PushOutcome};
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
@@ -196,6 +196,8 @@ pub(crate) struct WorkOrigin {
     pub(crate) team_agent: String,
     pub(crate) title: String,
     pub(crate) instructions: String,
+    /// The answer that asked for it, when a workflow did.
+    pub(crate) answered: Option<AgentWorkOrigin>,
 }
 
 /// One submission, ready to run outside the core lock.
@@ -362,10 +364,14 @@ impl WorkSubmission {
 /// The request's own title, as plain text.
 fn pull_request_title(origin: &WorkOrigin) -> String {
     let title = inert(&origin.title, termloop_domain::AGENT_WORK_TITLE_MAX_CHARS);
-    if title.is_empty() {
+    let title = if title.is_empty() {
         "Requested work".into()
     } else {
         title
+    };
+    match &origin.answered {
+        Some(answered) => format!("{title} (for #{})", answered.pull_request_number),
+        None => title,
     }
 }
 
@@ -373,6 +379,9 @@ fn pull_request_title(origin: &WorkOrigin) -> String {
 /// agent wrote is quoted as text: nobody is mentioned, no issue closed, and
 /// no link or image made by it.
 fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> String {
+    if let Some(answered) = &origin.answered {
+        return workflow_pull_request_body(origin, answered, summary, base_commit);
+    }
     let request = format!("{}\n\n{}", origin.title, origin.instructions);
     format!(
         "TermLoop opened this pull request for a request a person made. An agent wrote the change.\n\n\
@@ -384,6 +393,35 @@ fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> S
         origin.work_id,
         quoted(summary),
         quoted(&request),
+    )
+}
+
+/// What everybody may read of work no person asked for just now. The admin's
+/// instructions and the step's evidence stay on the server: the second may
+/// quote a log.
+fn workflow_pull_request_body(
+    origin: &WorkOrigin,
+    answered: &AgentWorkOrigin,
+    summary: &str,
+    base_commit: &str,
+) -> String {
+    let (answer, purpose) = match answered.answer {
+        PlaybookStepAnswer::Yes => ("yes", ""),
+        PlaybookStepAnswer::No if answered.finds_cause => (
+            "no",
+            " That pull request waits for this one, so both belong together: do not take one of them further without the other.",
+        ),
+        PlaybookStepAnswer::No => ("no", ""),
+    };
+    format!(
+        "TermLoop opened this pull request because of #{}: a step of this Project's workflow was answered about it. An agent wrote the change, and no person has looked at it yet. TermLoop never merges it.{purpose}\n\n\
+         - Step: {}, answered {answer}\n- Written by the Team agent: {}\n- Started from: {base_commit}\n- Request: {}\n\n\
+         What the agent says it changed:\n\n{}\n",
+        answered.pull_request_number,
+        inert(&answered.milestone_title, NAME_MAX_CHARS),
+        inert(&origin.team_agent, NAME_MAX_CHARS),
+        origin.work_id,
+        quoted(summary),
     )
 }
 

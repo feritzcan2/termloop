@@ -703,11 +703,15 @@ impl CoreRuntime {
         let mut watched = None;
         let mut changes = None;
         let mut release_failure = None;
+        let mut opened = Vec::new();
+        let mut opened_failure = None;
         match outcome.into_observation() {
             Ok(result) => {
                 landings = result.landings;
                 watched = result.watched;
                 changes = result.changes;
+                opened = result.opened;
+                opened_failure = result.opened_failure;
                 entry.undecided_changes = changes
                     .as_ref()
                     .map(|changes| changes.undecided.clone())
@@ -790,7 +794,8 @@ impl CoreRuntime {
                 .and_then(|landings| landings.failure)
                 .or_else(|| watched.as_ref().and_then(|watched| watched.failure))
                 .or_else(|| changes.as_ref().and_then(|changes| changes.failure))
-                .or(release_failure);
+                .or(release_failure)
+                .or(opened_failure);
             if let Some(landings) = landings.as_ref().filter(|seen| seen.failure.is_none()) {
                 self.watch_change_path(&source, &landings.merges, now_epoch_ms)?;
             }
@@ -806,6 +811,8 @@ impl CoreRuntime {
             if let Some(changes) = changes {
                 self.apply_change_pull_requests(&source, changes, now_epoch_ms)?;
             }
+            // Last, so that a change that goes on is asked where it is now.
+            self.note_workflow_pull_requests(opened, now_epoch_ms);
             // Candidates were observed; what else was asked was not complete.
             // The source asks for attention until a pass has no such
             // failure, and it never delays the next candidate refresh.

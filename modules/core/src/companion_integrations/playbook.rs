@@ -11,10 +11,10 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use termloop_domain::{
     PlaybookActiveHours, PlaybookAgentAction, PlaybookConfiguration, PlaybookDeterministicCheck,
-    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookStepAction,
-    PlaybookStepFixerJob, PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling,
-    RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus,
-    TrackerConfiguration,
+    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookPullRequestAction,
+    PlaybookStepAction, PlaybookStepFixerJob, PlaybookStepProgress, PlaybookStepVerdict,
+    RoutineActionHandling, RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES,
+    TaskStatus, TrackerConfiguration,
 };
 use termloop_store::PlaybookApply;
 
@@ -422,6 +422,14 @@ impl CoreRuntime {
             .find_map(|milestones| termloop_domain::playbook_exit_problem(milestones))
         {
             return Err(CoreError::PlaybookExitInvalid(problem));
+        }
+        if let Some(step) = configuration.all_milestones().find(|step| {
+            termloop_domain::playbook_no_waits_and_leaves(&step.on_no, &step.on_no_actions)
+        }) {
+            return Err(CoreError::InvalidParams(format!(
+                "step \"{}\": a change can only wait there for a pull request when a no keeps it at the step; use onNo stay, or waits false",
+                step.title
+            )));
         }
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
@@ -991,6 +999,13 @@ fn step_actions(
                 instructions: action.instructions.replace("\r\n", "\n").trim().to_owned(),
                 ..action.clone()
             }),
+            PlaybookStepAction::PullRequest(action) => {
+                PlaybookStepAction::PullRequest(PlaybookPullRequestAction {
+                    name: action.name.trim().to_owned(),
+                    instructions: action.instructions.replace("\r\n", "\n").trim().to_owned(),
+                    ..action.clone()
+                })
+            }
         })
         .collect::<Vec<_>>();
     match termloop_domain::playbook_actions_problem(&actions) {

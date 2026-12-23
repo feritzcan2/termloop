@@ -78,7 +78,7 @@ impl CoreRuntime {
 
     /// What recognising later pull requests needs, or `None` when the
     /// Project does not work this way.
-    pub(super) fn change_match_plan(
+    pub(crate) fn change_match_plan(
         &self,
         source: &TaskSourceConfiguration,
     ) -> Option<ChangeMatchPlan> {
@@ -96,6 +96,16 @@ impl CoreRuntime {
             cache: self.task_source_runtime.change_reads.clone(),
             ..Default::default()
         };
+        // One a workflow opened is a change of its own, however much it says
+        // about the one it is for.
+        plan.settled_numbers.extend(
+            self.store
+                .playbook_action_runs()
+                .iter()
+                .filter(|run| run.project_id == source.project_id)
+                .filter_map(|run| run.pull_request.as_ref())
+                .map(|opened| opened.number),
+        );
         for link in self.store.issue_links().iter().filter(|link| {
             link.provider == IssueLinkProvider::PullRequest
                 && link.source_id.as_deref() == Some(source.id.as_str())

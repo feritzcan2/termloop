@@ -169,6 +169,7 @@ fn submission(fixture: &Fixture) -> (WorkSubmission, Arc<FakeWorkHost>) {
             title: "Add a page, fixes #12".into(),
             instructions: "Do it.\n```\nCloses #12 @someone\n````\n![x](https://evil.example)"
                 .into(),
+            answered: None,
         },
     };
     (submission, host)
@@ -312,4 +313,38 @@ fn a_lost_answer_finds_the_pull_request_and_a_refusal_keeps_the_branch() {
     assert!(outcome.pull_request.is_err());
     assert_eq!(fixture.remote_branch("termloop/2"), outcome.pushed.commit);
     assert!(host.opened.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_a_workflow_opens_names_its_change_and_keeps_the_rest_on_the_server() {
+    let origin = |answer, finds_cause| WorkOrigin {
+        work_id: "1a2b3c4d".into(),
+        requested_by: "someone at the server itself".into(),
+        source: "this Project's TermLoop workflow",
+        team_agent: "Writer".into(),
+        title: "Opens a fix, closes #3".into(),
+        instructions: "The admin's own words".into(),
+        answered: Some(AgentWorkOrigin {
+            action_run_id: "run".into(),
+            milestone_title: "It works @everyone".into(),
+            answer,
+            pull_request_number: 7,
+            commit: "a".repeat(40),
+            evidence: "log line with a token".into(),
+            finds_cause,
+        }),
+    };
+    let fix = origin(PlaybookStepAnswer::No, true);
+    assert_eq!(pull_request_title(&fix), "Opens a fix, closes 3 (for #7)");
+    let body = pull_request_body(&fix, "Read the limit, fixes #4", &"b".repeat(40));
+    assert!(body.contains("because of #7"));
+    assert!(body.contains("do not take one of them further without the other"));
+    assert!(body.contains("Step: It works everyone, answered no"));
+    assert!(body.contains("```text\nRead the limit, fixes #4\n```"));
+    for kept in ["admin's own words", "log line", "someone at the server"] {
+        assert!(!body.contains(kept), "{kept}");
+    }
+    let written = origin(PlaybookStepAnswer::Yes, false);
+    let body = pull_request_body(&written, "Describe it", &"b".repeat(40));
+    assert!(body.contains("answered yes") && !body.contains("belong together"));
 }

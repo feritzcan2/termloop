@@ -1,6 +1,7 @@
 use termloop_domain::{
-    PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionReason, PlaybookActionRun,
-    PlaybookActionState,
+    AgentWorkRecord, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionPullRequest,
+    PlaybookActionPullRequestState, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
+    PlaybookStepActionKind,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -50,6 +51,7 @@ pub(crate) fn add_runs(next: &mut CurrentState, runs: Vec<PlaybookActionRun>) {
                     known.project_id == run.project_id
                         && known.task_id != run.task_id
                         && known.state.is_over()
+                        && !awaits_its_pull_request(known)
                 })
                 .min_by_key(|(_, known)| known.created_at_epoch_ms)
                 .map(|(index, _)| index);
@@ -58,6 +60,13 @@ pub(crate) fn add_runs(next: &mut CurrentState, runs: Vec<PlaybookActionRun>) {
         }
         next.playbook_action_runs.push(run);
     }
+}
+
+/// Changes may wait for that pull request, so its run is still needed.
+fn awaits_its_pull_request(run: &PlaybookActionRun) -> bool {
+    run.pull_request
+        .as_ref()
+        .is_some_and(|opened| opened.state == PlaybookActionPullRequestState::Open)
 }
 
 impl Store {
@@ -72,7 +81,11 @@ impl Store {
         _authority: &CoreWriteAuthority,
         now_epoch_ms: u64,
     ) -> Result<(), StoreError> {
-        let running = |run: &PlaybookActionRun| run.state == PlaybookActionState::Running;
+        // Work that opens a pull request has a record of its own, which says
+        // how far it got.
+        let running = |run: &PlaybookActionRun| {
+            run.state == PlaybookActionState::Running && run.kind == PlaybookStepActionKind::Agent
+        };
         if !self.state.playbook_action_runs.iter().any(running) {
             return Ok(());
         }
@@ -128,5 +141,66 @@ impl Store {
         }
         *current = run;
         self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Records that `run` starts together with the work it asks for. Both are
+    /// one commit, so a daemon that stops here never starts it twice.
+    pub fn start_playbook_pull_request(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        run: PlaybookActionRun,
+        work: AgentWorkRecord,
+    ) -> Result<(), StoreError> {
+        let current = self
+            .state
+            .playbook_action_runs
+            .iter()
+            .position(|current| current.id == run.id)
+            .ok_or(StoreError::NotFound)?;
+        let known = &self.state.playbook_action_runs[current];
+        if !run.is_valid()
+            || known.state != PlaybookActionState::Waiting
+            || run.state != PlaybookActionState::Running
+            || !known.may_become(&run)
+            || run.work.as_ref().is_none_or(|asked| asked.id != work.id)
+            || work.project_id != run.project_id
+            || work
+                .origin
+                .as_ref()
+                .is_none_or(|origin| origin.action_run_id != run.id)
+        {
+            return Err(StoreError::ConstraintViolation);
+        }
+        let previous = self.state.clone();
+        if !super::agent_work::push_queued(&mut self.state, work) {
+            return Err(StoreError::ConstraintViolation);
+        }
+        self.state.playbook_action_runs[current] = run;
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Records where a pull request opened for a workflow stands now, on
+    /// every run that names it. Whether that changed anything.
+    pub fn follow_playbook_pull_request(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        now: PlaybookActionPullRequest,
+    ) -> Result<bool, StoreError> {
+        let previous = self.state.clone();
+        let mut changed = false;
+        for run in &mut self.state.playbook_action_runs {
+            if let Some(next) = run.with_pull_request(now.clone()) {
+                if !next.is_valid() {
+                    self.state = previous;
+                    return Err(StoreError::ConstraintViolation);
+                }
+                *run = next;
+                changed = true;
+            }
+        }
+        if changed {
+            self.commit_or_restore(previous)?;
+        }
+        Ok(changed)
     }
 }

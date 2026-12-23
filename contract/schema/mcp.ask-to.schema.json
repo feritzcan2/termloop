@@ -2830,32 +2830,37 @@
       ],
       "properties": {
         "kind": {
-          "description": "comment: TermLoop posts text on the pull request. agent: an agent does something outside TermLoop, with tools from allowedOutsideTools only.",
+          "description": "comment: TermLoop posts text on the pull request. agent: an agent does something outside TermLoop, with tools from allowedOutsideTools only. pullRequest: a Team agent that may write changes the code on a new branch and TermLoop opens a pull request with it, which everyone who can see the repository can see. TermLoop never merges it.",
           "type": "string",
           "enum": [
             "comment",
-            "agent"
+            "agent",
+            "pullRequest"
           ]
         },
         "jobId": {
-          "description": "For agent: an act Job whose name, instructions, tools and Team agent are taken where you leave them out.",
+          "description": "For agent an act Job, for pullRequest a pullRequest Job, whose name, instructions, tools and Team agent are taken where you leave them out.",
           "type": "string",
           "maxLength": 64
         },
         "name": {
-          "description": "For agent: what it does, in a few words.",
+          "description": "For agent and pullRequest: what it does, in a few words, such as Opens a fix pull request.",
           "type": "string",
           "maxLength": 80
         },
         "teamAgentId": {
-          "description": "For agent: a Team agent on claude, only when its model matters. Leave it out for Claude's default.",
+          "description": "For agent: a Team agent on claude, only when its model matters. Leave it out for Claude's default. For pullRequest, required unless the Job names one: a Team agent whose permission is write, never one that judges a step the new pull request will walk.",
           "type": "string",
           "maxLength": 64
         },
         "instructions": {
-          "description": "For agent: everything it has to know: what to do, for whom, and the words to use. Facts about the change are given to it separately.",
+          "description": "For agent and pullRequest: everything it has to know: what to do, for whom, and the words to use. Facts about the change are given to it separately.",
           "type": "string",
           "maxLength": 4096
+        },
+        "waits": {
+          "description": "For pullRequest, required. true: the change waits until that pull request landed; after a no that means the pull request fixes the cause, the agent looks for the cause first, opens nothing when the change did not cause it, and the step is asked again once the fix landed. It then needs onNo stay. false: the change goes on without it.",
+          "type": "boolean"
         },
         "tools": {
           "description": "For agent: exact names from allowedOutsideTools, as few as it needs.",
@@ -3079,7 +3084,8 @@
             "do",
             "wait",
             "tell",
-            "act"
+            "act",
+            "pullRequest"
           ]
         },
         "question": {
@@ -3332,6 +3338,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
+        },
+        "outcome": {
+          "description": "Only when your instructions ask you to find a cause first, and required then. change: the pull request you were told about caused the problem and /workspace holds the fix. notCausedByThisChange: something else caused it. unsure: you could not tell. With the last two nothing is read from /workspace and nothing is pushed, and summary is the reason a person reads.",
+          "type": "string",
+          "enum": ["change", "notCausedByThisChange", "unsure"]
         }
       }
     },
@@ -3342,7 +3353,7 @@
       "additionalProperties": false,
       "required": ["status", "submissionsLeft"],
       "properties": {
-        "status": { "type": "string", "enum": ["pushed", "refused"] },
+        "status": { "description": "noted: your finding was recorded and nothing was pushed. Stop then.", "type": "string", "enum": ["pushed", "refused", "noted"] },
         "commit": { "description": "The pushed commit.", "type": "string", "minLength": 40, "maxLength": 64 },
         "files": { "description": "Files in the pushed commit.", "type": "integer", "minimum": 0, "x-rust-type": "u32" },
         "ignoredLeftOut": { "description": "New files and folders left out because the repository ignores them.", "type": "integer", "minimum": 0, "x-rust-type": "u32" },

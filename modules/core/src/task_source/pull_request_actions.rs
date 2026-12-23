@@ -1,7 +1,8 @@
 //! Carrying out what a Playbook step does once it is answered.
 //!
 //! What an agent does outside TermLoop is `runtime/outside_action.rs`; its run
-//! is recorded here with every other. A comment an admin wrote is posted on the Task's own pull
+//! is recorded here with every other, and so is one that opens a pull request,
+//! `runtime/workflow_pull_request.rs`. A comment an admin wrote is posted on the Task's own pull
 //! request by the server's GitHub App or with the access token an admin
 //! stored for the repository's owner, never by the server's own login. It asks
 //! for the same source, repository, and pull request that publishing verdicts
@@ -349,8 +350,16 @@ impl CoreRuntime {
                 name: match action {
                     PlaybookStepAction::Comment { .. } => None,
                     PlaybookStepAction::Agent(action) => Some(action.name.clone()),
+                    PlaybookStepAction::PullRequest(action) => Some(action.name.clone()),
                 },
                 message: None,
+                waits: action.pull_request().is_some_and(|action| action.waits),
+                work: None,
+                pull_request: None,
+            })
+            .filter(|run| {
+                run.kind != PlaybookStepActionKind::PullRequest
+                    || self.may_open_pull_request_for(run, step)
             })
             .collect()
     }
@@ -643,18 +652,38 @@ impl CoreRuntime {
                 if let Some(id) = run.comment_id {
                     row["commentId"] = serde_json::json!(id);
                 }
-                if run.kind == PlaybookStepActionKind::Agent {
+                if run.kind != PlaybookStepActionKind::Comment {
                     row["id"] = serde_json::json!(run.id);
                     row["name"] = serde_json::json!(run.name);
                 }
                 if let Some(message) = &run.message {
                     row["message"] = serde_json::json!(message);
                 }
+                if run.kind == PlaybookStepActionKind::PullRequest {
+                    self.project_pull_request_run(run, &mut row);
+                }
                 row
             })
             .collect::<Vec<_>>();
         if !runs.is_empty() {
             result["actionRuns"] = serde_json::json!(runs);
+        }
+        let opens_one = self
+            .store
+            .playbook_for_project(project_id)
+            .is_some_and(|playbook| {
+                playbook.milestones.iter().any(|step| {
+                    step.on_yes_actions
+                        .iter()
+                        .chain(&step.on_no_actions)
+                        .any(|action| action.pull_request().is_some())
+                })
+            });
+        if opens_one {
+            let needs = self.pull_request_needs(project_id);
+            if !needs.is_empty() {
+                result["pullRequestNeeds"] = serde_json::json!(needs);
+            }
         }
     }
 }

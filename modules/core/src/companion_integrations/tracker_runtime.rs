@@ -232,7 +232,7 @@ pub struct TrackerDeadlineAdvance {
 }
 
 impl CoreRuntime {
-    fn initialize_routine_schedules(&mut self) {
+    pub(crate) fn initialize_routine_schedules(&mut self) {
         let enabled = self
             .store
             .tracker_configurations()

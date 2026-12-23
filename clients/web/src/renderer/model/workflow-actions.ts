@@ -19,6 +19,11 @@ export function stepAgentAction(step: Acting, answer: PlaybookStepAnswer): Playb
   return stepActions(step, answer).find((value) => value.kind === "agent") ?? null;
 }
 
+/** The pull request an agent opens on an answer, or null for none. */
+export function stepPullRequest(step: Acting, answer: PlaybookStepAnswer): PlaybookStepActionDto | null {
+  return stepActions(step, answer).find((value) => value.kind === "pullRequest") ?? null;
+}
+
 export function actionName(action: Pick<PlaybookStepActionDto, "name">): string {
   return cleanLine(action.name, 80) || "Unnamed action";
 }

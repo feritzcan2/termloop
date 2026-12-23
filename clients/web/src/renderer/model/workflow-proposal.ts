@@ -1,4 +1,4 @@
-import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
+import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookPullRequestNeed, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
 import { READING_TOOLS_ONLY, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
@@ -187,6 +187,11 @@ function times(count: number): string {
   return `${count} ${count === 1 ? "time" : "times"} by one change`;
 }
 
+const PULL_REQUEST_NEEDS: Record<PlaybookPullRequestNeed, string> = {
+  runEnvironment: "a run environment that is turned on",
+  githubConnection: "a GitHub App or access token that may write",
+};
+
 /** What must not be overlooked before applying, one line each. */
 export function attentionLabel(attention: WorkflowProposalAttentionDto): string {
   if (attention.kind === "publicComment") {
@@ -196,6 +201,10 @@ export function attentionLabel(attention: WorkflowProposalAttentionDto): string 
     return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}" with ${toolsLabel(attention.tools ?? [])}.`;
   }
   const name = cleanLine(attention.teamAgentName, 80) || "An agent";
+  if (attention.kind === "opensPullRequest") {
+    const needs = (attention.needs ?? []).map((need) => PULL_REQUEST_NEEDS[need]);
+    return `Opens pull requests by itself when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${name} does "${cleanLine(attention.actionName, 80)}", and the change ${attention.waits ? "waits until that pull request is merged" : "goes on without it"}. Everyone who can see the repository can see them. TermLoop never merges them.${needs.length ? ` It cannot work yet: this Project needs ${needs.join(" and ")}.` : ""}`;
+  }
   if (attention.kind === "outsideTools") return `${name} may read outside TermLoop when it answers a step, with ${toolsLabel(attention.tools ?? [])}. ${READING_TOOLS_ONLY}`;
   const may = attention.to === "write" ? "write code and have it pushed to pull requests" : "run commands on a pull request's code";
   return attention.from ? `${name} may now ${may}. Before: ${permissionLabel(attention.from)}.` : `New agent ${name} may ${may}.`;

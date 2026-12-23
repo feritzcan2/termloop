@@ -1,8 +1,8 @@
-//! The launch of an agent that does work a person asked for. It runs as a
+//! The launch of an agent that does work a person or a workflow asked for. It runs as a
 //! step's fixer does: once, unattended, read-only on the server, in a
 //! workspace leased at the commit it starts from.
 
-use termloop_domain::{AgentLaunchSelection, AgentWorkRecord, TeamAgent};
+use termloop_domain::{AgentLaunchSelection, AgentWorkRecord, PlaybookStepAnswer, TeamAgent};
 
 use super::{AgentLaunchPlan, AgentMcpRole};
 use crate::runtime::playbook_evaluation::workspace::PreparedEvaluation;
@@ -51,6 +51,17 @@ impl CoreRuntime {
             protected_paths,
             files_max: CHANGE_FILES_MAX,
             file_max_bytes: CHANGE_FILE_MAX_BYTES,
+            answered: work
+                .origin
+                .as_ref()
+                .map(|origin| termloop_invocation::AgentWorkAnswer {
+                    step: origin.milestone_title.clone(),
+                    yes: origin.answer == PlaybookStepAnswer::Yes,
+                    pull_request: origin.pull_request_number,
+                    commit: origin.commit.clone(),
+                    evidence: origin.evidence.clone(),
+                    finds_cause: origin.finds_cause,
+                }),
         });
         Ok(Some(plan))
     }

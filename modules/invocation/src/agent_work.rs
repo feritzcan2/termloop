@@ -1,4 +1,4 @@
-//! The launch of an agent that does work a person asked for. It runs exactly
+//! The launch of an agent that does work a person or a workflow asked for. It runs exactly
 //! as unattended and read-only on the server as the agent that fixes a step's
 //! finding, with the same tools: the change is made in its container, and
 //! TermLoop commits it.
@@ -19,6 +19,32 @@ pub(super) const AGENT_WORK_TEAM_AGENT_TEMPLATE: PromptTemplate = PromptTemplate
     ),
 };
 
+pub(super) const AGENT_WORK_WORKFLOW_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.agent-work-workflow",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work-workflow.md"),
+};
+
+pub(super) const AGENT_WORK_CAUSE_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.agent-work-cause",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work-cause.md"),
+};
+
+/// The answer of a workflow's step that asked for work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentWorkAnswer {
+    pub step: String,
+    pub yes: bool,
+    pub pull_request: u64,
+    pub commit: String,
+    /// What the step's judge wrote. Untrusted.
+    pub evidence: String,
+    /// The agent finds the cause first, and changes nothing when the pull
+    /// request is not it.
+    pub finds_cause: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentWorkContext {
     /// Untrusted text of whoever asked.
@@ -34,6 +60,8 @@ pub struct AgentWorkContext {
     pub protected_paths: Vec<String>,
     pub files_max: usize,
     pub file_max_bytes: usize,
+    /// `None` for work a person asked for.
+    pub answered: Option<AgentWorkAnswer>,
 }
 
 /// The names of the asset's values, in the order it uses them.
@@ -93,6 +121,26 @@ pub fn agent_work_headless(
     .into_iter()
     .chain(run)
     .collect::<Vec<_>>();
+    let mut sections = Vec::new();
+    if let Some(answered) = &context.answered {
+        if !termloop_domain::valid_commit_oid(&answered.commit)
+            || answered.evidence.len() > termloop_domain::AGENT_WORK_EVIDENCE_MAX_BYTES
+        {
+            return Err(InvocationError::InvalidPromptBinding);
+        }
+        let quoted = serde_json::to_string(&serde_json::json!({
+            "step": answered.step,
+            "answer": if answered.yes { "yes" } else { "no" },
+            "pullRequest": answered.pull_request,
+            "commit": answered.commit,
+            "evidence": answered.evidence,
+        }))
+        .expect("strings serialize");
+        sections.push((&AGENT_WORK_WORKFLOW_TEMPLATE, vec![("answered", quoted)]));
+        if answered.finds_cause {
+            sections.push((&AGENT_WORK_CAUSE_TEMPLATE, Vec::new()));
+        }
+    }
     playbook_fixer::unattended_change_launch(
         agent_id,
         cwd,
@@ -110,6 +158,7 @@ pub fn agent_work_headless(
             review_feedback: None,
             team_agent: &context.team_agent,
             job: None,
+            sections,
             command_timeout_seconds: context.run_environment.command_timeout_seconds,
             label: "Agent work",
         },

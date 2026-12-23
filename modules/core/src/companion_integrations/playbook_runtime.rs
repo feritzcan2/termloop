@@ -516,6 +516,7 @@ impl CoreRuntime {
             if milestone.routine_id != routine_id
                 || self.step_task_is_checked(routine_id, &standing.task.id)
                 || self.playbook_task_left_out(&playbook.project_id, &standing.task.id)
+                || self.held_by_pull_request(&standing.task.id).is_some()
             {
                 continue;
             }
@@ -1916,6 +1917,8 @@ pub(crate) mod tests {
             watched: None,
             changes: None,
             releases: None,
+            opened: Vec::new(),
+            opened_failure: None,
         }
     }
 

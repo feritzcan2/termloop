@@ -8,7 +8,7 @@ use super::*;
 
 pub(super) const WORKFLOW_ASSISTANT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.workflow-assistant",
-    version: 6,
+    version: 7,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.workflow-assistant.md"),
 };
 
@@ -22,6 +22,14 @@ pub(super) const FIX_THE_PROBLEM_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.job.fix-the-problem",
     version: 1,
     authored_body: include_str!("../../../resources/prompts/builtin.job.fix-the-problem.md"),
+};
+
+pub(super) const OPEN_A_FIX_PULL_REQUEST_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.job.open-a-fix-pull-request",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.job.open-a-fix-pull-request.md"
+    ),
 };
 
 /// The only MCP tools the assistant may call. Neither changes anything.
@@ -43,12 +51,16 @@ const CLAUDE_DENIED: [&str; 4] = [
 pub struct BuiltInJobInstructions {
     pub write_missing_tests: &'static str,
     pub fix_the_problem: &'static str,
+    pub open_a_fix_pull_request: &'static str,
 }
 
 pub fn built_in_job_instructions() -> BuiltInJobInstructions {
     BuiltInJobInstructions {
         write_missing_tests: team_agent::default_instructions(&WRITE_MISSING_TESTS_TEMPLATE),
         fix_the_problem: team_agent::default_instructions(&FIX_THE_PROBLEM_TEMPLATE),
+        open_a_fix_pull_request: team_agent::default_instructions(
+            &OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
+        ),
     }
 }
 

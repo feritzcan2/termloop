@@ -453,7 +453,7 @@ impl CoreRuntime {
     }
 
     /// An agent that improves a Playbook may keep or remove what an agent does
-    /// outside TermLoop, never add or change it: that takes an admin's own
+    /// outside TermLoop or as a pull request of its own, never add or change it: that takes an admin's own
     /// request.
     fn require_known_agent_actions(
         &self,
@@ -483,10 +483,11 @@ impl CoreRuntime {
         for step in steps {
             for (yes, actions) in [(true, &step.on_yes_actions), (false, &step.on_no_actions)] {
                 if actions.iter().flatten().any(|action| {
-                    matches!(action, PlaybookStepAction::Agent(_)) && !is_known(step, yes, action)
+                    !matches!(action, PlaybookStepAction::Comment { .. })
+                        && !is_known(step, yes, action)
                 }) {
                     return Err(CoreError::InvalidParams(format!(
-                        "step \"{}\": only an admin adds or changes what an agent does outside TermLoop; keep its agent action exactly as it is or remove it",
+                        "step \"{}\": only an admin adds or changes what an agent does outside TermLoop or as a new pull request; keep that action exactly as it is or remove it",
                         step.title
                     )));
                 }

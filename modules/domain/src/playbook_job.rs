@@ -34,6 +34,12 @@ pub enum PlaybookJobContent {
         team_agent_id: Option<String>,
         tools: Vec<String>,
     },
+    /// An agent that may write opens a pull request of its own.
+    PullRequest {
+        instructions: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team_agent_id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,7 +66,9 @@ impl PlaybookJob {
                 instructions: instructions.clone(),
                 tools: tools.clone(),
             }),
-            PlaybookJobContent::Do { .. } | PlaybookJobContent::Tell { .. } => None,
+            PlaybookJobContent::Do { .. }
+            | PlaybookJobContent::Tell { .. }
+            | PlaybookJobContent::PullRequest { .. } => None,
         }
     }
 
@@ -86,6 +94,15 @@ impl PlaybookJob {
                 PlaybookJobContent::Act { .. } => self
                     .agent_action()
                     .is_some_and(|action| action.problem().is_none()),
+                PlaybookJobContent::PullRequest {
+                    instructions,
+                    team_agent_id,
+                } => {
+                    crate::valid_outside_action_instructions(instructions)
+                        && team_agent_id
+                            .as_deref()
+                            .is_none_or(crate::valid_team_agent_id)
+                }
             }
     }
 }

@@ -17,6 +17,43 @@ pub(crate) fn records_are_invalid(state: &CurrentState) -> bool {
     })
 }
 
+/// Adds a new request, unless it breaks a rule of the queue. Nothing changes
+/// then.
+pub(super) fn push_queued(state: &mut CurrentState, work: AgentWorkRecord) -> bool {
+    let of_project = |other: &&AgentWorkRecord| other.project_id == work.project_id;
+    let known = &state.agent_work;
+    if !work.is_valid()
+        || work.state != AgentWorkState::Queued
+        || known
+            .iter()
+            .any(|other| other.id == work.id || other.request_id == work.request_id)
+        || known
+            .iter()
+            .filter(of_project)
+            .filter(|other| !other.state.is_over())
+            .count()
+            >= AGENT_WORK_OPEN_MAX
+        || !state
+            .projects
+            .iter()
+            .any(|project| project.id == work.project_id)
+    {
+        return false;
+    }
+    while state.agent_work.iter().filter(of_project).count() >= AGENT_WORK_PER_PROJECT_MAX {
+        let Some(oldest) = state
+            .agent_work
+            .iter()
+            .position(|other| other.project_id == work.project_id && other.state.is_over())
+        else {
+            break;
+        };
+        state.agent_work.remove(oldest);
+    }
+    state.agent_work.push(work);
+    true
+}
+
 impl Store {
     /// In the order it was asked for, of all Projects.
     pub fn agent_work(&self) -> &[AgentWorkRecord] {
@@ -30,47 +67,10 @@ impl Store {
         _authority: &CoreWriteAuthority,
         work: AgentWorkRecord,
     ) -> Result<(), StoreError> {
-        let of_project = |other: &&AgentWorkRecord| other.project_id == work.project_id;
-        let known = &self.state.agent_work;
-        if !work.is_valid()
-            || work.state != AgentWorkState::Queued
-            || known
-                .iter()
-                .any(|other| other.id == work.id || other.request_id == work.request_id)
-            || known
-                .iter()
-                .filter(of_project)
-                .filter(|other| !other.state.is_over())
-                .count()
-                >= AGENT_WORK_OPEN_MAX
-            || !self
-                .state
-                .projects
-                .iter()
-                .any(|project| project.id == work.project_id)
-        {
+        let previous = self.state.clone();
+        if !push_queued(&mut self.state, work) {
             return Err(StoreError::ConstraintViolation);
         }
-        let previous = self.state.clone();
-        while self
-            .state
-            .agent_work
-            .iter()
-            .filter(|other| other.project_id == work.project_id)
-            .count()
-            >= AGENT_WORK_PER_PROJECT_MAX
-        {
-            let Some(oldest) = self
-                .state
-                .agent_work
-                .iter()
-                .position(|other| other.project_id == work.project_id && other.state.is_over())
-            else {
-                break;
-            };
-            self.state.agent_work.remove(oldest);
-        }
-        self.state.agent_work.push(work);
         self.commit_or_restore(previous).map(|_| ())
     }
 

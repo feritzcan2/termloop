@@ -6,7 +6,7 @@ import { agentName, type NamedAgents } from "./workflow-facts.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
 /** What a step does after an answer, as a node of its own. Nothing goes on
-    from it, and the change does not wait for it. */
+    from it; whether the change waits for it is said in its lines. */
 export type SideAction = Readonly<{
   kind: PlaybookStepActionDto["kind"];
   answer: PlaybookStepAnswer;
@@ -36,6 +36,13 @@ const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto, age
     title: actionName(action),
     lines: [...action.teamAgentId ? [agentName(action.teamAgentId, agents)] : [], "Acts, no answer"],
     tools: serviceTools(action.tools ?? []),
+  }),
+  pullRequest: (action, agents) => ({
+    form: "agent",
+    sign: providerMark(agents.find((agent) => agent.id === action.teamAgentId)?.provider),
+    title: actionName(action),
+    lines: [agentName(action.teamAgentId ?? "", agents), `Opens a PR, the change ${action.waits ? "waits" : "goes on"}`],
+    back: "opens a new pull request",
   }),
 };
 

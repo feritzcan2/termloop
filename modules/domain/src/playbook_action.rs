@@ -8,7 +8,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PlaybookAgentAction, PlaybookStepAnswer};
+use crate::{
+    PlaybookActionPullRequest, PlaybookActionWork, PlaybookAgentAction, PlaybookPullRequestAction,
+    PlaybookStepAnswer,
+};
 
 pub const PLAYBOOK_ACTION_COMMENT_MAX_BYTES: usize = 2 * 1024;
 /// Kept per Project, the newest.
@@ -25,6 +28,8 @@ pub enum PlaybookStepAction {
     Comment { text: String },
     /// Starts an agent that does something outside TermLoop.
     Agent(PlaybookAgentAction),
+    /// Starts an agent that writes code, and opens a pull request for it.
+    PullRequest(PlaybookPullRequestAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -32,6 +37,7 @@ pub enum PlaybookStepAction {
 pub enum PlaybookStepActionKind {
     Comment,
     Agent,
+    PullRequest,
 }
 
 /// Why a step's actions cannot be saved.
@@ -61,9 +67,9 @@ impl std::fmt::Display for PlaybookActionProblem {
                 formatter,
                 "the comment uses {name}, but only {{{{step}}}} and {{{{answer}}}} can be filled in"
             ),
-            Self::Repeated => {
-                formatter.write_str("only one comment and one agent action per answer are possible")
-            }
+            Self::Repeated => formatter.write_str(
+                "only one comment, one agent action, and one pull request per answer are possible",
+            ),
             Self::Agent(problem) => formatter.write_str(problem),
         }
     }
@@ -99,6 +105,7 @@ impl PlaybookStepAction {
         match self {
             Self::Comment { .. } => PlaybookStepActionKind::Comment,
             Self::Agent(_) => PlaybookStepActionKind::Agent,
+            Self::PullRequest(_) => PlaybookStepActionKind::PullRequest,
         }
     }
 
@@ -106,6 +113,9 @@ impl PlaybookStepAction {
         let text = match self {
             Self::Comment { text } => text,
             Self::Agent(action) => return action.problem().map(PlaybookActionProblem::Agent),
+            Self::PullRequest(action) => {
+                return action.problem().map(PlaybookActionProblem::Agent);
+            }
         };
         if text.trim().is_empty() {
             return Some(PlaybookActionProblem::Empty);
@@ -170,10 +180,10 @@ pub enum PlaybookActionState {
     Done,
     /// Not tried again.
     Failed,
-    /// Its agent was started, or is about to be. Only an agent action.
+    /// Its agent was started, or is about to be. Never a comment.
     Running,
     /// Its agent started and nobody knows what came of it. It is never
-    /// repeated by itself, since it may have done it. Only an agent action.
+    /// repeated by itself, since it may have done it. Never a comment.
     Unclear,
 }
 
@@ -213,6 +223,37 @@ pub enum PlaybookActionReason {
     NoReport,
     TimedOut,
     ServerStopped,
+    /// From here on only an action that opens a pull request.
+    /// The Project has no run environment turned on.
+    RunEnvironmentOff,
+    /// The Project does not track the branch the pull request would go to.
+    BranchNotTracked,
+    /// Its Team agent may not write code.
+    AgentCannotWrite,
+    /// Others of this Project or server are at work.
+    TooManyAtOnce,
+    DailyLimit,
+    /// Another change on the same branch waits for a pull request already,
+    /// or is about to get one. Whether both fail for one cause is not known.
+    BehindAnother,
+    /// The pull request is one a workflow opened itself.
+    OpenedByWorkflow,
+    /// The change left the step, or a person decided, before it was needed.
+    NoLongerNeeded,
+    /// What it needs was missing for a day.
+    NotStartedInTime,
+    /// Its agent found the cause elsewhere and changed nothing.
+    NotCausedByChange,
+    /// Its agent could not tell the cause and changed nothing.
+    CauseUnsure,
+    /// Its agent ended without a change.
+    NothingToSubmit,
+    /// The change could not be pushed, or was refused.
+    ChangeNotSubmitted,
+    /// The change is on its branch, where a person can open the pull request.
+    PullRequestNotOpened,
+    /// A person cancelled its agent.
+    Cancelled,
 }
 
 /// One action of one answer: first the intent, stored with the answer itself,
@@ -248,12 +289,19 @@ pub struct PlaybookActionRun {
     pub comment_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_epoch_ms: Option<u64>,
-    /// What an agent action does, as its step named it.
+    /// What an action of an agent does, as its step named it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// The sentence its agent reported. Untrusted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// The change waits for the pull request this opens.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<PlaybookActionWork>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<PlaybookActionPullRequest>,
 }
 
 impl PlaybookActionRun {
@@ -282,9 +330,9 @@ impl PlaybookActionRun {
     }
 
     /// This run as it waits to be done once more, when a person may ask for
-    /// that: an agent action that failed or ended unclear.
+    /// that: an action of an agent that failed or ended unclear.
     pub fn run_again(&self) -> Option<Self> {
-        (self.kind == PlaybookStepActionKind::Agent
+        (self.kind != PlaybookStepActionKind::Comment
             && matches!(
                 self.state,
                 PlaybookActionState::Failed | PlaybookActionState::Unclear
@@ -297,6 +345,7 @@ impl PlaybookActionRun {
             unconfirmed: false,
             finished_at_epoch_ms: None,
             message: None,
+            work: None,
             ..self.clone()
         })
     }
@@ -311,6 +360,8 @@ impl PlaybookActionRun {
             comment_id: next.comment_id,
             finished_at_epoch_ms: next.finished_at_epoch_ms,
             message: next.message.clone(),
+            work: next.work.clone(),
+            pull_request: next.pull_request.clone(),
             ..self.clone()
         } == *next
     }
@@ -330,7 +381,7 @@ impl PlaybookActionRun {
             && text(&self.milestone_title, 1_000)
             && crate::valid_commit_oid(&self.head_commit)
             && self.finished_at_epoch_ms.is_some() == self.state.is_over()
-            && self.name.is_some() == (self.kind == PlaybookStepActionKind::Agent)
+            && self.name.is_some() == (self.kind != PlaybookStepActionKind::Comment)
             && self.name.as_deref().is_none_or(|name| text(name, 320))
             && self
                 .message
@@ -342,21 +393,46 @@ impl PlaybookActionRun {
                         && self.comment_id.is_some() == (self.state == PlaybookActionState::Done)
                         && self.comment_id != Some(0)
                 }
-                PlaybookStepActionKind::Agent => self.comment_id.is_none(),
+                PlaybookStepActionKind::Agent | PlaybookStepActionKind::PullRequest => {
+                    self.comment_id.is_none()
+                }
             }
+            && self.pull_requests_are_valid()
             && match self.state {
                 PlaybookActionState::Waiting => true,
-                PlaybookActionState::Done => self.reason.is_none() && !self.unconfirmed,
+                // One that opens a pull request says why there is none.
+                PlaybookActionState::Done => {
+                    !self.unconfirmed && self.reason.is_some() == self.opened_none()
+                }
                 PlaybookActionState::Failed => self.reason.is_some(),
                 PlaybookActionState::Running => {
-                    self.kind == PlaybookStepActionKind::Agent && self.unconfirmed
+                    self.kind != PlaybookStepActionKind::Comment && self.unconfirmed
                 }
                 PlaybookActionState::Unclear => {
-                    self.kind == PlaybookStepActionKind::Agent
+                    self.kind != PlaybookStepActionKind::Comment
                         && self.unconfirmed
                         && self.reason.is_some()
                 }
             }
+    }
+
+    fn opened_none(&self) -> bool {
+        self.kind == PlaybookStepActionKind::PullRequest
+            && self.state == PlaybookActionState::Done
+            && self.pull_request.is_none()
+    }
+
+    fn pull_requests_are_valid(&self) -> bool {
+        if self.kind != PlaybookStepActionKind::PullRequest {
+            return !self.waits && self.work.is_none() && self.pull_request.is_none();
+        }
+        self.work.as_ref().is_none_or(PlaybookActionWork::is_valid)
+            && self
+                .pull_request
+                .as_ref()
+                .is_none_or(PlaybookActionPullRequest::is_valid)
+            && (self.pull_request.is_none() || self.state == PlaybookActionState::Done)
+            && (self.state != PlaybookActionState::Running || self.work.is_some())
     }
 }
 
@@ -390,6 +466,9 @@ mod tests {
             finished_at_epoch_ms: state.is_over().then_some(3),
             name: agent.then(|| "Tell the team".into()),
             message: None,
+            waits: false,
+            work: None,
+            pull_request: None,
         }
     }
 
@@ -412,6 +491,83 @@ mod tests {
         assert_eq!((again.state, again.attempts), (Waiting, 0));
         assert_eq!(agent(Done).run_again(), None);
         assert_eq!(agent(Running).run_again(), None);
+    }
+
+    #[test]
+    fn a_pull_request_run_says_what_it_opened_or_why_it_opened_none() {
+        use crate::PlaybookActionPullRequestState::{ClosedUnmerged, Merged, Open};
+        let work = PlaybookActionWork {
+            id: "work".into(),
+            repository: "acme/widgets".into(),
+            base_branch: "main".into(),
+        };
+        let opened = PlaybookActionPullRequest {
+            repository: "acme/widgets".into(),
+            number: 9,
+            base_branch: "main".into(),
+            state: Open,
+            shared: false,
+            merge_commit: None,
+            merged_at_epoch_ms: None,
+        };
+        let base = |state| PlaybookActionRun {
+            name: Some("Fix it".into()),
+            waits: true,
+            answer: PlaybookStepAnswer::No,
+            ..run(PlaybookStepActionKind::PullRequest, state)
+        };
+        assert!(base(PlaybookActionState::Waiting).is_valid());
+        // No agent of it works without a recorded request.
+        assert!(!base(PlaybookActionState::Running).is_valid());
+        let running = PlaybookActionRun {
+            work: Some(work),
+            ..base(PlaybookActionState::Running)
+        };
+        assert!(running.is_valid());
+        assert!(!base(PlaybookActionState::Done).is_valid());
+        let none = PlaybookActionRun {
+            reason: Some(PlaybookActionReason::NotCausedByChange),
+            ..base(PlaybookActionState::Done)
+        };
+        assert!(none.is_valid() && none.is_fix());
+        let done = PlaybookActionRun {
+            pull_request: Some(opened.clone()),
+            ..base(PlaybookActionState::Done)
+        };
+        assert!(done.is_valid());
+        assert!(
+            !PlaybookActionRun {
+                kind: PlaybookStepActionKind::Agent,
+                ..done.clone()
+            }
+            .is_valid()
+        );
+        assert_eq!(done.with_pull_request(opened.clone()), None);
+        let closed = done
+            .with_pull_request(PlaybookActionPullRequest {
+                state: ClosedUnmerged,
+                ..opened.clone()
+            })
+            .unwrap();
+        let merged = closed
+            .with_pull_request(PlaybookActionPullRequest {
+                state: Merged,
+                merge_commit: Some("b".repeat(40)),
+                merged_at_epoch_ms: Some(5),
+                ..opened.clone()
+            })
+            .unwrap();
+        assert!(closed.is_valid() && merged.is_valid());
+        // Nothing takes a merge back, and another number is another one.
+        assert_eq!(merged.with_pull_request(opened.clone()), None);
+        assert_eq!(
+            done.with_pull_request(PlaybookActionPullRequest {
+                number: 10,
+                state: ClosedUnmerged,
+                ..opened
+            }),
+            None
+        );
     }
 
     fn comment(text: &str) -> PlaybookStepAction {
