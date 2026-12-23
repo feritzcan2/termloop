@@ -95,6 +95,15 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
         )
         .unwrap();
     }
+    if matches!(plan.mcp_role, super::AgentMcpRole::OutsideAction { .. }) {
+        return super::outside_action::outside_action_launch(
+            plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+        )
+        .unwrap();
+    }
     if matches!(plan.mcp_role, super::AgentMcpRole::WorkflowAssistant { .. }) {
         return super::workflow_assistant::workflow_assistant_launch(
             plan,

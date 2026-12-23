@@ -7,6 +7,7 @@ pub(crate) mod workflow_assistant;
 pub use agent_accounts::AgentAccountSwitchPlan;
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
+pub(crate) mod outside_action;
 pub(crate) mod playbook_evaluation;
 mod playbook_evaluation_history;
 pub mod playbook_fixer;
@@ -127,6 +128,8 @@ impl CoreRuntime {
             "teamAgent.create" => self.create_team_agent(params),
             "teamAgent.update" => self.update_team_agent(params),
             "teamAgent.delete" => self.delete_team_agent(params),
+            "outsideTool.update" => self.update_outside_tools(params),
+            "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),
             "agentWork.list" => self.list_agent_work(params),

@@ -2,6 +2,7 @@ import type {
   ChangeHistoryDto, ConfigurationVersionDto, PlaybookDecisionActorDto, PlaybookDto, PlaybookJobDto, PlaybookMilestoneDraftDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowAssistantDto, WorkflowProposalDto,
 } from "@termloop/contract/current";
 import type { WorkflowSubject } from "../../state/route.js";
+import { FIXTURE_FIND, FIXTURE_SEND } from "./fixture-team.js";
 import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../state/workflow.js";
 
 export const FIXTURE_JOBS: readonly PlaybookJobDto[] = [
@@ -41,6 +42,17 @@ export function fixtureProposal(playbook: PlaybookDto | null): WorkflowProposalD
   };
 }
 
+/** Someone is told outside TermLoop once the first step says yes. */
+export function fixtureActProposal(playbook: PlaybookDto): WorkflowProposalDto {
+  const action = { kind: "agent", jobId: "tell-lee", name: "Tell Lee in Chat", instructions: "Find Lee Moreau in Chat and send one direct message: the pull request passed this step. Name its tickets and add its link. Write to nobody else.", tools: [FIXTURE_FIND, FIXTURE_SEND] } as const;
+  const steps = playbook.milestones.map(draftOf).map((step, index) => index ? step : { ...step, onYesActions: [...step.onYesActions ?? [], { ...action, tools: [...action.tools] }] });
+  return {
+    id: "proposal-act", title: "Write Lee in Chat after the review", state: "open", movedOn: false,
+    attention: [{ kind: "outsideAction", milestoneId: steps[0]!.id, milestoneTitle: steps[0]!.title, answer: "yes", actionName: action.name, instructions: action.instructions, tools: [...action.tools] }],
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, steps } },
+  };
+}
+
 /** What the assistant proposes when it is told how changes go on. */
 export function fixturePathProposal(playbook: PlaybookDto): WorkflowProposalDto {
   return {
@@ -64,6 +76,7 @@ export function fixtureHistory(way: "second" | "release" | "single", now: number
 }
 
 const COUNTED_REPLY = "Most changes reach master in a pull request of their own: 73 of the 81 in the last 90 days, usually two days after development. Six more came as hotfixes that never were on development, and two were pushed directly.\n\nI suggest the path with a second pull request for each change. A hotfix stays possible; TermLoop then follows it as a change of its own.";
+const ACT_REPLY = "After a yes at the first step, an agent finds Lee in Chat and sends one direct message with the link. It acts outside TermLoop with the two tools an admin allowed, at most once for each answer, and the pull request goes on whether it worked or not.";
 const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
 const REPLY = "After the review, a second question asks whether tests cover what the pull request changes. If they do not, a new agent, Test Writer, writes them and pushes a commit; then the question is asked again. Nothing else moves.\n\nTest Writer may write code, so look at its instructions before you apply this.";
 
@@ -118,8 +131,8 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     const current = talk(projectId);
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
     const playbook = playbookOf(projectId);
-    const proposal = playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : fixtureProposal(playbook);
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
+    const proposal = playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bchat\b/i.test(current.messages.at(-1)?.text ?? "") ? fixtureActProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {

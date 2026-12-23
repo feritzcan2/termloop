@@ -92,7 +92,10 @@ impl AgentLaunchPlan {
     pub(super) fn runs_headless(&self) -> bool {
         self.playbook_fixer_context.is_some()
             || self.agent_work_context.is_some()
-            || matches!(self.mcp_role, AgentMcpRole::WorkflowAssistant { .. })
+            || matches!(
+                self.mcp_role,
+                AgentMcpRole::WorkflowAssistant { .. } | AgentMcpRole::OutsideAction { .. }
+            )
             || self.runs_headless_playbook_evaluator()
     }
 

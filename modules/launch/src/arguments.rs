@@ -114,6 +114,8 @@ fn observation_environment_conflicts(
 
 /// How long Claude waits for one MCP tool answer, in milliseconds.
 const CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE: &str = "MCP_TOOL_TIMEOUT";
+/// `0` makes print mode wait for the MCP servers before it starts.
+const CLAUDE_MCP_NONBLOCKING_VARIABLE: &str = "MCP_CONNECTION_NONBLOCKING";
 
 /// Claude reads its auto-compaction window from this variable ahead of the
 /// user's `autoCompactWindow` setting, so it scopes the choice to one launch.

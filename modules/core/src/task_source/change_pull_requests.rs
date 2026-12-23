@@ -26,6 +26,7 @@ mod matching;
 mod reads;
 mod releases;
 
+pub(super) use evidence::tickets_in;
 pub use history::ChangeHistoryCount;
 pub use matching::ChangePullRequestObservation;
 pub(super) use matching::{ChangeMatchPlan, FirstChange, ListedPullRequest, Matching};

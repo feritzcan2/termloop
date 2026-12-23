@@ -1,4 +1,4 @@
-import type { PlaybookEvaluationRecordDto, TeamAgentDto, TeamAgentListResult } from "@termloop/contract/current";
+import type { OutsideToolListResult, PlaybookEvaluationRecordDto, TeamAgentDto, TeamAgentListResult } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamPort, TeamResult } from "../../state/team.js";
 import { fixtureAgents } from "./fixture-setup.js";
@@ -61,15 +61,49 @@ export function fixtureRuns(projects: readonly TeamsProjectSnapshot[], agents: r
   })).sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
 }
 
+const chat = (tool: string) => `mcp__claude_ai_Chat__${tool}`;
+export const FIXTURE_SEND = chat("send_message");
+export const FIXTURE_FIND = chat("find_person");
+
+/** An invented account: one service to use, two that are not ready. */
+export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
+  revision: 2, allowed: [FIXTURE_FIND, FIXTURE_SEND], accountName: "Agents account", checkedAtEpochMs: Date.UTC(2026, 11, 22, 11, 40),
+  services: [
+    { name: "claude.ai Chat", status: "connected", tools: ["add_reaction", "create_channel", "find_person", "read_channel", "search_messages", "send_message"].map(chat) },
+    { name: "claude.ai Tickets", status: "connected", tools: ["mcp__claude_ai_Tickets__add_comment", "mcp__claude_ai_Tickets__read_ticket", "mcp__claude_ai_Tickets__set_status"] },
+    { name: "claude.ai Calendar", status: "needsSignIn", tools: [] },
+    { name: "claude.ai Drawings", status: "failed", tools: [] },
+  ],
+  skills: [
+    { name: "release-notes", description: "Writes release notes from merged pull requests." },
+    { name: "incident-report", description: "Turns a timeline into an incident report with causes and follow-ups." },
+  ],
+};
+
 /** The Team pages against nothing; a viewer is refused as the server would
     refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => TeamsSnapshot | null; now: () => number }>): TeamPort {
+export function fixtureTeam(options: Readonly<{ admin: boolean; snapshot: () => TeamsSnapshot | null; now: () => number; actAgain?: (projectId: string, runId: string) => void }>): TeamPort {
+  let tools = FIXTURE_OUTSIDE_TOOLS;
+  const refused = { ok: false, message: "This device can only view." } as const;
   const settle = <T>(value: TeamResult<T>) => new Promise<TeamResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   return {
     runtimes: () => settle({ ok: true, value: { agents: fixtureAgents(options.admin), signInKnown: options.admin } }),
     runs: () => {
       const snapshot = options.snapshot();
-      return settle(options.admin ? { ok: true, value: fixtureRuns(snapshot?.projects ?? [], snapshot?.teamAgents?.agents ?? [], options.now()) } : { ok: false, message: "This device can only view." });
+      return settle(options.admin ? { ok: true, value: fixtureRuns(snapshot?.projects ?? [], snapshot?.teamAgents?.agents ?? [], options.now()) } : refused);
+    },
+    outsideTools: (refresh) => {
+      if (refresh) tools = { ...tools, checkedAtEpochMs: options.now() };
+      return settle(options.admin ? { ok: true, value: tools } : refused);
+    },
+    allowOutsideTools: (allowed) => {
+      if (!options.admin) return settle(refused);
+      tools = { ...tools, allowed: [...allowed].sort(), revision: tools.revision + 1 };
+      return settle({ ok: true, value: { allowed: tools.allowed, revision: tools.revision } });
+    },
+    actAgain: (projectId, runId) => {
+      if (options.admin) options.actAgain?.(projectId, runId);
+      return settle(options.admin ? { ok: true, value: null } : refused);
     },
   };
 }

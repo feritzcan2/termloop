@@ -29,6 +29,7 @@ function renderControl(model) {
   const mcpPlaybookEvaluatorTools = model.toolsForMcpRole("playbookEvaluator");
   const mcpPlaybookFixerTools = model.toolsForMcpRole("playbookFixer");
   const mcpWorkflowAssistantTools = model.toolsForMcpRole("workflowAssistant");
+  const mcpOutsideActionTools = model.toolsForMcpRole("outsideAction");
   const mcpImproverTools = model.toolsForMcpRole("improver");
   const mcpAgentCreatorTools = model.toolsForMcpRole("agentCreator");
   const mcpToolDefinitions = mcpTools.map((name) => ({
@@ -79,6 +80,10 @@ ${rust.stringList(mcpPlaybookFixerTools)}
 pub const MCP_WORKFLOW_ASSISTANT_TOOLS: &[&str] = &[
 ${rust.stringList(mcpWorkflowAssistantTools)}
 ];
+
+pub const MCP_OUTSIDE_ACTION_TOOLS: &[&str] = &[
+${rust.stringList(mcpOutsideActionTools)}
+];
 pub const MCP_AGENT_CREATOR_TOOLS: &[&str] = &[
 ${rust.stringList(mcpAgentCreatorTools)}
 ];
@@ -128,6 +133,7 @@ export const MCP_STEWARD_TOOLS = ${JSON.stringify(mcpStewardTools)} as const;
 export const MCP_PLAYBOOK_EVALUATOR_TOOLS = ${JSON.stringify(mcpPlaybookEvaluatorTools)} as const;
 export const MCP_PLAYBOOK_FIXER_TOOLS = ${JSON.stringify(mcpPlaybookFixerTools)} as const;
 export const MCP_WORKFLOW_ASSISTANT_TOOLS = ${JSON.stringify(mcpWorkflowAssistantTools)} as const;
+export const MCP_OUTSIDE_ACTION_TOOLS = ${JSON.stringify(mcpOutsideActionTools)} as const;
 export const MCP_HELPER_TOOLS = ${JSON.stringify(mcpHelperTools)} as const;
 export const MCP_AGENT_CREATOR_TOOLS = ${JSON.stringify(mcpAgentCreatorTools)} as const;
 export const MCP_IMPROVER_TOOLS = ${JSON.stringify(mcpImproverTools)} as const;
@@ -152,6 +158,8 @@ export function controlRequestTimeoutMs(method: Method): number {
   if (method === "githubApp.repositories") return 30_000;
   // The daemon reads its answers from GitHub within 30 seconds, plus the last one under way.
   if (["githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.check"].includes(method)) return 40_000;
+  // The daemon starts the agent to read its tools and stops it within 45 seconds.
+  if (method === "outsideTool.list") return 60_000;
   return method === "task.cleanupWorktree" || method === "task.discardStaleWorktree" || method === "session.relocateAgentToTask" || method === "session.relocateAgentToProject" || method === "session.jiraTaskProposalApprove" || method === "taskSource.boardList" || method === "taskSource.boardListStored" || method === "taskSource.statusList" || method === "taskSource.statusListStored" || method === "taskSource.refresh" || method === "playbook.update"
     ? LONG_RUNNING_REQUEST_TIMEOUT_MS
     : CONTROL_REQUEST_TIMEOUT_MS;

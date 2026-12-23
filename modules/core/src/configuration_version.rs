@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use termloop_domain::{
-    ImproverSessionTarget, ImproverSessionTargetKind, McpToolDescription, RoutineActionHandling,
-    RoutineTriggerMode, RunConfiguration, RunConfigurationEnvVar, RunConfigurationKind,
-    RunSetupPolicy, StewardAgentId, StewardConfiguration, TrackerConfiguration,
+    ImproverSessionTarget, ImproverSessionTargetKind, McpToolDescription, PlaybookStepAction,
+    RoutineActionHandling, RoutineTriggerMode, RunConfiguration, RunConfigurationEnvVar,
+    RunConfigurationKind, RunSetupPolicy, StewardAgentId, StewardConfiguration,
+    TrackerConfiguration,
 };
 
 mod patch;
@@ -436,6 +437,9 @@ impl CoreRuntime {
         }
         let content =
             self.canonicalize_configuration_content(&session.project_id, target, &content)?;
+        if target.target_kind == ImproverSessionTargetKind::Playbook {
+            self.require_known_agent_actions(&session.project_id, &content)?;
+        }
         Ok(ConfigurationApplicationPlan {
             project_id: session.project_id,
             target: target.clone(),
@@ -446,6 +450,49 @@ impl CoreRuntime {
             source_session_id: Some(session_id.to_owned()),
             selected_existing_version_id: None,
         })
+    }
+
+    /// An agent that improves a Playbook may keep or remove what an agent does
+    /// outside TermLoop, never add or change it: that takes an admin's own
+    /// request.
+    fn require_known_agent_actions(
+        &self,
+        project_id: &str,
+        content: &str,
+    ) -> Result<(), CoreError> {
+        let snapshot: PlaybookSnapshot = parse_snapshot(content)?;
+        let current = self.store.playbook_for_project(project_id);
+        let is_known = |step: &PlaybookMilestoneDraft, yes: bool, action: &PlaybookStepAction| {
+            current.is_some_and(|current| {
+                current.all_milestones().any(|known| {
+                    step.id == known.id
+                        && if yes {
+                            known.on_yes_actions.contains(action)
+                        } else {
+                            known.on_no_actions.contains(action)
+                        }
+                })
+            })
+        };
+        let steps = snapshot.milestones.iter().chain(
+            snapshot
+                .saved_pipelines
+                .iter()
+                .flat_map(|pipeline| &pipeline.milestones),
+        );
+        for step in steps {
+            for (yes, actions) in [(true, &step.on_yes_actions), (false, &step.on_no_actions)] {
+                if actions.iter().flatten().any(|action| {
+                    matches!(action, PlaybookStepAction::Agent(_)) && !is_known(step, yes, action)
+                }) {
+                    return Err(CoreError::InvalidParams(format!(
+                        "step \"{}\": only an admin adds or changes what an agent does outside TermLoop; keep its agent action exactly as it is or remove it",
+                        step.title
+                    )));
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn prepare_configuration_version_restore(
@@ -1379,6 +1426,86 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(listed["activeVersionId"], second_id);
         assert_eq!(listed["versions"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_file(&state_path);
+        let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
+    }
+
+    #[test]
+    fn a_builder_can_remove_but_never_add_or_change_an_agent_action() {
+        const SEND: &str = "mcp__claude_ai_Chat__send_message";
+        let (mut runtime, state_path, _) = runtime();
+        let project = runtime.store.projects()[0].clone();
+        let target = ImproverSessionTarget {
+            target_kind: ImproverSessionTargetKind::Playbook,
+            target_id: None,
+        };
+        insert_improver_session(
+            &mut runtime,
+            "playbook-builder",
+            project.id.clone(),
+            &project.folder_path,
+            &target,
+            "builtin.builder.playbook",
+        );
+        runtime
+            .handle(
+                "outsideTool.update",
+                json!({"allowed": [SEND], "expectedRevision": 0}),
+            )
+            .unwrap();
+        let act = |instructions: &str| {
+            json!([{
+                "kind": "agent", "name": "Tell Dana",
+                "instructions": instructions, "tools": [SEND],
+            }])
+        };
+        let snapshot = |actions: Value| {
+            json!({
+                "activePipelineName": "Delivery",
+                "milestones": [{
+                    "id": "review",
+                    "title": "Reviewed",
+                    "gate": "automatic",
+                    "completeWhen": "It is reviewed.",
+                    "whileWaiting": {"mode": "off", "instructions": ""},
+                    "retryDelaySeconds": 300,
+                    "approver": null,
+                    "deterministicCheck": null,
+                    "agentReport": "off",
+                    "onYesActions": actions,
+                }],
+                "savedPipelines": [],
+            })
+        };
+        let write = |runtime: &CoreRuntime, actions: Value| {
+            let active = runtime
+                .read_improver_configuration_version("playbook-builder", &target)
+                .unwrap()["activeVersionId"]
+                .as_str()
+                .map(str::to_owned);
+            runtime
+                .prepare_improver_configuration_write(
+                    "playbook-builder",
+                    &target,
+                    active,
+                    snapshot(actions).to_string(),
+                    "Change it".into(),
+                )
+                .map(|_| ())
+        };
+        let refused = |result: Result<(), CoreError>| matches!(result, Err(CoreError::InvalidParams(problem)) if problem.contains("only an admin"));
+        assert!(refused(write(&runtime, act("Write Dana."))));
+        // An admin's own request may.
+        let mut saved = snapshot(act("Write Dana."));
+        saved["projectId"] = json!(project.id);
+        saved["expectedPlaybookRevision"] = json!(0);
+        saved["expectedRevision"] = json!(runtime.store.revision());
+        runtime
+            .update_playbook(saved, vec!["routine".into()], 5)
+            .unwrap();
+        write(&runtime, act("Write Dana.")).unwrap();
+        write(&runtime, json!([])).unwrap();
+        assert!(refused(write(&runtime, act("Write everyone."))));
         let _ = std::fs::remove_file(&state_path);
         let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
     }

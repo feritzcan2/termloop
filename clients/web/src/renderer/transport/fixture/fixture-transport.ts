@@ -112,6 +112,16 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     admin: scenario === "admin",
     snapshot: () => current,
     now,
+    actAgain: (projectId, runId) => {
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      if (!project?.runtime?.actionRuns) return;
+      const actionRuns = project.runtime.actionRuns.map((run) => {
+        if (run.id !== runId) return run;
+        const { reason: _reason, message: _message, finishedAtEpochMs: _finished, ...rest } = run;
+        return { ...rest, state: "waiting" as const };
+      });
+      putProject({ ...project, runtime: { ...project.runtime, actionRuns } });
+    },
   });
 
   const work = fixtureAgentWork(scenario === "admin", (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");

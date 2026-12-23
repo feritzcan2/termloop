@@ -1,6 +1,6 @@
 //! The one library people pick a step's work from. It is a view: what
 //! answers a step is a Check, stored and changed as one, and only the Jobs
-//! that do or tell something have a record of their own beside the Checks.
+//! that do something have a record of their own beside the Checks.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +22,8 @@ pub(crate) enum JobKind {
     Do,
     Wait,
     Tell,
+    /// An agent does something outside TermLoop once a step is answered.
+    Act,
 }
 
 /// One Job of any kind, as clients and the workflow assistant see it.
@@ -41,6 +43,8 @@ pub(crate) struct Job {
     pub(crate) instructions: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) team_agent_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) tools: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) text: Option<String>,
 }
@@ -62,6 +66,7 @@ impl Job {
             deterministic_check: None,
             instructions: None,
             team_agent_id: None,
+            tools: None,
             text: None,
         }
     }
@@ -91,6 +96,16 @@ impl Job {
                 team_agent_id: team_agent_id.clone(),
                 ..Self::new(&job.id, &job.name, JobKind::Do)
             },
+            PlaybookJobContent::Act {
+                instructions,
+                team_agent_id,
+                tools,
+            } => Self {
+                instructions: Some(instructions.clone()),
+                team_agent_id: team_agent_id.clone(),
+                tools: Some(tools.clone()),
+                ..Self::new(&job.id, &job.name, JobKind::Act)
+            },
             PlaybookJobContent::Tell { text } => Self {
                 text: Some(text.clone()),
                 ..Self::new(&job.id, &job.name, JobKind::Tell)
@@ -107,16 +122,19 @@ impl Job {
             self.deterministic_check.is_some(),
             self.instructions.is_some(),
             self.text.is_some(),
+            self.tools.is_some(),
         ];
         let expected = match self.kind {
-            JobKind::Ask => [true, false, false, false],
-            JobKind::Wait => [false, true, false, false],
-            JobKind::Do => [false, false, true, false],
-            JobKind::Tell => [false, false, false, true],
+            JobKind::Ask => [true, false, false, false, false],
+            JobKind::Wait => [false, true, false, false, false],
+            JobKind::Do => [false, false, true, false, false],
+            JobKind::Tell => [false, false, false, true, false],
+            JobKind::Act => [false, false, true, false, true],
         };
-        if fields != expected || (self.team_agent_id.is_some() && self.kind != JobKind::Do) {
+        let names_agent = matches!(self.kind, JobKind::Do | JobKind::Act);
+        if fields != expected || (self.team_agent_id.is_some() && !names_agent) {
             return Err(wrong(
-                "an ask Job has only a question, a wait Job only a deterministicCheck, a do Job instructions and optionally teamAgentId, and a tell Job only a text",
+                "an ask Job has only a question, a wait Job only a deterministicCheck, a do Job instructions and optionally teamAgentId, an act Job the same and tools, and a tell Job only a text",
             ));
         }
         let id = self.id.clone();
@@ -155,6 +173,15 @@ impl Job {
                     team_agent_id: self.team_agent_id.clone(),
                 },
             }),
+            JobKind::Act => Kept::Job(PlaybookJob {
+                id,
+                name,
+                content: PlaybookJobContent::Act {
+                    instructions: text(&self.instructions),
+                    team_agent_id: self.team_agent_id.clone(),
+                    tools: self.tools.clone().unwrap_or_default(),
+                },
+            }),
             JobKind::Tell => Kept::Job(PlaybookJob {
                 id,
                 name,
@@ -171,7 +198,7 @@ impl Job {
             Ok(kept)
         } else {
             Err(wrong(
-                "its id must be lower-case letters, digits and -, its name 1 to 80 characters, its text plain and not too long, and changeReachedBranch needs a baseBranch",
+                "its id must be lower-case letters, digits and -, its name 1 to 80 characters, its text plain and not too long, changeReachedBranch needs a baseBranch, and an act Job 1 to 12 exact tools",
             ))
         }
     }
@@ -274,7 +301,7 @@ impl CoreRuntime {
                     id,
                     revision,
                 ),
-                JobKind::Do | JobKind::Tell => {
+                JobKind::Do | JobKind::Tell | JobKind::Act => {
                     self.store
                         .delete_playbook_job(&self.write_authority, project_id, id, revision)
                 }
@@ -325,6 +352,14 @@ impl CoreRuntime {
                     revision,
                 ),
                 Kept::Job(job) => {
+                    if let Some(action) = job.agent_action()
+                        && let Some(problem) = self.agent_action_problem(&action)
+                    {
+                        return Err(CoreError::InvalidParams(format!(
+                            "Job \"{}\": {problem}",
+                            job.name
+                        )));
+                    }
                     self.store
                         .save_playbook_job(&self.write_authority, project_id, job, revision)
                 }

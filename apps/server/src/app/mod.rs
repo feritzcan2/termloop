@@ -36,6 +36,7 @@ mod health;
 mod invalidation;
 mod keep_awake;
 mod mcp;
+mod outside_action;
 mod playbook_action;
 mod playbook_agent_report;
 mod playbook_deterministic;
@@ -115,6 +116,7 @@ struct AppState {
     mcp_authorizer: termloop_core::McpAuthorizer,
     mcp_tool_descriptions: termloop_core::McpToolDescriptions,
     skill_manager: termloop_platform::SkillManager,
+    outside_tools: outside_action::LastReading,
     secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore>,
     voice: termloop_core::VoiceService,
     voice_settings: voice::VoiceSettingsStore,
@@ -235,6 +237,9 @@ fn generated_mcp_tool_catalog()
             }
             if termloop_contract::current::MCP_WORKFLOW_ASSISTANT_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::WorkflowAssistant);
+            }
+            if termloop_contract::current::MCP_OUTSIDE_ACTION_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::OutsideAction);
             }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);
@@ -562,6 +567,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_authorizer,
         mcp_tool_descriptions,
         skill_manager,
+        outside_tools: Default::default(),
         secure_credentials,
         voice,
         voice_settings,

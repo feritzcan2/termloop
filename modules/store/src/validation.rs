@@ -49,6 +49,7 @@ const STATE_RULES: &[StateRule] = &[
     }),
     ("agent library", |state| !state.agent_library.is_valid()),
     ("team agents", |state| !state.team_agents.is_valid()),
+    ("outside tools", |state| !state.outside_tools.is_valid()),
     (
         "session agent profiles",
         super::records::agent_library::session_profiles_are_invalid,

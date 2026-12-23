@@ -454,7 +454,10 @@ function exitsText(milestone: PlaybookMilestoneDto): string {
 
 /// What a step does once answered, beside its fixer.
 function actionsText({ onYesActions, onNoActions }: PlaybookMilestoneDto): string {
-  return `${onYesActions?.length ? ", comments on yes" : ""}${onNoActions?.length ? ", comments on no" : ""}`;
+  const told = (actions: PlaybookMilestoneDto["onYesActions"], answer: string) => (actions ?? []).map((action) => action.kind === "agent"
+    ? `, on ${answer} an agent does ${JSON.stringify(plain(action.name ?? ""))} outside TermLoop with ${(action.tools ?? []).map(plain).join(", ")}`
+    : `, comments on ${answer}`).join("");
+  return `${told(onYesActions, "yes")}${told(onNoActions, "no")}`;
 }
 
 function playbookLines(result: PlaybookGetResult): string[] {

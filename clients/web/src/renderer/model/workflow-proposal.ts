@@ -1,9 +1,10 @@
 import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
+import { toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
-import { stepComment } from "./workflow-actions.js";
+import { stepAgentAction, stepComment } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
 export type ChangeMark = "added" | "changed" | "removed";
@@ -79,9 +80,9 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
     if (stepChanges(before, at, steps, index, base.agents, agents).length) marks.set(step.id, "changed");
     if (leadsTo(before, at) !== leadsTo(steps, index)) newExits.add(`${step.id}:yes`);
     const old = before[at]!;
-    const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null, stepComment(value, "no")]);
+    const did = (value: PlaybookMilestoneDto) => JSON.stringify([value.onNo ?? null, value.fixerTeamAgentId ?? null, stepComment(value, "no"), stepAgentAction(value, "no")]);
     if (did(old) !== did(step)) newExits.add(`${step.id}:no`);
-    if (stepComment(old, "yes") !== stepComment(step, "yes")) newExits.add(`${step.id}:yes`);
+    if (stepComment(old, "yes") !== stepComment(step, "yes") || JSON.stringify(stepAgentAction(old, "yes")) !== JSON.stringify(stepAgentAction(step, "yes"))) newExits.add(`${step.id}:yes`);
   });
   return { playbook, drawn, marks, newExits };
 }
@@ -166,6 +167,9 @@ function times(count: number): string {
 export function attentionLabel(attention: WorkflowProposalAttentionDto): string {
   if (attention.kind === "publicComment") {
     return `Comments in public on the pull request when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}.`;
+  }
+  if (attention.kind === "outsideAction") {
+    return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}" with ${toolsLabel(attention.tools ?? [])}.`;
   }
   const name = cleanLine(attention.teamAgentName, 80) || "An agent";
   const may = attention.to === "write" ? "write code and have it pushed to pull requests" : "run commands on a pull request's code";

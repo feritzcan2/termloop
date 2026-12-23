@@ -12,9 +12,9 @@ use termloop_domain::{
     PLAYBOOK_MILESTONES_MAX, PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS,
     PLAYBOOK_TITLE_MAX_BYTES, PlaybookAgentReportPolicy, PlaybookChangePath, PlaybookDecisionActor,
     PlaybookDeterministicCheck, PlaybookDeterministicCheckKind, PlaybookGateKind, PlaybookNoExit,
-    PlaybookStepAction, PlaybookStepFixerJob, PlaybookYesExit, RoutineActionHandling,
-    TRACKER_PROMPT_MAX_BYTES, TeamAgent, TeamAgentPermission, WORKFLOW_PROPOSAL_MAX_BYTES,
-    WorkflowAssistantAuthor, WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
+    PlaybookStepFixerJob, PlaybookYesExit, RoutineActionHandling, TRACKER_PROMPT_MAX_BYTES,
+    TeamAgent, TeamAgentPermission, WORKFLOW_PROPOSAL_MAX_BYTES, WorkflowAssistantAuthor,
+    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
 };
 use termloop_store::AttributedApplication;
 
@@ -24,6 +24,9 @@ use crate::companion_integrations::playbook::{
 use crate::companion_integrations::playbook_jobs::{Job, JobKind};
 use crate::configuration_version::naming_actions;
 use crate::{CoreError, CoreRuntime, store_error};
+
+mod actions;
+use actions::{ActionDraft, completed_actions};
 
 const NEW_STEP_RETRY_DELAY_SECONDS: u64 = 600;
 const NEW_WORKFLOW_NAME: &str = "Pull requests";
@@ -89,8 +92,8 @@ struct StepDraft {
     on_yes: Option<Option<PlaybookYesExit>>,
     #[serde(default, deserialize_with = "present_value")]
     on_no: Option<Option<PlaybookNoExit>>,
-    on_yes_actions: Option<Vec<PlaybookStepAction>>,
-    on_no_actions: Option<Vec<PlaybookStepAction>>,
+    on_yes_actions: Option<Vec<ActionDraft>>,
+    on_no_actions: Option<Vec<ActionDraft>>,
     retry_delay_seconds: Option<u64>,
     keep_watching: Option<bool>,
 }
@@ -570,8 +573,8 @@ impl CoreRuntime {
         value
     }
 
-    /// What an admin must not overlook: who may do more than before, and
-    /// words that will be public.
+    /// What an admin must not overlook: who may do more than before, and what
+    /// will happen where others see it.
     fn attention(&self, project_id: &str, content: &ProposalContent) -> Vec<Value> {
         let rank = |permission: TeamAgentPermission| match permission {
             TeamAgentPermission::Read => 0,
@@ -598,36 +601,12 @@ impl CoreRuntime {
                 attention.push(row);
             }
         }
-        let current = self.store.playbook_for_project(project_id);
-        for step in content.workflow.iter().flat_map(|workflow| &workflow.steps) {
-            let known = current
-                .and_then(|current| current.milestones.iter().find(|known| known.id == step.id));
-            for (answer, actions, now) in [
-                (
-                    "yes",
-                    &step.on_yes_actions,
-                    known.map(|known| &known.on_yes_actions),
-                ),
-                (
-                    "no",
-                    &step.on_no_actions,
-                    known.map(|known| &known.on_no_actions),
-                ),
-            ] {
-                for action in actions.iter().flatten() {
-                    if now.is_some_and(|now| now.contains(action)) {
-                        continue;
-                    }
-                    let PlaybookStepAction::Comment { text } = action;
-                    attention.push(json!({
-                        "kind": "publicComment",
-                        "milestoneId": step.id,
-                        "milestoneTitle": step.title,
-                        "answer": answer,
-                        "text": text,
-                    }));
-                }
-            }
+        if let Some(workflow) = &content.workflow {
+            attention.extend(self.action_attention(
+                project_id,
+                &workflow.steps,
+                &content.team_agents,
+            ));
         }
         attention
     }
@@ -716,6 +695,7 @@ impl CoreRuntime {
             "workflow": self.current_workflow(project_id).map_err(CoreError::Store)?,
             "jobs": jobs,
             "teamAgents": team_agents,
+            "allowedOutsideTools": self.store.outside_tools().allowed,
             "canRunCommands": self.enabled_run_environment(project_id).is_ok(),
             "trackedBranches": self
                 .store
@@ -961,11 +941,20 @@ fn completed_step(
     if let Some(exit) = draft.on_no {
         step.on_no = exit.unwrap_or_default();
     }
-    if let Some(actions) = draft.on_yes_actions {
-        step.on_yes_actions = Some(actions);
-    }
-    if let Some(actions) = draft.on_no_actions {
-        step.on_no_actions = Some(actions);
+    for (field, drafts, actions) in [
+        (
+            "onYesActions",
+            draft.on_yes_actions,
+            &mut step.on_yes_actions,
+        ),
+        ("onNoActions", draft.on_no_actions, &mut step.on_no_actions),
+    ] {
+        if let Some(drafts) = drafts {
+            *actions = Some(
+                completed_actions(drafts, jobs)
+                    .map_err(|problem| format!("{field} of step \"{}\": {problem}", step.title))?,
+            );
+        }
     }
     Ok(step)
 }

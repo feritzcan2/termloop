@@ -1,5 +1,6 @@
 use termloop_domain::{
-    PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionRun, PlaybookActionState,
+    PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionReason, PlaybookActionRun,
+    PlaybookActionState,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -48,7 +49,7 @@ pub(crate) fn add_runs(next: &mut CurrentState, runs: Vec<PlaybookActionRun>) {
                 .filter(|(_, known)| {
                     known.project_id == run.project_id
                         && known.task_id != run.task_id
-                        && known.state != PlaybookActionState::Waiting
+                        && known.state.is_over()
                 })
                 .min_by_key(|(_, known)| known.created_at_epoch_ms)
                 .map(|(index, _)| index);
@@ -62,6 +63,47 @@ pub(crate) fn add_runs(next: &mut CurrentState, runs: Vec<PlaybookActionRun>) {
 impl Store {
     pub fn playbook_action_runs(&self) -> &[PlaybookActionRun] {
         &self.state.playbook_action_runs
+    }
+
+    /// No agent outlives the daemon that started it. Whether one that acted
+    /// got anything done is not known, so its action is not done again.
+    pub fn settle_outside_actions_on_restart(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        now_epoch_ms: u64,
+    ) -> Result<(), StoreError> {
+        let running = |run: &PlaybookActionRun| run.state == PlaybookActionState::Running;
+        if !self.state.playbook_action_runs.iter().any(running) {
+            return Ok(());
+        }
+        let previous = self.state.clone();
+        for run in &mut self.state.playbook_action_runs {
+            if running(run) {
+                run.state = PlaybookActionState::Unclear;
+                run.reason = Some(PlaybookActionReason::ServerStopped);
+                run.finished_at_epoch_ms = Some(now_epoch_ms);
+            }
+        }
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Lets an ended agent action wait to be done once more, because a person
+    /// asked for it.
+    pub fn repeat_playbook_action_run(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+        run_id: &str,
+    ) -> Result<(), StoreError> {
+        let previous = self.state.clone();
+        let current = self
+            .state
+            .playbook_action_runs
+            .iter_mut()
+            .find(|run| run.id == run_id && run.project_id == project_id)
+            .ok_or(StoreError::NotFound)?;
+        *current = current.run_again().ok_or(StoreError::ConstraintViolation)?;
+        self.commit_or_restore(previous).map(|_| ())
     }
 
     /// Records what became of a waiting action, or that a call which could

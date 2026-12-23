@@ -279,7 +279,7 @@ pub(super) fn ticket_keys(facts: &ChangePullRequestFacts) -> HashSet<String> {
 
 /// Tickets like `PAY-79`: two or more letters, `-` or `_`, a number, in any
 /// case.
-pub(super) fn tickets_in(text: &str) -> HashSet<String> {
+pub(in crate::task_source) fn tickets_in(text: &str) -> HashSet<String> {
     let mut keys = HashSet::new();
     let bytes = text.as_bytes();
     for (at, separator) in bytes.iter().enumerate() {

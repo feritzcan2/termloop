@@ -159,6 +159,14 @@ fn inspect_environment(
                     source: "invocation",
                     purpose: "launch-scoped wait for long TermLoop tool calls",
                 },
+                CLAUDE_MCP_NONBLOCKING_VARIABLE => InspectableEnvironmentEntry {
+                    key,
+                    display_value: "<wait for connected services>".into(),
+                    visibility: "redacted",
+                    classification: "public",
+                    source: "invocation",
+                    purpose: "launch-scoped wait for the account's connected services",
+                },
                 "TERMLOOP_MCP_TOKEN" => InspectableEnvironmentEntry {
                     key,
                     display_value: "<redacted secret>".into(),

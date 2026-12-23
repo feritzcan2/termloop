@@ -25,6 +25,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         read_only_workspace,
         auto_compaction,
         claude_print,
+        claude_account_services,
     } = request;
     if let Some(settings) = auto_compaction
         && (!settings.is_valid() || !matches!(agent_id, "claude" | "codex"))
@@ -70,6 +71,9 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             || execution.is_some()
             || !matches!(conversation, AgentConversationLaunch::Fresh { .. }))
     {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
+    if claude_account_services && claude_print.is_none() {
         return Err(InvocationError::InvalidPromptBinding);
     }
     if template.id.trim().is_empty() {
@@ -311,6 +315,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             mcp.as_ref().map(|mcp| mcp.server_name),
             approved_tools,
             approved_external_tools,
+            claude_account_services,
         )?;
     } else if let Some(mcp) = mcp.as_ref() {
         apply_tool_approvals(
@@ -387,6 +392,11 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE,
             (u64::from(seconds) * 1_000).to_string(),
         );
+    }
+    if claude_account_services {
+        // Without it print mode starts before any of the account's services
+        // is connected, and the run never sees them.
+        environment = environment.with_explicit(CLAUDE_MCP_NONBLOCKING_VARIABLE, "0");
     }
     if let Some(context) = session_start_context {
         environment = environment.with_explicit(

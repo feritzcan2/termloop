@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
@@ -26,7 +27,7 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
 /** One change. `decide` is present only for a session the server reported
     as full scope; everyone sees who decided what. `terminals` lets anyone
     signed in watch (never type into) the change's terminals. */
-export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null }) {
+export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null; /** Has an agent act once more; null for someone who may not. */ onActAgain?: ActAgain | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -58,7 +59,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook steps.</p>
-            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} working={change.verdict === "evaluating" && step.isCurrent && step.gate !== "deterministic"} now={now} />)}</ol>}
+            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} working={change.verdict === "evaluating" && step.isCurrent && step.gate !== "deterministic"} now={now} onActAgain={props.onActAgain ?? null} />)}</ol>}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
             {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
@@ -197,7 +198,7 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
   </div>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number }) {
+function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number; onActAgain: ActAgain | null }) {
   const { step, now } = props;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
     <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
@@ -230,7 +231,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; work
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
         : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
       {step.fixer ? <StepFixer fixer={step.fixer} now={now} /> : null}
-      {step.actions.length ? <StepActionRuns runs={step.actions} now={now} /> : null}
+      {step.actions.length ? <StepActionRuns runs={step.actions} now={now} onActAgain={props.onActAgain} /> : null}
     </div>
   </li>;
 }
@@ -255,17 +256,34 @@ function PushedFix(props: { run: FixerRunView; now: number; showStep?: boolean }
 }
 
 /** What the step posted, or could not post, about its answers. */
-function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number }) {
-  return <ul className="team-runs" aria-label="Comments of this step">
+function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; onActAgain: ActAgain | null }) {
+  return <ul className="team-runs" aria-label="What this step did">
     {props.runs.map((run) => <li key={run.key}>
       <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
       <div className="team-run-main">
         <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}</p>
+        {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
         {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
+        {run.repeatId && props.onActAgain ? <RunAgain id={run.repeatId} act={props.onActAgain} /> : null}
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />
     </li>)}
   </ul>;
+}
+
+export type ActAgain = (actionRunId: string) => Promise<string | null>;
+
+/** An agent's action is never repeated by itself: it may have happened. */
+function RunAgain(props: { id: string; act: ActAgain }) {
+  const [state, setState] = useState<Readonly<{ busy: boolean; problem: string | null }>>({ busy: false, problem: null });
+  return <div className="act-again">
+    <button type="button" className="button small" disabled={state.busy} onClick={() => {
+      setState({ busy: true, problem: null });
+      void props.act(props.id).then((problem) => setState({ busy: false, problem }));
+    }}>Run again</button>
+    <span className="field-hint">TermLoop does not repeat it by itself. If it did happen, running it again does it twice.</span>
+    {state.problem ? <p className="access-error" role="alert">{state.problem}</p> : null}
+  </div>;
 }
 
 /** The step's fixer and what each of its runs did. Agent text and paths are

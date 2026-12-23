@@ -153,6 +153,7 @@ fn role_summary(roles: &[protocol::McpToolRole]) -> String {
             protocol::McpToolRole::PlaybookEvaluator => "Task Playbook evaluators",
             protocol::McpToolRole::PlaybookFixer => "Task Playbook fixers",
             protocol::McpToolRole::WorkflowAssistant => "The workflow assistant",
+            protocol::McpToolRole::OutsideAction => "Agents that act outside TermLoop",
             protocol::McpToolRole::Steward => "the Project Steward",
             protocol::McpToolRole::Improver => "Improve Agents",
             protocol::McpToolRole::AgentCreator => "Agent Creator",

@@ -3,7 +3,7 @@ import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-mod
 import { laterBranch, type ChangePath } from "./change-path.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { stepComment } from "./workflow-actions.js";
+import { actionName, actsLine, stepAgentAction, stepComment } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
 import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
 
@@ -31,7 +31,12 @@ export function yesGoesOn(steps: Steps, index: number): boolean {
 function yesNote(steps: Steps, index: number): string[] {
   const comments = stepComment(steps[index]!, "yes") !== null;
   const jumps = yesGoesOn(steps, index) ? null : `goes to ${targetLabel(steps, yesTarget(steps, index))}`;
-  return comments || jumps ? [`Yes: ${[comments ? "posts a comment" : null, jumps].filter(Boolean).join(", ")}`] : [];
+  return [...comments || jumps ? [`Yes: ${[comments ? "posts a comment" : null, jumps].filter(Boolean).join(", ")}`] : [], ...acts(steps[index]!, "yes")];
+}
+
+function acts(step: PlaybookMilestoneDto, answer: "yes" | "no"): string[] {
+  const line = actsLine(step, answer);
+  return line === null ? [] : [line];
 }
 
 /** The lower half of a card. */
@@ -55,10 +60,10 @@ export function noWords(steps: Steps, index: number, agents: NamedAgents): NoWor
   const comment = stepComment(step, "no") === null ? [] : [fixer ? "Not fixed: posts a comment" : "Posts a comment"];
   const goes = target.kind === "stopped" ? "stops and waits for you" : target.kind === "stay" ? `waits ${duration(step.retryDelaySeconds, true)}` : `goes to ${targetLabel(steps, target)}`;
   const capital = goes.charAt(0).toUpperCase() + goes.slice(1);
-  if (!fixer) return { lines: [...comment, capital], back: target.kind === "stay", stops: target.kind === "stopped" };
+  if (!fixer) return { lines: [...comment, capital, ...acts(step, "no")], back: target.kind === "stay", stops: target.kind === "stopped" };
   const job = cleanLine(step.fixerJob?.name, 80);
   return {
-    lines: [job ? `${fixer}: ${job}` : `${fixer} fixes the problem`, ...comment, ...target.kind === "stay" ? [] : [comment.length ? `Then ${goes}` : `Not fixed: ${goes}`]],
+    lines: [job ? `${fixer}: ${job}` : `${fixer} fixes the problem`, ...comment, ...target.kind === "stay" ? [] : [comment.length ? `Then ${goes}` : `Not fixed: ${goes}`], ...acts(step, "no")],
     back: true, stops: false,
   };
 }
@@ -77,6 +82,7 @@ export function checkWords(steps: Steps, index: number, path: ChangePath): Reado
         `Work missing: ${comments}${target.kind === "step" || target.kind === "done" ? `goes to ${targetLabel(steps, target)}` : "waits for you"}`,
         "Unclear: waits for you",
       ],
+      ...acts(steps[index]!, "no"),
     ],
   };
 }
@@ -93,6 +99,7 @@ export function mergeWords(steps: Steps, index: number, stop: FlowStop, lanes: r
       `Looks every ${duration(step.retryDelaySeconds, true)}`,
       ...yesNote(steps, index),
       ...stop.via !== null || (target.kind === "stay" && !comments) ? [] : [`No: ${[comments ? "posts a comment" : null, target.kind === "stay" ? null : target.kind === "stopped" ? "stops and waits for you" : `goes to ${targetLabel(steps, target)}`].filter(Boolean).join(", ")}`],
+      ...stop.via === null ? acts(step, "no") : [],
     ],
   };
 }
@@ -102,7 +109,15 @@ export function saidOf(steps: Steps, index: number, agents: NamedAgents): string
   const step = steps[index]!;
   const fixer = fixerOf(step, agents);
   const comment = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "posts a comment on the pull request, then ";
-  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}. If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.`;
+  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}. If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, agents)}`;
+}
+
+/** What agents do outside TermLoop beside it, as sentences. */
+function outside(step: PlaybookMilestoneDto, agents: NamedAgents): string {
+  return (["yes", "no"] as const).flatMap((answer) => {
+    const action = stepAgentAction(step, answer);
+    return action ? [` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.`] : [];
+  }).join("");
 }
 
 function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
@@ -132,13 +147,13 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
 
   const target = noTarget(steps, index);
   const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? "it waits and is asked again" : `it goes to ${targetLabel(steps, target)}`}`;
-  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.`);
+  if (later !== null) return ended(`${who} ${onYes} If work is missing: ${target.kind === "stay" ? `${says("no")}it waits for you` : ends}. If the agent cannot tell: it waits for you.${outside(step, agents)}`);
   const fixer = fixerOf(step, agents);
   const job = cleanLine(step.fixerJob?.name, 80);
   const onNo = !fixer ? `No: ${ends}.`
     : attempts === 0 ? `No: ${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
     : `No: ${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
-  return ended(`${who} ${onYes} ${onNo}`);
+  return ended(`${who} ${onYes} ${onNo}${outside(step, agents)}`);
 }
 
 /** A name may end a sentence with a sign of its own. */
@@ -176,6 +191,7 @@ export function jobsAfter(jobs: readonly PlaybookJobDto[], steps: Steps, index: 
       }
       case "do": return open && agentDecides(step) && !step.fixerTeamAgentId ? offer("An agent does it on a no, then it is asked again.", `When "${name}" says no, have an agent do "${title}" and ask again.`) : [];
       case "tell": return stepComment(step, "yes") === null ? offer("Posts a comment on the pull request.", `When "${name}" says yes, post "${title}" on the pull request.`) : [];
+      case "act": return stepAgentAction(step, "yes") === null ? offer("An agent does it outside TermLoop, on a yes.", `When "${name}" says yes, have an agent do "${title}".`) : [];
       default: return [];
     }
   });

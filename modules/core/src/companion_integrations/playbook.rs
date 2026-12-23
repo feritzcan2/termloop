@@ -10,10 +10,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use termloop_domain::{
-    PlaybookActiveHours, PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookGateKind,
-    PlaybookMilestone, PlaybookPipeline, PlaybookStepAction, PlaybookStepFixerJob,
-    PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode,
-    StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus, TrackerConfiguration,
+    PlaybookActiveHours, PlaybookAgentAction, PlaybookConfiguration, PlaybookDeterministicCheck,
+    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookStepAction,
+    PlaybookStepFixerJob, PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling,
+    RoutineTriggerMode, StewardConfiguration, TASK_STEWARD_BRIEF_MAX_BYTES, TaskStatus,
+    TrackerConfiguration,
 };
 use termloop_store::PlaybookApply;
 
@@ -425,6 +426,7 @@ impl CoreRuntime {
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
         }
+        self.admit_agent_actions(current.as_ref(), &configuration)?;
         // The document bounds a zone name; only the time zone database knows
         // whether one exists.
         if configuration
@@ -695,7 +697,8 @@ impl CoreRuntime {
         if !self.project_exists(project_id) {
             return Err(CoreError::NotFound);
         }
-        let mut playbook = self.playbook_value(project_id)?;
+        let mut playbook =
+            crate::without_outside_instructions("playbook.get", self.playbook_value(project_id)?);
         let mut runtime = self.playbook_runtime(json!({"projectId": project_id}))?;
         let open_task_ids = self
             .store
@@ -979,11 +982,16 @@ fn step_actions(
     };
     let actions = drafted
         .iter()
-        .map(
-            |PlaybookStepAction::Comment { text }| PlaybookStepAction::Comment {
+        .map(|action| match action {
+            PlaybookStepAction::Comment { text } => PlaybookStepAction::Comment {
                 text: text.replace("\r\n", "\n"),
             },
-        )
+            PlaybookStepAction::Agent(action) => PlaybookStepAction::Agent(PlaybookAgentAction {
+                name: action.name.trim().to_owned(),
+                instructions: action.instructions.replace("\r\n", "\n").trim().to_owned(),
+                ..action.clone()
+            }),
+        })
         .collect::<Vec<_>>();
     match termloop_domain::playbook_actions_problem(&actions) {
         None => Ok(actions),

@@ -1,5 +1,5 @@
 //! The Jobs a Project keeps beside its Checks: work an agent does and
-//! pushes, and words TermLoop posts. Together with the Checks they are the
+//! pushes, words TermLoop posts, and what an agent does outside TermLoop. Together with the Checks they are the
 //! one library people see. Like a Check, a Job is copied into the step that
 //! uses it, so editing or deleting it changes no step.
 
@@ -27,6 +27,13 @@ pub enum PlaybookJobContent {
     },
     /// TermLoop posts the text on the pull request.
     Tell { text: String },
+    /// An agent does something outside TermLoop with allowed outside tools.
+    Act {
+        instructions: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        team_agent_id: Option<String>,
+        tools: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +46,24 @@ pub struct PlaybookJob {
 }
 
 impl PlaybookJob {
+    /// The step's own copy of an act Job.
+    pub fn agent_action(&self) -> Option<crate::PlaybookAgentAction> {
+        match &self.content {
+            PlaybookJobContent::Act {
+                instructions,
+                team_agent_id,
+                tools,
+            } => Some(crate::PlaybookAgentAction {
+                job_id: Some(self.id.clone()),
+                name: self.name.clone(),
+                team_agent_id: team_agent_id.clone(),
+                instructions: instructions.clone(),
+                tools: tools.clone(),
+            }),
+            PlaybookJobContent::Do { .. } | PlaybookJobContent::Tell { .. } => None,
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         crate::valid_playbook_check_id(&self.id)
             && valid_name(&self.name)
@@ -58,6 +83,9 @@ impl PlaybookJob {
                     }])
                     .is_none()
                 }
+                PlaybookJobContent::Act { .. } => self
+                    .agent_action()
+                    .is_some_and(|action| action.problem().is_none()),
             }
     }
 }

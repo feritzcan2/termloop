@@ -8,13 +8,16 @@ import type { TeamPort, TeamResult } from "../../state/team.js";
 /** The Team pages' one read open to a viewer. */
 export const TEAM_READ_METHODS = ["agent.capabilityList"] as const;
 
-/** The Team pages' other reads, kept apart from the dashboard's own so no
-    list widens another. Only a connection the daemon
+/** The Team pages' other reads and their few writes, kept apart from the
+    dashboard's own so no list widens another. Only a connection the daemon
     reported as full scope sends any of them, and the daemon refuses every
     one for a read-only device. */
 export const TEAM_ADMIN_METHODS = [
   "agent.authStatusList",
   "playbook.evaluationHistory",
+  "outsideTool.list",
+  "outsideTool.update",
+  "playbook.actionRunAgain",
 ] as const;
 
 export type TeamMethod = (typeof TEAM_READ_METHODS)[number] | (typeof TEAM_ADMIN_METHODS)[number];
@@ -48,6 +51,9 @@ function teamFailure(error: unknown, what: string): Readonly<{ ok: false; messag
   if (error instanceof TeamRefused) return { ok: false, message: "This device can only view." };
   if (error instanceof TermLoopControlError) {
     if (error.code === "capabilityDenied") return { ok: false, message: "The server does not allow this device to do that." };
+    if (error.code === "methodNotFound") return { ok: false, message: "This server runs an older version without this." };
+    if (error.code === "conflict") return { ok: false, message: "Somebody changed this meanwhile. Nothing was saved; check again." };
+    if (error.code === "notFound") return { ok: false, message: "The server no longer has it." };
     if (error.code === undefined || error.code === "serviceBusy") return { ok: false, message: "The server did not answer." };
     const detail = cleanLine(error.message, 600);
     return { ok: false, message: detail ? `${what} failed: ${detail}` : `${what} failed.` };
@@ -79,6 +85,12 @@ export function daemonTeam(current: () => Live | null): TeamPort {
       const entries = [];
       for (const projectId of projectIds) entries.push(...(await send(live, "playbook.evaluationHistory", { projectId })).entries);
       return entries.sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
+    }),
+    outsideTools: (refresh) => attempt("Reading the tools", (live) => send(live, "outsideTool.list", refresh ? { refresh } : {})),
+    allowOutsideTools: (allowed, expectedRevision) => attempt("Saving the tools", (live) => send(live, "outsideTool.update", { allowed: [...allowed], expectedRevision })),
+    actAgain: (projectId, actionRunId) => attempt("Running it again", async (live) => {
+      await send(live, "playbook.actionRunAgain", { projectId, actionRunId });
+      return null;
     }),
   };
 }

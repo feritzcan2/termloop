@@ -1,13 +1,14 @@
 //! What a Playbook step does once it is answered, beside asking its fixer.
 //!
 //! A Check answers; an action follows the answer and never changes it or where
-//! the Task goes. The fixer is the one other action and stays the step's own
+//! the Task goes. TermLoop posts a comment itself; an agent does what lies
+//! outside TermLoop. The fixer is the one other action and stays the step's own
 //! field. Each action of each answer runs at most once per entry of the Task
 //! into the step and head commit, which a stored `PlaybookActionRun` proves.
 
 use serde::{Deserialize, Serialize};
 
-use crate::PlaybookStepAnswer;
+use crate::{PlaybookAgentAction, PlaybookStepAnswer};
 
 pub const PLAYBOOK_ACTION_COMMENT_MAX_BYTES: usize = 2 * 1024;
 /// Kept per Project, the newest.
@@ -22,12 +23,15 @@ const PLACEHOLDERS: [&str; 2] = ["step", "answer"];
 pub enum PlaybookStepAction {
     /// Posts `text` on the Task's pull request as the server's GitHub App.
     Comment { text: String },
+    /// Starts an agent that does something outside TermLoop.
+    Agent(PlaybookAgentAction),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PlaybookStepActionKind {
     Comment,
+    Agent,
 }
 
 /// Why a step's actions cannot be saved.
@@ -41,6 +45,7 @@ pub enum PlaybookActionProblem {
     UnknownPlaceholder(String),
     /// More than one action of a kind for one answer.
     Repeated,
+    Agent(&'static str),
 }
 
 impl std::fmt::Display for PlaybookActionProblem {
@@ -56,7 +61,10 @@ impl std::fmt::Display for PlaybookActionProblem {
                 formatter,
                 "the comment uses {name}, but only {{{{step}}}} and {{{{answer}}}} can be filled in"
             ),
-            Self::Repeated => formatter.write_str("only one comment per answer is possible"),
+            Self::Repeated => {
+                formatter.write_str("only one comment and one agent action per answer are possible")
+            }
+            Self::Agent(problem) => formatter.write_str(problem),
         }
     }
 }
@@ -90,11 +98,15 @@ impl PlaybookStepAction {
     pub fn kind(&self) -> PlaybookStepActionKind {
         match self {
             Self::Comment { .. } => PlaybookStepActionKind::Comment,
+            Self::Agent(_) => PlaybookStepActionKind::Agent,
         }
     }
 
     pub fn problem(&self) -> Option<PlaybookActionProblem> {
-        let Self::Comment { text } = self;
+        let text = match self {
+            Self::Comment { text } => text,
+            Self::Agent(action) => return action.problem().map(PlaybookActionProblem::Agent),
+        };
         if text.trim().is_empty() {
             return Some(PlaybookActionProblem::Empty);
         }
@@ -158,6 +170,17 @@ pub enum PlaybookActionState {
     Done,
     /// Not tried again.
     Failed,
+    /// Its agent was started, or is about to be. Only an agent action.
+    Running,
+    /// Its agent started and nobody knows what came of it. It is never
+    /// repeated by itself, since it may have done it. Only an agent action.
+    Unclear,
+}
+
+impl PlaybookActionState {
+    pub fn is_over(self) -> bool {
+        matches!(self, Self::Done | Self::Failed | Self::Unclear)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -177,6 +200,19 @@ pub enum PlaybookActionReason {
     HeadMoved,
     ActionRemoved,
     PullRequestUnavailable,
+    /// An admin no longer allows a tool the agent needs.
+    ToolNotAllowed,
+    /// The Team agent is gone or cannot run on this server.
+    AgentUnavailable,
+    /// Only Claude acts outside TermLoop for now.
+    ProviderUnsupported,
+    /// The agent's process never started, so nothing was done.
+    AgentCouldNotStart,
+    AgentReportedFailure,
+    /// The agent ended without saying what came of it.
+    NoReport,
+    TimedOut,
+    ServerStopped,
 }
 
 /// One action of one answer: first the intent, stored with the answer itself,
@@ -212,6 +248,12 @@ pub struct PlaybookActionRun {
     pub comment_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_epoch_ms: Option<u64>,
+    /// What an agent action does, as its step named it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The sentence its agent reported. Untrusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 impl PlaybookActionRun {
@@ -236,17 +278,41 @@ impl PlaybookActionRun {
 
     /// Whether `next` is this run with another result.
     pub fn may_become(&self, next: &Self) -> bool {
-        self.state == PlaybookActionState::Waiting
-            && Self {
-                state: next.state,
-                reason: next.reason,
-                attempts: next.attempts,
-                last_attempt_at_epoch_ms: next.last_attempt_at_epoch_ms,
-                unconfirmed: next.unconfirmed,
-                comment_id: next.comment_id,
-                finished_at_epoch_ms: next.finished_at_epoch_ms,
-                ..self.clone()
-            } == *next
+        !self.state.is_over() && self.is_result_of(next)
+    }
+
+    /// This run as it waits to be done once more, when a person may ask for
+    /// that: an agent action that failed or ended unclear.
+    pub fn run_again(&self) -> Option<Self> {
+        (self.kind == PlaybookStepActionKind::Agent
+            && matches!(
+                self.state,
+                PlaybookActionState::Failed | PlaybookActionState::Unclear
+            ))
+        .then(|| Self {
+            state: PlaybookActionState::Waiting,
+            reason: None,
+            attempts: 0,
+            last_attempt_at_epoch_ms: None,
+            unconfirmed: false,
+            finished_at_epoch_ms: None,
+            message: None,
+            ..self.clone()
+        })
+    }
+
+    fn is_result_of(&self, next: &Self) -> bool {
+        Self {
+            state: next.state,
+            reason: next.reason,
+            attempts: next.attempts,
+            last_attempt_at_epoch_ms: next.last_attempt_at_epoch_ms,
+            unconfirmed: next.unconfirmed,
+            comment_id: next.comment_id,
+            finished_at_epoch_ms: next.finished_at_epoch_ms,
+            message: next.message.clone(),
+            ..self.clone()
+        } == *next
     }
 
     pub fn is_valid(&self) -> bool {
@@ -263,13 +329,33 @@ impl PlaybookActionRun {
         .all(|id| text(id, 256))
             && text(&self.milestone_title, 1_000)
             && crate::valid_commit_oid(&self.head_commit)
-            && self.finished_at_epoch_ms.is_some() == (self.state != PlaybookActionState::Waiting)
-            && self.comment_id.is_some() == (self.state == PlaybookActionState::Done)
-            && self.comment_id != Some(0)
+            && self.finished_at_epoch_ms.is_some() == self.state.is_over()
+            && self.name.is_some() == (self.kind == PlaybookStepActionKind::Agent)
+            && self.name.as_deref().is_none_or(|name| text(name, 320))
+            && self
+                .message
+                .as_deref()
+                .is_none_or(|message| text(message, crate::OUTSIDE_ACTION_MESSAGE_MAX_BYTES))
+            && match self.kind {
+                PlaybookStepActionKind::Comment => {
+                    self.message.is_none()
+                        && self.comment_id.is_some() == (self.state == PlaybookActionState::Done)
+                        && self.comment_id != Some(0)
+                }
+                PlaybookStepActionKind::Agent => self.comment_id.is_none(),
+            }
             && match self.state {
                 PlaybookActionState::Waiting => true,
                 PlaybookActionState::Done => self.reason.is_none() && !self.unconfirmed,
                 PlaybookActionState::Failed => self.reason.is_some(),
+                PlaybookActionState::Running => {
+                    self.kind == PlaybookStepActionKind::Agent && self.unconfirmed
+                }
+                PlaybookActionState::Unclear => {
+                    self.kind == PlaybookStepActionKind::Agent
+                        && self.unconfirmed
+                        && self.reason.is_some()
+                }
             }
     }
 }
@@ -277,6 +363,56 @@ impl PlaybookActionRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn run(kind: PlaybookStepActionKind, state: PlaybookActionState) -> PlaybookActionRun {
+        let agent = kind == PlaybookStepActionKind::Agent;
+        PlaybookActionRun {
+            id: "run".into(),
+            project_id: "project".into(),
+            task_id: "task".into(),
+            milestone_id: "step".into(),
+            milestone_title: "Step".into(),
+            entry: 0,
+            head_commit: "a".repeat(40),
+            answer: PlaybookStepAnswer::Yes,
+            kind,
+            created_at_epoch_ms: 1,
+            state,
+            reason: (state == PlaybookActionState::Unclear)
+                .then_some(PlaybookActionReason::NoReport),
+            attempts: 1,
+            last_attempt_at_epoch_ms: Some(2),
+            unconfirmed: matches!(
+                state,
+                PlaybookActionState::Running | PlaybookActionState::Unclear
+            ),
+            comment_id: None,
+            finished_at_epoch_ms: state.is_over().then_some(3),
+            name: agent.then(|| "Tell the team".into()),
+            message: None,
+        }
+    }
+
+    #[test]
+    fn only_an_agent_action_runs_ends_unclear_and_is_done_again() {
+        use PlaybookActionState::{Done, Running, Unclear, Waiting};
+        let agent = |state| run(PlaybookStepActionKind::Agent, state);
+        for state in [Waiting, Running, Unclear, Done] {
+            assert!(agent(state).is_valid(), "{state:?}");
+        }
+        for state in [Running, Unclear, Done] {
+            assert!(!run(PlaybookStepActionKind::Comment, state).is_valid());
+        }
+        assert!(agent(Running).may_become(&agent(Unclear)));
+        // Nothing takes an ended run further by itself.
+        assert!(!agent(Unclear).may_become(&agent(Running)));
+        assert!(!agent(Done).may_become(&agent(Waiting)));
+        let again = agent(Unclear).run_again().unwrap();
+        assert!(again.is_valid() && again.is_same_action(&agent(Unclear)));
+        assert_eq!((again.state, again.attempts), (Waiting, 0));
+        assert_eq!(agent(Done).run_again(), None);
+        assert_eq!(agent(Running).run_again(), None);
+    }
 
     fn comment(text: &str) -> PlaybookStepAction {
         PlaybookStepAction::Comment { text: text.into() }

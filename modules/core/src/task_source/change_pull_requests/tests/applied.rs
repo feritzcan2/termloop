@@ -471,6 +471,52 @@ fn a_proven_second_pull_request_joins_the_task_and_lands_it_once_both_merged() {
 }
 
 #[test]
+fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
+    const SEND: &str = "mcp__claude_ai_Chat__send_message";
+    let mut walk = Walk::new(PER_CHANGE);
+    walk.runtime
+        .handle(
+            "outsideTool.update",
+            serde_json::json!({"allowed": [SEND], "expectedRevision": 0}),
+        )
+        .unwrap();
+    let mut playbook = walk
+        .runtime
+        .store
+        .playbook_for_project(&walk.project)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    playbook.milestones[0].on_yes_actions = vec![termloop_domain::PlaybookStepAction::Agent(
+        termloop_domain::PlaybookAgentAction {
+            job_id: None,
+            name: "Tell Dana".into(),
+            team_agent_id: None,
+            instructions: "Write Dana that it arrived.".into(),
+            tools: vec![SEND.into()],
+        },
+    )];
+    let revision = walk.runtime.state_revision();
+    walk.runtime
+        .store
+        .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
+        .unwrap();
+    walk.found(merged(second(ChangePullRequestMatch::Trailer, true)));
+    walk.merge_first();
+    walk.refresh(HEAD_A, None, Some(Default::default()));
+    assert!(walk.runtime.plan_due_outside_actions(now()).0.is_empty());
+    assert_eq!(walk.answered().verdict, PlaybookStepVerdict::Passed);
+    // No agent judged it, and this source publishes nothing.
+    let (plans, _) = walk.runtime.plan_due_outside_actions(now());
+    assert_eq!(plans.len(), 1);
+    let launch = crate::session_launch::planned_evaluator(&plans[0].1).launch;
+    let prompt = launch.delivered_prompt().unwrap();
+    assert!(prompt.contains(r#""answer":"yes""#), "{prompt}");
+    assert!(prompt.contains(r#""pullRequestNumber":7"#));
+    assert_eq!(walk.position(), PlaybookPosition::At(1));
+}
+
+#[test]
 fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     let mut walk = Walk::new(PER_CHANGE);
     walk.merge_first();

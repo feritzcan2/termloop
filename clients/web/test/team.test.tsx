@@ -17,13 +17,14 @@ import { createDaemonTransport } from "../src/renderer/transport/daemon/daemon-t
 import { TEAM_ADMIN_METHODS, TEAM_READ_METHODS, teamAllowed } from "../src/renderer/transport/daemon/team.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { fixtureAgents } from "../src/renderer/transport/fixture/fixture-setup.js";
-import { FIXTURE_TEAM_AGENTS, fixtureRuns } from "../src/renderer/transport/fixture/fixture-team.js";
+import { FIXTURE_OUTSIDE_TOOLS, FIXTURE_TEAM_AGENTS, fixtureRuns } from "../src/renderer/transport/fixture/fixture-team.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
 import { TemplateAgents } from "../src/renderer/ui/AddProject.js";
 import { App, teamAccessFor } from "../src/renderer/ui/App.js";
 import { Shell } from "../src/renderer/ui/Shell.js";
 import { RuntimesList, TeamView } from "../src/renderer/ui/Team.js";
+import { ToolLists } from "../src/renderer/ui/TeamTools.js";
 import { RunList, type TeamAccess } from "../src/renderer/ui/TeamAgent.js";
 import { ControlFailure, FakeAccessServer, ManualTimers } from "./fake-access-server.js";
 
@@ -104,7 +105,7 @@ describe("what the Team pages send", () => {
 
 describe("the Team routes", () => {
   it("round-trips every page and falls back to the agents", () => {
-    const routes: TeamRoute[] = [{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "teamMembers" }, { view: "teamRuntimes" }];
+    const routes: TeamRoute[] = [{ view: "teamAgents" }, { view: "teamAgent", agentId: "pr-reviewer" }, { view: "teamMembers" }, { view: "teamTools" }, { view: "teamRuntimes" }];
     for (const route of routes) expect(parseRoute(routeHref(route))).toEqual(route);
     for (const hash of ["#/team", "#/team/new", "#/team/other", "#/team/agents/%E0%A4%A", "#/team/agents/a/b"]) expect(parseRoute(hash)).toEqual({ view: "teamAgents" });
   });
@@ -193,6 +194,32 @@ describe("members and runtimes", () => {
   });
 });
 
+describe("the outside tools", () => {
+  const lists = (list = FIXTURE_OUTSIDE_TOOLS, admin = true) => renderToStaticMarkup(createElement(ToolLists, { list, problem: null, ...(admin ? { onAllow: () => {} } : {}) }));
+
+  it("lists each service with its state and ticks only what is allowed", () => {
+    const html = lists();
+    expect(html).toContain("Agents account");
+    for (const said of ["Connected", "Needs sign-in", "Failed", "2 of 6 allowed", "0 of 3 allowed", "they use neither these services nor the skills below", "release-notes"]) expect(html).toContain(said);
+    expect(html.match(/type="checkbox" checked/g)).toHaveLength(2);
+    expect(lists({ ...FIXTURE_OUTSIDE_TOOLS, allowed: [] })).not.toContain("checked");
+  });
+
+  it("keeps an allowed tool that is gone, so it can be taken back, and says why nothing was read", () => {
+    const html = lists({ ...FIXTURE_OUTSIDE_TOOLS, services: [], failure: "timedOut" });
+    expect(html).toContain("did not list its tools in time");
+    expect(html).toContain("Chat: send_message");
+    expect(html).toContain("not offered by the account now");
+  });
+
+  it("tells a viewer only that an admin can look", () => {
+    const html = page({ view: "teamTools" }, false);
+    expect(html).toContain("Only an admin can look at this");
+    expect(html).not.toContain("checkbox");
+    expect(page({ view: "teamTools" }, true)).toContain("Asking Claude");
+  });
+});
+
 describe("the dashboard around it", () => {
   const state: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "reported", identity: ADMIN } };
 
@@ -201,7 +228,7 @@ describe("the dashboard around it", () => {
     const html = renderToStaticMarkup(createElement(App, { source }));
     expect(html).toContain(routeHref({ view: "teamAgents" }));
     const team = renderToStaticMarkup(createElement(Shell, { state, route: { view: "teamMembers" }, account: undefined, offers: { addProject: false, addAgent: false }, children: null }));
-    for (const view of ["teamAgents", "teamMembers", "teamRuntimes"] as const) expect(team).toContain(`href="${routeHref({ view })}"`);
+    for (const view of ["teamAgents", "teamMembers", "teamTools", "teamRuntimes"] as const) expect(team).toContain(`href="${routeHref({ view })}"`);
     expect(team).not.toContain("ask=new-agent");
     expect(teamAccessFor(source, state)).toMatchObject({ admin: true, connected: true });
     expect(teamAccessFor(source, { ...state, identity: { kind: "reported", identity: VIEWER } }).admin).toBe(false);

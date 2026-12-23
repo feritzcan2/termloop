@@ -218,6 +218,13 @@ struct CurrentState {
         skip_serializing_if = "termloop_domain::TeamAgentLibrary::is_unused"
     )]
     team_agents: termloop_domain::TeamAgentLibrary,
+    /// The outside tools an admin lets agent actions use. Names only. Omitted
+    /// until one was allowed, so earlier state serializes exactly as before.
+    #[serde(
+        default,
+        skip_serializing_if = "termloop_domain::OutsideToolSettings::is_unused"
+    )]
+    outside_tools: termloop_domain::OutsideToolSettings,
     /// Migration-only input. Schema 51 never writes persistent Worker state.
     #[serde(default, skip_serializing)]
     worker_configurations: Vec<serde_json::Value>,
@@ -303,6 +310,7 @@ impl Default for CurrentState {
             playbook_task_routes: vec![],
             playbook_pull_request_watches: vec![],
             team_agents: Default::default(),
+            outside_tools: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],
             workflow_configurations: vec![],

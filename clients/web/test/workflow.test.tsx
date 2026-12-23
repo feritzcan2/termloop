@@ -472,12 +472,39 @@ describe("in the dashboard", () => {
     expect(host.querySelector(".path-step.current")!.textContent).toContain("Stopped here");
     expect([...host.querySelectorAll(".path-step .kind-badge")].map((badge) => badge.textContent)).toEqual(["Agent", "Branch", "Agent"]);
     // What its step did about the answer, and why another could not.
-    const did = host.querySelector('[aria-label="Comments of this step"]')!;
+    const did = host.querySelector('[aria-label="What this step did"]')!;
     expect(did.textContent).toContain("PostedComment on no");
     expect(did.querySelector("a")!.getAttribute("href")).toBe("https://github.com/acme/mobile-app/pull/238#issuecomment-1001");
     await go(routeHref({ view: "change", projectId: "proj-mobile", taskId: "task-push" }));
     await wait(20);
-    expect(host.querySelector('[aria-label="Comments of this step"]')!.textContent).toMatch(/Not postedComment on yes.*never posted with the server's own login/);
+    expect(host.querySelector('[aria-label="What this step did"]')!.textContent).toMatch(/Not postedComment on yes.*never posted with the server's own login/);
+    store.stop();
+  });
+
+  it("shows what an agent did outside, and runs an unclear one again only for an admin", async () => {
+    const open = async (scenario: "admin" | "viewer", taskId: string) => {
+      const store = new ProjectionStore(createFixtureTransport({ scenario, latencyMs: 0 }));
+      window.location.hash = routeHref({ view: "change", projectId: "proj-mobile", taskId });
+      store.start();
+      await act(async () => root.render(createElement(App, { key: `${scenario}-${taskId}`, source: store })));
+      await wait(20);
+      return store;
+    };
+    const did = () => host.querySelector('[aria-label="What this step did"]')!;
+    let store = await open("viewer", "task-dark");
+    expect(did().textContent).toContain("DoneTell Dana in Chat, on yes");
+    expect(did().textContent).toContain("Wrote Dana Kaya a direct message");
+    store.stop();
+    store = await open("viewer", "task-push");
+    expect(did().textContent).toMatch(/UnclearTell Dana in Chat, on yes.*so it may have happened/);
+    expect(did().querySelector("button")).toBeNull();
+    store.stop();
+    store = await open("admin", "task-push");
+    expect(did().textContent).toContain("running it again does it twice");
+    await press(did().querySelector("button")!);
+    await wait(250);
+    expect(did().textContent).toContain("WaitingTell Dana in Chat");
+    expect(did().querySelector("button")).toBeNull();
     store.stop();
   });
 });

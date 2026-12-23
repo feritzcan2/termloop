@@ -1,0 +1,157 @@
+//! What a proposed step does once it is answered: completed from what the
+//! assistant wrote, and told to the admin before anything is applied.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use termloop_domain::{
+    PlaybookAgentAction, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
+};
+
+use crate::CoreRuntime;
+use crate::companion_integrations::playbook::PlaybookMilestoneDraft;
+use crate::companion_integrations::playbook_jobs::{Job, JobKind};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct ActionDraft {
+    kind: PlaybookStepActionKind,
+    text: Option<String>,
+    job_id: Option<String>,
+    name: Option<String>,
+    team_agent_id: Option<String>,
+    instructions: Option<String>,
+    tools: Option<Vec<String>>,
+}
+
+pub(super) fn completed_actions(
+    drafts: Vec<ActionDraft>,
+    jobs: &[Job],
+) -> Result<Vec<PlaybookStepAction>, String> {
+    drafts
+        .into_iter()
+        .map(|draft| match draft.kind {
+            PlaybookStepActionKind::Comment => comment(draft),
+            PlaybookStepActionKind::Agent => agent_action(draft, jobs),
+        })
+        .collect()
+}
+
+fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
+    if draft.job_id.is_some()
+        || draft.name.is_some()
+        || draft.team_agent_id.is_some()
+        || draft.instructions.is_some()
+        || draft.tools.is_some()
+    {
+        return Err("a comment action has only a text".into());
+    }
+    Ok(PlaybookStepAction::Comment {
+        text: draft.text.ok_or("a comment action needs a text")?,
+    })
+}
+
+fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
+    const INCOMPLETE: &str =
+        "an agent action needs the jobId of an act Job, or a name, instructions, and tools";
+    if draft.text.is_some() {
+        return Err("an agent action has instructions and no text".into());
+    }
+    let job = draft
+        .job_id
+        .as_ref()
+        .map(|id| {
+            jobs.iter()
+                .find(|job| job.id == *id && job.kind == JobKind::Act)
+                .ok_or_else(|| format!("there is no act Job \"{id}\""))
+        })
+        .transpose()?;
+    Ok(PlaybookStepAction::Agent(PlaybookAgentAction {
+        name: draft
+            .name
+            .or_else(|| job.map(|job| job.name.clone()))
+            .ok_or(INCOMPLETE)?,
+        team_agent_id: draft
+            .team_agent_id
+            .or_else(|| job.and_then(|job| job.team_agent_id.clone())),
+        instructions: draft
+            .instructions
+            .or_else(|| job.and_then(|job| job.instructions.clone()))
+            .ok_or(INCOMPLETE)?,
+        tools: draft
+            .tools
+            .or_else(|| job.and_then(|job| job.tools.clone()))
+            .ok_or(INCOMPLETE)?,
+        job_id: draft.job_id,
+    }))
+}
+
+impl CoreRuntime {
+    /// New words that will be public, and new things an agent will do outside
+    /// TermLoop, with everything it is told and may use.
+    pub(super) fn action_attention(
+        &self,
+        project_id: &str,
+        steps: &[PlaybookMilestoneDraft],
+        proposed_agents: &[termloop_domain::TeamAgent],
+    ) -> Vec<Value> {
+        let current = self.store.playbook_for_project(project_id);
+        let mut attention = Vec::new();
+        for step in steps {
+            let known = current
+                .and_then(|current| current.milestones.iter().find(|known| known.id == step.id));
+            for (answer, actions, now) in [
+                (
+                    PlaybookStepAnswer::Yes,
+                    &step.on_yes_actions,
+                    known.map(|known| &known.on_yes_actions),
+                ),
+                (
+                    PlaybookStepAnswer::No,
+                    &step.on_no_actions,
+                    known.map(|known| &known.on_no_actions),
+                ),
+            ] {
+                for action in actions.iter().flatten() {
+                    if now.is_some_and(|now| now.contains(action)) {
+                        continue;
+                    }
+                    let mut row = json!({
+                        "milestoneId": step.id,
+                        "milestoneTitle": step.title,
+                        "answer": answer,
+                    });
+                    match action {
+                        PlaybookStepAction::Comment { text } => {
+                            row["kind"] = json!("publicComment");
+                            row["text"] = json!(text);
+                        }
+                        PlaybookStepAction::Agent(action) => {
+                            row["kind"] = json!("outsideAction");
+                            row["actionName"] = json!(action.name);
+                            row["instructions"] = json!(action.instructions);
+                            row["tools"] = json!(action.tools);
+                            if let Some(id) = &action.team_agent_id {
+                                row["teamAgentId"] = json!(id);
+                                if let Some(name) = proposed_agents
+                                    .iter()
+                                    .find(|agent| agent.id == *id)
+                                    .map(|agent| agent.name.clone())
+                                    .or_else(|| {
+                                        self.effective_team_agents()
+                                            .into_iter()
+                                            .find(|agent| agent.id == *id)
+                                            .map(|agent| agent.name)
+                                    })
+                                {
+                                    row["teamAgentName"] = json!(name);
+                                }
+                            }
+                        }
+                    }
+                    attention.push(row);
+                }
+            }
+        }
+        attention
+    }
+}

@@ -1,0 +1,56 @@
+import type { OutsideToolFailure, OutsideToolListResult, OutsideToolServiceDto, OutsideToolServiceStatus } from "@termloop/contract/current";
+import type { StatusTone } from "../ui/icons.js";
+import { cleanLine } from "./untrusted.js";
+
+/** "mcp__claude_ai_Chat__send_message" as its service and its tool. */
+export function toolParts(name: string): Readonly<{ service: string; tool: string }> {
+  const [, service = "", tool = ""] = /^mcp__(.+?)__(.+)$/.exec(name) ?? [];
+  return tool ? { service: cleanLine(service.replace(/^claude_ai_/, "").replace(/_/g, " "), 120), tool: cleanLine(tool, 200) } : { service: "", tool: cleanLine(name, 300) };
+}
+
+/** Every tool by its service: "Chat: find_person, send_message". */
+export function toolsLabel(names: readonly string[]): string {
+  const services = new Map<string, string[]>();
+  for (const { service, tool } of names.map(toolParts)) services.set(service, [...services.get(service) ?? [], tool]);
+  return [...services].map(([service, tools]) => `${service ? `${service}: ` : ""}${tools.join(", ")}`).join("; ");
+}
+
+const STATUS: Record<OutsideToolServiceStatus, Readonly<{ label: string; tone: StatusTone }>> = {
+  connected: { label: "Connected", tone: "passed" },
+  needsSignIn: { label: "Needs sign-in", tone: "waiting" },
+  failed: { label: "Failed", tone: "blocked" },
+  pending: { label: "Not ready", tone: "waiting" },
+  unknown: { label: "Unknown", tone: "notRecorded" },
+};
+
+export const FAILURES: Record<OutsideToolFailure, string> = {
+  agentUnavailable: "Claude is not installed on this server or cannot run.",
+  couldNotStart: "Claude could not be started.",
+  timedOut: "Claude did not list its tools in time.",
+  unreadable: "Claude's list of tools could not be read.",
+};
+
+/** One connected service and which of its tools are allowed. */
+export type ServiceView = Readonly<{
+  name: string;
+  label: string;
+  tone: StatusTone;
+  tools: readonly Readonly<{ name: string; label: string }>[];
+  unusable: number;
+}>;
+
+/** The services as listed, and after them the allowed tools nobody offers
+    now, so each of them can still be taken back. */
+export function serviceViews(list: Pick<OutsideToolListResult, "services" | "allowed">): Readonly<{ services: readonly ServiceView[]; missing: readonly string[] }> {
+  const row = (service: OutsideToolServiceDto): ServiceView => {
+    const status = STATUS[service.status] ?? STATUS.unknown;
+    return {
+      name: cleanLine(service.name.replace(/^claude\.ai /, ""), 120) || "Unnamed service",
+      label: status.label, tone: status.tone,
+      tools: service.tools.map((name) => ({ name, label: toolParts(name).tool })),
+      unusable: service.unusableToolCount ?? 0,
+    };
+  };
+  const offered = new Set(list.services.flatMap((service) => service.tools));
+  return { services: list.services.map(row), missing: list.allowed.filter((name) => !offered.has(name)) };
+}

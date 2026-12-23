@@ -6,6 +6,7 @@ mod agent_work;
 mod assistant;
 mod ci_results;
 mod jira_task;
+mod outside_action;
 mod personal_agent;
 mod playbook_evaluation;
 mod playbook_fixer;
@@ -17,6 +18,9 @@ pub use ci_results::{
     PLAYBOOK_EVALUATOR_CI_LOG_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOGS_TOTAL_MAX_BYTES,
     PlaybookEvaluatorCiCheck, PlaybookEvaluatorCiLog, PlaybookEvaluatorCiResults,
     PlaybookEvaluatorCiState,
+};
+pub use outside_action::{
+    OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, outside_action_headless, outside_tool_reading,
 };
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
@@ -344,6 +348,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
+        outside_action::OUTSIDE_ACTION_TEMPLATE,
+        outside_action::OUTSIDE_TOOL_READING_TEMPLATE,
         agent_work::AGENT_WORK_TEMPLATE,
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
