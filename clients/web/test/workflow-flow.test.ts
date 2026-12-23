@@ -264,7 +264,8 @@ describe("the drawing", () => {
       if (wrong.length) failed.push([round, wrong.slice(0, 6)]);
     }
     expect(failed).toEqual([]);
-  });
+    // About 3 s alone; a busy machine needs longer than the default 5 s.
+  }, 30_000);
 });
 
 describe("the words on it", () => {
