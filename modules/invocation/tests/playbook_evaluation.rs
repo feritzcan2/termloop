@@ -149,6 +149,7 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
             reason: termloop_invocation::PlaybookEvaluatorCheckoutReason::PullRequestHead,
         },
         ci_results: termloop_invocation::PlaybookEvaluatorCiResults::NoneReported,
+        review_feedback: None,
         team_agent: None,
         run_environment: None,
     }

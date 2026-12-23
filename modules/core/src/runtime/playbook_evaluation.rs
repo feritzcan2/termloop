@@ -1066,6 +1066,7 @@ impl CoreRuntime {
 
 pub mod cache_warm_up;
 pub(crate) mod commit_ci;
+pub(crate) mod review_feedback;
 pub(crate) mod run_commands;
 pub mod run_container;
 mod run_output;

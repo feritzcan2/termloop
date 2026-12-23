@@ -16,11 +16,11 @@ use PlaybookStepVerdict::{Blocked, Passed, Waiting};
 const NOW: u64 = 1_000_000;
 const DAY_MS: u64 = 86_400_000;
 
-struct Walk {
-    runtime: CoreRuntime,
-    root: std::path::PathBuf,
-    project: String,
-    now: u64,
+pub(crate) struct Walk {
+    pub(crate) runtime: CoreRuntime,
+    pub(crate) root: std::path::PathBuf,
+    pub(crate) project: String,
+    pub(crate) now: u64,
 }
 
 impl Drop for Walk {
@@ -29,7 +29,7 @@ impl Drop for Walk {
     }
 }
 
-fn step(id: &str, exits: Value) -> Value {
+pub(crate) fn step(id: &str, exits: Value) -> Value {
     let mut step = json!({
         "id": id, "title": format!("{id} step"), "gate": "automatic",
         "completeWhen": format!("{id} is right."),
@@ -64,7 +64,7 @@ fn branching() -> Value {
 
 impl Walk {
     /// Pull request 7 at `HEAD_A` is the only open Task.
-    fn new(milestones: Value) -> Self {
+    pub(crate) fn new(milestones: Value) -> Self {
         let (mut runtime, root, project) = pipeline_runtime();
         for task in ["task-1", "task-2"] {
             runtime
@@ -104,7 +104,7 @@ impl Walk {
         draft
     }
 
-    fn save(&mut self, milestones: Value, more: Value) -> Result<Value, CoreError> {
+    pub(crate) fn save(&mut self, milestones: Value, more: Value) -> Result<Value, CoreError> {
         let draft = self.draft(milestones, more);
         self.runtime.update_playbook(draft, routine_ids(), NOW)
     }
@@ -137,21 +137,21 @@ impl Walk {
             .unwrap()
     }
 
-    fn answer(&mut self, verdict: PlaybookStepVerdict) -> Value {
+    pub(crate) fn answer(&mut self, verdict: PlaybookStepVerdict) -> Value {
         self.answer_as(verdict, None)
     }
 
-    fn position(&self) -> PlaybookPosition {
+    pub(crate) fn position(&self) -> PlaybookPosition {
         self.runtime.task_playbook_position("pr-task").unwrap().0
     }
 
-    fn view(&self) -> Value {
+    pub(crate) fn view(&self) -> Value {
         self.runtime
             .playbook_runtime(json!({"projectId": self.project}))
             .unwrap()
     }
 
-    fn entries(&self, step: &str) -> u32 {
+    pub(crate) fn entries(&self, step: &str) -> u32 {
         self.runtime
             .store
             .playbook_task_route("pr-task")
@@ -179,12 +179,12 @@ impl Walk {
             .unwrap()
     }
 
-    fn push(&mut self, head: &str) {
+    pub(crate) fn push(&mut self, head: &str) {
         self.now += DAY_MS;
         refresh_pull_request_seven(&mut self.runtime, &self.root, Some(head), 2_000, self.now);
     }
 
-    fn state(&self) -> String {
+    pub(crate) fn state(&self) -> String {
         std::fs::read_to_string(self.root.join("state.json")).unwrap()
     }
 }

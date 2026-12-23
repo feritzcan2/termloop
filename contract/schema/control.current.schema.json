@@ -18290,6 +18290,10 @@
           "description": "Opt-in: once a Task passed this step, a newer pull request from its branch sends it back here from any later step, and later pull request checks follow the recorded pull request.",
           "type": "boolean"
         },
+        "keepWatching": {
+          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that came after the yes sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent when the step is not watched.",
+          "type": "boolean"
+        },
         "teamAgentId": {
           "description": "The Team agent (teamAgent.list) that decides this step for a Task without an Agent of its own. Its provider, model, reasoning and instructions are used, and evaluatorModels is not. Absent or null follows the Project's settings.",
           "type": ["string", "null"],
@@ -18435,6 +18439,10 @@
         },
         "restartOnNewPullRequest": {
           "description": "Opt-in: once a Task passed this step, a newer pull request from its branch sends it back here from any later step, and later pull request checks follow the recorded pull request.",
+          "type": "boolean"
+        },
+        "keepWatching": {
+          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that came after the yes sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent keeps what the stored step of this id has; false ends the watch.",
           "type": "boolean"
         },
         "teamAgentId": {
@@ -18693,7 +18701,26 @@
         "toMilestoneId": { "description": "The step it led to. With stopReason stepEntryLimitReached, the step the Task could not enter again.", "type": "string", "minLength": 1, "maxLength": 128 },
         "toMilestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "stopReason": { "$ref": "#/$defs/playbookStopReason" },
+        "watchReasons": { "description": "Present when no answer caused this exit: what TermLoop saw on the pull request that ended the yes of toMilestoneId, a step it keeps watching. answer is then no, and milestoneId is only where the Task stood.", "type": "array", "minItems": 1, "maxItems": 4, "items": { "$ref": "#/$defs/playbookWatchReasonDto" } },
         "takenAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookWatchReasonKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWatchReasonKind",
+      "description": "ciFailed: a check failed on the current head commit. mergeConflict: the pull request conflicts with its base. changesRequested: a reviewer requested changes. reviewComment: a new unresolved review comment.",
+      "type": "string",
+      "enum": ["ciFailed", "mergeConflict", "changesRequested", "reviewComment"]
+    },
+    "playbookWatchReasonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookWatchReasonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/playbookWatchReasonKind" },
+        "detail": { "description": "The failing check, the reviewer, or the commented file. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 120, "x-utf8-max-bytes": 120 }
       }
     },
     "playbookStoppedTaskDto": {
@@ -18705,7 +18732,7 @@
       "required": ["taskId", "milestoneId", "milestoneTitle", "reason", "evidence", "stoppedAtEpochMs"],
       "properties": {
         "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "milestoneId": { "description": "The step whose answer stopped the Task.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneId": { "description": "The step whose answer stopped the Task, or where the Task stood when a watched step could not be entered again.", "type": "string", "minLength": 1, "maxLength": 128 },
         "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 4096 },
         "reason": { "$ref": "#/$defs/playbookStopReason" },
         "limitedMilestoneId": { "description": "With stepEntryLimitReached, the step the Task could not enter again.", "type": "string", "minLength": 1, "maxLength": 128 },
@@ -19706,11 +19733,13 @@
     "playbookTemplateKind": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookTemplateKind",
-      "description": "reviewAndMerges: an evaluator reviews the pull request, then one deterministic step per tracked branch waits for the change to reach it. reviewMergesAndEnvironmentChecks: the same, plus an evaluator step after each merge that verifies the change in the environment that branch deploys to.",
+      "description": "reviewAndMerges: an evaluator reviews the pull request, then one deterministic step per tracked branch waits for the change to reach it. reviewMergesAndEnvironmentChecks: the same, plus an evaluator step after each merge that verifies the change in the environment that branch deploys to. prSteward: once the pull request is open, an evaluator decides whether it is healthy (CI, conflicts, review feedback, defects); that step is watched until the merge. reviewAndTests: a review, then an evaluator that decides whether tests cover the change.",
       "type": "string",
       "enum": [
         "reviewAndMerges",
-        "reviewMergesAndEnvironmentChecks"
+        "reviewMergesAndEnvironmentChecks",
+        "prSteward",
+        "reviewAndTests"
       ]
     },
     "playbookTemplateParams": {
@@ -19736,10 +19765,30 @@
         }
       }
     },
+    "playbookNeededAgentDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookNeededAgentDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["milestoneId", "field", "permission", "reason"],
+      "properties": {
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "field": { "$ref": "#/$defs/playbookNeededAgentField" },
+        "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 512 }
+      }
+    },
+    "playbookNeededAgentField": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookNeededAgentField",
+      "description": "The step's field that names the agent.",
+      "type": "string",
+      "enum": ["fixerTeamAgentId"]
+    },
     "playbookTemplateResult": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookTemplateResult",
-      "description": "A Playbook document to send with playbook.update; nothing is stored.",
+      "description": "A Playbook document to send with playbook.update, without neededAgents; nothing is stored.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -19748,6 +19797,13 @@
         "savedPipelines"
       ],
       "properties": {
+        "neededAgents": {
+          "description": "Team agents the template works best with but leaves unset, because no server has one by itself. Set field on the step to such an agent. Absent when it needs none.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "items": { "$ref": "#/$defs/playbookNeededAgentDto" }
+        },
         "activePipelineName": {
           "type": "string",
           "minLength": 1,

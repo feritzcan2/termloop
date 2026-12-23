@@ -390,6 +390,9 @@ fn playbook_milestone_snapshot(
     if milestone.restart_on_new_pull_request {
         snapshot["restartOnNewPullRequest"] = json!(true);
     }
+    if milestone.keep_watching {
+        snapshot["keepWatching"] = json!(true);
+    }
     if let Some(rewind) = &milestone.rewind {
         snapshot["rewind"] = json!(rewind);
     }

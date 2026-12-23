@@ -83,6 +83,12 @@ pub struct PlaybookMilestone {
     /// passed with. `false` for documents written before it.
     #[serde(default)]
     pub restart_on_new_pull_request: bool,
+    /// Opt-in: once a Task has passed this step, TermLoop keeps reading its
+    /// pull request until that is merged or closed, and failing CI, a merge
+    /// conflict or new review feedback sends the Task back here from
+    /// whichever later step it stands at.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_watching: bool,
     /// The models this step's evaluator launches with, overriding the
     /// Project's Playbook evaluator settings for this step alone. `None` for
     /// every step that follows the Project setting, and for documents written
@@ -667,7 +673,8 @@ impl PlaybookMilestone {
                 Some(rewind) => self.gate == PlaybookGateKind::Automatic && rewind.is_valid(),
             }
             // A pull request cannot stand in for a named person's approval.
-            && !(self.restart_on_new_pull_request && self.gate == PlaybookGateKind::Human)
+            && !((self.restart_on_new_pull_request || self.keep_watching)
+                && self.gate == PlaybookGateKind::Human)
             && self
                 .evaluator_models
                 .as_ref()
@@ -866,6 +873,7 @@ mod tests {
             agent_report: PlaybookAgentReportPolicy::Signal,
             rewind: None,
             restart_on_new_pull_request: false,
+            keep_watching: false,
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
@@ -1116,6 +1124,7 @@ mod tests {
         assert!(
             PlaybookMilestone {
                 restart_on_new_pull_request: false,
+                keep_watching: false,
                 ..human
             }
             .is_valid()

@@ -190,6 +190,10 @@ struct CurrentState {
     /// state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     playbook_task_routes: Vec<termloop_domain::PlaybookTaskRoute>,
+    /// What the watch of each Task's pull request must remember. Omitted when
+    /// empty, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    playbook_pull_request_watches: Vec<termloop_domain::PlaybookPullRequestWatch>,
     /// The server's Team agents: added ones and edited built-ins. Omitted
     /// until one is saved, so state without any serializes exactly as before.
     #[serde(
@@ -276,6 +280,7 @@ impl Default for CurrentState {
             playbook_evaluations: vec![],
             playbook_manual_moves: vec![],
             playbook_task_routes: vec![],
+            playbook_pull_request_watches: vec![],
             team_agents: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],

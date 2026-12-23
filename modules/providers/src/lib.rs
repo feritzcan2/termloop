@@ -17,6 +17,7 @@ mod pull_request_landings;
 mod pull_request_people;
 mod pull_request_verdict_comment;
 mod pull_request_verdicts;
+mod pull_request_watch;
 mod repository_pull_requests;
 mod tracked_branch_pull_requests;
 
@@ -92,6 +93,11 @@ pub use pull_request_verdicts::{
     VERDICT_STATUS_DESCRIPTION_MAX_CHARS, VerdictCommentEvaluator, VerdictCommentFix,
     VerdictCommentStep, VerdictCommentVerdict, neutralized_text, plain_status_description,
     render_verdict_comment, verdict_status_context,
+};
+
+pub use pull_request_watch::{
+    FailedCheck, MAX_FEEDBACK_TEXTS, MAX_WATCHED_PULL_REQUESTS, ReviewFeedback, ReviewFeedbackKind,
+    WatchedPullRequest,
 };
 
 pub use pull_request_changes::{

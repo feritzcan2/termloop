@@ -286,7 +286,11 @@ impl CoreRuntime {
             .then_some(head)
     }
 
-    fn fixer_milestone(&self, project_id: &str, milestone_id: &str) -> Option<&PlaybookMilestone> {
+    pub(crate) fn fixer_milestone(
+        &self,
+        project_id: &str,
+        milestone_id: &str,
+    ) -> Option<&PlaybookMilestone> {
         self.store
             .playbook_for_project(project_id)?
             .milestones
@@ -504,7 +508,7 @@ impl CoreRuntime {
         let destination = self.change_destination(&project_id, &key.0, &head)?;
         let run_id = termloop_platform::generate_uuid_v4();
         let workspace =
-            self.lease_fixer_workspace(&run_id, &project_id, &key.0, &head, environment)?;
+            self.lease_fixer_workspace(&run_id, &project_id, &key.0, &key.1, &head, environment)?;
         if let Some(request) = self.playbook_fixer.requests.get_mut(key) {
             request.preparing = Some(run_id.clone());
         }

@@ -28,16 +28,18 @@ impl EvaluationWorkspacePlan {
 }
 
 impl CoreRuntime {
-    /// Leases a workspace at `head`, or names why there is none now.
+    /// Leases a workspace at `head` for a fixer of `milestone_id`, or names why there is none now.
     pub(crate) fn lease_fixer_workspace(
         &mut self,
         run_id: &str,
         project_id: &str,
         task_id: &str,
+        milestone_id: &str,
         head: &str,
         environment: ProjectRunEnvironment,
     ) -> Result<EvaluationWorkspacePlan, &'static str> {
-        self.lease_change_workspace(
+        let feedback = self.watched_feedback_plan(self.fixer_milestone(project_id, milestone_id));
+        let plan = self.lease_change_workspace(
             run_id,
             project_id,
             Some(task_id),
@@ -45,7 +47,8 @@ impl CoreRuntime {
                 head: Some(head.to_owned()),
             },
             environment,
-        )
+        )?;
+        Ok(EvaluationWorkspacePlan { feedback, ..plan })
     }
 
     /// The same at the newest commit of `branch`, for work no Task exists for.
@@ -116,6 +119,7 @@ impl CoreRuntime {
         Ok(EvaluationWorkspacePlan {
             provider,
             ci_source,
+            feedback: None,
             request,
             run: Some(RunContainerPlan {
                 containers,

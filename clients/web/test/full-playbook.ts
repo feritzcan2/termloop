@@ -4,7 +4,7 @@ import type { PlaybookDto, PlaybookMilestoneDto } from "@termloop/contract/curre
 export const FULL_STEP: Required<PlaybookMilestoneDto> = {
   id: "verify", title: "Verify", gate: "automatic", routineId: "routine-verify", retryDelaySeconds: 900, completeWhen: "It works.",
   whileWaiting: { mode: "ask", instructions: "Ask the author." }, approver: null, deterministicCheck: null, agentReport: "signal",
-  rewind: { toMilestoneId: "pr-review", when: "A defect was found.", maxTimes: 2 }, restartOnNewPullRequest: true,
+  rewind: { toMilestoneId: "pr-review", when: "A defect was found.", maxTimes: 2 }, restartOnNewPullRequest: true, keepWatching: true,
   teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", evaluatorModels: { codexModel: null, claudeModel: "opus" },
   activeHours: { startMinute: 540, endMinute: 1_080, timeZone: "Europe/Istanbul", weekdays: ["monday"] },
   onEnter: { delaySeconds: 30, instruction: "Say hello." }, stewardDelivery: "everyCheck", checkId: "check-1",

@@ -89,6 +89,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             agent_report: Default::default(),
             rewind: None,
             restart_on_new_pull_request: false,
+            keep_watching: false,
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
@@ -1842,4 +1843,74 @@ fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
         .unwrap();
     assert!(store.playbook_action_runs().is_empty());
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn a_watch_and_the_return_it_causes_are_one_commit_and_go_with_the_task() {
+    use termloop_domain::{
+        PlaybookPullRequestWatch, PlaybookTaskRoute, PlaybookWatchReason, PlaybookWatchReasonKind,
+        PlaybookWatchReturn, PlaybookWatchedConflict,
+    };
+    let (path, mut store, authority) = project_with_pipeline("watch");
+    let field = "playbook_pull_request_watches";
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(field));
+    let mut milestones = store
+        .playbook_for_project("project-a")
+        .unwrap()
+        .milestones
+        .clone();
+    let mut later = milestones[0].clone();
+    later.id = "later".into();
+    milestones.push(later);
+    let watch = PlaybookPullRequestWatch {
+        task_id: "task-1".into(),
+        conflict: PlaybookWatchedConflict::Conflicting {
+            since_epoch_ms: Some(20),
+        },
+        handled_until_epoch_ms: 20,
+    };
+    let route_move = PlaybookTaskRoute::in_order("task-1", &milestones, 1).return_to_watched(
+        &milestones,
+        1,
+        &PlaybookWatchReturn {
+            target: 0,
+            reasons: vec![PlaybookWatchReason::new(
+                PlaybookWatchReasonKind::MergeConflict,
+                None,
+            )],
+            latest_fact_at_epoch_ms: 20,
+        },
+        3,
+        30,
+    );
+    let stale = store.revision() - 1;
+    assert!(matches!(
+        store.record_playbook_pull_request_watch(&authority, watch.clone(), None, stale),
+        Err(StoreError::RevisionConflict)
+    ));
+    let mut unknown = watch.clone();
+    unknown.task_id = "nobody".into();
+    let revision = store.revision();
+    assert!(
+        store
+            .record_playbook_pull_request_watch(&authority, unknown, None, revision)
+            .is_err()
+    );
+    store
+        .record_playbook_pull_request_watch(
+            &authority,
+            watch.clone(),
+            Some(route_move.clone()),
+            revision,
+        )
+        .unwrap();
+    assert_eq!(store.revision(), revision + 1);
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_pull_request_watch("task-1"), Some(&watch));
+    assert_eq!(store.playbook_task_route("task-1"), Some(&route_move.route));
+    store.delete_task(&authority, "task-1").unwrap();
+    assert!(store.playbook_pull_request_watch("task-1").is_none());
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(field));
+    let _ = std::fs::remove_file(path);
 }

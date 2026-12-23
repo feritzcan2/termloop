@@ -238,6 +238,7 @@ mod tests {
                 }],
                 truncated: false,
                 landings: None,
+                watched: None,
             }),
             20,
         )

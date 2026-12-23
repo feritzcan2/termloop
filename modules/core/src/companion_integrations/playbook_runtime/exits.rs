@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use termloop_domain::{
     PlaybookConfiguration, PlaybookExitTaken, PlaybookMilestone, PlaybookPosition,
     PlaybookRouteMove, PlaybookStepAnswer, PlaybookStepProgress, PlaybookStepVerdict,
-    PlaybookTaskRoute, PlaybookWaitingOnKind, playbook_has_exits,
+    PlaybookTaskRoute, PlaybookWaitingOnKind, playbook_has_exits, watch_reasons_text,
 };
 
 use crate::{CoreError, CoreRuntime};
@@ -280,7 +280,11 @@ pub(crate) fn exit_line(exit: &PlaybookExitTaken) -> String {
         PlaybookStepAnswer::Yes => "yes",
         PlaybookStepAnswer::No => "no",
     };
-    let because = format!("because “{}” answered {answer}", exit.milestone_title);
+    let because = if exit.watch_reasons.is_empty() {
+        format!("because “{}” answered {answer}", exit.milestone_title)
+    } else {
+        format!("because {}", watch_reasons_text(&exit.watch_reasons))
+    };
     match (&exit.to_milestone_title, exit.stop_reason.is_some()) {
         (Some(title), true) => {
             format!("Stopped {because} and “{title}” was entered too often: needs a person.")
@@ -292,4 +296,4 @@ pub(crate) fn exit_line(exit: &PlaybookExitTaken) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

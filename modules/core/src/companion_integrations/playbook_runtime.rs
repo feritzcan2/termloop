@@ -17,11 +17,14 @@ use sha2::{Digest, Sha256};
 pub use termloop_domain::PlaybookStepVerdict;
 mod exits;
 pub(crate) use exits::exit_line;
+#[cfg(test)]
+pub(crate) use exits::tests as exit_tests;
 mod hand_decision;
 mod head_commit;
 pub(crate) use hand_decision::project as project_hand_decision;
 mod rewind;
 pub(crate) mod steward_request;
+mod watching;
 pub(crate) use rewind::RestartWatch;
 
 use termloop_domain::{
@@ -1655,6 +1658,7 @@ pub(crate) mod tests {
             agent_report: Default::default(),
             rewind: None,
             restart_on_new_pull_request: false,
+            keep_watching: false,
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
@@ -1850,7 +1854,7 @@ pub(crate) mod tests {
     pub(crate) const HEAD_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
     /// Pull request 7 of acme/widgets, as a trusted refresh observes it.
-    fn pull_request_seven(
+    pub(crate) fn pull_request_seven(
         root: &std::path::Path,
         head_oid: Option<&str>,
         updated_at: u64,
@@ -1884,6 +1888,7 @@ pub(crate) mod tests {
             }],
             truncated: false,
             landings: None,
+            watched: None,
         }
     }
 

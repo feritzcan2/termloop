@@ -18,13 +18,14 @@ use termloop_domain::{
 };
 use termloop_gitio::{GitRefName, GitRunner};
 use termloop_providers::{
-    GitHubClient, GitHubRepository, JiraSearchRequest, ProviderFailure,
-    PullRequestAuthorAssociation, PullRequestState, TrackedBranchPullRequestList,
+    GitHubClient, GitHubRepository, JiraSearchRequest, ProviderFailure, PullRequestState,
+    TrackedBranchPullRequestList,
 };
 
 use super::pull_request_landing::{
     FollowedTaskChange, PullRequestLandingObservation, is_carrier_branch, observe_landings,
 };
+use super::pull_request_watch::{PullRequestWatchObservation, observe_watched};
 use super::{
     TaskSourceCandidateSnapshot, TaskSourceConfiguration, TaskSourceFailure, TaskSourceMutation,
     TaskSourceRefreshOutcome, next_updated_at, normalized_name, refresh_request, same_jira_site,
@@ -52,6 +53,8 @@ pub struct TaskSourcePullRequestRefresh {
     github: Option<GitHubClient>,
     /// The Tasks this source imported, followed across tracked branches.
     followed: Vec<FollowedTaskChange>,
+    /// Those of them standing at or past a watched Playbook step.
+    pub(super) watched: Vec<FollowedTaskChange>,
     /// The pull requests this server itself opened.
     own: Vec<OwnPullRequest>,
 }
@@ -105,6 +108,9 @@ pub struct TaskSourceObservation {
     /// Where the source's Tasks' changes landed; `None` when nothing was
     /// asked (no followed Tasks, or a Jira source).
     pub landings: Option<PullRequestLandingObservation>,
+    /// What was read about its watched Tasks' pull requests; `None` when
+    /// nothing was asked.
+    pub watched: Option<PullRequestWatchObservation>,
 }
 
 /// Pull-request facts a candidate carries beyond the provider-neutral shape.
@@ -132,6 +138,7 @@ impl TaskSourceRefreshOutcome {
                 truncated: result.truncated,
                 candidates: result.issues.into_iter().map(Into::into).collect(),
                 landings: None,
+                watched: None,
             }),
             Self::Observed(observation) => Ok(observation),
             Self::Failure {
@@ -203,6 +210,7 @@ impl TaskSourcePullRequestRefresh {
             &self.own,
             list,
         );
+        let rotation = (termloop_platform::current_epoch_ms() / 60_000) as usize;
         if !self.followed.is_empty() {
             observation.landings = Some(observe_landings(
                 github,
@@ -210,9 +218,17 @@ impl TaskSourcePullRequestRefresh {
                 &self.tracked_branches,
                 &self.followed,
                 &open_numbers,
-                (termloop_platform::current_epoch_ms() / 60_000) as usize,
+                rotation,
             ));
         }
+        let listed_all = !observation.truncated;
+        observation.watched = observe_watched(
+            github,
+            &repository,
+            &self.watched,
+            |number| !listed_all || open_numbers.contains(&number),
+            rotation,
+        );
         Ok(observation)
     }
 }
@@ -252,12 +268,8 @@ pub(super) fn trusted_pull_request(
             .eq_ignore_ascii_case(&repository.name);
     !pull_request.cross_repository
         && same_repository
-        && (matches!(
-            pull_request.author_association,
-            PullRequestAuthorAssociation::Owner
-                | PullRequestAuthorAssociation::Member
-                | PullRequestAuthorAssociation::Collaborator
-        ) || own.iter().any(|own| own.is(repository, pull_request)))
+        && (pull_request.author_association.is_trusted()
+            || own.iter().any(|own| own.is(repository, pull_request)))
         && matches!(
             summary.state,
             PullRequestState::Open | PullRequestState::Draft
@@ -323,6 +335,7 @@ pub(super) fn pull_request_candidates(
         candidates,
         truncated: list.truncated,
         landings: None,
+        watched: None,
     }
 }
 
@@ -541,11 +554,13 @@ impl CoreRuntime {
         Ok(match source.provider {
             TaskSourceProvider::Jira => TaskSourceRefreshRequest::Jira(refresh_request(source)),
             TaskSourceProvider::GithubPullRequests => {
+                let followed = self.followed_task_changes(source);
                 TaskSourceRefreshRequest::PullRequests(TaskSourcePullRequestRefresh {
                     project_folder: self.task_source_project_folder(&source.project_id)?,
                     tracked_branches: source.tracked_branches.clone(),
                     github: self.github_client.clone(),
-                    followed: self.followed_task_changes(source),
+                    watched: self.watched_task_changes(&followed),
+                    followed,
                     own: self.own_pull_requests(&source.project_id),
                 })
             }
@@ -662,6 +677,7 @@ pub(super) mod tests {
     use super::*;
     use serde_json::json;
     use termloop_domain::TaskStatus;
+    use termloop_providers::PullRequestAuthorAssociation;
     use termloop_providers::{
         CheckState, GitHostProvider, Mergeability, PullRequestSummary, ReviewState,
         TrackedBranchPullRequest,

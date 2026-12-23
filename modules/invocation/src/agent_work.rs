@@ -103,6 +103,7 @@ pub fn agent_work_headless(
             team_agent_template: &AGENT_WORK_TEAM_AGENT_TEMPLATE,
             names: &VALUES,
             values,
+            review_feedback: None,
             team_agent: &context.team_agent,
             command_timeout_seconds: context.run_environment.command_timeout_seconds,
             label: "Agent work",

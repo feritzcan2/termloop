@@ -3,7 +3,7 @@ use crate::{PlaybookGateKind, PlaybookStepEvaluator};
 
 const MAX: u32 = PLAYBOOK_STEP_ENTRIES_DEFAULT;
 
-fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMilestone {
+pub(crate) fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMilestone {
     PlaybookMilestone {
         id: id.into(),
         title: format!("{id} title"),
@@ -15,6 +15,7 @@ fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> PlaybookMil
         agent_report: Default::default(),
         rewind: None,
         restart_on_new_pull_request: false,
+        keep_watching: false,
         evaluator_models: None,
         team_agent_id: None,
         fixer_team_agent_id: None,
@@ -50,7 +51,7 @@ fn branching() -> Vec<PlaybookMilestone> {
     ]
 }
 
-fn answer(
+pub(crate) fn answer(
     steps: &[PlaybookMilestone],
     index: usize,
     verdict: PlaybookStepVerdict,

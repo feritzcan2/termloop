@@ -9,6 +9,7 @@ use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
 use super::AgentLaunchPlan;
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::runtime::playbook_evaluation::run_commands::RUN_CONTAINER_FAILED;
+use crate::runtime::playbook_evaluation::workspace::PreparedEvaluation;
 use crate::{CoreError, CoreRuntime};
 
 /// The typed wait reason when no configured agent can run the evaluator.
@@ -142,13 +143,9 @@ impl CoreRuntime {
             reason,
         };
         let head_oid = self.claimed_step_head_oid(capability);
-        let Some(mut context) = self.unattended_evaluator_context(
-            task_id,
-            assignment,
-            head_oid,
-            checkout,
-            prepared.ci_results.clone(),
-        ) else {
+        let Some(mut context) =
+            self.unattended_evaluator_context(task_id, assignment, head_oid, checkout, prepared)
+        else {
             return Ok(Err(EVALUATOR_UNAVAILABLE));
         };
         let Some(mut plan) = self.plan_evaluator_launch_in(
@@ -183,7 +180,7 @@ impl CoreRuntime {
         assignment: &Value,
         head_oid: Option<String>,
         checkout: termloop_invocation::PlaybookEvaluatorCheckout,
-        ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
+        prepared: &PreparedEvaluation,
     ) -> Option<termloop_invocation::PlaybookEvaluatorTaskContext> {
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let step = &assignment["step"];
@@ -200,7 +197,8 @@ impl CoreRuntime {
             pull_request_url: link.and_then(|link| link.url.clone()),
             pull_request_head_commit: head_oid,
             checkout,
-            ci_results,
+            ci_results: prepared.ci_results.clone(),
+            review_feedback: prepared.review_feedback.clone(),
             team_agent: None,
             run_environment: None,
         })
@@ -1274,6 +1272,78 @@ mod tests {
         assert!(claude.contains("- Checks by state: failed 1, passed 1"));
         assert!(claude.contains(r#""logEnd":"3 tests failed""#));
         assert_eq!(claude, ci_section("codex"));
+    }
+
+    #[test]
+    fn only_a_watched_step_is_given_review_feedback_and_its_yes_covers_a_conflict() {
+        use crate::companion_integrations::playbook_runtime::tests::{
+            HEAD_A, import_pull_request_task, pipeline_runtime_with_steward,
+        };
+        use crate::runtime::playbook_evaluation::review_feedback::tests::{
+            feedback, healthy, install_watch,
+        };
+        use crate::runtime::playbook_evaluation::workspace::tests::name_evaluator_agent;
+        use termloop_domain::PlaybookWatchedConflict;
+        for watched in [false, true] {
+            let (mut runtime, root, project) = pipeline_runtime_with_steward(false);
+            runtime.configure_agent_observations(crate::test_agent_observation_transport(
+                root.clone(),
+            ));
+            import_pull_request_task(&mut runtime, &root, &project, Some(HEAD_A));
+            name_evaluator_agent(&mut runtime, &project, "claude");
+            let mut playbook = runtime
+                .store
+                .playbook_for_project(&project)
+                .unwrap()
+                .clone();
+            playbook.revision += 1;
+            playbook.milestones[0].keep_watching = watched;
+            let revision = runtime.store.revision();
+            runtime
+                .store
+                .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+                .unwrap();
+            let mut read = healthy(HEAD_A);
+            read.conflicting = Some(true);
+            read.feedback = vec![feedback(
+                "c1",
+                termloop_providers::ReviewFeedbackKind::Comment,
+                5,
+            )];
+            let source = install_watch(&mut runtime, read);
+            let claim = claim_at(
+                &mut runtime,
+                &project,
+                termloop_platform::current_epoch_ms(),
+            );
+            let (plan, ..) = fresh_plan(&mut runtime, &claim);
+            let given = plan.playbook_evaluator_context.unwrap().review_feedback;
+            let conflict = runtime
+                .store
+                .playbook_pull_request_watch("pr-task")
+                .map(|watch| watch.conflict);
+            if watched {
+                let Some(termloop_invocation::PlaybookReviewFeedback::Read {
+                    conflicting: Some(true),
+                    items,
+                    complete: true,
+                }) = given
+                else {
+                    panic!("the feedback was read");
+                };
+                assert_eq!(items[0].text.as_deref(), Some("text of c1"));
+                assert_eq!(
+                    conflict,
+                    Some(PlaybookWatchedConflict::Conflicting {
+                        since_epoch_ms: None
+                    })
+                );
+            } else {
+                assert_eq!((given, conflict), (None, None));
+                assert!(source.asked.lock().unwrap().is_empty());
+            }
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

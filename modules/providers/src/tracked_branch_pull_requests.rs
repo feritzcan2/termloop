@@ -34,7 +34,12 @@ pub enum PullRequestAuthorAssociation {
 }
 
 impl PullRequestAuthorAssociation {
-    fn parse(value: &str) -> Self {
+    /// Whether the repository itself vouches for this account.
+    pub fn is_trusted(self) -> bool {
+        matches!(self, Self::Owner | Self::Member | Self::Collaborator)
+    }
+
+    pub(crate) fn parse(value: &str) -> Self {
         match value {
             "OWNER" => Self::Owner,
             "MEMBER" => Self::Member,

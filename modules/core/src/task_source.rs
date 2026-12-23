@@ -20,6 +20,7 @@ mod pull_request;
 mod pull_request_actions;
 mod pull_request_landing;
 mod pull_request_verdicts;
+mod pull_request_watch;
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
@@ -45,6 +46,7 @@ pub use pull_request_verdicts::{
     VERDICT_PUBLICATION_WRITES_PER_PASS_MAX, VerdictPublicationFailure, VerdictPublicationOutcome,
     VerdictPublicationPass, VerdictPublicationView, verdict_publication_failure_wire,
 };
+pub use pull_request_watch::PullRequestWatchObservation;
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -669,9 +671,11 @@ impl CoreRuntime {
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
         entry.observation_sequence = sequence;
         let mut landings = None;
+        let mut watched = None;
         match outcome.into_observation() {
             Ok(result) => {
                 landings = result.landings;
+                watched = result.watched;
                 let mut truncated = result.truncated || result.candidates.len() > 50;
                 let mut current_ids = HashSet::new();
                 let mut candidates = Vec::with_capacity(result.candidates.len().min(50));
@@ -737,13 +741,21 @@ impl CoreRuntime {
             .get(&source.id)
             .is_some_and(|entry| entry.failure.is_none());
         if refreshed {
-            let landing_failure = landings.as_ref().and_then(|landings| landings.failure);
+            let read_failure = landings
+                .as_ref()
+                .and_then(|landings| landings.failure)
+                .or_else(|| watched.as_ref().and_then(|watched| watched.failure));
             // What the pass did learn is kept even when part of it failed.
             self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
-            // Candidates were observed; landing tracking was not complete.
+            // After the landings and new head commits: a merged change is not
+            // watched, and an answer about an older commit no longer counts.
+            if let Some(watched) = watched {
+                self.apply_pull_request_watch(&source, watched, now_epoch_ms)?;
+            }
+            // Candidates were observed; what else was asked was not complete.
             // The source asks for attention until a pass has no such
             // failure, and it never delays the next candidate refresh.
-            if let Some(failure) = landing_failure
+            if let Some(failure) = read_failure
                 && let Some(entry) = self.task_source_runtime.entries.get_mut(&source.id)
             {
                 entry.failure = Some(failure);

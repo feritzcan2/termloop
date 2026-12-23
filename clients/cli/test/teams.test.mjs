@@ -206,10 +206,12 @@ test("a refused Playbook names the rules the file breaks; other errors pass thro
   );
   assert.throws(() => playbookDocumentFrom("{"), /not JSON/);
   // A shown Playbook applies again with the Team agent each step names.
-  const shown = { ...EXAMPLE_PLAYBOOK, milestones: [{ ...EXAMPLE_PLAYBOOK.milestones[0], routineId: "r", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-fixer" }] };
+  const shown = { ...EXAMPLE_PLAYBOOK, milestones: [{ ...EXAMPLE_PLAYBOOK.milestones[0], routineId: "r", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-fixer", keepWatching: true }] };
   const [step] = playbookDocumentFrom(JSON.stringify(shown)).milestones;
   assert.equal(step.teamAgentId, "pr-reviewer");
   assert.equal(step.fixerTeamAgentId, "agent-fixer");
+  assert.equal(step.keepWatching, true);
+  assert.deepEqual(playbookProblems({ ...shown, milestones: [{ ...step, gate: "human", approver: "Ada" }] }).filter((problem) => /watching/.test(problem)).length, 1);
   assert.equal("routineId" in step, false);
   assert.throws(() => playbookDocumentFrom("{}"), /"milestones" list/);
 });

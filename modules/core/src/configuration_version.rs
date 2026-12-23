@@ -217,6 +217,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             agent_report: termloop_domain::PlaybookAgentReportPolicy::default(),
             rewind: None,
             restart_on_new_pull_request: false,
+            keep_watching: None,
             evaluator_models: None,
             team_agent_id: None,
             fixer_team_agent_id: None,
@@ -1010,14 +1011,18 @@ fn parse_new_routine_snapshot(content: &str) -> Result<NewRoutineSnapshot, CoreE
         .try_into()
 }
 
-/// A version is the whole Playbook: a step without actions there has none,
-/// where an update that leaves them out would keep the current ones.
+/// A version is the whole Playbook: a step without actions there has none and
+/// one that names no watch is not watched, where an update that leaves them
+/// out would keep the current ones.
 fn naming_actions(mut milestones: Value) -> Value {
     for step in milestones.as_array_mut().into_iter().flatten() {
         for field in ["onYesActions", "onNoActions"] {
             if step.get(field).is_none() {
                 step[field] = json!([]);
             }
+        }
+        if step.get("keepWatching").is_none() {
+            step["keepWatching"] = json!(false);
         }
     }
     milestones

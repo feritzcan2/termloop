@@ -29,6 +29,7 @@ use termloop_domain::{
 };
 
 use super::commit_ci::{CommitCiSource, read_commit_ci};
+use super::review_feedback::{PullRequestWatchSource, read_review_feedback};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
 use super::run_container::cache::RunCacheMount;
 use super::run_container::{
@@ -93,6 +94,8 @@ pub struct EvaluationWorkspace {
 pub struct PreparedEvaluation {
     pub workspace: EvaluationWorkspace,
     pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
+    /// What reviewers still ask for. Read only for a watched step.
+    pub review_feedback: Option<termloop_invocation::PlaybookReviewFeedback>,
     /// The container for the run's commands, when its agent runs any.
     pub run: Option<PreparedRun>,
 }
@@ -227,6 +230,8 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) provider: Option<Arc<dyn EvaluationWorkspaceProvider>>,
     /// Where CI results are read. Without it they are given as not read.
     pub(super) ci_source: Option<Arc<dyn CommitCiSource>>,
+    /// Where the review feedback of a watched step is read.
+    pub(super) watch_source: Option<Arc<dyn PullRequestWatchSource>>,
     /// By run: the step check an evaluator answers.
     pub(super) leases: HashMap<String, Lease>,
     /// The engine that runs commands. Without it a step needing them waits.
@@ -269,6 +274,8 @@ pub enum EvaluationWorkspaceStep {
 pub struct EvaluationWorkspacePlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
     ci_source: Option<Arc<dyn CommitCiSource>>,
+    /// `None` unless the step is watched.
+    feedback: Option<WatchedFeedbackPlan>,
     request: EvaluationWorkspaceRequest,
     run: Option<RunContainerPlan>,
 }
@@ -278,6 +285,12 @@ pub(super) struct RunContainerPlan {
     pub(super) containers: Arc<ContainerRuntime>,
     pub(super) environment: ProjectRunEnvironment,
     pub(super) cache: RunCacheMount,
+}
+
+/// Where a watched step's feedback is read; without a source it is given as
+/// not read.
+pub(super) struct WatchedFeedbackPlan {
+    source: Option<Arc<dyn PullRequestWatchSource>>,
 }
 
 impl EvaluationWorkspacePlan {
@@ -292,6 +305,18 @@ impl EvaluationWorkspacePlan {
             self.request.repository.as_deref(),
             &workspace.commit,
         );
+        let review_feedback = self.feedback.as_ref().map(|plan| {
+            plan.source.as_deref().map_or(
+                termloop_invocation::PlaybookReviewFeedback::Unavailable,
+                |source| {
+                    read_review_feedback(
+                        source,
+                        self.request.repository.as_deref(),
+                        self.request.pull_request_number,
+                    )
+                },
+            )
+        });
         let run = self
             .run
             .map(|run| {
@@ -307,6 +332,7 @@ impl EvaluationWorkspacePlan {
         Ok(PreparedEvaluation {
             workspace,
             ci_results,
+            review_feedback,
             run,
         })
     }
@@ -325,7 +351,7 @@ impl CoreRuntime {
         self.playbook_evaluation.workspaces.provider = Some(provider);
     }
 
-    /// Lets unattended evaluators be given CI results, read with the same
+    /// Lets unattended evaluators be given CI results and review feedback, read with the same
     /// GitHub client, accounts, and rate-limit pauses as every other GitHub
     /// read. Call it once that client exists.
     pub fn configure_evaluation_ci_results(&mut self) {
@@ -333,6 +359,22 @@ impl CoreRuntime {
             .github_client
             .clone()
             .map(|client| Arc::new(client) as Arc<dyn CommitCiSource>);
+        self.playbook_evaluation.workspaces.watch_source = self
+            .github_client
+            .clone()
+            .map(|client| Arc::new(client) as Arc<dyn PullRequestWatchSource>);
+    }
+
+    /// The feedback a run about `milestone` reads.
+    pub(super) fn watched_feedback_plan(
+        &self,
+        milestone: Option<&termloop_domain::PlaybookMilestone>,
+    ) -> Option<WatchedFeedbackPlan> {
+        milestone
+            .is_some_and(|milestone| milestone.keep_watching)
+            .then(|| WatchedFeedbackPlan {
+                source: self.playbook_evaluation.workspaces.watch_source.clone(),
+            })
     }
 
     /// Leases a workspace for a claimed step that an unattended evaluator is
@@ -442,6 +484,7 @@ impl CoreRuntime {
             EvaluationWorkspacePlan {
                 provider,
                 ci_source: self.playbook_evaluation.workspaces.ci_source.clone(),
+                feedback: self.watched_feedback_plan(self.claimed_step_milestone(capability)),
                 request,
                 run,
             },
@@ -500,7 +543,13 @@ impl CoreRuntime {
                     })
         });
         match (prepared, task_id) {
-            (Ok(prepared), Some(_)) if current => {
+            (Ok(prepared), Some(task_id)) if current => {
+                if let Some(termloop_invocation::PlaybookReviewFeedback::Read {
+                    conflicting, ..
+                }) = &prepared.review_feedback
+                {
+                    self.note_watched_conflict(&task_id, *conflicting, now)?;
+                }
                 if let Some(run) = &prepared.run {
                     self.set_check_deadline(capability, run.container.ends_at_epoch_ms());
                 }

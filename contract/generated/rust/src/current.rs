@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:047b024db054254290a82e553ed8ed7b76fe17785e31ab7f28dc4127ddc86a7d";
+    "sha256:895d58d2d79ed4eb52ffbec0b766e152c4369f3cc10cff4941d7969835b756c6";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -8567,6 +8567,8 @@ pub struct PlaybookMilestoneDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub restart_on_new_pull_request: Option<bool>,
+    #[serde(rename = "keepWatching", skip_serializing_if = "Option::is_none")]
+    pub keep_watching: Option<bool>,
     #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
     #[serde(rename = "fixerTeamAgentId", skip_serializing_if = "Option::is_none")]
@@ -8619,6 +8621,8 @@ pub struct PlaybookMilestoneDraftDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub restart_on_new_pull_request: Option<bool>,
+    #[serde(rename = "keepWatching", skip_serializing_if = "Option::is_none")]
+    pub keep_watching: Option<bool>,
     #[serde(rename = "teamAgentId", skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
     #[serde(rename = "fixerTeamAgentId", skip_serializing_if = "Option::is_none")]
@@ -8827,8 +8831,30 @@ pub struct PlaybookExitTakenDto {
     pub to_milestone_title: Option<String>,
     #[serde(rename = "stopReason", skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<PlaybookStopReason>,
+    #[serde(rename = "watchReasons", skip_serializing_if = "Option::is_none")]
+    pub watch_reasons: Option<Vec<PlaybookWatchReasonDto>>,
     #[serde(rename = "takenAtEpochMs")]
     pub taken_at_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookWatchReasonKind {
+    #[serde(rename = "ciFailed")]
+    CiFailed,
+    #[serde(rename = "mergeConflict")]
+    MergeConflict,
+    #[serde(rename = "changesRequested")]
+    ChangesRequested,
+    #[serde(rename = "reviewComment")]
+    ReviewComment,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookWatchReasonDto {
+    pub kind: PlaybookWatchReasonKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9506,6 +9532,10 @@ pub enum PlaybookTemplateKind {
     ReviewAndMerges,
     #[serde(rename = "reviewMergesAndEnvironmentChecks")]
     ReviewMergesAndEnvironmentChecks,
+    #[serde(rename = "prSteward")]
+    PrSteward,
+    #[serde(rename = "reviewAndTests")]
+    ReviewAndTests,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9518,7 +9548,25 @@ pub struct PlaybookTemplateParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct PlaybookNeededAgentDto {
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    pub field: PlaybookNeededAgentField,
+    pub permission: TeamAgentPermission,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookNeededAgentField {
+    #[serde(rename = "fixerTeamAgentId")]
+    FixerTeamAgentId,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PlaybookTemplateResult {
+    #[serde(rename = "neededAgents", skip_serializing_if = "Option::is_none")]
+    pub needed_agents: Option<Vec<PlaybookNeededAgentDto>>,
     #[serde(rename = "activePipelineName")]
     pub active_pipeline_name: String,
     pub milestones: Vec<PlaybookMilestoneDraftDto>,
@@ -33448,6 +33496,9 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
             && object
                 .get("restartOnNewPullRequest")
                 .is_none_or(|field| field.is_boolean())
+            && object
+                .get("keepWatching")
+                .is_none_or(|field| field.is_boolean())
             && object.get("teamAgentId").is_none_or(|field| {
                 (field.as_str().is_some_and(|text| {
                     text.chars().count() >= 1
@@ -33517,6 +33568,7 @@ fn validate_playbook_milestone_dto(value: &Value) -> bool {
                     "agentReport",
                     "rewind",
                     "restartOnNewPullRequest",
+                    "keepWatching",
                     "teamAgentId",
                     "fixerTeamAgentId",
                     "evaluatorModels",
@@ -33591,6 +33643,9 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
             && object
                 .get("restartOnNewPullRequest")
                 .is_none_or(|field| field.is_boolean())
+            && object
+                .get("keepWatching")
+                .is_none_or(|field| field.is_boolean())
             && object.get("teamAgentId").is_none_or(|field| {
                 (field.as_str().is_some_and(|text| {
                     text.chars().count() >= 1
@@ -33659,6 +33714,7 @@ fn validate_playbook_milestone_draft_dto(value: &Value) -> bool {
                     "agentReport",
                     "rewind",
                     "restartOnNewPullRequest",
+                    "keepWatching",
                     "teamAgentId",
                     "fixerTeamAgentId",
                     "evaluatorModels",
@@ -34078,6 +34134,15 @@ fn validate_playbook_exit_taken_dto(value: &Value) -> bool {
             && object
                 .get("stopReason")
                 .is_none_or(|field| validate_playbook_stop_reason(field))
+            && object.get("watchReasons").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() >= 1
+                        && items.len() <= 4
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_watch_reason_dto(item))
+                })
+            })
             && object.get("takenAtEpochMs").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -34093,10 +34158,57 @@ fn validate_playbook_exit_taken_dto(value: &Value) -> bool {
                     "toMilestoneId",
                     "toMilestoneTitle",
                     "stopReason",
+                    "watchReasons",
                     "takenAtEpochMs",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_watch_reason_kind(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "ciFailed",
+            "mergeConflict",
+            "changesRequested",
+            "reviewComment",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_watch_reason_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_playbook_watch_reason_kind(field))
+            && object.get("detail").is_none_or(|field| {
+                field.as_str().is_some_and(|text| {
+                    text.chars().count() >= 1 && text.chars().count() <= 120 && text.len() <= 120
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "detail"].contains(&key.as_str()))
     })
 }
 
@@ -35906,9 +36018,15 @@ fn validate_playbook_update_params(value: &Value) -> bool {
     clippy::redundant_closure
 )]
 fn validate_playbook_template_kind(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| ["reviewAndMerges", "reviewMergesAndEnvironmentChecks"].contains(&text))
+    value.as_str().is_some_and(|text| {
+        [
+            "reviewAndMerges",
+            "reviewMergesAndEnvironmentChecks",
+            "prSteward",
+            "reviewAndTests",
+        ]
+        .contains(&text)
+    })
 }
 
 #[allow(
@@ -35954,9 +36072,64 @@ fn validate_playbook_template_params(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_needed_agent_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object
+            .get("field")
+            .is_some_and(|field| validate_playbook_needed_agent_field(field))
+            && object
+                .get("permission")
+                .is_some_and(|field| validate_team_agent_permission(field))
+            && object.get("reason").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 512)
+            })
+            && object
+                .keys()
+                .all(|key| ["milestoneId", "field", "permission", "reason"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_needed_agent_field(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["fixerTeamAgentId"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_template_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
-        object.get("activePipelineName").is_some_and(|field| {
+        object.get("neededAgents").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() >= 1
+                    && items.len() <= 24
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_needed_agent_dto(item))
+            })
+        }) && object.get("activePipelineName").is_some_and(|field| {
             field
                 .as_str()
                 .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
@@ -35975,7 +36148,13 @@ fn validate_playbook_template_result(value: &Value) -> bool {
                         .all(|item| validate_playbook_pipeline_draft_dto(item))
             })
         }) && object.keys().all(|key| {
-            ["activePipelineName", "milestones", "savedPipelines"].contains(&key.as_str())
+            [
+                "neededAgents",
+                "activePipelineName",
+                "milestones",
+                "savedPipelines",
+            ]
+            .contains(&key.as_str())
         })
     })
 }
