@@ -21,10 +21,12 @@ use termloop_store::{ChangePullRequestUpdate, PullRequestLandingUpdate};
 use crate::{CoreError, CoreRuntime, store_error};
 
 mod evidence;
+mod history;
 mod matching;
 mod reads;
 mod releases;
 
+pub use history::ChangeHistoryCount;
 pub use matching::ChangePullRequestObservation;
 pub(super) use matching::{ChangeMatchPlan, FirstChange, ListedPullRequest, Matching};
 pub(super) use reads::ChangeReadCache;

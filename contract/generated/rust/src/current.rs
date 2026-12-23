@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:160f00301561f0271eee7f028a30a9938b6493de27f355a7d3487ea48b980e1d";
+    "sha256:a5cf4fbd67b9f179f08d369dc457693f7485114f40288a7a4e403d68d86e83ef";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -495,6 +495,7 @@ pub const METHODS: &[&str] = &[
     "playbookJob.list",
     "workflowAssistant.get",
     "workflowAssistant.send",
+    "workflowAssistant.findChangePath",
     "workflowAssistant.cancel",
     "workflowAssistant.apply",
     "workflowAssistant.discard",
@@ -1904,6 +1905,8 @@ pub enum WorkflowAssistantTurnState {
 pub enum WorkflowAssistantWaitReason {
     #[serde(rename = "serverLimit")]
     ServerLimit,
+    #[serde(rename = "countingChanges")]
+    CountingChanges,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1924,6 +1927,8 @@ pub enum WorkflowAssistantFailure {
     TimedOut,
     #[serde(rename = "serverRestarted")]
     ServerRestarted,
+    #[serde(rename = "changesNotCounted")]
+    ChangesNotCounted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1939,6 +1944,10 @@ pub struct WorkflowAssistantTurnDto {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<WorkflowAssistantFailure>,
+    #[serde(rename = "countsChanges", skip_serializing_if = "Option::is_none")]
+    pub counts_changes: Option<bool>,
+    #[serde(rename = "countFailure", skip_serializing_if = "Option::is_none")]
+    pub count_failure: Option<ChangeHistoryFailure>,
     #[serde(rename = "startedAtEpochMs", skip_serializing_if = "Option::is_none")]
     pub started_at_epoch_ms: Option<u64>,
 }
@@ -2039,6 +2048,123 @@ pub struct WorkflowProposalDto {
     pub content: WorkflowProposalContentDto,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ChangeHistoryFailure {
+    #[serde(rename = "noBranches")]
+    NoBranches,
+    #[serde(rename = "branchMissing")]
+    BranchMissing,
+    #[serde(rename = "repositoryUnavailable")]
+    RepositoryUnavailable,
+    #[serde(rename = "notOnGithub")]
+    NotOnGithub,
+    #[serde(rename = "accessRefused")]
+    AccessRefused,
+    #[serde(rename = "rateLimited")]
+    RateLimited,
+    #[serde(rename = "githubUnavailable")]
+    GithubUnavailable,
+    #[serde(rename = "timedOut")]
+    TimedOut,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ChangeHistoryClass {
+    #[serde(rename = "released")]
+    Released,
+    #[serde(rename = "sameCommits")]
+    SameCommits,
+    #[serde(rename = "sameCode")]
+    SameCode,
+    #[serde(rename = "picked")]
+    Picked,
+    #[serde(rename = "sameTicket")]
+    SameTicket,
+    #[serde(rename = "directPush")]
+    DirectPush,
+    #[serde(rename = "notFound")]
+    NotFound,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeHistoryExampleDto {
+    pub class: ChangeHistoryClass,
+    #[serde(rename = "earlierNumber", skip_serializing_if = "Option::is_none")]
+    pub earlier_number: Option<u64>,
+    #[serde(rename = "laterNumber", skip_serializing_if = "Option::is_none")]
+    pub later_number: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeHistoryBranchDto {
+    pub name: String,
+    pub tracked: bool,
+    #[serde(rename = "mergedPullRequests")]
+    pub merged_pull_requests: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeHistoryHopDto {
+    #[serde(rename = "fromBranch")]
+    pub from_branch: String,
+    #[serde(rename = "toBranch")]
+    pub to_branch: String,
+    pub changes: u64,
+    pub released: u64,
+    #[serde(rename = "sameCommits")]
+    pub same_commits: u64,
+    #[serde(rename = "sameCode")]
+    pub same_code: u64,
+    pub picked: u64,
+    #[serde(rename = "sameTicket")]
+    pub same_ticket: u64,
+    #[serde(rename = "directPushes")]
+    pub direct_pushes: u64,
+    #[serde(rename = "notFound")]
+    pub not_found: u64,
+    #[serde(rename = "releasePullRequests")]
+    pub release_pull_requests: u64,
+    #[serde(rename = "secondPullRequests")]
+    pub second_pull_requests: u64,
+    #[serde(rename = "medianDelayMs", skip_serializing_if = "Option::is_none")]
+    pub median_delay_ms: Option<u64>,
+    #[serde(rename = "p90DelayMs", skip_serializing_if = "Option::is_none")]
+    pub p90_delay_ms: Option<u64>,
+    #[serde(rename = "notOnLater")]
+    pub not_on_later: u64,
+    #[serde(rename = "notOnLaterExamples", skip_serializing_if = "Option::is_none")]
+    pub not_on_later_examples: Option<Vec<u64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub examples: Option<Vec<ChangeHistoryExampleDto>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeHistoryDto {
+    #[serde(rename = "countedAtEpochMs")]
+    pub counted_at_epoch_ms: u64,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+    pub truncated: bool,
+    pub branches: Vec<ChangeHistoryBranchDto>,
+    pub hops: Vec<ChangeHistoryHopDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChangePathMismatchDto {
+    pub seems: PlaybookChangePath,
+    pub branch: String,
+    pub count: u64,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowAssistantDto {
@@ -2049,6 +2175,10 @@ pub struct WorkflowAssistantDto {
     pub turn: Option<WorkflowAssistantTurnDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub proposal: Option<WorkflowProposalDto>,
+    #[serde(rename = "changeHistory", skip_serializing_if = "Option::is_none")]
+    pub change_history: Option<ChangeHistoryDto>,
+    #[serde(rename = "changePathMismatch", skip_serializing_if = "Option::is_none")]
+    pub change_path_mismatch: Option<ChangePathMismatchDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12544,6 +12674,8 @@ pub type TeamAgentCreateResult = TeamAgentSaveResult;
 pub type TeamAgentUpdateResult = TeamAgentSaveResult;
 pub type WorkflowAssistantGetParams = WorkflowAssistantParams;
 pub type WorkflowAssistantSendResult = WorkflowAssistantResult;
+pub type WorkflowAssistantFindChangePathParams = WorkflowAssistantParams;
+pub type WorkflowAssistantFindChangePathResult = WorkflowAssistantResult;
 pub type WorkflowAssistantCancelParams = WorkflowAssistantTurnParams;
 pub type WorkflowAssistantCancelResult = WorkflowAssistantResult;
 pub type WorkflowAssistantApplyParams = WorkflowAssistantProposalParams;
@@ -13388,6 +13520,7 @@ fn validate_method(value: &Value) -> bool {
             "playbookJob.list",
             "workflowAssistant.get",
             "workflowAssistant.send",
+            "workflowAssistant.findChangePath",
             "workflowAssistant.cancel",
             "workflowAssistant.apply",
             "workflowAssistant.discard",
@@ -16028,7 +16161,7 @@ fn validate_workflow_assistant_turn_state(value: &Value) -> bool {
 fn validate_workflow_assistant_wait_reason(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| ["serverLimit"].contains(&text))
+        .is_some_and(|text| ["serverLimit", "countingChanges"].contains(&text))
 }
 
 #[allow(
@@ -16051,6 +16184,7 @@ fn validate_workflow_assistant_failure(value: &Value) -> bool {
             "proposalInvalid",
             "timedOut",
             "serverRestarted",
+            "changesNotCounted",
         ]
         .contains(&text)
     })
@@ -16089,6 +16223,12 @@ fn validate_workflow_assistant_turn_dto(value: &Value) -> bool {
             && object
                 .get("failure")
                 .is_none_or(|field| validate_workflow_assistant_failure(field))
+            && object
+                .get("countsChanges")
+                .is_none_or(|field| field.is_boolean())
+            && object
+                .get("countFailure")
+                .is_none_or(|field| validate_change_history_failure(field))
             && object.get("startedAtEpochMs").is_none_or(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -16103,6 +16243,8 @@ fn validate_workflow_assistant_turn_dto(value: &Value) -> bool {
                     "waitReason",
                     "detail",
                     "failure",
+                    "countsChanges",
+                    "countFailure",
                     "startedAtEpochMs",
                 ]
                 .contains(&key.as_str())
@@ -16415,6 +16557,334 @@ fn validate_workflow_proposal_dto(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_change_history_failure(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "noBranches",
+            "branchMissing",
+            "repositoryUnavailable",
+            "notOnGithub",
+            "accessRefused",
+            "rateLimited",
+            "githubUnavailable",
+            "timedOut",
+            "failed",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_history_class(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "released",
+            "sameCommits",
+            "sameCode",
+            "picked",
+            "sameTicket",
+            "directPush",
+            "notFound",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_history_example_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("class")
+            .is_some_and(|field| validate_change_history_class(field))
+            && object.get("earlierNumber").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("laterNumber").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["class", "earlierNumber", "laterNumber"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_history_branch_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object
+            .get("tracked")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("mergedPullRequests").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["name", "tracked", "mergedPullRequests"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_history_hop_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("fromBranch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("toBranch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("changes").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("released").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sameCommits").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sameCode").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("picked").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sameTicket").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("directPushes").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("notFound").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("releasePullRequests").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("secondPullRequests").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("medianDelayMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("p90DelayMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("notOnLater").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("notOnLaterExamples").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 3
+                    && items.iter().all(|item| {
+                        item.as_number().is_some_and(|number| {
+                            (number.as_i64().is_some() || number.as_u64().is_some())
+                                && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                        })
+                    })
+            })
+        }) && object.get("examples").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 21
+                    && items
+                        .iter()
+                        .all(|item| validate_change_history_example_dto(item))
+            })
+        }) && object.keys().all(|key| {
+            [
+                "fromBranch",
+                "toBranch",
+                "changes",
+                "released",
+                "sameCommits",
+                "sameCode",
+                "picked",
+                "sameTicket",
+                "directPushes",
+                "notFound",
+                "releasePullRequests",
+                "secondPullRequests",
+                "medianDelayMs",
+                "p90DelayMs",
+                "notOnLater",
+                "notOnLaterExamples",
+                "examples",
+            ]
+            .contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_history_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("countedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sinceEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("truncated")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("branches").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && items
+                            .iter()
+                            .all(|item| validate_change_history_branch_dto(item))
+                })
+            })
+            && object.get("hops").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 3
+                        && items
+                            .iter()
+                            .all(|item| validate_change_history_hop_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "countedAtEpochMs",
+                    "sinceEpochMs",
+                    "truncated",
+                    "branches",
+                    "hops",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_change_path_mismatch_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("seems")
+            .is_some_and(|field| validate_playbook_change_path(field))
+            && object.get("branch").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("count").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("sinceEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["seems", "branch", "count", "sinceEpochMs"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_workflow_assistant_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("projectId").is_some_and(|field| {
@@ -16435,8 +16905,22 @@ fn validate_workflow_assistant_dto(value: &Value) -> bool {
                 .get("proposal")
                 .is_none_or(|field| validate_workflow_proposal_dto(field))
             && object
-                .keys()
-                .all(|key| ["projectId", "messages", "turn", "proposal"].contains(&key.as_str()))
+                .get("changeHistory")
+                .is_none_or(|field| validate_change_history_dto(field))
+            && object
+                .get("changePathMismatch")
+                .is_none_or(|field| validate_change_path_mismatch_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "messages",
+                    "turn",
+                    "proposal",
+                    "changeHistory",
+                    "changePathMismatch",
+                ]
+                .contains(&key.as_str())
+            })
     })
 }
 
@@ -45959,6 +46443,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<WorkflowAssistantSendParams>(params.clone()).is_ok()
                 && validate_workflow_assistant_send_params(params)
         }
+        "workflowAssistant.findChangePath" => {
+            serde_json::from_value::<WorkflowAssistantFindChangePathParams>(params.clone()).is_ok()
+                && validate_workflow_assistant_params(params)
+        }
         "workflowAssistant.cancel" => {
             serde_json::from_value::<WorkflowAssistantCancelParams>(params.clone()).is_ok()
                 && validate_workflow_assistant_turn_params(params)
@@ -47047,6 +47535,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         }
         "workflowAssistant.send" => {
             serde_json::from_value::<WorkflowAssistantSendResult>(result.clone()).is_ok()
+                && validate_workflow_assistant_result(result)
+        }
+        "workflowAssistant.findChangePath" => {
+            serde_json::from_value::<WorkflowAssistantFindChangePathResult>(result.clone()).is_ok()
                 && validate_workflow_assistant_result(result)
         }
         "workflowAssistant.cancel" => {

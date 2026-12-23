@@ -15,6 +15,10 @@ export interface WorkflowPort {
   jobs(projectId: string): Promise<WorkflowResult<readonly PlaybookJobDto[]>>;
   assistant(projectId: string): Promise<WorkflowResult<WorkflowAssistantDto>>;
   send(projectId: string, text: string, subject: WorkflowSubject | null): Promise<AssistantResult>;
+  /** Counts how changes really travelled, then has the assistant explain it
+      and propose a path. Only ever after a click: it uses the server's agent
+      account. */
+  findChangePath(projectId: string): Promise<AssistantResult>;
   cancel(projectId: string, turnId: string): Promise<AssistantResult>;
   apply(projectId: string, proposalId: string): Promise<AssistantResult>;
   discard(projectId: string, proposalId: string): Promise<AssistantResult>;

@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::PlaybookDecisionActor;
+use crate::{ChangeHistoryFailure, PlaybookDecisionActor};
 
 /// Kept per Project, the newest.
 pub const WORKFLOW_ASSISTANT_MESSAGES_MAX: usize = 60;
@@ -91,6 +91,9 @@ pub enum WorkflowAssistantFailure {
     ProposalInvalid,
     TimedOut,
     ServerRestarted,
+    /// How the repository's changes travel could not be counted, so no agent
+    /// was asked; `count_failure` says why.
+    ChangesNotCounted,
 }
 
 /// The newest turn. It answers the message it names.
@@ -100,6 +103,12 @@ pub struct WorkflowAssistantTurn {
     pub id: String,
     pub message_id: String,
     pub state: WorkflowAssistantTurnState,
+    /// TermLoop counts how the repository's changes travel before the agent
+    /// starts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_changes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count_failure: Option<ChangeHistoryFailure>,
     /// Proposals of this turn the daemon refused.
     #[serde(default)]
     pub corrections: u8,
@@ -250,6 +259,8 @@ impl WorkflowAssistantConversation {
                     && one_line(&turn.message_id, 128)
                     && turn.corrections <= WORKFLOW_ASSISTANT_CORRECTIONS_MAX
                     && turn.failure.is_some() == (turn.state == WorkflowAssistantTurnState::Failed)
+                    && turn.count_failure.is_some()
+                        == (turn.failure == Some(WorkflowAssistantFailure::ChangesNotCounted))
                     && turn
                         .detail
                         .as_deref()
@@ -301,6 +312,8 @@ mod tests {
             id: "turn-1".into(),
             message_id: "message-1".into(),
             state: WorkflowAssistantTurnState::Working,
+            counts_changes: false,
+            count_failure: None,
             corrections: 0,
             started_at_epoch_ms: Some(1),
             failure: None,

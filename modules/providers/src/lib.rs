@@ -11,6 +11,7 @@ mod issue_key_pull_requests;
 mod jira;
 mod jira_browse;
 mod jira_write;
+mod merged_pull_requests;
 mod openai_voice;
 mod pull_request_action_comment;
 mod pull_request_changes;
@@ -91,6 +92,7 @@ pub use change_pull_requests::{
     MAX_CHANGE_DIFF_LINES, MAX_CHANGE_FACTS_PULL_REQUESTS, change_commit_message,
 };
 
+pub use merged_pull_requests::MergedPullRequestList;
 pub use pull_request_landings::{
     CommitComparison, FollowedPullRequestState, MAX_FOLLOWED_PULL_REQUESTS,
     MAX_MERGED_PULL_REQUESTS_PER_BRANCH, MergedPullRequest, TrackedBranchMerges,

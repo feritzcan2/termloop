@@ -123,7 +123,7 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
         <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
       </StatePanel></PanelPage>;
     }
-    return <AddProjectView setup={props.setup} github={props.github} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
+    return <AddProjectView setup={props.setup} github={props.github} workflow={props.workflow} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
   }
   if (route.view === "github") return <GitHubAppView access={props.github} returned={props.githubReturn} />;
   if (!state.snapshot) {

@@ -101,6 +101,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::workflow_assistant::conversations_are_invalid,
     ),
     (
+        "project change histories",
+        super::records::change_history::histories_are_invalid,
+    ),
+    (
         "project run environments",
         super::records::project_run_environment::environments_are_invalid,
     ),

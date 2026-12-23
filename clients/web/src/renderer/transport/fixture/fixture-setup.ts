@@ -43,7 +43,7 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
     finish: (plan) => {
       const snapshot = added.get(plan.projectId);
       if (snapshot) putProject({ ...snapshot, pullRequestSources: [pullRequestSource(plan.projectId, `source-${plan.projectId}`, plan.trackedBranches, plan.publishResults, now())] });
-      return settle({ ok: true, value: { sourceCreated: true, pipelineName: `Pull request to ${plan.trackedBranches.at(-1) ?? "main"}` } } as const);
+      return settle({ ok: true, value: { sourceCreated: true, branches: plan.trackedBranches, pipelineName: `Pull request to ${plan.trackedBranches.at(-1) ?? "main"}` } } as const);
     },
   };
 }

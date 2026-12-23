@@ -724,6 +724,8 @@ impl CoreRuntime {
                 .filter(|source| source.project_id == project_id)
                 .flat_map(|source| &source.tracked_branches)
                 .collect::<Vec<_>>(),
+            "changeHistory": self
+                .change_history_reading(project_id, termloop_platform::current_epoch_ms()),
             "lastProposal": last_proposal,
         }))
     }

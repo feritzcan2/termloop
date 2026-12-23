@@ -32,15 +32,17 @@ struct PullRequest {
     branch: String,
     /// The commit its own commits start after.
     start: String,
+    /// Its head when it merged; the branch may go on.
+    merged_head: Option<String>,
     /// The merge result and when.
     merged: Option<(String, u64)>,
     closed: bool,
 }
 
 /// A repository, and the pull requests its host knows.
-struct Hosted {
-    root: PathBuf,
-    runner: GitRunner,
+pub(super) struct Hosted {
+    pub(super) root: PathBuf,
+    pub(super) runner: GitRunner,
     pull_requests: RefCell<BTreeMap<u64, PullRequest>>,
     failure: Cell<Option<ProviderFailure>>,
     facts_requests: Cell<usize>,
@@ -54,7 +56,7 @@ const MERGED_AT: u64 = 1_000;
 
 impl Hosted {
     /// `development` and `master` start equal, with two files.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!("termloop-changes-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let runner = GitRunner::discover().unwrap();
@@ -79,7 +81,7 @@ impl Hosted {
         hosted
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(super) fn git(&self, args: &[&str]) -> String {
         self.try_git(args)
             .unwrap_or_else(|| panic!("git {args:?} failed"))
     }
@@ -93,19 +95,36 @@ impl Hosted {
         std::fs::write(self.root.join(file), content).unwrap();
     }
 
-    fn commit(&self, file: &str, changed: &[(usize, &str)], message: &str) -> String {
+    pub(super) fn commit(&self, file: &str, changed: &[(usize, &str)], message: &str) -> String {
         self.write(file, &lines(changed));
         self.git(&["add", "."]);
         self.git(&["commit", "-m", message]);
         self.oid("HEAD")
     }
 
-    fn oid(&self, of: &str) -> String {
+    pub(super) fn oid(&self, of: &str) -> String {
         self.git(&["rev-parse", of])
     }
 
+    /// Every merged pull request, for a test that lists them itself.
+    pub(super) fn merged_into(&self, base: &str) -> Vec<MergedPullRequest> {
+        self.merges(&repository(), &[], &[])
+            .unwrap()
+            .merged
+            .into_iter()
+            .filter(|merged| merged.base_branch == base)
+            .collect()
+    }
+
     /// Opens a pull request whose commits `work` makes on its new branch.
-    fn open(&self, number: u64, base: &str, branch: &str, title: &str, work: impl FnOnce(&Self)) {
+    pub(super) fn open(
+        &self,
+        number: u64,
+        base: &str,
+        branch: &str,
+        title: &str,
+        work: impl FnOnce(&Self),
+    ) {
         self.git(&["checkout", "-b", branch, base]);
         work(self);
         self.pull_requests.borrow_mut().insert(
@@ -115,15 +134,41 @@ impl Hosted {
                 base: base.into(),
                 branch: branch.into(),
                 start: self.oid(base),
+                merged_head: None,
                 merged: None,
                 closed: false,
             },
         );
     }
 
+    /// Opens a pull request from a branch that exists, at its commit now.
+    pub(super) fn release(&self, number: u64, from: &str, to: &str) {
+        let start = self.git(&["merge-base", from, to]);
+        self.pull_requests.borrow_mut().insert(
+            number,
+            PullRequest {
+                title: "Release".into(),
+                base: to.into(),
+                branch: from.into(),
+                start,
+                merged_head: None,
+                merged: None,
+                closed: false,
+            },
+        );
+    }
+
+    /// The branch of `known`, in another pull request.
+    pub(super) fn reopen(&self, number: u64, known: u64, to: &str) {
+        let branch = self.pull_requests.borrow()[&known].branch.clone();
+        self.release(number, &branch, to);
+    }
+
     fn head(&self, number: u64) -> String {
-        let branch = self.pull_requests.borrow()[&number].branch.clone();
-        self.oid(&branch)
+        let pull_request = self.pull_requests.borrow()[&number].clone();
+        pull_request
+            .merged_head
+            .unwrap_or_else(|| self.oid(&pull_request.branch))
     }
 
     fn commits(&self, number: u64) -> Vec<String> {
@@ -136,7 +181,7 @@ impl Hosted {
     }
 
     /// `how` is one of GitHub's three merge buttons.
-    fn merge(&self, number: u64, how: &str) -> String {
+    pub(super) fn merge(&self, number: u64, how: &str) -> String {
         let pull_request = self.pull_requests.borrow()[&number].clone();
         self.git(&["checkout", &pull_request.base]);
         match how {
@@ -155,15 +200,15 @@ impl Hosted {
             other => panic!("{other}"),
         }
         let merged = self.oid("HEAD");
-        self.pull_requests
-            .borrow_mut()
-            .get_mut(&number)
-            .unwrap()
-            .merged = Some((merged.clone(), MERGED_AT + number));
+        let head = self.head(number);
+        let mut known = self.pull_requests.borrow_mut();
+        let it = known.get_mut(&number).unwrap();
+        it.merged_head = Some(head);
+        it.merged = Some((merged.clone(), MERGED_AT + number));
         merged
     }
 
-    fn pick(&self, commits: &[&str], trailer: bool) {
+    pub(super) fn pick(&self, commits: &[&str], trailer: bool) {
         let mut args = vec!["cherry-pick"];
         args.extend(trailer.then_some("-x"));
         args.extend(commits);
@@ -171,7 +216,7 @@ impl Hosted {
     }
 
     /// Cherry-picks one that conflicts and settles it as `content`.
-    fn pick_resolving(&self, commit: &str, trailer: bool, changed: &[(usize, &str)]) {
+    pub(super) fn pick_resolving(&self, commit: &str, trailer: bool, changed: &[(usize, &str)]) {
         let mut args = vec!["cherry-pick"];
         args.extend(trailer.then_some("-x"));
         args.push(commit);
@@ -203,7 +248,7 @@ impl Hosted {
             .collect()
     }
 
-    fn describe(&self, number: u64) -> Option<ChangePullRequestFacts> {
+    pub(super) fn describe(&self, number: u64) -> Option<ChangePullRequestFacts> {
         let pull_request = self.pull_requests.borrow().get(&number)?.clone();
         let head = self.head(number);
         let numstat = self.git(&["diff", "--numstat", &pull_request.start, &head]);
@@ -320,7 +365,7 @@ impl PullRequestLandingHost for Hosted {
                 cross_repository: false,
                 head_repository: "acme/widgets".into(),
                 merge_commit_oid,
-                head_oid: self.oid(&it.branch),
+                head_oid: it.merged_head.clone()?,
                 merged_at_epoch_ms,
             })
         };
@@ -407,7 +452,7 @@ impl ChangePullRequestHost for Hosted {
     }
 }
 
-fn repository() -> GitHubRepository {
+pub(super) fn repository() -> GitHubRepository {
     GitHubRepository {
         owner: "acme".into(),
         name: "widgets".into(),
@@ -918,6 +963,7 @@ fn one_refresh_asks_a_bounded_number_of_questions_and_the_next_goes_on() {
                 base: "development".into(),
                 start: hosted.oid("development"),
                 branch,
+                merged_head: None,
                 merged: None,
                 closed: false,
             },

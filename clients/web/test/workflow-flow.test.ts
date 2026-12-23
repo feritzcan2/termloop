@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
-import { changePathOf, pathRequest, pathSentence, ticketKey, type ChangePath } from "../src/renderer/model/change-path.js";
+import { countFailure, evidenceSentence, findLabel, mismatchSentence } from "../src/renderer/model/change-history.js";
+import { fixtureHistory } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { changePathOf, pathSentence, ticketKey, type ChangePath } from "../src/renderer/model/change-path.js";
 import { flowChanges, ordinal } from "../src/renderer/model/flow-changes.js";
 import { flowPath } from "../src/renderer/model/flow-path.js";
 import { decidingPullRequest, personHasTo, type LaterPullRequest } from "../src/renderer/model/later-pull-request.js";
@@ -44,15 +46,31 @@ describe("the way of a change", () => {
     expect(shape(steps(to("a", "dev"), { id: "b", check: { kind: "pullRequestMerged", baseBranch: "master" } }), each).lanes).toEqual(["pull", "dev", "master"]);
   });
 
+  it("gives the counted numbers for the path, each with its time and date", () => {
+    const now = Date.UTC(2026, 11, 23, 12);
+    const at = (kind: ChangePath["kind"], tracked = ["development", "master"]) => ({ kind, tracked });
+    const second = fixtureHistory("second", now);
+    expect(evidenceSentence(second, at("pullRequestPerChange"))).toBe("In the last 90 days 73 of 81 changes reached master in a second pull request. Counted on 22 Dec 2026.");
+    expect(evidenceSentence(second, at("releasePullRequest"))).toContain("0 of 81 changes reached master in a release pull request");
+    expect(evidenceSentence(second, at(null))).toBeNull();
+    expect(evidenceSentence(fixtureHistory("single", now), at("singleBranch", ["main"]))).toBe("Since 13 Nov 2026, 187 pull requests merged into main. Not everything could be read. Counted on 22 Dec 2026.");
+    expect(evidenceSentence({ ...second, hops: [{ ...second.hops[0]!, changes: 0 }] }, at("pullRequestPerChange"))).toContain("no change reached master");
+    // A branch it no longer follows is no evidence for the path.
+    expect(evidenceSentence(second, at("pullRequestPerChange", ["development", "main"]))).toBeNull();
+    expect(mismatchSentence({ seems: "releasePullRequest", branch: "master", count: 3, sinceEpochMs: now })).toBe("This Project now seems to bring changes to master together, in release pull requests: 3 pull requests since 23 Dec 2026.");
+    expect(countFailure("rateLimited")).toBe("Nothing was counted. GitHub answers no more questions for now. Send again in an hour.");
+    expect(countFailure(undefined)).toContain("could not be read");
+  });
+
   it("is what the Playbook says, and not chosen until it does", () => {
     const project = (trackedBranches: string[]) => projectSnapshot({ id: "p", name: "P", folder: "/p", pipelineName: "x", milestones: [{ id: "a", title: "A" }], changes: [], trackedBranches }, NOW);
     const open = changePathOf(project(["dev", "main"]));
     expect(open.kind).toBeNull();
     expect(pathSentence(open, ["dev", "main"])).toBe("How changes reach main is not chosen yet.");
-    expect(pathRequest(open, ["dev"])).toEqual({ label: "Tell the assistant how changes reach main", text: "This is how changes reach main: " });
+    expect(findLabel(open, ["dev"])).toBe("Find out how changes reach main");
     const one = changePathOf(project(["main"]));
-    expect([pathSentence(one, ["main"]), pathRequest(one, ["main"])]).toEqual(["This Project follows one branch, main.", null]);
-    expect(pathRequest(way(), ["dev", "master"])).toBeNull();
+    expect([pathSentence(one, ["main"]), findLabel(one, ["main"])]).toEqual(["This Project follows one branch, main.", "Find out how changes reach main"]);
+    expect(findLabel(way({ tracked: [] }), [])).toBeNull();
     expect(pathSentence(way({ tracked: ["dev"] }), ["dev"])).toContain("this Project follows only dev");
     expect(pathSentence(way(), ["dev", "staging", "master"])).toBe("Changes reach staging and master together, in a release pull request.");
   });

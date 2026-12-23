@@ -1,4 +1,5 @@
 import type { WorkflowAssistantFailure, WorkflowAssistantMessageDto, WorkflowAssistantTurnDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { countFailure } from "./change-history.js";
 import { actorLabel } from "./change-model.js";
 import { cleanLine } from "./untrusted.js";
 import { capitalized } from "./workflow-facts.js";
@@ -22,7 +23,7 @@ export function turnRuns(turn: WorkflowAssistantTurnDto | undefined): boolean {
   return turn?.state === "waiting" || turn?.state === "working";
 }
 
-const FAILURES: Record<WorkflowAssistantFailure, string> = {
+const FAILURES: Record<Exclude<WorkflowAssistantFailure, "changesNotCounted">, string> = {
   agentUnavailable: "No agent program on the server can answer.",
   agentCouldNotStart: "The agent could not be started on the server.",
   signInMissing: "The agent program did not start in time. It may not be signed in on the server.",
@@ -37,6 +38,7 @@ const FAILURES: Record<WorkflowAssistantFailure, string> = {
 export function turnFailure(turn: WorkflowAssistantTurnDto): string | null {
   if (turn.state === "cancelled") return "Cancelled.";
   if (turn.state !== "failed") return null;
+  if (turn.failure === "changesNotCounted") return countFailure(turn.countFailure);
   const detail = cleanLine(turn.detail, 1_000);
   return `${turn.failure ? FAILURES[turn.failure] ?? "The assistant could not answer." : "The assistant could not answer."}${detail ? ` ${detail}` : ""}`;
 }
@@ -44,6 +46,11 @@ export function turnFailure(turn: WorkflowAssistantTurnDto): string | null {
 /** Whether the server's agent programs are the thing to look at. */
 export function turnNeedsRuntimes(turn: WorkflowAssistantTurnDto): boolean {
   return turn.state === "failed" && (turn.failure === "agentUnavailable" || turn.failure === "agentCouldNotStart" || turn.failure === "signInMissing");
+}
+
+/** Whether the server's access to GitHub is. */
+export function turnNeedsGitHub(turn: WorkflowAssistantTurnDto): boolean {
+  return turn.state === "failed" && turn.countFailure === "accessRefused";
 }
 
 export function messageAuthor(message: WorkflowAssistantMessageDto): string {

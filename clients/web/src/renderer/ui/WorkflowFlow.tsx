@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PlaybookDto, PlaybookJobDto } from "@termloop/contract/current";
-import { pathRequest, pathSentence, pathWords, type ChangePath } from "../model/change-path.js";
+import type { PathFacts } from "../model/change-history.js";
+import { pathSentence, pathWords, type ChangePath } from "../model/change-path.js";
 import type { FlowChanges } from "../model/flow-changes.js";
 import { flowPath, type FlowLane } from "../model/flow-path.js";
 import { addRequest, answererName, cardNotes, checkWords, jobsAfter, mergeWords, noWords, saidOf, yesGoesOn } from "../model/flow-words.js";
@@ -12,6 +13,7 @@ import { routeHref } from "../state/route.js";
 import { ADD_WIDTH_REM, AddButton, AddPopover } from "./FlowAdd.js";
 import { ChangeRows, CheckCard, DoneMark, MergeButton, MarkWord, MergeWords, NoBox, Unmatched, releaseLines, StepCard, type StepView } from "./FlowParts.js";
 import { useMediaQuery } from "./hooks.js";
+import { PathFactLines } from "./PathFacts.js";
 import type { Loaded } from "./parts.js";
 
 const rem = (units: number) => `${units / FLOW_UNITS_PER_REM}rem`;
@@ -34,6 +36,9 @@ type FlowProps = Readonly<{
   onSelect: (id: string) => void;
   /** Null for someone who cannot ask for a change now. */
   add: Readonly<{ jobs: Loaded<readonly PlaybookJobDto[]>; onRequest: (request: string) => void }> | null;
+  facts: PathFacts;
+  /** Has the history counted; null for someone who may not, or not now. */
+  onFind: (() => void) | null;
   /** Beside the sentence above the flow. */
   children?: React.ReactNode;
 }>;
@@ -75,7 +80,6 @@ export function WorkflowFlow(props: FlowProps) {
     };
   }), [drawn, steps, flow, path, proposed, changes, agents, props.selected]);
 
-  const ask = pathRequest(path, flow.branches);
   const [adding, setAdding] = useState<Readonly<{ id: string; opener: HTMLButtonElement }> | null>(null);
   const addAt = props.add && adding ? drawn.findIndex((step) => step.id === adding.id) : -1;
   // Only behind a step that is there now, and not while a proposal is shown.
@@ -95,8 +99,9 @@ export function WorkflowFlow(props: FlowProps) {
   const phone = useMediaQuery(PHONE);
   return <>
     <div className="flow-top">
-      <p>{proposed && now.kind !== path.kind ? <><MarkWord mark="changed" /> <del><span className="visually-hidden">Before: </span>{pathWords(now.kind)}.</del> </> : null}{pathSentence(path, flow.branches)}{ask && canAdd ? <> <button type="button" className="link-button" onClick={() => props.add!.onRequest(ask.text)}>{ask.label}</button></> : null}{changes?.astray ? <> <a href={routeHref({ view: "board", projectId, attentionOnly: true, layout: "list" })}>{changes.astray} stopped at a step that was removed</a></> : null}</p>
+      <p>{proposed && now.kind !== path.kind ? <><MarkWord mark="changed" /> <del><span className="visually-hidden">Before: </span>{pathWords(now.kind)}.</del> </> : null}{pathSentence(path, flow.branches)}{changes?.astray ? <> <a href={routeHref({ view: "board", projectId, attentionOnly: true, layout: "list" })}>{changes.astray} stopped at a step that was removed</a></> : null}</p>
       {props.children}
+      <PathFactLines facts={props.facts} path={path} chosen={now.kind !== null} branches={flow.branches} onFind={proposed && path.kind !== now.kind ? null : props.onFind} />
       {changes?.unmatched.map((pull) => <Unmatched key={pull.number} pull={pull} projectId={projectId} />)}
     </div>
     {phone ? <FlowList {...drawing} /> : <FlowDrawing {...drawing} />}

@@ -41,7 +41,7 @@ export type SetupPlan = Readonly<{
 export type SetupResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
 /** What `finish` did; a retry skips the parts already done. */
-export type SetupFinished = Readonly<{ sourceCreated: boolean; pipelineName: string }>;
+export type SetupFinished = Readonly<{ sourceCreated: boolean; pipelineName: string; branches: readonly string[] }>;
 
 /** The setup calls a full-scope transport offers. Absent for a read-only
     connection and for any source that cannot send them. */

@@ -1938,6 +1938,7 @@ async fn dispatch_inner(
                 super::super::agent_work::start(request.params, requested_by, state).await
             }
             "workflowAssistant.send"
+            | "workflowAssistant.findChangePath"
             | "workflowAssistant.cancel"
             | "workflowAssistant.apply"
             | "workflowAssistant.discard"

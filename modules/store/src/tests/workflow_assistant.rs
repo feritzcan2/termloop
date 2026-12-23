@@ -49,6 +49,8 @@ fn working() -> WorkflowAssistantConversation {
         id: "turn".into(),
         message_id: "message".into(),
         state: WorkflowAssistantTurnState::Working,
+        counts_changes: false,
+        count_failure: None,
         corrections: 0,
         started_at_epoch_ms: Some(2),
         failure: None,

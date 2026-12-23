@@ -1765,6 +1765,10 @@
       "params": { "$ref": "#/$defs/workflowAssistantSendParams" },
       "result": { "$ref": "#/$defs/workflowAssistantResult" }
     },
+    "workflowAssistant.findChangePath": {
+      "params": { "$ref": "#/$defs/workflowAssistantParams" },
+      "result": { "$ref": "#/$defs/workflowAssistantResult" }
+    },
     "workflowAssistant.cancel": {
       "params": { "$ref": "#/$defs/workflowAssistantTurnParams" },
       "result": { "$ref": "#/$defs/workflowAssistantResult" }
@@ -2817,6 +2821,7 @@
         "playbookJob.list",
         "workflowAssistant.get",
         "workflowAssistant.send",
+        "workflowAssistant.findChangePath",
         "workflowAssistant.cancel",
         "workflowAssistant.apply",
         "workflowAssistant.discard",
@@ -4226,16 +4231,16 @@
     "workflowAssistantWaitReason": {
       "x-codegen": true,
       "x-codegen-name": "WorkflowAssistantWaitReason",
-      "description": "serverLimit: the assistant answers in as many other Projects as it can at once.",
+      "description": "serverLimit: the assistant answers in as many other Projects as it can at once. countingChanges: TermLoop counts how the repository's changes travel before the agent starts.",
       "type": "string",
-      "enum": ["serverLimit"]
+      "enum": ["serverLimit", "countingChanges"]
     },
     "workflowAssistantFailure": {
       "x-codegen": true,
       "x-codegen-name": "WorkflowAssistantFailure",
-      "description": "signInMissing: the agent never began to work, usually because nobody is signed in to its account. agentStopped: it stopped with an error, usually its sign-in or usage limit. proposalInvalid: it could not make a proposal that passes the rules.",
+      "description": "signInMissing: the agent never began to work, usually because nobody is signed in to its account. agentStopped: it stopped with an error, usually its sign-in or usage limit. proposalInvalid: it could not make a proposal that passes the rules. changesNotCounted: how the repository's changes travel could not be counted, for the reason in countFailure, so no agent was asked.",
       "type": "string",
-      "enum": ["agentUnavailable", "agentCouldNotStart", "signInMissing", "agentStopped", "noAnswer", "proposalInvalid", "timedOut", "serverRestarted"]
+      "enum": ["agentUnavailable", "agentCouldNotStart", "signInMissing", "agentStopped", "noAnswer", "proposalInvalid", "timedOut", "serverRestarted", "changesNotCounted"]
     },
     "workflowAssistantTurnDto": {
       "x-codegen": true,
@@ -4251,6 +4256,8 @@
         "waitReason": { "$ref": "#/$defs/workflowAssistantWaitReason" },
         "detail": { "description": "With proposalInvalid: the rule its last proposal broke.", "type": "string", "minLength": 1, "maxLength": 2048 },
         "failure": { "description": "Present exactly for failed.", "$ref": "#/$defs/workflowAssistantFailure" },
+        "countsChanges": { "description": "It was asked with workflowAssistant.findChangePath and the count is not done.", "type": "boolean" },
+        "countFailure": { "description": "Present exactly for changesNotCounted.", "$ref": "#/$defs/changeHistoryFailure" },
         "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
@@ -4362,6 +4369,102 @@
         "content": { "$ref": "#/$defs/workflowProposalContentDto" }
       }
     },
+    "changeHistoryFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryFailure",
+      "description": "Why a repository's changes could not be counted. noBranches: the Project follows no branch. branchMissing: one it follows is not in the repository. repositoryUnavailable: its folder, or Git on the server, cannot be used. accessRefused: GitHub does not let the server read the repository.",
+      "type": "string",
+      "enum": ["noBranches", "branchMissing", "repositoryUnavailable", "notOnGithub", "accessRefused", "rateLimited", "githubUnavailable", "timedOut", "failed"]
+    },
+    "changeHistoryClass": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryClass",
+      "description": "How a change came onto the later branch. released: in a pull request from another of the branches. sameCommits: another way, with the commits the earlier branch had. sameCode: new commits with the same stable patch ids. picked: only a cherry-pick trailer names it. sameTicket: only the ticket is the same. directPush: without a pull request. notFound: it matches nothing on the earlier branch.",
+      "type": "string",
+      "enum": ["released", "sameCommits", "sameCode", "picked", "sameTicket", "directPush", "notFound"]
+    },
+    "changeHistoryExampleDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryExampleDto",
+      "description": "The pull request on the earlier branch, and the one that brought it on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["class"],
+      "properties": {
+        "class": { "$ref": "#/$defs/changeHistoryClass" },
+        "earlierNumber": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "laterNumber": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "changeHistoryBranchDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryBranchDto",
+      "description": "A branch that was looked at.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "tracked", "mergedPullRequests"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "tracked": { "description": "The Project follows it. Otherwise it only has a usual name.", "type": "boolean" },
+        "mergedPullRequests": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "changeHistoryHopDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryHopDto",
+      "description": "How changes came from one branch to the next. changes is the sum of released, sameCommits, sameCode, picked, sameTicket, directPushes, and notFound.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fromBranch", "toBranch", "changes", "released", "sameCommits", "sameCode", "picked", "sameTicket", "directPushes", "notFound", "releasePullRequests", "secondPullRequests", "notOnLater"],
+      "properties": {
+        "fromBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "toBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "changes": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "released": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sameCommits": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sameCode": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "picked": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sameTicket": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "directPushes": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "notFound": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "releasePullRequests": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "secondPullRequests": { "description": "Changes that came in a pull request of their own and were on the earlier branch before.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "medianDelayMs": { "description": "From the earlier branch to the later one.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "p90DelayMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "notOnLater": { "description": "Merged into the earlier branch more than seven days ago and not found on the later one.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "notOnLaterExamples": { "type": "array", "maxItems": 3, "items": { "type": "integer", "minimum": 0, "x-rust-type": "u64" } },
+        "examples": { "type": "array", "maxItems": 21, "items": {"$ref": "#/$defs/changeHistoryExampleDto"} }
+      }
+    },
+    "changeHistoryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangeHistoryDto",
+      "description": "How the Project's changes really got from branch to branch, as TermLoop counted it. No agent wrote any of it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["countedAtEpochMs", "sinceEpochMs", "truncated", "branches", "hops"],
+      "properties": {
+        "countedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sinceEpochMs": { "description": "Where the count begins: 90 days back, or later when truncated.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "truncated": { "description": "Not everything could be read.", "type": "boolean" },
+        "branches": { "type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/changeHistoryBranchDto"} },
+        "hops": { "type": "array", "maxItems": 3, "items": {"$ref": "#/$defs/changeHistoryHopDto"} }
+      }
+    },
+    "changePathMismatchDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ChangePathMismatchDto",
+      "description": "The pull requests merged lately contradict the change path the workflow has.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seems", "branch", "count", "sinceEpochMs"],
+      "properties": {
+        "seems": { "$ref": "#/$defs/playbookChangePath" },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "count": { "description": "Pull requests into that branch that say so.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sinceEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
     "workflowAssistantDto": {
       "x-codegen": true,
       "x-codegen-name": "WorkflowAssistantDto",
@@ -4373,7 +4476,9 @@
         "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "messages": { "type": "array", "maxItems": 60, "items": {"$ref": "#/$defs/workflowAssistantMessageDto"} },
         "turn": { "$ref": "#/$defs/workflowAssistantTurnDto" },
-        "proposal": { "$ref": "#/$defs/workflowProposalDto" }
+        "proposal": { "$ref": "#/$defs/workflowProposalDto" },
+        "changeHistory": { "description": "The newest count, when somebody asked for one.", "$ref": "#/$defs/changeHistoryDto" },
+        "changePathMismatch": { "$ref": "#/$defs/changePathMismatchDto" }
       }
     },
     "agentWorkStartParams": {

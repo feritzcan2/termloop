@@ -61,7 +61,7 @@ function listed(names: readonly string[]): string {
 
 /** The branches a change has to reach after the first; `branches` are the
     ones the workflow waits for, in its order. */
-function laterBranches({ tracked }: ChangePath, branches: readonly string[]): string {
+export function laterBranches({ tracked }: Pick<ChangePath, "tracked">, branches: readonly string[]): string {
   return listed(branches.filter((branch) => branch !== (tracked[0] ?? branches[0]))) || listed(tracked.slice(1));
 }
 
@@ -76,14 +76,6 @@ export function pathSentence(path: ChangePath, branches: readonly string[]): str
   return kind === "pullRequestPerChange"
     ? `Every change goes to ${later} in a second pull request of its own. TermLoop matches the two by commits, code or ticket.`
     : `Changes reach ${later} together, in a release pull request.`;
-}
-
-/** What to ask the assistant while no path is chosen; null when there is
-    nothing to choose. */
-export function pathRequest(path: ChangePath, branches: readonly string[]): Readonly<{ label: string; text: string }> | null {
-  if (path.kind !== null || path.tracked.length < 2) return null;
-  const later = laterBranches(path, branches);
-  return { label: `Tell the assistant how changes reach ${later}`, text: `This is how changes reach ${later}: ` };
 }
 
 /** The path in a few words, to set two side by side. */

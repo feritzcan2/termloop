@@ -1,5 +1,5 @@
 import type {
-  ConfigurationVersionDto, PlaybookDecisionActorDto, PlaybookDto, PlaybookJobDto, PlaybookMilestoneDraftDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowAssistantDto, WorkflowProposalDto,
+  ChangeHistoryDto, ConfigurationVersionDto, PlaybookDecisionActorDto, PlaybookDto, PlaybookJobDto, PlaybookMilestoneDraftDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowAssistantDto, WorkflowProposalDto,
 } from "@termloop/contract/current";
 import type { WorkflowSubject } from "../../state/route.js";
 import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../state/workflow.js";
@@ -49,7 +49,21 @@ export function fixturePathProposal(playbook: PlaybookDto): WorkflowProposalDto 
   };
 }
 
-const PATH_REPLY = "Each change now goes on in a second pull request. TermLoop finds it by itself and checks that it is the same change. The steps stay as they are.";
+const DAY = 24 * 60 * 60_000;
+
+/** What the server counted in a repository like this one. */
+export function fixtureHistory(way: "second" | "release" | "single", now: number): ChangeHistoryDto {
+  const counts = { released: 0, sameCommits: 0, sameCode: 0, picked: 0, sameTicket: 0, directPushes: 0, notFound: 0, releasePullRequests: 0, secondPullRequests: 0 };
+  const hop = { fromBranch: "development", toBranch: "master", medianDelayMs: 2 * DAY, p90DelayMs: 6 * DAY, notOnLater: 4, notOnLaterExamples: [402, 398] };
+  const branches = (names: readonly [string, number][]) => names.map(([name, mergedPullRequests]) => ({ name, tracked: true, mergedPullRequests }));
+  const base = { countedAtEpochMs: now - DAY, sinceEpochMs: now - 91 * DAY, truncated: false };
+  if (way === "single") return { ...base, sinceEpochMs: now - 40 * DAY, truncated: true, branches: branches([["main", 187]]), hops: [] };
+  return way === "second"
+    ? { ...base, branches: branches([["development", 92], ["master", 79]]), hops: [{ ...hop, ...counts, changes: 81, sameCode: 58, picked: 11, sameTicket: 4, directPushes: 2, notFound: 6, secondPullRequests: 73 }] }
+    : { ...base, branches: branches([["development", 104], ["master", 14]]), hops: [{ ...hop, ...counts, changes: 96, released: 88, sameCode: 3, directPushes: 1, notFound: 4, releasePullRequests: 7, secondPullRequests: 3 }] };
+}
+
+const COUNTED_REPLY = "Most changes reach master in a pull request of their own: 73 of the 81 in the last 90 days, usually two days after development. Six more came as hotfixes that never were on development, and two were pushed directly.\n\nI suggest the path with a second pull request for each change. A hotfix stays possible; TermLoop then follows it as a change of its own.";
 const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
 const REPLY = "After the review, a second question asks whether tests cover what the pull request changes. If they do not, a new agent, Test Writer, writes them and pushes a commit; then the question is asked again. Nothing else moves.\n\nTest Writer may write code, so look at its instructions before you apply this.";
 
@@ -74,8 +88,17 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
   const versions = new Map<string, (ConfigurationVersionDto & { playbook: PlaybookDto })[]>();
   let next = 1;
 
-  const started = (projectId: string): WorkflowAssistantDto => admin ? { projectId, messages: [] } : {
-    projectId, proposal: fixtureProposal(playbookOf(projectId)),
+  /** Stands beside any conversation, as the server's own numbers do. */
+  const facts = (projectId: string): Partial<WorkflowAssistantDto> => {
+    switch (playbookOf(projectId)?.changePath) {
+      case "pullRequestPerChange": return { changeHistory: fixtureHistory("second", now()) };
+      case "singleBranch": return { changeHistory: fixtureHistory("single", now()) };
+      case "releasePullRequest": return { changeHistory: fixtureHistory("release", now()), changePathMismatch: { seems: "pullRequestPerChange", branch: "master", count: 11, sinceEpochMs: now() - 19 * DAY } };
+      default: return {};
+    }
+  };
+  const started = (projectId: string): WorkflowAssistantDto => admin ? { projectId, messages: [], ...facts(projectId) } : {
+    projectId, ...facts(projectId), proposal: fixtureProposal(playbookOf(projectId)),
     messages: [
       { id: "m-1", author: "admin", actor, text: REQUEST, sentAtEpochMs: now() - 9 * 60_000 },
       { id: "m-2", author: "assistant", text: REPLY, sentAtEpochMs: now() - 7 * 60_000, proposalId: "proposal-tests" },
@@ -95,8 +118,8 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     const current = talk(projectId);
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
     const playbook = playbookOf(projectId);
-    const proposal = playbook && current.messages.at(-1)?.text.startsWith("This is how changes reach") ? fixturePathProposal(playbook) : fixtureProposal(playbook);
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? PATH_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
+    const proposal = playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {
@@ -114,10 +137,31 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
         turn: { id: turnId, messageId: id, state: "working", startedAtEpochMs: now() },
       });
     },
+    findChangePath: async (projectId) => {
+      if (!admin) return refused;
+      const id = `m-${next++}`;
+      const wait = options.answerAfterMs ?? 2_500;
+      const branch = playbookOf(projectId)?.changePath === "singleBranch" ? "main" : "master";
+      setTimeout(() => {
+        const current = talk(projectId);
+        if (current.turn?.id !== `turn-${id}` || current.turn.state !== "waiting") return;
+        const { waitReason: _reason, countsChanges: _counts, ...turn } = current.turn;
+        // The one with a path that no longer fits shows a refusal.
+        if (current.changePathMismatch) return void put({ ...current, turn: { ...turn, state: "failed", countsChanges: true, failure: "changesNotCounted", countFailure: "accessRefused" } });
+        put({ ...current, changeHistory: fixtureHistory("second", now()), turn: { ...turn, state: "working", startedAtEpochMs: now() } });
+        setTimeout(() => answer(projectId, turn.id), wait);
+      }, wait);
+      const current = talk(projectId);
+      return put({
+        ...current,
+        messages: [...current.messages, { id, author: "admin", actor, text: `Find out how changes reach ${branch}.`, sentAtEpochMs: now() }],
+        turn: { id: `turn-${id}`, messageId: id, state: "waiting", waitReason: "countingChanges", countsChanges: true },
+      });
+    },
     cancel: async (projectId, turnId) => {
       const current = talk(projectId);
       if (!admin) return refused;
-      if (current.turn?.id !== turnId || current.turn.state !== "working") return { ok: false, message: refusalMessage("notRunning", ""), standing: current };
+      if (current.turn?.id !== turnId || (current.turn.state !== "working" && current.turn.state !== "waiting")) return { ok: false, message: refusalMessage("notRunning", ""), standing: current };
       return put({ ...current, turn: { ...current.turn, state: "cancelled" } });
     },
     apply: async (projectId, proposalId) => {
@@ -143,7 +187,7 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
       if (current.proposal?.id !== proposalId || current.proposal.state !== "open") return { ok: false, message: refusalMessage("notOpen", ""), standing: current };
       return put({ ...current, proposal: { ...current.proposal, state: "discarded" } });
     },
-    clear: async (projectId) => admin ? put({ projectId, messages: [] }) : refused,
+    clear: async (projectId) => admin ? put({ projectId, messages: [], ...facts(projectId) }) : refused,
     versions: async (projectId) => {
       if (!admin) return refused;
       const list = versions.get(projectId) ?? [];

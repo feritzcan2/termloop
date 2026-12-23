@@ -13,6 +13,7 @@ pub use termloop_domain::{
     TaskSourceStatusSelection,
 };
 
+mod change_path_watch;
 mod change_pull_requests;
 mod observer;
 mod projection;
@@ -24,7 +25,8 @@ mod pull_request_verdicts;
 mod pull_request_watch;
 pub(crate) use change_pull_requests::LaterPullRequest;
 pub use change_pull_requests::{
-    ChangePair, ChangePullRequestObservation, ReleasePullRequest, ReleasePullRequestObservation,
+    ChangeHistoryCount, ChangePair, ChangePullRequestObservation, ReleasePullRequest,
+    ReleasePullRequestObservation,
 };
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
@@ -152,6 +154,8 @@ pub(crate) struct TaskSourceRuntimeState {
     /// Per-Task retry state of verdict publication, keyed by Task id.
     verdict_publications: pull_request_verdicts::VerdictPublicationRuntimes,
     change_reads: change_pull_requests::ChangeReadCache,
+    /// By Project; see `change_path_watch`.
+    change_path_mismatches: HashMap<String, change_path_watch::ChangePathMismatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -786,6 +790,9 @@ impl CoreRuntime {
                 .or_else(|| watched.as_ref().and_then(|watched| watched.failure))
                 .or_else(|| changes.as_ref().and_then(|changes| changes.failure))
                 .or(release_failure);
+            if let Some(landings) = landings.as_ref().filter(|seen| seen.failure.is_none()) {
+                self.watch_change_path(&source, &landings.merges, now_epoch_ms)?;
+            }
             // What the pass did learn is kept even when part of it failed.
             self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
             // After the landings and new head commits: a merged change is not

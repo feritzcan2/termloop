@@ -35,6 +35,7 @@ use termloop_providers::{
 use termloop_store::PullRequestLandingUpdate;
 
 use super::TaskSourceFailure;
+use super::change_path_watch::TrackedMerge;
 use crate::{CoreError, CoreRuntime, store_error};
 
 /// Most containment questions one refresh asks the host.
@@ -80,6 +81,8 @@ pub struct PullRequestLandingObservation {
     pub closed_unmerged: Vec<String>,
     /// Tasks marked closed whose own pull request is open again.
     pub reopened: Vec<String>,
+    /// What merged into the tracked branches lately, as it was listed.
+    pub merges: Vec<TrackedMerge>,
     /// The first provider failure. Whatever it left undecided is asked again
     /// on the next refresh; it never counts as "not carried".
     pub failure: Option<TaskSourceFailure>,
@@ -159,6 +162,15 @@ pub(crate) fn observe_landings(
             return observation;
         }
     };
+    observation.merges = merges
+        .merged
+        .iter()
+        .map(|merged| TrackedMerge {
+            base_branch: merged.base_branch.clone(),
+            release: carrier(merged, &repository_name, tracked_branches),
+            merged_at_epoch_ms: merged.merged_at_epoch_ms,
+        })
+        .collect();
     let mut landings: HashMap<&str, Vec<TaskLanding>> = followed
         .iter()
         .map(|task| (task.task_id.as_str(), task.landings.clone()))
@@ -320,7 +332,11 @@ fn followed_window(
 
 /// A merged pull request from one tracked branch into another, whose head
 /// branch lives in the source's own repository. A fork is never a carrier.
-fn carrier(merged: &MergedPullRequest, repository: &str, tracked_branches: &[String]) -> bool {
+pub(super) fn carrier(
+    merged: &MergedPullRequest,
+    repository: &str,
+    tracked_branches: &[String],
+) -> bool {
     !merged.cross_repository
         && merged.head_repository.eq_ignore_ascii_case(repository)
         && merged.head_branch != merged.base_branch

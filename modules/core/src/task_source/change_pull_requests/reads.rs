@@ -121,6 +121,16 @@ impl<'a> Reads<'a> {
         }
     }
 
+    /// For a count of a whole repository's history, which is not a refresh
+    /// and has time of its own.
+    pub(super) fn with_budget(mut self, reads: usize, deadline: Duration) -> Self {
+        self.facts_left = reads;
+        self.diffs_left = reads * 20;
+        self.compares_left = reads * 50;
+        self.deadline = termloop_platform::MonotonicDeadline::after(deadline).ok();
+        self
+    }
+
     fn may_read(&self) -> bool {
         !self.unreachable.get()
             && self
