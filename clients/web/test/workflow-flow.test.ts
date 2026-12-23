@@ -108,6 +108,7 @@ const solidOf = (flow: FlowLayout): FlowBox[] => flow.places.flatMap((place) => 
 ]);
 const boxesOf = (flow: FlowLayout) => [
   ...solidOf(flow),
+  ...flow.start ? [{ x: flow.start.x - 7, y: flow.start.y - 7, width: 14, height: 14 }] : [],
   ...flow.places.flatMap((place) => place.kind === "merge" ? [{ x: place.node.x - 7, y: place.node.y - 7, width: 14, height: 14 }] : []),
   ...flow.gaps.map((gap) => ({ x: gap.x - 12, y: gap.y - 12, width: 24, height: 24 })),
   { x: flow.done.x - 16, y: flow.done.y - 13, width: 32, height: 66 },

@@ -155,9 +155,10 @@
 .flow-stretch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: .5714rem; padding: 0 0 .8571rem 1.7143rem; }
 .flow-stretch::before { content: ""; position: absolute; top: 0; bottom: 0; left: .5rem; border-left: 2.5px solid var(--lane); }
 .flow-stretch.dotted::before { border-left-style: dotted; }
-.flow-list-lane { overflow-wrap: anywhere; font-size: var(--text-caption); }
-.flow-list-lane strong { font-weight: var(--weight-strong); }
-.flow-list-lane span { color: var(--muted-foreground); }
+.flow-stretch:has(> .flow-list-start)::before { top: .5rem; }
+.flow-list-start { position: relative; overflow-wrap: anywhere; font-size: var(--text-caption); line-height: 1.2857rem; }
+.flow-list-start strong { font-weight: var(--weight-strong); }
+.flow-list-start span { color: var(--muted-foreground); }
 .flow-list .flow-card { width: 100%; }
 .flow-list .flow-station { position: relative; text-align: left; }
 .flow-list .flow-node { position: absolute; top: .1429rem; left: calc(-1.7143rem + .5rem + 1.25px - .5rem); }

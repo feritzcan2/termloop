@@ -65,7 +65,7 @@ const forms = () => host.querySelectorAll("input, select, .workflow-read textare
 describe("the flow", () => {
   it("draws a line for each branch, a merge as the way down, and says where every answer leads", async () => {
     await show({ project: MOBILE, admin: false });
-    expect(lanes()).toEqual(["Pull request to main", "main"]);
+    expect(lanes()).toEqual(["PR opened to main", "main"]);
     expect(host.querySelector(".flow-top p")!.textContent).toBe("Every change reaches main in its own pull request. No other branch follows.");
     expect(cards().map((card) => card.querySelector(".flow-station") !== null)).toEqual([false, true, false]);
     const said = cards().map((card) => document.getElementById(card.querySelector("button")!.getAttribute("aria-describedby")!)!.textContent!);
@@ -90,7 +90,7 @@ describe("the flow", () => {
     const checked = (id: string, kind: PlaybookDeterministicCheckDto["kind"], baseBranch: string | null) => ({ ...second!, id, title: id, deterministicCheck: { kind, baseBranch } });
     await show({ playbook: { ...PAYMENTS.playbook!, milestones: [first!, checked("ci", "pullRequestChecksPassing", null), checked("merged", "pullRequestMerged", null), checked("released", "changeReachedBranch", long), ...rest] } });
     expect(cards().slice(0, 4).map((card) => card.querySelector(".flow-by")?.textContent ?? null)).toEqual(["PR Reviewer, at work now", "TermLoop, no agent", "TermLoop, no agent", null]);
-    expect(lanes()).toEqual(["Pull request to development", long, "master"]);
+    expect(lanes()).toEqual(["PR opened to development", long, "master"]);
     expect(cards()[3]!.querySelector("button")!.title).toContain(long);
   });
 
@@ -155,7 +155,7 @@ describe("the flow", () => {
 
   it("draws a second pull request for each change, named by its ticket", async () => {
     await show({ project: project("proj-billing") });
-    expect(lanes()).toEqual(["Pull request to development", "development", "master"]);
+    expect(lanes()).toEqual(["PR opened to development", "development", "master"]);
     expect(host.querySelectorAll(".flow-line.dotted")).toHaveLength(1);
     expect(cards()[4]!.querySelector(".flow-change")!.textContent).toContain("PAY-70");
     // The comparison is a part of the way: it opens the merge it belongs to.
@@ -296,7 +296,7 @@ describe("the flow", () => {
     try {
       await show({ project: project("proj-billing") });
       expect(host.querySelector(".flow-canvas")).toBeNull();
-      expect([...host.querySelectorAll(".flow-list-lane")].map((lane) => lane.textContent)).toEqual(["Pull request to development"]);
+      expect([...host.querySelectorAll(".flow-list-start")].map((start) => start.textContent)).toEqual(["PR opened to development"]);
       expect([...host.querySelectorAll(".flow-station")].map((station) => station.textContent)).toEqual(["Merged to development", "Merged to master"]);
       expect(host.querySelectorAll(".flow-list > ol > li")).toHaveLength(5);
       expect(host.querySelectorAll(".flow-list .flow-station")).toHaveLength(2);

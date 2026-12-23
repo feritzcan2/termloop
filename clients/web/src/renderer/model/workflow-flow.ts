@@ -69,6 +69,8 @@ export type FlowLayout = Readonly<{
   height: number;
   /** `x` is where a lane's name starts, `line` where its line does. */
   lanes: readonly Readonly<{ y: number; x: number; line: number }>[];
+  /** Where every change begins; null without steps. */
+  start: FlowPoint | null;
   places: readonly FlowPlace[];
   lines: readonly FlowLine[];
   /** Behind each step: where the next one could be added. */
@@ -80,10 +82,10 @@ const NAMES_WIDTH = 106;
 /** What gives way, all at once, where there is little room: from the least
     to the most each takes. */
 const SIZES = {
-  lead: [10, 20], card: [144, 216], check: [156, 196], gap: [32, 40], curve: [42, 88],
+  lead: [10, 20], card: [144, 216], check: [162, 196], gap: [32, 40], curve: [42, 88],
   /** The text of what hangs from the line, a station's name, and what stands
       beside a curve. */
-  side: [98, 168], label: [150, 180], wait: [110, 176],
+  side: [98, 168], label: [156, 180], wait: [110, 176],
 } as const;
 /** Where the least does not fit either, the flow scrolls at this size. */
 const SCROLLING = .35;
@@ -257,9 +259,10 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
   const used = lanes.map(() => NAMES_WIDTH);
   const lines: FlowLine[] = [];
   const gaps: FlowPoint[] = [];
-  let x = NAMES_WIDTH;
-  let ready = x + wide.lead;
   const claim = (lane: number, to: number) => { used[lane] = Math.max(used[lane]!, to); };
+  const start = items.length ? { x: NAMES_WIDTH + NODE_RADIUS, y: ys[0]! } : null;
+  let x = start?.x ?? NAMES_WIDTH;
+  let ready = x + (start ? NODE_RADIUS : 0) + wide.lead;
   const straight = (after: number, lane: number, to: number) => { lines.push({ after, lane, dotted: false, from: { x, y: ys[lane]! }, to: { x: to, y: ys[lane]! } }); x = to; };
   /** To another lane, right of everything on the lanes it passes, and not
       ending before `least`. */
@@ -353,7 +356,7 @@ function arrange(items: readonly FlowItem[], lanes: readonly Pick<FlowLane, "kin
   straight(items.length - 1, last, items.length ? Math.max(ready, used[last]! + 4) : x + wide.gap);
   const done = { x: x + DONE_RADIUS, y: ys[last]! };
   return {
-    width: Math.max(done.x + DONE_RADIUS + 6, ...used) + 4, height: bottom, places, lines, gaps, done,
+    width: Math.max(done.x + DONE_RADIUS + 6, ...used) + 4, height: bottom, start, places, lines, gaps, done,
     lanes: ys.map((y) => ({ y, x: 0, line: NAMES_WIDTH })),
   };
 }

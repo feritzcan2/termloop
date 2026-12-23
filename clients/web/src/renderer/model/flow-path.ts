@@ -55,7 +55,7 @@ export function flowPath(steps: readonly PlaybookMilestoneDto[], path: ChangePat
   });
   const target = branches[0] !== undefined && path.tracked.includes(branches[0]) ? branches[0] : path.tracked[0] ?? branches[0];
   const lanes: FlowLane[] = [
-    { key: PULL, kind: "pull", name: "Pull request", detail: target ? `to ${target}` : "open", tone: "pull" },
+    { key: PULL, kind: "pull", name: "PR opened", detail: target ? `to ${target}` : "open", tone: "pull" },
     ...branches.flatMap((branch, index): FlowLane[] => [
       ...seconds.has(secondKey(branch)) ? [{ key: secondKey(branch), kind: "second" as const, name: laterName(branch, path.tracked), detail: `to ${branch}`, tone: "pull" as const }] : [],
       { key: branchKey(branch), kind: "branch", name: branch, detail: "", tone: index % 2 ? "next" : "first" },

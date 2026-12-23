@@ -109,6 +109,7 @@ function FlowDrawing(props: DrawingProps) {
       <div className="flow-canvas" style={{ width: rem(layout.width), height: rem(layout.height) }}>
         <Lines layout={layout} lanes={lanes} views={views} proposed={proposed} />
         {lanes.map((lane, index) => lane.kind === "second" ? null : <p key={lane.key} className={`flow-lane ${lane.kind}`} style={{ left: rem(layout.lanes[index]!.x), top: rem(layout.lanes[index]!.y) }} title={`${lane.name} ${lane.detail}`.trim()}><strong>{lane.name}</strong>{lane.detail ? <span> {lane.detail}</span> : null}</p>)}
+        {layout.start ? <span className={`flow-node tone-${lanes[0]!.tone}`} style={{ left: rem(layout.start.x), top: rem(layout.start.y) }} /> : null}
         <ol className="flow-steps">
           {views.map((view, at) => <li key={view.step.id}>
             <Placed view={view} at={layout.places[at]!} tone={lanes[stops[at]!.lane]!.tone} flow={props} />
@@ -191,7 +192,7 @@ function Lines(props: { layout: FlowLayout; lanes: readonly FlowLane[]; views: r
 function FlowList(props: DrawingProps) {
   const { views, lanes, stops, projectId } = props;
   return <div className="flow-list" role="group" aria-label={props.proposed ? "Workflow as proposed" : "Workflow"}>
-    {views.length ? <Stretch lane={lanes[0]!}><LaneHead lane={lanes[0]!} /></Stretch> : null}
+    {views.length ? <Stretch lane={lanes[0]!}><ListStart lane={lanes[0]!} /></Stretch> : null}
     <ol>
       {views.map((view, at) => {
         const stop = stops[at]!;
@@ -233,8 +234,8 @@ function Stretch(props: { lane: FlowLane; children: React.ReactNode }) {
   return <div className={`flow-stretch tone-${props.lane.tone}${props.lane.kind === "second" ? " dotted" : ""}`}>{props.children}</div>;
 }
 
-function LaneHead(props: { lane: FlowLane }) {
-  return <p className="flow-list-lane"><strong>{props.lane.name}</strong>{props.lane.detail ? <span> {props.lane.detail}</span> : null}</p>;
+function ListStart(props: { lane: FlowLane }) {
+  return <p className="flow-list-start"><span className="flow-node" /><strong>{props.lane.name}</strong>{props.lane.detail ? <span> {props.lane.detail}</span> : null}</p>;
 }
 
 function pixelsPerUnit(): number {
