@@ -7,7 +7,9 @@ use crate::companion_integrations::playbook_runtime::tests::{
     refresh_pull_request_seven,
 };
 use crate::session_launch::PlaybookEvaluationLaunch;
-use termloop_domain::{PlaybookEvaluationOutcome, PlaybookStepProgress};
+use termloop_domain::{
+    PlaybookDeterministicCheckKind, PlaybookEvaluationOutcome, PlaybookStepProgress,
+};
 
 /// Hands out the Project folder's sibling directory instead of running Git.
 pub(crate) struct FakeWorkspaces {

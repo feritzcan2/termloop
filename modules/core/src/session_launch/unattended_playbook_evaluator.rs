@@ -161,6 +161,7 @@ impl CoreRuntime {
             team_agent.map(|agent| termloop_invocation::PlaybookEvaluatorTeamAgent {
                 name: agent.name,
                 instructions: agent.instructions,
+                outside_tools: agent.outside_tools,
             });
         context.run_environment = prepared
             .run
@@ -1117,6 +1118,21 @@ mod tests {
         token: &str,
         evidence: &str,
     ) -> (String, Result<Value, crate::CoreError>) {
+        let report = (
+            PlaybookStepVerdict::Blocked,
+            evidence,
+            json!({"kind": "connector", "reference": "github"}),
+        );
+        reported_run(runtime, project, claimed_at, token, report)
+    }
+
+    fn reported_run(
+        runtime: &mut CoreRuntime,
+        project: &str,
+        claimed_at: u64,
+        token: &str,
+        (verdict, evidence, waiting_on): (PlaybookStepVerdict, &str, Value),
+    ) -> (String, Result<Value, crate::CoreError>) {
         let claim = runtime
             .claim_next_playbook_step_or_idle(project, format!("check-{token}"), claimed_at)
             .unwrap();
@@ -1134,11 +1150,11 @@ mod tests {
         let result = runtime.complete_playbook_evaluation(
             token,
             &check_id,
-            PlaybookStepVerdict::Blocked,
+            verdict,
             evidence.into(),
             vec![],
             None,
-            Some(json!({"kind": "connector", "reference": "github"})),
+            Some(waiting_on),
             None,
             None,
         );
@@ -1332,6 +1348,88 @@ mod tests {
                 .mark_session_exited(&runtime.write_authority, &session)
                 .unwrap();
             assert!(!answered.asks_again("after"), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_agent_with_outside_tools_looks_again_after_the_steps_delay_and_not_before() {
+        use crate::runtime::playbook_evaluation::unchanged::tests::backdate_answers;
+        const QUERY: &str = "mcp__claude_ai_Logs__query";
+        let answers = [
+            // TermLoop watches a pull request itself, but not what is outside.
+            (PlaybookStepVerdict::Waiting, "pullRequest", "7"),
+            (PlaybookStepVerdict::Blocked, "connector", "logs"),
+        ];
+        for (verdict, kind, reference) in answers {
+            let (mut runtime, root, project) = pull_request_runtime();
+            install_facts(&mut runtime, true);
+            runtime
+                .handle(
+                    "outsideTool.update",
+                    json!({"allowed": [QUERY], "expectedRevision": 0}),
+                )
+                .unwrap();
+            runtime
+                .handle(
+                    "teamAgent.update",
+                    json!({
+                        "id": "pr-reviewer", "name": "Usage Checker",
+                        "description": "Looks at logs", "instructions": "Look for calls.",
+                        "provider": "claude", "model": null, "reasoning": null,
+                        "outsideTools": [QUERY], "expectedRevision": 0,
+                    }),
+                )
+                .unwrap();
+            let mut playbook = runtime
+                .store
+                .playbook_for_project(&project)
+                .unwrap()
+                .clone();
+            playbook.revision += 1;
+            playbook.milestones[0].team_agent_id = Some("pr-reviewer".into());
+            let revision = runtime.store.revision();
+            runtime
+                .store
+                .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+                .unwrap();
+            let now = termloop_platform::current_epoch_ms();
+            let (session, first) = reported_run(
+                &mut runtime,
+                &project,
+                now,
+                "first",
+                (
+                    verdict,
+                    "No calls yet.",
+                    json!({"kind": kind, "reference": reference}),
+                ),
+            );
+            first.unwrap();
+            runtime
+                .store
+                .mark_session_exited(&runtime.write_authority, &session)
+                .unwrap();
+            let next = |runtime: &CoreRuntime| {
+                let answer = step_answer(runtime);
+                answer.next_attempt_at_epoch_ms.unwrap() - answer.decided_at_epoch_ms
+            };
+            assert_eq!(next(&runtime), TEN_MINUTES_MS, "{kind}");
+            // Whatever GitHub reports meanwhile neither asks it nor makes the
+            // wait longer.
+            for refresh in 0..5 {
+                assert!(!asks_an_agent_again(
+                    &mut runtime,
+                    &project,
+                    &format!("refresh-{refresh}")
+                ));
+                assert_eq!(next(&runtime), TEN_MINUTES_MS, "{kind}");
+            }
+            backdate_answers(&mut runtime, &project, TEN_MINUTES_MS);
+            assert!(
+                asks_an_agent_again(&mut runtime, &project, "later"),
+                "{kind}"
+            );
+            std::fs::remove_dir_all(root).unwrap();
         }
     }
 

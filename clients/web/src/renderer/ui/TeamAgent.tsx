@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { PlaybookEvaluationRecordDto, TeamAgentDto } from "@termloop/contract/current";
+import { READING_TOOLS_ONLY } from "../model/outside-tools.js";
 import { askAboutAgents, fixerRuns, latestVerdicts, recordedRuns, type AgentRunView } from "../model/team-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { agentFacts } from "../model/workflow-facts.js";
@@ -38,6 +39,7 @@ export function TeamAgentView(props: { agent: TeamAgentDto; snapshot: TeamsSnaps
         <h3 className="section-title">Settings</h3>
         <FactList facts={agentFacts(agent)} />
         <p className="field-hint team-note">{TEAM_AGENT_PERMISSIONS.find((level) => level.id === agent.permission)?.description}</p>
+        {agent.outsideTools?.length ? <p className="field-hint team-note">{READING_TOOLS_ONLY}</p> : null}
       </section>
       <Attachments agent={agent} />
       <Runs agent={agent} snapshot={snapshot} access={access} now={props.now} />

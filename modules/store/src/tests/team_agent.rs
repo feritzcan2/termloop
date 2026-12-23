@@ -11,6 +11,7 @@ fn agent(id: &str) -> TeamAgent {
         model: Some("sonnet".into()),
         reasoning: None,
         permission: TeamAgentPermission::Read,
+        outside_tools: vec![],
     }
 }
 
@@ -90,4 +91,12 @@ fn stale_unknown_built_in_and_invalid_changes_are_refused() {
         2
     );
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn an_agent_stored_before_outside_tools_loads_and_is_written_unchanged() {
+    let stored = r#"{"id":"a","name":"A","description":"B","instructions":"C","provider":"codex","model":null,"reasoning":null,"permission":"write"}"#;
+    let agent: TeamAgent = serde_json::from_str(stored).unwrap();
+    assert!(agent.outside_tools.is_empty() && agent.is_valid());
+    assert_eq!(serde_json::to_string(&agent).unwrap(), stored);
 }

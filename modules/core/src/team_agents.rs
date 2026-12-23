@@ -15,6 +15,9 @@ use crate::{CoreError, CoreRuntime, error::display_name, store_error};
 pub(crate) const TEAM_AGENT_MISSING: &str = "teamAgentMissing";
 /// The typed wait reason when the named agent's provider cannot run a check.
 pub(crate) const TEAM_AGENT_UNAVAILABLE: &str = "teamAgentUnavailable";
+/// The typed wait reason when the named agent has an outside tool that the
+/// server's allow-list does not hold any more.
+pub(crate) const OUTSIDE_TOOL_NOT_ALLOWED: &str = "outsideToolNotAllowed";
 
 /// Read-only: the selection every unattended check runs under.
 const READ_PERMISSION: &str = "plan";
@@ -34,6 +37,9 @@ struct TeamAgentDraft {
     reasoning: Option<String>,
     #[serde(default)]
     permission: TeamAgentPermission,
+    /// Absent keeps what the agent has: a client that does not know the field
+    /// must not take them away unnoticed. An empty list does.
+    outside_tools: Option<Vec<String>>,
     expected_revision: u64,
 }
 
@@ -130,7 +136,7 @@ impl CoreRuntime {
     }
 
     fn team_agent_projection(&self, agent: &TeamAgent) -> Value {
-        json!({
+        let mut projection = json!({
             "id": agent.id,
             "builtIn": is_built_in_team_agent(&agent.id),
             "name": agent.name,
@@ -152,7 +158,11 @@ impl CoreRuntime {
                     "role": attachment.role(&agent.id),
                 }))
                 .collect::<Vec<_>>(),
-        })
+        });
+        if !agent.outside_tools.is_empty() {
+            projection["outsideTools"] = json!(agent.outside_tools);
+        }
+        projection
     }
 
     pub(crate) fn list_team_agents(&self) -> Value {
@@ -201,7 +211,11 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         let expected_revision = draft.expected_revision;
-        let agent = validated_team_agent(id, draft)?;
+        let current = agents.iter().find(|agent| agent.id == id);
+        let agent = validated_team_agent(id, draft, current)?;
+        if let Some(problem) = self.outside_tools_refusal(&agent, current) {
+            return Err(CoreError::InvalidParams(format!("outsideTools: {problem}")));
+        }
         if let Some(other) = agents
             .iter()
             .find(|other| other.id != agent.id && same_name(&other.name, &agent.name))
@@ -357,7 +371,27 @@ impl CoreRuntime {
         assignment: &Value,
     ) -> Option<Result<(TeamAgent, AgentLaunchSelection), &'static str>> {
         let id = self.assigned_team_agent_id(project_id, assignment)?;
-        Some(self.launchable_team_agent(id))
+        Some(self.launchable_team_agent(id).and_then(|found| {
+            let allowed = self.store.outside_tools();
+            match allowed.first_refused(&found.0.outside_tools) {
+                Some(_) => Err(OUTSIDE_TOOL_NOT_ALLOWED),
+                None => Ok(found),
+            }
+        }))
+    }
+
+    /// Why this server does not give `agent` its outside tools. A list that
+    /// `current` has already is left alone: what became of it since is told
+    /// where the agent would start, and must not block an unrelated change.
+    pub(crate) fn outside_tools_refusal(
+        &self,
+        agent: &TeamAgent,
+        current: Option<&TeamAgent>,
+    ) -> Option<String> {
+        if current.is_some_and(|current| current.outside_tools == agent.outside_tools) {
+            return None;
+        }
+        self.outside_tool_not_allowed(&agent.outside_tools)
     }
 
     /// A Team agent with the selection it runs under, or why it cannot run.
@@ -393,7 +427,11 @@ fn same_name(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }
 
-fn validated_team_agent(id: String, draft: TeamAgentDraft) -> Result<TeamAgent, CoreError> {
+fn validated_team_agent(
+    id: String,
+    draft: TeamAgentDraft,
+    current: Option<&TeamAgent>,
+) -> Result<TeamAgent, CoreError> {
     let chosen = |value: Option<String>| value.filter(|value| value != "default");
     let agent = TeamAgent {
         id,
@@ -406,12 +444,19 @@ fn validated_team_agent(id: String, draft: TeamAgentDraft) -> Result<TeamAgent, 
         model: chosen(draft.model),
         reasoning: chosen(draft.reasoning),
         permission: draft.permission,
+        outside_tools: draft
+            .outside_tools
+            .or_else(|| current.map(|agent| agent.outside_tools.clone()))
+            .unwrap_or_default(),
     };
     if agent.instructions.is_empty() || agent.instructions.len() > TEAM_AGENT_INSTRUCTIONS_MAX_BYTES
     {
         return Err(CoreError::InvalidParams(format!(
             "instructions: write 1 to {TEAM_AGENT_INSTRUCTIONS_MAX_BYTES} bytes"
         )));
+    }
+    if let Some(problem) = agent.outside_tools_problem() {
+        return Err(CoreError::InvalidParams(format!("outsideTools: {problem}")));
     }
     if !agent.is_valid() {
         return Err(CoreError::InvalidParams(

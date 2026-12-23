@@ -18,8 +18,7 @@ use super::{
     GitHostProjectionReason, LocalObservation, ProviderQuery, TaskSnapshot, map_git_error,
     normalize_candidate_sets, snapshot, worktree_branches,
 };
-use crate::companion_integrations::playbook_runtime::RestartWatch;
-use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
+use crate::companion_integrations::playbook_runtime::{RestartWatch, StewardStepVerdict};
 use crate::task_worktree::TaskBranchCommitProbe;
 use crate::{CoreError, CoreRuntime};
 use serde_json::Value;
@@ -52,6 +51,7 @@ pub struct DeterministicStepPlan {
     azure: Option<AzureDevOpsClient>,
     /// Set only for a commit check, whose read is local Git alone.
     commits: Option<TaskBranchCommitProbe>,
+    landing_only: bool, // Answered from the landings core holds.
 }
 
 /// What the fresh read observed, waiting to be revalidated and applied.
@@ -163,18 +163,19 @@ impl CoreRuntime {
         // Any step, a human gate included, watches for the newer pull request
         // an earlier step opted to restart on.
         let watch = self.restart_watch(capability);
-        if check.is_none() && watch.is_none() {
+        let task_id = self.claimed_step_task_id(capability)?;
+        let passed_over = self.pull_request_past_step(&capability.project_id, &task_id, milestone);
+        if check.is_none() && watch.is_none() && passed_over.is_none() {
             return None;
         }
         let milestone_id = milestone.id.clone();
-        let task_id = self.claimed_step_task_id(capability)?;
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let commit_check = check
             .as_ref()
             .is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::BranchCommitted);
-        // A landing check reads nothing from the host; only a restart watch
-        // on the same step still needs the pull request read.
-        let landing_only = landing_check(check.as_ref()) && watch.is_none();
+        // Reads nothing from the host, unless a restart watch needs it.
+        let from_landings = landing_check(check.as_ref()) || passed_over.is_some();
+        let landing_only = from_landings && watch.is_none();
         let host_read = !(commit_check || landing_only);
         Some(DeterministicStepPlan {
             capability: capability.clone(),
@@ -184,6 +185,7 @@ impl CoreRuntime {
                 .flatten(),
             check,
             watch,
+            landing_only,
             snapshot: {
                 let mut snapshot = snapshot(task);
                 snapshot.recorded_branches = self.recorded_task_branches(task);
@@ -256,13 +258,16 @@ impl CoreRuntime {
                 WatchDecision::Quiet | WatchDecision::Unknown => {}
             }
         }
-        let Some(check) = observation.check else {
-            return Ok(DeterministicStepOutcome::Routine);
-        };
-        let decision = if check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch {
-            self.change_reached_decision(&task_id, check.base_branch.as_deref())
-        } else {
-            decide_step(&check, &observation.read, focus)
+        let passed_over = current_step
+            .as_ref()
+            .and_then(|step| self.passed_over_decision(&capability.project_id, &task_id, step));
+        let decision = match (passed_over, observation.check) {
+            (Some(decision), _) => decision,
+            (None, None) => return Ok(DeterministicStepOutcome::Routine),
+            (None, Some(check)) if landing_check(Some(&check)) => {
+                self.change_reached_decision(&task_id, check.base_branch.as_deref())
+            }
+            (None, Some(check)) => decide_step(&check, &observation.read, focus),
         };
         let decision = match decision {
             DeterministicDecision::No(evidence)
@@ -353,7 +358,7 @@ impl DeterministicStepPlan {
     /// Runs the fresh Git and provider read. Blocking; call without the core
     /// lock.
     pub fn observe(self) -> DeterministicStepObservation {
-        if self.is_landing_only() {
+        if self.landing_only {
             return self.observed(StepRead::Landings);
         }
         let read = if self.is_commit_check() {
@@ -395,13 +400,8 @@ impl DeterministicStepPlan {
             .is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::BranchCommitted)
     }
 
-    /// A landing check with no restart watch reads nothing from outside.
-    fn is_landing_only(&self) -> bool {
-        landing_check(self.check.as_ref()) && self.watch.is_none()
-    }
-
     fn unavailable(self, reason: Fallback) -> DeterministicStepObservation {
-        if self.is_landing_only() {
+        if self.landing_only {
             return self.observed(StepRead::Landings);
         }
         let read = if self.is_commit_check() {

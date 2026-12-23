@@ -268,3 +268,81 @@ fn a_missing_or_unrunnable_team_agent_is_a_typed_wait() {
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+const QUERY: &str = "mcp__claude_ai_Logs__query";
+
+fn allow(runtime: &mut CoreRuntime, tools: &[&str]) {
+    let revision = runtime.allowed_outside_tools()["revision"].clone();
+    runtime
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": tools, "expectedRevision": revision}),
+        )
+        .unwrap();
+}
+
+/// The same with a deciding agent that reads a log service.
+fn runtime_with_outside_agent() -> (CoreRuntime, std::path::PathBuf, String) {
+    let (mut runtime, root, project) = runtime_with_step_agent(Some("pr-reviewer"));
+    allow(&mut runtime, &[QUERY]);
+    runtime
+        .handle(
+            "teamAgent.update",
+            json!({
+                "id": "pr-reviewer", "name": "Usage Checker", "description": "Looks at logs",
+                "instructions": "Look for calls.", "provider": "claude", "model": null,
+                "reasoning": null, "outsideTools": [QUERY], "expectedRevision": 0,
+            }),
+        )
+        .unwrap();
+    (runtime, root, project)
+}
+
+#[test]
+fn a_deciding_agent_is_launched_with_its_allowed_outside_tools_only() {
+    let (mut runtime, root, project) = runtime_with_outside_agent();
+    let PlaybookEvaluationLaunch::Fresh { plan, .. } = launch(&mut runtime, &project) else {
+        panic!("the step starts its agent");
+    };
+    let launch = delivered(&plan);
+    let args = launch.args();
+    assert!(args.iter().any(|argument| argument == "--setting-sources="));
+    assert!(
+        !args
+            .iter()
+            .any(|argument| argument == "--strict-mcp-config")
+    );
+    let outside = args
+        .iter()
+        .find(|argument| argument.contains("playbook_evaluation_read,"))
+        .unwrap()
+        .split(',')
+        .filter(|rule| rule.starts_with("mcp__") && !rule.starts_with("mcp__termloop_next__"))
+        .collect::<Vec<_>>();
+    assert_eq!(outside, [QUERY]);
+    assert!(launch.delivered_prompt().unwrap().contains(QUERY));
+
+    // Checked once more right before it starts.
+    runtime.revalidate_playbook_evaluator_launch(&plan).unwrap();
+    allow(&mut runtime, &[]);
+    assert!(runtime.revalidate_playbook_evaluator_launch(&plan).is_err());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_step_waits_while_a_tool_of_its_agent_is_not_allowed_and_goes_on_once_it_is() {
+    let (mut runtime, root, project) = runtime_with_outside_agent();
+    allow(&mut runtime, &[]);
+    assert_eq!(
+        wait_reason(&mut runtime, &project),
+        team_agents::OUTSIDE_TOOL_NOT_ALLOWED
+    );
+    assert!(claim(&mut runtime, &project).capability.is_none());
+    // Allowing something else changes nothing; allowing the tool asks again.
+    allow(&mut runtime, &["mcp__claude_ai_Chat__send_message", QUERY]);
+    assert!(matches!(
+        launch(&mut runtime, &project),
+        PlaybookEvaluationLaunch::Fresh { .. }
+    ));
+    std::fs::remove_dir_all(root).unwrap();
+}

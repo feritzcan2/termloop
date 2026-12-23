@@ -19,7 +19,7 @@ import { repositoryInputProblem } from "./project-setup.js";
     - `#/team/agents`                        the server's Team agents
     - `#/team/agents/<agentId>`              one agent
     - `#/team/members`                       who has access
-    - `#/team/tools`                         what agent actions may use outside
+    - `#/team/tools`                         what agents may use outside
     - `#/team/runtimes`                      the agent programs on the server
     - `#/github`                             the server's GitHub connection */
 export type Route =

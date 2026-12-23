@@ -539,6 +539,76 @@ fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
 }
 
 #[test]
+fn a_team_agent_with_outside_tools_is_proposed_only_with_allowed_ones_and_applied_by_an_admin() {
+    const QUERY: &str = "mcp__claude_ai_Logs__query";
+    const LIST: &str = "mcp__claude_ai_Logs__list_entities";
+    let mut talk = Talk::asked("After development, check in the logs that it is used");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps.push(json!({
+        "id": "used", "title": "Used without errors?",
+        "completeWhen": "The endpoint was called without an error.",
+        "teamAgentId": "usage-checker",
+    }));
+    let proposal = json!({
+        "title": "Check use in the logs",
+        "workflow": {"steps": steps},
+        "teamAgents": [{
+            "id": "usage-checker", "name": "Usage Checker", "description": "Reads logs",
+            "instructions": "Look at development.", "provider": "claude", "outsideTools": [QUERY],
+        }],
+    });
+    let refused = talk.propose(proposal.clone());
+    assert_eq!(refused["status"], "refused");
+    assert!(
+        refused["reason"].as_str().unwrap().contains("Team page"),
+        "{refused}"
+    );
+    talk.runtime()
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [LIST, QUERY], "expectedRevision": 0}),
+        )
+        .unwrap();
+    talk.read();
+    let answer = talk.propose(proposal);
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    let view = talk.view();
+    assert_eq!(
+        view["proposal"]["attention"],
+        json!([{
+            "kind": "outsideTools", "teamAgentId": "usage-checker",
+            "teamAgentName": "Usage Checker", "tools": [QUERY],
+        }])
+    );
+    let agent = |talk: &mut Talk| {
+        let listed = talk.runtime().list_team_agents();
+        listed["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["id"] == "usage-checker")
+            .cloned()
+    };
+    assert_eq!(agent(&mut talk), None);
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(agent(&mut talk).unwrap()["outsideTools"], json!([QUERY]));
+
+    // It can also take them away; fewer is nothing to warn about.
+    talk.send("Without the logs again");
+    talk.start();
+    talk.read();
+    let answer = talk.propose(json!({
+        "title": "No logs",
+        "teamAgents": [{"id": "usage-checker", "outsideTools": []}],
+    }));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    assert_eq!(talk.view()["proposal"]["attention"], json!([]));
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert!(agent(&mut talk).unwrap().get("outsideTools").is_none());
+}
+
+#[test]
 fn a_proposal_can_change_the_jobs_and_use_one_it_adds() {
     let mut talk = Talk::asked("Do it");
     talk.read();

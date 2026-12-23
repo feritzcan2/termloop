@@ -271,6 +271,8 @@ pub(super) fn unattended_change_launch(
                 .max(SUBMISSION_ANSWER_SECONDS),
         ),
         prompt.github_cli,
+        // Whoever changes code reaches nothing outside.
+        &[],
     )?;
     resolved.positional_message(&delivered, source, prompt.label)?;
     resolved.set_bindings(bindings);

@@ -4360,7 +4360,8 @@
         "provider": { "$ref": "#/$defs/stewardAgentId" },
         "model": { "type": ["string", "null"], "minLength": 1, "maxLength": 80 },
         "reasoning": { "anyOf": [{"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"]}, {"type": "null"}] },
-        "permission": { "$ref": "#/$defs/teamAgentPermission" }
+        "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } }
       }
     },
     "workflowProposalContentDto": {
@@ -4383,9 +4384,9 @@
     "workflowProposalAttentionKind": {
       "x-codegen": true,
       "x-codegen-name": "WorkflowProposalAttentionKind",
-      "description": "permission: a Team agent gets to run commands or write code. publicComment: TermLoop will post new words on pull requests. outsideAction: an agent will do something outside TermLoop, with the full instructions and tools named here.",
+      "description": "permission: a Team agent gets to run commands or write code. publicComment: TermLoop will post new words on pull requests. outsideAction: an agent will do something outside TermLoop, with the full instructions and tools named here. outsideTools: a Team agent may use more tools of the server's account while it decides a step; the tools named here are all it would have.",
       "type": "string",
-      "enum": ["permission", "publicComment", "outsideAction"]
+      "enum": ["permission", "publicComment", "outsideAction", "outsideTools"]
     },
     "workflowProposalAttentionDto": {
       "x-codegen": true,
@@ -20138,7 +20139,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "outsideToolNotAllowed", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
             },
             { "type": "null" }
           ]
@@ -21023,6 +21024,7 @@
           ]
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/teamAgentAttachmentDto" } }
       }
     },
@@ -21183,6 +21185,7 @@
           ]
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
       }
     },
@@ -21218,6 +21221,7 @@
           ]
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
+        "outsideTools": { "description": "As in teamAgentDto. Absent keeps the tools the agent has; an empty list takes them away.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
       }
     },

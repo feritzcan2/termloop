@@ -7,6 +7,7 @@ mod assistant;
 mod ci_results;
 mod jira_task;
 mod outside_action;
+mod outside_evidence;
 mod personal_agent;
 mod playbook_evaluation;
 mod playbook_fixer;
@@ -342,6 +343,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
+        outside_evidence::PLAYBOOK_EVALUATOR_OUTSIDE_TOOLS_TEMPLATE,
         review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
         pull_request::PLAYBOOK_PULL_REQUEST_TEMPLATE,
         pull_request::PLAYBOOK_GITHUB_CLI_TEMPLATE,

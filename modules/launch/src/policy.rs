@@ -57,8 +57,13 @@ fn tool_approval_pairs<'a>(
 /// user's own allow rules nor a `.claude/settings.json` in a checked-out pull
 /// request can widen the policy or add hooks; the launch's `--settings`
 /// still applies. `--strict-mcp-config` loads only the launch's own MCP
-/// server, never one from the folder's `.mcp.json` or the user's account; a
-/// run that is to use its account's services goes without it.
+/// server, never one from the folder's `.mcp.json` or the user's account.
+/// A run that is to use its account's services cannot have that flag, and
+/// print mode starts the servers of a folder's `.mcp.json` without asking: a
+/// pull request could name a program to start on this host. `--restricted`
+/// loads none of them, nor the user's own local servers; `--setting-sources`
+/// with nothing after it alone does the same, and stands beside it so that
+/// this never rests on one flag.
 /// The run streams its messages as JSON lines so its terminal shows the
 /// work as it happens rather than only the final answer.
 fn apply_claude_print_policy(
@@ -105,16 +110,17 @@ fn apply_claude_print_policy(
         "stream-json",
         "--verbose",
         "--restricted",
-        "--strict-mcp-config",
+        if account_services {
+            "--setting-sources="
+        } else {
+            "--strict-mcp-config"
+        },
         "--permission-mode",
         "dontAsk",
         "--permission-prompts",
         "none",
         "--tools",
-    ]
-    .into_iter()
-    .filter(|argument| !(account_services && *argument == "--strict-mcp-config"))
-    {
+    ] {
         arguments.push(ResolvedArgument::exact(argument, "unattended print-mode policy"));
     }
     arguments.push(ResolvedArgument::exact(

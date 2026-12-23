@@ -484,6 +484,7 @@ const EVALUATION_REASONS: Record<string, string> = {
   evaluatorUnavailable: "the evaluator could not start for this Task; the daemon log has the reason (Task Playbook evaluator unavailable)",
   teamAgentMissing: "the step names a Team agent this server does not have; choose another in the Playbook",
   teamAgentUnavailable: "the Team agent the step names uses a provider that cannot run here",
+  outsideToolNotAllowed: "the Team agent the step names uses an outside tool that is not allowed on this server; an admin allows it on the dashboard's Team page, under Tools",
   runEnvironmentMissing: "the Team agent the step names runs commands, and the Project has no enabled run environment; set one up in its dashboard settings",
   containerRuntimeUnavailable: "the server's container engine is missing or does not answer; start it or check that the daemon's account may use it",
   runImageMissing: "the image of the Project's run environment is not on the server; pull it there",

@@ -152,6 +152,16 @@ describe("the agents", () => {
   });
 });
 
+describe("a Team agent's outside tools", () => {
+  it("are named on its page with one sentence, and nothing is said for an agent without them", () => {
+    const reads = page({ view: "teamAgent", agentId: "environment-verifier" }, false);
+    for (const said of ["Reads outside TermLoop with", "Logs: query_logs", "This agent also reads pull requests. Give it only tools that read."]) expect(reads).toContain(said);
+    const none = page({ view: "teamAgent", agentId: "pr-reviewer" }, false);
+    expect(none).not.toContain("outside TermLoop");
+    expect(none).not.toContain("only tools that read");
+  });
+});
+
 describe("an agent's runs", () => {
   it("shows only the runs recorded as this agent's, linked to their change", () => {
     const records = fixtureRuns(SNAPSHOT.projects, FIXTURE_TEAM_AGENTS, NOW);
@@ -200,8 +210,8 @@ describe("the outside tools", () => {
   it("lists each service with its state and ticks only what is allowed", () => {
     const html = lists();
     expect(html).toContain("Agents account");
-    for (const said of ["Connected", "Needs sign-in", "Failed", "2 of 6 allowed", "0 of 3 allowed", "they use neither these services nor the skills below", "release-notes"]) expect(html).toContain(said);
-    expect(html.match(/type="checkbox" checked/g)).toHaveLength(2);
+    for (const said of ["Connected", "Needs sign-in", "Failed", "2 of 6 allowed", "0 of 3 allowed", "1 of 2 allowed", "Agents that change code use none of this", "release-notes"]) expect(html).toContain(said);
+    expect(html.match(/type="checkbox" checked/g)).toHaveLength(3);
     expect(lists({ ...FIXTURE_OUTSIDE_TOOLS, allowed: [] })).not.toContain("checked");
   });
 

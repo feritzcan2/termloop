@@ -240,8 +240,8 @@ const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto[
 
 /** A step whose agent may run commands, in a Project that gives it nothing to
     run them in. A fact, not something a person has to do. */
-export const READS_ONLY_HERE = "This agent only reads here: the Project has no run environment turned on, so it runs no tests or other commands.";
-const ANSWERED_READING_ONLY = "The agent only read for this answer: the Project had no run environment turned on, so it ran no tests or other commands.";
+export const READS_ONLY_HERE = "This agent runs no tests or other commands here, because the Project has no run environment turned on. It answers from what it reads.";
+const ANSWERED_READING_ONLY = "The agent ran no tests or other commands for this answer, because the Project had no run environment turned on. It answered from what it read.";
 
 /** The server says it about the step as it is now. */
 export function readsOnlyHere(snapshot: TeamsProjectSnapshot, milestone: Pick<PlaybookMilestoneDto, "id" | "deterministicCheck">): boolean {
@@ -358,6 +358,7 @@ function attentionFor(
   if (progress?.verdict === "blocked") return { kind: "blocked", label: `Blocked at ${title}` };
   if (evaluation?.reason === "teamAgentMissing") return { kind: "noEvaluator", label: `The agent ${title} names is not on this server` };
   if (evaluation?.reason === "teamAgentUnavailable") return { kind: "noEvaluator", label: `The agent ${title} names cannot run on this server` };
+  if (evaluation?.reason === "outsideToolNotAllowed") return { kind: "cannotEvaluate", label: `Cannot check ${title}: its agent uses an outside tool that is not allowed on this server` };
   const cannotRun = evaluation?.reason ? RUN_ENVIRONMENT_REASONS[evaluation.reason] : undefined;
   if (cannotRun) return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${cannotRun}` };
   if (evaluation?.reason && NO_EVALUATOR_REASONS.has(evaluation.reason)) {

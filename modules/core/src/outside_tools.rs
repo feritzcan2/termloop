@@ -1,5 +1,5 @@
 //! The outside tools of the server's agent: which its account has, and which
-//! of them an admin lets agent actions use.
+//! of them an admin lets agent actions and Team agents use.
 //!
 //! The account is asked by starting its agent just far enough. The first
 //! line it writes names every service and tool; the process is stopped at
@@ -256,8 +256,9 @@ impl CoreRuntime {
         json!({ "revision": settings.revision, "allowed": settings.allowed })
     }
 
-    /// Replaces what agent actions may use. Only an admin's own request gets
-    /// here: neither the workflow assistant nor any other agent has a way.
+    /// Replaces what agent actions and deciding Team agents may use. Only an
+    /// admin's own request gets here: neither the workflow assistant nor any
+    /// other agent has a way.
     pub(crate) fn update_outside_tools(&mut self, params: Value) -> Result<Value, CoreError> {
         let update: Update = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("outside tools".into()))?;
@@ -286,6 +287,9 @@ impl CoreRuntime {
                 update.expected_revision,
             )
             .map_err(store_error)?;
+        self.retry_waiting_evaluations(|reason, _| {
+            reason == crate::team_agents::OUTSIDE_TOOL_NOT_ALLOWED
+        });
         Ok(self.allowed_outside_tools())
     }
 
@@ -364,9 +368,14 @@ impl CoreRuntime {
                 Some(_) => {}
             }
         }
+        self.outside_tool_not_allowed(&action.tools)
+    }
+
+    /// Names the first of `tools` this server does not allow.
+    pub(crate) fn outside_tool_not_allowed(&self, tools: &[String]) -> Option<String> {
         self.store
             .outside_tools()
-            .first_refused(&action.tools)
+            .first_refused(tools)
             .map(|tool| {
                 format!(
                     "\"{tool}\" is not allowed. An admin allows outside tools on the Team page, under Tools"

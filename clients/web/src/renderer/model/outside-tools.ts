@@ -15,6 +15,9 @@ export function toolsLabel(names: readonly string[]): string {
   return [...services].map(([service, tools]) => `${service ? `${service}: ` : ""}${tools.join(", ")}`).join("; ");
 }
 
+/** Said wherever a Team agent's outside tools are looked at. */
+export const READING_TOOLS_ONLY = "This agent also reads pull requests. Give it only tools that read.";
+
 const STATUS: Record<OutsideToolServiceStatus, Readonly<{ label: string; tone: StatusTone }>> = {
   connected: { label: "Connected", tone: "passed" },
   needsSignIn: { label: "Needs sign-in", tone: "waiting" },

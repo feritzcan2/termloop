@@ -14,7 +14,7 @@ export const FIXTURE_TEAM_AGENTS: readonly StoredAgent[] = [
   {
     id: "environment-verifier", builtIn: true, name: "Environment Verifier", description: "Checks that a merged change works where its branch is deployed.",
     instructions: "Verify the change in the environment the step names. Name the evidence you checked.",
-    provider: "claude", model: "opus", reasoning: "high", permission: "read",
+    provider: "claude", model: "opus", reasoning: "high", permission: "read", outsideTools: ["mcp__claude_ai_Logs__query_logs"],
   },
   {
     id: "agent-release-notes", builtIn: false, name: "Release Notes Checker", description: "Checks that a user-visible change has a release note.",
@@ -64,12 +64,14 @@ export function fixtureRuns(projects: readonly TeamsProjectSnapshot[], agents: r
 const chat = (tool: string) => `mcp__claude_ai_Chat__${tool}`;
 export const FIXTURE_SEND = chat("send_message");
 export const FIXTURE_FIND = chat("find_person");
+export const FIXTURE_LOGS = "mcp__claude_ai_Logs__query_logs";
 
-/** An invented account: one service to use, two that are not ready. */
+/** An invented account: services to use, and two that are not ready. */
 export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
-  revision: 2, allowed: [FIXTURE_FIND, FIXTURE_SEND], accountName: "Agents account", checkedAtEpochMs: Date.UTC(2026, 11, 22, 11, 40),
+  revision: 2, allowed: [FIXTURE_FIND, FIXTURE_SEND, FIXTURE_LOGS], accountName: "Agents account", checkedAtEpochMs: Date.UTC(2026, 11, 22, 11, 40),
   services: [
     { name: "claude.ai Chat", status: "connected", tools: ["add_reaction", "create_channel", "find_person", "read_channel", "search_messages", "send_message"].map(chat) },
+    { name: "claude.ai Logs", status: "connected", tools: ["mcp__claude_ai_Logs__list_services", FIXTURE_LOGS] },
     { name: "claude.ai Tickets", status: "connected", tools: ["mcp__claude_ai_Tickets__add_comment", "mcp__claude_ai_Tickets__read_ticket", "mcp__claude_ai_Tickets__set_status"] },
     { name: "claude.ai Calendar", status: "needsSignIn", tools: [] },
     { name: "claude.ai Drawings", status: "failed", tools: [] },

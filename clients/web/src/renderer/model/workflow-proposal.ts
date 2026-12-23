@@ -1,6 +1,6 @@
 import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
-import { toolsLabel } from "./outside-tools.js";
+import { READING_TOOLS_ONLY, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact } from "./workflow-facts.js";
@@ -124,7 +124,7 @@ function leadsTo(steps: readonly PlaybookMilestoneDto[], index: number): string 
   return target.kind === "step" ? steps[target.index]!.id : target.kind;
 }
 
-function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDto[]): readonly Pick<TeamAgentDto, "id" | "name">[] {
+function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDto[]): readonly Pick<TeamAgentDto, "id" | "name" | "outsideTools">[] {
   return [...proposal.content.teamAgents ?? [], ...agents];
 }
 
@@ -195,6 +195,7 @@ export function attentionLabel(attention: WorkflowProposalAttentionDto): string 
     return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}" with ${toolsLabel(attention.tools ?? [])}.`;
   }
   const name = cleanLine(attention.teamAgentName, 80) || "An agent";
+  if (attention.kind === "outsideTools") return `${name} may read outside TermLoop when it answers a step, with ${toolsLabel(attention.tools ?? [])}. ${READING_TOOLS_ONLY}`;
   const may = attention.to === "write" ? "write code and have it pushed to pull requests" : "run commands on a pull request's code";
   return attention.from ? `${name} may now ${may}. Before: ${permissionLabel(attention.from)}.` : `New agent ${name} may ${may}.`;
 }

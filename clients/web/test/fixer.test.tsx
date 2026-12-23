@@ -54,8 +54,8 @@ describe("a step's fixer on the change page", () => {
       }) },
     }) }, "proj-payments", "task-ledger")!;
     const html = (value: ReturnType<typeof change>) => renderToStaticMarkup(createElement(ChangeDetailView, { change: value, now: NOW }));
-    expect(html(change(true, false))).toContain("This agent only reads here: the Project has no run environment turned on");
-    expect(html(change(false, true))).toContain("The agent only read for this answer: the Project had no run environment turned on");
+    expect(html(change(true, false))).toContain("This agent runs no tests or other commands here, because the Project has no run environment turned on");
+    expect(html(change(false, true))).toContain("The agent ran no tests or other commands for this answer, because the Project had no run environment turned on");
     expect(html(change(false, false))).not.toContain("run environment");
     expect(change(true, true).attention).toBeNull();
   });

@@ -10,6 +10,7 @@ fn context() -> AgentWorkContext {
         team_agent: PlaybookEvaluatorTeamAgent {
             name: "Writer".into(),
             instructions: "Prefer small diffs.".into(),
+            outside_tools: vec![],
         },
         run_environment: PlaybookEvaluatorRunEnvironment {
             network: termloop_domain::RunNetwork::None,

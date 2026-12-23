@@ -3181,6 +3181,15 @@
             "run",
             "write"
           ]
+        },
+        "outsideTools": {
+          "description": "Exact names from allowedOutsideTools that the agent may read with while it answers a step, as few as it needs. Only for a claude agent that does not write. An empty list takes them away.",
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
         }
       }
     },

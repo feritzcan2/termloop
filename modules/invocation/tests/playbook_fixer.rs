@@ -24,6 +24,7 @@ fn context() -> PlaybookFixerContext {
             team_agent: Some(PlaybookEvaluatorTeamAgent {
                 name: "Fixer".into(),
                 instructions: "Prefer the smallest diff.".into(),
+                outside_tools: vec![],
             }),
             reading_only: false,
             run_environment: Some(PlaybookEvaluatorRunEnvironment {
@@ -72,6 +73,17 @@ fn launch(
         },
         context,
     )
+}
+
+#[test]
+fn a_fixer_never_gets_outside_tools_even_when_its_agent_names_some() {
+    let plain = launch("claude", "plan", &context()).unwrap();
+    let mut named = context();
+    named.task.team_agent.as_mut().unwrap().outside_tools =
+        vec!["mcp__claude_ai_Logs__query".into()];
+    let launch = launch("claude", "plan", &named).unwrap();
+    assert_eq!(launch.args(), plain.args());
+    assert_eq!(launch.delivered_prompt(), plain.delivered_prompt());
 }
 
 #[test]

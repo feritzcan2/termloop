@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { PlaybookDto, WorkflowProposalContentDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { stepStory } from "../src/renderer/model/flow-words.js";
 import { stepFacts } from "../src/renderer/model/workflow-facts.js";
 import { attentionLabel, proposalChanges, proposedFlow, type ProposalBase } from "../src/renderer/model/workflow-proposal.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { FIXTURE_JOBS, fixtureProposal } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { FIXTURE_JOBS, fixtureLogsProposal, fixtureProposal } from "../src/renderer/transport/fixture/fixture-workflow.js";
 
 const SNAPSHOT = demoSnapshot(Date.UTC(2026, 11, 22, 12, 0));
 const PLAYBOOK: PlaybookDto = SNAPSHOT.projects.find((value) => value.project.id === "proj-payments")!.playbook!;
@@ -96,6 +97,26 @@ describe("what must not be overlooked", () => {
     expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", from: "read", to: "write" })).toBe("Mender may now write code and have it pushed to pull requests. Before: Read only.");
     expect(attentionLabel({ kind: "permission", teamAgentId: "a", teamAgentName: "Mender", to: "run" })).toBe("New agent Mender may run commands on a pull request's code.");
     expect(attentionLabel({ kind: "publicComment", milestoneId: "a", milestoneTitle: "Review", answer: "no", text: "x" })).toBe("Comments in public on the pull request when \"Review\" is answered no.");
+  });
+});
+
+describe("a Team agent with outside tools", () => {
+  it("is told with its tools and one sentence before it is applied", () => {
+    const value = fixtureLogsProposal(PLAYBOOK);
+    expect(told(value)).toEqual(["added Step Used on dev, without errors?", "added Agent Usage Checker"]);
+    expect(proposalChanges(value, BASE)[1]!.facts).toContainEqual({ label: "Reads outside TermLoop with", text: "Logs: query_logs" });
+    expect(value.attention.map(attentionLabel)).toEqual(["Usage Checker may read outside TermLoop when it answers a step, with Logs: query_logs. This agent also reads pull requests. Give it only tools that read."]);
+    const agent = { ...BASE.agents[0]!, permission: "read" as const, outsideTools: ["mcp__claude_ai_Logs__query_logs"] };
+    const { outsideTools: _tools, ...without } = agent;
+    expect(proposalChanges(proposal({ teamAgents: [without] }), { ...BASE, agents: [agent] })[0]!.facts).toEqual([{ label: "Reads outside TermLoop with", text: "", before: "Logs: query_logs" }]);
+  });
+
+  it("is not described as one that only reads the repository", () => {
+    const step = { ...PLAYBOOK.milestones[0]!, teamAgentId: "a" };
+    const path = { kind: null, tracked: [], releases: [], unmatched: [] };
+    const story = (outsideTools: string[]) => stepStory([step], 0, [{ id: "a", name: "Usage Checker", outsideTools }], null, path);
+    expect(story(["mcp__claude_ai_Logs__query_logs"])).toContain("Usage Checker answers. It also reads outside TermLoop, with Logs: query_logs. While");
+    expect(story([])).toContain("Usage Checker answers. While");
   });
 });
 

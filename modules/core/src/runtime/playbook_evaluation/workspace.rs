@@ -23,8 +23,8 @@ pub(crate) mod fixer_lease;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    IssueLinkProvider, PlaybookConfiguration, PlaybookDeterministicCheckKind, PlaybookRunCommands,
-    PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
+    IssueLinkProvider, PlaybookConfiguration, PlaybookRunCommands, PlaybookStepVerdict,
+    PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
     github_pull_request_repository,
 };
 
@@ -732,7 +732,7 @@ impl CoreRuntime {
     }
 
     /// Asks every waiting step whose reason and Project match again now.
-    pub(super) fn retry_waiting_evaluations(&mut self, matches: impl Fn(&str, &str) -> bool) {
+    pub(crate) fn retry_waiting_evaluations(&mut self, matches: impl Fn(&str, &str) -> bool) {
         let waiting = self
             .playbook_evaluation
             .waiting
@@ -885,24 +885,10 @@ impl CoreRuntime {
         landed_as: impl Fn(&str) -> Option<String>,
         head: Option<String>,
     ) -> EvaluationCommit {
-        let reached = playbook
-            .milestones
-            .iter()
-            .take_while(|step| step.id != step_id)
-            .filter_map(|step| step.deterministic_check.as_ref())
-            .filter(|check| {
-                matches!(
-                    check.kind,
-                    PlaybookDeterministicCheckKind::ChangeReachedBranch
-                        | PlaybookDeterministicCheckKind::PullRequestMerged
-                )
-            })
-            .filter_map(|check| check.base_branch.clone())
-            .last();
-        match reached {
+        match playbook.last_awaited_branch_before(step_id) {
             Some(branch) => EvaluationCommit::Landed {
-                commit: landed_as(&branch),
-                branch,
+                commit: landed_as(branch),
+                branch: branch.to_owned(),
             },
             None => EvaluationCommit::PullRequestHead { head },
         }

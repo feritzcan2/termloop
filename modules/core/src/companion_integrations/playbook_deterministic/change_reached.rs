@@ -8,7 +8,7 @@
 use serde_json::Value;
 use termloop_domain::{
     ChangeComparison, ChangeComparisonResult, PlaybookDeterministicFallback as Fallback,
-    PlaybookStepVerdict, TaskLanding, short_commit_oid,
+    PlaybookGateKind, PlaybookMilestone, PlaybookStepVerdict, TaskLanding, short_commit_oid,
 };
 
 use super::DeterministicDecision;
@@ -66,6 +66,58 @@ impl CoreRuntime {
             }
             (decision, _) => decision,
         }
+    }
+
+    /// The answer of a step that asks about a landing this change never has.
+    pub(super) fn passed_over_decision(
+        &self,
+        project_id: &str,
+        task_id: &str,
+        step: &PlaybookMilestone,
+    ) -> Option<DeterministicDecision> {
+        if super::landing_check(step.deterministic_check.as_ref()) {
+            return None;
+        }
+        let (branch, target) = self.pull_request_past_step(project_id, task_id, step)?;
+        let own = self.own_pull_request_number(task_id)?;
+        Some(DeterministicDecision::Passed(super::bounded_evidence(
+            format!(
+                "PR #{own} goes straight to {target}, so it never lands on {branch} and there is nothing to check there."
+            ),
+        )))
+    }
+
+    /// The branch `step` is about and the later one the Task's pull request
+    /// goes straight to, when it goes past the step's.
+    ///
+    /// A step is about the last branch a step before it waits for, exactly as
+    /// for the commit its agent would judge; one that reads a branch of its
+    /// own has to be passed there too. A step that needs a named person is
+    /// never passed: that approval is not TermLoop's to give.
+    pub(crate) fn pull_request_past_step(
+        &self,
+        project_id: &str,
+        task_id: &str,
+        step: &PlaybookMilestone,
+    ) -> Option<(String, String)> {
+        let own = step
+            .deterministic_check
+            .as_ref()
+            .and_then(|check| check.base_branch.as_deref());
+        let branch = if super::landing_check(step.deterministic_check.as_ref()) {
+            own?
+        } else if step.gate == PlaybookGateKind::Human {
+            return None;
+        } else {
+            self.store
+                .playbook_for_project(project_id)?
+                .last_awaited_branch_before(&step.id)?
+        };
+        if let Some(own) = own.filter(|own| *own != branch) {
+            self.pull_request_past_branch(task_id, own)?;
+        }
+        let target = self.pull_request_past_branch(task_id, branch)?;
+        Some((branch.to_owned(), target))
     }
 
     /// Keeps what an agent found for the two pull requests of its claim and

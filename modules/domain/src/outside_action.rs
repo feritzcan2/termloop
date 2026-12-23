@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// The most tools an admin can allow on one server.
 pub const OUTSIDE_TOOLS_MAX: usize = 200;
-/// The most tools one action can use.
+/// The most tools one action, or one Team agent that decides steps, can use.
 pub const OUTSIDE_ACTION_TOOLS_MAX: usize = 12;
 pub const OUTSIDE_TOOL_NAME_MAX_BYTES: usize = 200;
 pub const OUTSIDE_ACTION_INSTRUCTIONS_MAX_BYTES: usize = 4 * 1024;
@@ -39,7 +39,7 @@ pub fn valid_outside_tool(name: &str) -> bool {
         })
 }
 
-fn valid_tools(tools: &[String], max: usize) -> bool {
+pub(crate) fn valid_tools(tools: &[String], max: usize) -> bool {
     tools.len() <= max
         && tools
             .iter()

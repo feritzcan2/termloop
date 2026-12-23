@@ -1155,8 +1155,9 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
             .any(|(key, _)| key == "MCP_CONNECTION_NONBLOCKING")
     };
     assert!(!waits_for_services(&payload));
-    // The account's services load only when asked for: one flag less, and
-    // nothing else approved.
+    // The account's services load only when asked for: another flag keeps
+    // the folder's and the user's own servers away, and nothing else is
+    // approved.
     let services = resolve(LaunchRequest {
         claude_account_services: true,
         ..request("claude")
@@ -1169,8 +1170,7 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
         payload
             .args()
             .iter()
-            .filter(|argument| *argument != "--strict-mcp-config")
-            .cloned()
+            .map(|argument| argument.replace("--strict-mcp-config", "--setting-sources="))
             .collect::<Vec<_>>()
     );
     assert!(

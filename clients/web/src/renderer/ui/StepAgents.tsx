@@ -76,7 +76,7 @@ export function StepAgentWarnings(props: { projectId: string; fixed: readonly st
   const fixer = [...environmentReasons, ...off];
   const readsOnly = environment !== null && !environment.configuration.enabled;
   return <>
-    {props.running.length && readsOnly ? <p className="field-hint">The answering agent only reads at {props.running.join(", ")}, because this Project has no <RunEnvironmentLink /> turned on. It runs no tests there.</p> : null}
+    {props.running.length && readsOnly ? <p className="field-hint">The answering agent runs no tests or other commands at {props.running.join(", ")}, because this Project has no <RunEnvironmentLink /> turned on.</p> : null}
     {props.running.length && !readsOnly && environmentReasons.length ? <div className="access-notice step-agents-warning" role="status">
       <p>The answering agent runs commands, so these steps would wait: {props.running.join(", ")}.</p>
       <ul>{environmentReasons.map((reason) => <li key={reason}>{reason} <RunEnvironmentLink /></li>)}</ul>

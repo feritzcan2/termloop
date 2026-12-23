@@ -4,7 +4,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    PlaybookAgentAction, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
+    PlaybookAgentAction, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer, TeamAgent,
 };
 
 use crate::CoreRuntime;
@@ -85,6 +85,25 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
     }))
 }
 
+/// A Team agent that gets to read more outside TermLoop than it can now.
+pub(super) fn outside_tools_attention(
+    agent: &TeamAgent,
+    known: Option<&TeamAgent>,
+) -> Option<Value> {
+    let more = agent
+        .outside_tools
+        .iter()
+        .any(|tool| !known.is_some_and(|known| known.outside_tools.contains(tool)));
+    more.then(|| {
+        json!({
+            "kind": "outsideTools",
+            "teamAgentId": agent.id,
+            "teamAgentName": agent.name,
+            "tools": agent.outside_tools,
+        })
+    })
+}
+
 impl CoreRuntime {
     /// New words that will be public, and new things an agent will do outside
     /// TermLoop, with everything it is told and may use.
@@ -92,7 +111,7 @@ impl CoreRuntime {
         &self,
         project_id: &str,
         steps: &[PlaybookMilestoneDraft],
-        proposed_agents: &[termloop_domain::TeamAgent],
+        proposed_agents: &[TeamAgent],
     ) -> Vec<Value> {
         let current = self.store.playbook_for_project(project_id);
         let mut attention = Vec::new();

@@ -12,6 +12,9 @@
 //! An answer that waits for something none of this shows is asked again after
 //! `WATCHED_WAIT_FALLBACK_DELAY_MS`, so it cannot get stuck.
 //!
+//! An agent with outside tools answers from something GitHub never reports. Its
+//! "not yet" and its "could not look" stand only until the step's next look.
+//!
 //! What an answer was given for is remembered in memory only, as hashes.
 //! After a restart each such step is asked once more.
 
@@ -19,7 +22,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict, PlaybookWaitingOnKind,
+    PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict, PlaybookWaitingOn,
+    PlaybookWaitingOnKind,
 };
 use termloop_invocation::{
     PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorCiResults, PlaybookEvaluatorCiState,
@@ -28,7 +32,7 @@ use termloop_invocation::{
 
 use super::PlaybookEvaluation;
 use crate::companion_integrations::playbook_runtime::{
-    WATCHED_WAIT_FALLBACK_DELAY_MS, repeated_answer_delay_ms,
+    DUE_MIN_SPACING_MS, WATCHED_WAIT_FALLBACK_DELAY_MS, repeated_answer_delay_ms,
 };
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::{CoreError, CoreRuntime};
@@ -46,6 +50,8 @@ pub(crate) struct AnswerFacts {
     standing: Option<u64>,
     /// The run judges a branch as it is now rather than one fixed commit.
     follows_branch: bool,
+    /// The agent could also look outside.
+    asks_outside: bool,
 }
 
 /// What a step's stored answer was given for.
@@ -133,7 +139,27 @@ impl AnswerFacts {
             },
             standing: None,
             follows_branch,
+            asks_outside: context
+                .team_agent
+                .as_ref()
+                .is_some_and(|agent| !agent.outside_tools.is_empty()),
         }
+    }
+
+    /// Whether only another look outside can change this answer: nothing
+    /// found yet, or a source that could not be read.
+    fn waits_for_another_look(
+        &self,
+        verdict: PlaybookStepVerdict,
+        waiting_on: Option<&PlaybookWaitingOn>,
+    ) -> bool {
+        self.asks_outside
+            && match verdict {
+                PlaybookStepVerdict::Passed => false,
+                PlaybookStepVerdict::Waiting => true,
+                PlaybookStepVerdict::Blocked => waiting_on
+                    .is_some_and(|waiting| waiting.kind == PlaybookWaitingOnKind::Connector),
+            }
     }
 
     /// Whether `now` holds nothing that this did not.
@@ -151,6 +177,9 @@ impl AnswerFacts {
 
 /// Until when an unchanged answer stands; `None` until something changes.
 fn stands_until(answer: &PlaybookStepProgress, facts: &AnswerFacts) -> Option<u64> {
+    if let Some(until) = next_look(answer, facts) {
+        return Some(until);
+    }
     // Only a no about the change itself waits for nothing but the change.
     let about_the_change = answer.verdict == PlaybookStepVerdict::Blocked
         && !facts.follows_branch
@@ -166,7 +195,41 @@ fn stands_until(answer: &PlaybookStepProgress, facts: &AnswerFacts) -> Option<u6
     slow.into_iter().chain(answer.due_at_epoch_ms).min()
 }
 
+/// When an answer that waits for another look outside is asked again: after
+/// the wait it was recorded with, or at the time the agent named, and never
+/// sooner because GitHub reports something else.
+fn next_look(answer: &PlaybookStepProgress, facts: &AnswerFacts) -> Option<u64> {
+    if !facts.waits_for_another_look(answer.verdict, answer.waiting_on.as_ref()) {
+        return None;
+    }
+    let decided = answer.decided_at_epoch_ms;
+    let after = decided.saturating_add(answer.backoff_delay_ms?);
+    Some(
+        answer
+            .due_at_epoch_ms
+            .filter(|due| *due > decided)
+            .map_or(after, |due| {
+                after.min(due.max(decided.saturating_add(DUE_MIN_SPACING_MS)))
+            }),
+    )
+}
+
 impl CoreRuntime {
+    /// Whether the check's agent has to look outside again to answer
+    /// otherwise, so no watch of TermLoop's own replaces asking it.
+    pub(crate) fn check_waits_for_another_look(
+        &self,
+        check_id: &str,
+        verdict: PlaybookStepVerdict,
+        waiting_on: Option<&PlaybookWaitingOn>,
+    ) -> bool {
+        self.playbook_evaluation
+            .evaluations
+            .get(check_id)
+            .and_then(|evaluation| evaluation.facts.as_ref())
+            .is_some_and(|facts| facts.waits_for_another_look(verdict, waiting_on))
+    }
+
     /// `facts` with the state and review decision of the Task's pull requests
     /// and the step as it is configured.
     pub(crate) fn complete_answer_facts(
@@ -264,15 +327,20 @@ impl CoreRuntime {
             return Ok(None);
         }
         let configuration = self.validate_current_check(capability, now_epoch_ms)?;
-        let delay = repeated_answer_delay_ms(
-            &milestone,
-            Some(&answer),
-            answer.verdict,
-            PlaybookStepEvaluator::Routine,
-        );
-        let next = now_epoch_ms.saturating_add(delay);
-        answer.backoff_delay_ms = Some(delay);
-        answer.next_attempt_at_epoch_ms = Some(until.map_or(next, |until| next.min(until)));
+        if let Some(next) = next_look(&answer, facts) {
+            // Its wait goes on; being nudged meanwhile does not lengthen it.
+            answer.next_attempt_at_epoch_ms = Some(next);
+        } else {
+            let delay = repeated_answer_delay_ms(
+                &milestone,
+                Some(&answer),
+                answer.verdict,
+                PlaybookStepEvaluator::Routine,
+            );
+            let next = now_epoch_ms.saturating_add(delay);
+            answer.backoff_delay_ms = Some(delay);
+            answer.next_attempt_at_epoch_ms = Some(until.map_or(next, |until| next.min(until)));
+        }
         self.store
             .record_playbook_step_progress(
                 &self.write_authority,
@@ -289,4 +357,4 @@ impl CoreRuntime {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

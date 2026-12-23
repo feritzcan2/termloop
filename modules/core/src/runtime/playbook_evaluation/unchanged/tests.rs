@@ -171,3 +171,78 @@ fn only_a_no_about_the_change_stands_until_something_changes() {
     facts.follows_branch = true;
     assert_eq!(stands_until(&answer(blocked, None, None), &facts), slow);
 }
+
+fn outside_agent(tools: &[&str]) -> PlaybookEvaluatorTaskContext {
+    PlaybookEvaluatorTaskContext {
+        team_agent: Some(termloop_invocation::PlaybookEvaluatorTeamAgent {
+            name: "Usage Checker".into(),
+            instructions: "Look for calls.".into(),
+            outside_tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+        }),
+        ..context()
+    }
+}
+
+#[test]
+fn an_agents_outside_tools_are_part_of_the_question() {
+    let facts = |tools: &[&str]| AnswerFacts::of(&outside_agent(tools), &"agent", &Value::Null);
+    assert!(facts(&["mcp__logs__query"]).still_hold(&facts(&["mcp__logs__query"])));
+    assert!(!facts(&[]).still_hold(&facts(&["mcp__logs__query"])));
+    assert!(!facts(&["mcp__logs__query"]).still_hold(&facts(&["mcp__logs__list"])));
+}
+
+#[test]
+fn what_an_agent_could_not_find_outside_yet_stands_only_until_its_next_look() {
+    const WAIT: u64 = 10 * 60 * 1_000;
+    let answer = |verdict: &str, kind: Option<&str>, due: Option<u64>| {
+        serde_json::from_value::<PlaybookStepProgress>(json!({
+            "taskId": "task", "milestoneId": "review", "routineId": "routine",
+            "verdict": verdict, "decidedAtEpochMs": 1_000, "backoffDelayMs": WAIT,
+            "waitingOn": kind.map(|kind| json!({"kind": kind})), "dueAtEpochMs": due,
+        }))
+        .unwrap()
+    };
+    let facts = |tools: &[&str]| AnswerFacts::of(&outside_agent(tools), &"agent", &Value::Null);
+    let outside = facts(&["mcp__logs__query"]);
+    let until = |verdict, kind, due| stands_until(&answer(verdict, kind, due), &outside);
+    assert_eq!(until("waiting", None, None), Some(1_000 + WAIT));
+    assert_eq!(
+        until("waiting", Some("pullRequest"), None),
+        Some(1_000 + WAIT)
+    );
+    assert_eq!(
+        until("blocked", Some("connector"), None),
+        Some(1_000 + WAIT)
+    );
+    // The time the agent named, but never a tight loop, and not one that was
+    // over before it answered.
+    let near = 1_000 + DUE_MIN_SPACING_MS;
+    assert_eq!(until("waiting", None, Some(near + 7)), Some(near + 7));
+    assert_eq!(until("waiting", None, Some(1_001)), Some(near));
+    assert_eq!(until("waiting", None, Some(900)), Some(1_000 + WAIT));
+    // A no about the change waits for the change, as everybody's does.
+    assert_eq!(until("blocked", None, None), None);
+    assert_eq!(until("blocked", Some("agentWork"), None), None);
+    // Without outside tools nothing is different.
+    assert_eq!(
+        stands_until(&answer("waiting", None, None), &facts(&[])),
+        Some(1_000 + WATCHED_WAIT_FALLBACK_DELAY_MS)
+    );
+}
+
+/// Moves the stored answers and what they were given for into the past.
+pub(crate) fn backdate_answers(runtime: &mut CoreRuntime, project_id: &str, by_ms: u64) {
+    let mut answers = runtime.store.playbook_step_progress().to_vec();
+    for answer in &mut answers {
+        answer.decided_at_epoch_ms -= by_ms;
+        answer.next_attempt_at_epoch_ms = answer.next_attempt_at_epoch_ms.map(|at| at - by_ms);
+    }
+    let revision = runtime.store.revision();
+    runtime
+        .store
+        .record_playbook_step_progress(&runtime.write_authority, project_id, answers, revision)
+        .unwrap();
+    for kept in runtime.playbook_evaluation.answered_steps.values_mut() {
+        kept.decided_at_epoch_ms -= by_ms;
+    }
+}

@@ -21,7 +21,7 @@ export const STEP_ENTRIES_DEFAULT = 3;
 const RETRY_DEFAULT_SECONDS = 600;
 const TEXT_MAX = 9_300;
 
-export type NamedAgents = readonly Pick<TeamAgentDto, "id" | "name">[];
+export type NamedAgents = readonly Pick<TeamAgentDto, "id" | "name" | "outsideTools">[];
 
 export function agentName(id: string, agents: NamedAgents): string {
   return cleanLine(agents.find((agent) => agent.id === id)?.name ?? id, 80) || "Unnamed agent";
@@ -113,9 +113,10 @@ export function jobFacts(job: PlaybookJobDto, agents: NamedAgents): Fact[] {
   ];
 }
 
-export function agentFacts(agent: Pick<TeamAgentDto, "description" | "provider" | "model" | "reasoning" | "permission" | "instructions">): Fact[] {
+export function agentFacts(agent: Pick<TeamAgentDto, "description" | "provider" | "model" | "reasoning" | "permission" | "instructions" | "outsideTools">): Fact[] {
   return [
     { label: "Permission", text: permissionLabel(agent.permission) },
+    ...optional(agent.outsideTools?.length, { label: "Reads outside TermLoop with", text: toolsLabel(agent.outsideTools ?? []) }),
     { label: "Engine", text: engineLabel(agent) },
     { label: "Description", text: cleanLine(agent.description, 240) },
     { label: "Instructions", text: cleanText(agent.instructions, TEXT_MAX), quoted: true },
