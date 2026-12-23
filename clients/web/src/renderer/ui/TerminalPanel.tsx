@@ -21,8 +21,7 @@ const LIFECYCLE_WORDS: Record<NonNullable<ChangeSessionView["lifecycle"]>, strin
 /** Shown wherever a terminal is shown, and never dismissible. */
 export function TerminalSecretsNotice() {
   return <p className="terminal-notice" role="note">
-    <strong>Watch-only.</strong> Nothing you do here reaches the session: no typing, no resizing.{" "}
-    <strong>Terminal output may contain secrets</strong> (tokens, keys, customer data) and is visible to everyone who can sign in to this server.
+    <strong>Watch-only.</strong> Nothing you do here reaches the session. <strong>Terminal output may contain secrets</strong> and is visible to everyone who can sign in to this server.
   </p>;
 }
 
@@ -38,9 +37,9 @@ export function TerminalsSection(props: { sessions: readonly ChangeSessionView[]
   return <section className="detail-section" aria-labelledby="terminals-heading">
     <h3 id="terminals-heading" className="section-title">Terminals</h3>
     {sessions.length === 0
-      ? <p className="quiet">No agent or terminal is running for this change. Evaluator terminals appear here while a step is being checked; the server does not keep them after the check finishes.</p>
+      ? <p className="quiet">None running. The server does not keep them after the check finishes.</p>
       : <>
-        <TerminalSecretsNotice />
+        {source && selected ? null : <TerminalSecretsNotice />}
         <ul className="terminal-list">
           {sessions.map((session) => <li key={session.sessionId} className={`terminal-item${session.sessionId === selected?.sessionId ? " selected" : ""}`}>
             <div className="terminal-item-text">

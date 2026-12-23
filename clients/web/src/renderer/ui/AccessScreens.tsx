@@ -1,7 +1,6 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { BrowserProblem } from "../access/device-key.js";
 import { useAppearance } from "./appearance.js";
-import { Glyph } from "./icons.js";
 
 /** The frame for every screen shown before the dashboard: the brand and one
     centred card, in the dashboard's own visual language. */
@@ -99,15 +98,15 @@ export function PairingScreen(props: {
       <input id={codeId} ref={codeRef} name="pairing-code" type="text" className="mono code-input" autoComplete="one-time-code"
         autoCapitalize="characters" autoCorrect="off" spellCheck={false} inputMode="text" maxLength={12} required value={code}
         aria-describedby={hintId} aria-invalid={error ? true : undefined} onChange={(event) => setCode(event.target.value)} disabled={busy} />
-      <p id={hintId} className="field-hint">Letters and digits; the dash is optional. You will be signed in under the name the server's owner gave this code.</p>
+      <p id={hintId} className="field-hint">You will be signed in under the name the server's owner gave this code.</p>
       {error ? <p id={errorId} className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={busy} aria-busy={busy || undefined}>
-          <Glyph name="key" />{busy ? "Pairing…" : "Pair this browser"}
+          {busy ? "Pairing…" : "Pair this browser"}
         </button>
       </div>
     </form>
-    <p className="field-hint">This browser keeps a private key it cannot export, in its own storage. Nothing is sent to any other site.</p>
+    <p className="field-hint">The key stays in this browser and cannot be exported.</p>
   </AccessFrame>;
 }
 

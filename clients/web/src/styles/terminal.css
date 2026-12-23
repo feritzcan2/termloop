@@ -1,44 +1,21 @@
 /* Watch-only terminals. Colours inside the screen are the terminal's own
    (set per span through the CSSOM); everything else uses the tokens. */
 
-.terminal-notice {
-  margin: 0 0 .75rem;
-  padding: .55rem .75rem;
-  border: 1px solid color-mix(in srgb, var(--status-waiting) 45%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--warning-wash);
-  color: var(--foreground);
-  font-size: var(--text-caption);
-  line-height: 1.45;
-}
+.terminal-notice { margin-bottom: .5714rem; }
+.terminal-list { list-style: none; margin: 0; padding: 0; }
+.terminal-item { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: var(--row-height); padding: .3571rem 0; border-top: 1px solid var(--border); }
+.terminal-item-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .8571rem; min-width: 0; }
+.terminal-role { flex: none; min-width: 7rem; color: var(--muted-foreground); }
+.terminal-label { overflow-wrap: anywhere; }
+.terminal-item .button, .terminal-viewer-head .button { flex: none; height: var(--control-height-small); padding: 0 .5714rem; font-size: var(--text-caption); }
 
-.terminal-list { list-style: none; margin: 0 0 .75rem; padding: 0; display: grid; gap: .4rem; }
-.terminal-item {
-  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
-  padding: .5rem .75rem;
-  border: 1px solid var(--surface-border);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-}
-.terminal-item.selected { border-color: var(--brand); }
-.terminal-item-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; min-width: 0; font-size: var(--text-label); }
-.terminal-role { font-size: var(--text-micro); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted-foreground); }
-.terminal-label { font-weight: 600; overflow-wrap: anywhere; }
-.terminal-item .button { flex: none; height: 1.75rem; padding: 0 .7rem; font-size: var(--text-caption); }
-
-.terminal-viewer { margin-top: .5rem; border: 1px solid var(--surface-border); border-radius: var(--radius-lg); background: var(--surface); padding: .75rem; }
-.terminal-viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; margin-bottom: .6rem; font-size: var(--text-label); }
-.terminal-viewer-head .button { margin-left: auto; height: 1.75rem; padding: 0 .7rem; font-size: var(--text-caption); }
-.terminal-viewer-title { font-weight: 600; overflow-wrap: anywhere; }
-.terminal-watch-tag {
-  padding: .1rem .45rem; border-radius: var(--radius-full);
-  background: var(--muted); color: var(--muted-foreground);
-  font-size: var(--text-micro); font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
-}
-.terminal-status { color: var(--muted-foreground); font-size: var(--text-caption); }
+.terminal-viewer { margin-top: 1.1429rem; }
+.terminal-viewer-head { display: flex; flex-wrap: wrap; align-items: center; gap: .2857rem .8571rem; margin-bottom: .5714rem; }
+.terminal-viewer-head .button { margin-left: auto; }
+.terminal-viewer-title { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.terminal-watch-tag, .terminal-status { color: var(--muted-foreground); font-size: var(--text-caption); }
 .terminal-status-live { color: var(--status-passed); }
 .terminal-status-reconnecting, .terminal-status-paused { color: var(--warning-text); }
-.terminal-status-ended, .terminal-status-notFound { color: var(--muted-foreground); }
 .terminal-status-revoked, .terminal-status-denied, .terminal-status-failed { color: var(--danger-text); }
 
 /* The session's grid at its own size: scaled to the width (font size set by
@@ -67,4 +44,3 @@
 .tw-probe { position: absolute; visibility: hidden; white-space: pre; font-family: var(--font-mono); font-size: 100px; font-variant-ligatures: none; }
 
 .terminal-scrollback { margin: .5rem 0 0; font-size: var(--text-caption); color: var(--muted-foreground); }
-.link-button { border: 0; padding: 0; background: none; color: var(--link); font: inherit; cursor: pointer; text-decoration: underline; }

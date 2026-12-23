@@ -1,0 +1,163 @@
+/* Reset and the primitives every page is made of: text, rows, buttons,
+   status, counts, tabs, menus, notices and empty states. */
+
+/* 14px on a laptop or desktop; larger only on a wall screen, so a board stays
+   readable across a room. */
+html { font-size: 14px; }
+@media (min-width: 2400px) { html { font-size: 17px; } }
+@media (min-width: 3400px) { html { font-size: 22px; } }
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh;
+  font-family: var(--font-ui); font-size: var(--text-body); font-synthesis: none; line-height: 1.5;
+  background: var(--app-shell); color: var(--foreground);
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+h1, h2, h3, h4, p { margin: 0; }
+a { color: var(--link); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 2px; }
+strong { font-weight: var(--weight-medium); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+main:focus, section:focus { outline: none; }
+svg { flex: none; }
+summary { cursor: pointer; font-size: var(--text-caption); color: var(--muted-foreground); }
+summary:hover { color: var(--foreground); }
+.mono { font-family: var(--font-mono); font-size: .92em; }
+.quiet { color: var(--muted-foreground); }
+.visually-hidden {
+  position: absolute !important; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: absolute; left: .75rem; top: -3rem; z-index: 30; padding: .5rem .75rem;
+  background: var(--surface); color: var(--foreground); border: 1px solid var(--border-strong); border-radius: var(--radius);
+}
+.skip-link:focus { top: .75rem; }
+
+/* A link whose hit area covers its positioned row. Other links in the same
+   row sit above it. */
+.stretched::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.stretched:focus-visible { outline: none; }
+.stretched:hover { text-decoration: none; }
+
+/* ---------- Page ---------- */
+.page-body { padding: 0 var(--page-gutter) var(--space-6); }
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding: .8571rem var(--page-gutter); }
+.view-title h2 { font-size: var(--text-heading); font-weight: var(--weight-strong); }
+.pipeline-name { color: var(--muted-foreground); font-size: var(--text-label); }
+.view-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.section-title { font-size: var(--text-label); font-weight: var(--weight-strong); color: var(--foreground); margin-bottom: .75rem; }
+.detail-section { padding: var(--space-5) 0; border-top: 1px solid var(--border); }
+
+/* ---------- Buttons: quiet by default, one solid primary per view ---------- */
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .4286rem; height: var(--control-height); padding: 0 .7143rem;
+  font: inherit; font-size: var(--text-label); font-weight: var(--weight-medium); line-height: 1; white-space: nowrap; color: var(--foreground);
+  background: transparent; border: 1px solid var(--border-strong); border-radius: var(--radius-md); cursor: pointer;
+}
+.button svg { width: 1.0714rem; height: 1.0714rem; color: var(--muted-foreground); }
+.button:hover { background: var(--surface-hover); text-decoration: none; }
+.button:focus-visible { border-radius: var(--radius-md); }
+.button.quiet { border-color: transparent; color: var(--muted-foreground); }
+.button.quiet:hover { color: var(--foreground); }
+.button.primary { background: var(--brand); border-color: transparent; color: var(--brand-foreground); }
+.button.primary svg { color: inherit; }
+.button.primary:hover { background: color-mix(in srgb, var(--brand) 90%, var(--foreground)); }
+.button.danger { color: var(--danger-text); }
+/* A primary with nothing to do is neutral, not a pale accent. */
+.button:disabled, .button.primary:disabled { background: transparent; border-color: var(--border); color: var(--faint-foreground); cursor: default; }
+.button.primary:disabled { background: var(--muted); }
+.button.setup-small, .button.small { height: var(--control-height-small); padding: 0 .5714rem; font-size: var(--text-caption); }
+.icon-button {
+  flex: none; display: inline-grid; place-items: center; width: var(--control-height); height: var(--control-height); padding: 0;
+  color: var(--muted-foreground); background: transparent; border: 0; border-radius: var(--radius-md); cursor: pointer;
+}
+.icon-button svg { width: 1.1429rem; height: 1.1429rem; }
+.icon-button:hover { background: var(--surface-hover); color: var(--foreground); }
+.link-button { padding: 0; border: 0; background: none; font: inherit; color: var(--link); cursor: pointer; }
+.link-button:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- Status: an icon and a word ---------- */
+.status-chip { display: inline-flex; align-items: center; gap: .4286rem; font-size: var(--text-label); color: var(--foreground); white-space: nowrap; }
+.status-icon { width: 1rem; height: 1rem; color: var(--status-pending); }
+.tone-waiting { color: var(--status-waiting); }
+.tone-evaluating { color: var(--status-evaluating); }
+.tone-passed { color: var(--status-passed); }
+.tone-blocked { color: var(--status-blocked); }
+.tone-done { color: var(--status-done); }
+.tone-closedUnmerged, .tone-stopped { color: var(--status-blocked); }
+.tone-evaluating circle:first-child { transform-origin: center; animation: spin 3s linear infinite; }
+.setup-dot, .github-dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+.status-dot { flex: none; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-pending); }
+:is(.setup-dot, .github-dot).status-passed { color: var(--status-passed); }
+:is(.setup-dot, .github-dot).status-blocked { color: var(--status-blocked); }
+:is(.setup-dot, .github-dot).status-waiting { color: var(--status-waiting); }
+
+.gate { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-caption); color: var(--muted-foreground); }
+.gate-icon { width: 1rem; height: 1rem; }
+
+/* Counts are plain numbers. One that needs a person takes the warning colour. */
+.nav-count, .column-count, .hot-count { font-size: var(--text-caption); font-weight: 400; color: var(--faint-foreground); font-variant-numeric: tabular-nums; }
+.hot-count { color: var(--warning-text); }
+
+/* Small facts next to a name: plain text, set apart by colour alone. */
+.chip { display: inline-flex; align-items: center; gap: .3571rem; max-width: 100%; min-width: 0; font-size: var(--text-caption); color: var(--muted-foreground); white-space: nowrap; }
+.chip svg { width: 1rem; height: 1rem; }
+.chip-text { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.draft-tag, .role-chip { font-size: var(--text-caption); color: var(--faint-foreground); white-space: nowrap; }
+.draft-tag { margin-left: .5rem; }
+.elapsed { font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pr-ref { font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+a.pr-ref:hover { color: var(--foreground); }
+.stale-note { font-size: var(--text-caption); color: var(--warning-text); }
+.stale-note.inline { margin-left: .5rem; }
+
+/* ---------- Rows: hairlines, one height, one soft hover ---------- */
+.rows { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.rows > li { min-width: 0; border-bottom: 1px solid var(--border); }
+.row { position: relative; min-height: var(--row-height); padding: 0 var(--page-gutter); min-width: 0; }
+.row:hover { background: var(--surface-hover); }
+.row:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* Heading of a group of rows. */
+.group-head { display: flex; align-items: center; gap: .5rem; height: var(--row-height); padding: 0 var(--page-gutter); background: var(--surface); border-bottom: 1px solid var(--border); }
+.group-head h3 { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-head svg { width: 1rem; height: 1rem; }
+.group-empty { padding: .8571rem var(--page-gutter); color: var(--muted-foreground); }
+
+/* ---------- Tabs ---------- */
+.segmented { display: inline-flex; gap: .1429rem; }
+.segmented a, .segmented button {
+  display: inline-flex; align-items: center; gap: .4286rem; height: var(--control-height); padding: 0 .6429rem;
+  font: inherit; font-size: var(--text-label); font-weight: var(--weight-medium); color: var(--muted-foreground);
+  background: transparent; border: 0; border-radius: var(--radius-md); cursor: pointer;
+}
+.segmented svg { width: 1.0714rem; height: 1.0714rem; }
+.segmented :is(a, button):hover { color: var(--foreground); text-decoration: none; background: var(--surface-hover); }
+.segmented :is([aria-current="true"], [aria-pressed="true"]) { background: var(--surface-selected); color: var(--foreground); }
+
+/* ---------- Notices: neutral, a dot carries the colour ---------- */
+.access-notice, .access-error, .terminal-notice, .manual-move, .detail .stopped-note {
+  position: relative; margin: 0; padding: .5714rem .8571rem .5714rem 1.8571rem; font-size: var(--text-label); overflow-wrap: anywhere; color: var(--foreground);
+  background: var(--surface); border: 1px solid var(--surface-border); border-radius: var(--radius-lg);
+}
+.access-notice::before, .access-error::before, .terminal-notice::before, .manual-move::before {
+  content: ""; position: absolute; left: .8571rem; top: 1.0714rem; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-waiting);
+}
+.access-error { color: var(--danger-text); }
+.access-error::before { background: var(--status-blocked); }
+.decide-done { font-size: var(--text-label); color: var(--status-passed); }
+
+/* ---------- Empty and error states ---------- */
+.state-panel { max-width: 32rem; margin: 18vh auto 2rem; text-align: center; display: grid; gap: .4286rem; justify-items: center; }
+.state-panel h2 { font-size: var(--text-heading); font-weight: var(--weight-medium); }
+.state-panel p { color: var(--muted-foreground); }
+.state-panel .button { margin-top: .5714rem; }
+.state-panel.error h2 { color: var(--danger-text); }
+.spinner { width: 1.1429rem; height: 1.1429rem; border-radius: 50%; border: 1.5px solid var(--border-strong); border-top-color: var(--foreground); animation: spin .9s linear infinite; }
+
+@keyframes pulse { 50% { opacity: .35; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

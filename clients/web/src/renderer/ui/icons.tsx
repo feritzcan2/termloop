@@ -56,18 +56,18 @@ export function StatusIcon(props: { tone: StatusTone }) {
 export function GateIcon(props: { gate: GateKind }) {
   switch (props.gate) {
     case "human":
-      return <svg {...BOX} className="gate-icon"><circle cx="7" cy="4.4" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M2.6 12.2c.4-2.6 2.2-4 4.4-4s4 1.4 4.4 4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>;
+      return <svg {...BOX} className="gate-icon"><circle cx="7" cy="4.4" r="2.3" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M2.6 12.2c.4-2.6 2.2-4 4.4-4s4 1.4 4.4 4" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" /></svg>;
     case "deterministic":
-      return <svg {...BOX} className="gate-icon"><rect x="2" y="2" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M4.7 7.1 6.3 8.7 9.4 5.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+      return <svg {...BOX} className="gate-icon"><rect x="2" y="2" width="10" height="10" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M4.7 7.1 6.3 8.7 9.4 5.4" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
     default:
-      return <svg {...BOX} className="gate-icon"><path d="M7 1.8 8.3 5.7 12.2 7 8.3 8.3 7 12.2 5.7 8.3 1.8 7 5.7 5.7Z" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>;
+      return <svg {...BOX} className="gate-icon"><path d="M7 1.8 8.3 5.7 12.2 7 8.3 8.3 7 12.2 5.7 8.3 1.8 7 5.7 5.7Z" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" /></svg>;
   }
 }
 
-export type GlyphName = "overview" | "attention" | "project" | "board" | "list" | "branch" | "commit" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment";
+export type GlyphName = "overview" | "attention" | "project" | "board" | "list" | "branch" | "commit" | "person" | "clock" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "runtime" | "workflow" | "again" | "tick" | "comment" | "panel" | "work" | "settings";
 
 export function Glyph(props: { name: GlyphName }) {
-  const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+  const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   switch (props.name) {
     case "overview":
       return <svg {...BOX}><rect x="2" y="2" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="7.8" y="2" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="2" y="7.8" width="4.2" height="4.2" rx="1" {...stroke} /><rect x="7.8" y="7.8" width="4.2" height="4.2" rx="1" {...stroke} /></svg>;
@@ -113,6 +113,12 @@ export function Glyph(props: { name: GlyphName }) {
       return <svg {...BOX}><path d="M3 7.4 5.8 10.2 11 4.4" {...stroke} /></svg>;
     case "comment":
       return <svg {...BOX}><path d="M3.4 2.6h7.2c.8 0 1.4.6 1.4 1.4v4.2c0 .8-.6 1.4-1.4 1.4H7l-2.6 2.2V9.6h-1C2.6 9.6 2 9 2 8.2V4c0-.8.6-1.4 1.4-1.4Z" {...stroke} /></svg>;
+    case "panel":
+      return <svg {...BOX}><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.6" {...stroke} /><path d="M5.4 2.4v9.2" {...stroke} /></svg>;
+    case "work":
+      return <svg {...BOX}><rect x="2.2" y="2.6" width="9.6" height="9.6" rx="1.8" {...stroke} /><path d="M5 1.6v2M9 1.6v2M4.8 7.6 6.4 9.2 9.4 6" {...stroke} /></svg>;
+    case "settings":
+      return <svg {...BOX}><path d="M1.8 4.2h5M10.4 4.2h1.8M1.8 9.8h1.8M7.2 9.8h5" {...stroke} /><circle cx="8.6" cy="4.2" r="1.7" {...stroke} /><circle cx="5.4" cy="9.8" r="1.7" {...stroke} /></svg>;
     case "key":
       return <svg {...BOX}><circle cx="4.6" cy="9.4" r="2.6" {...stroke} /><path d="M6.5 7.5 11.8 2.2M9.6 4.4l1.6 1.6M10.9 3.1l1.3 1.3" {...stroke} /></svg>;
   }

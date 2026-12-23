@@ -43,19 +43,19 @@ export function AgentWorkView(props: { snapshot: TeamsSnapshot; access: AgentWor
   });
   return <>
     <PageHead crumbs={[{ label: "Agent work" }]} />
-    <div className="page-body agent-work">
-      <div className="view-title team-title"><h2>Agent work</h2></div>
-      {!port ? <StatePanel title="Not available here"><p>This source takes no work requests.</p></StatePanel> : <>
+    <h2 className="visually-hidden">Agent work</h2>
+    {!port ? <div className="page-body"><StatePanel title="Not available here"><p>This source takes no work requests.</p></StatePanel></div> : <div className="work-layout">
+      <section className="work-list" aria-labelledby="work-requests">
+        <header className="group-head"><h3 id="work-requests">Requests</h3></header>
+        {error ? <p className="access-error" role="alert">{error}</p> : null}
+        {lists === null
+          ? error ? null : <p className="quiet" role="status">Loading…</p>
+          : <WorkList work={workViews(lists, snapshot)} now={props.now} port={access.admin ? port : null} connected={connected} onChanged={put} />}
+      </section>
+      <div className="work-form">
         {access.admin ? <NewWork snapshot={snapshot} port={port} connected={connected} onStarted={put} /> : <p className="field-hint">Only an admin can ask agents for work.</p>}
-        <section className="detail-section">
-          <h3 className="section-title">Requests</h3>
-          {error ? <p className="access-error" role="alert">{error}</p> : null}
-          {lists === null
-            ? error ? null : <p className="quiet" role="status">Loading…</p>
-            : <WorkList work={workViews(lists, snapshot)} now={props.now} port={access.admin ? port : null} connected={connected} onChanged={put} />}
-        </section>
-      </>}
-    </div>
+      </div>
+    </div>}
   </>;
 }
 
@@ -69,12 +69,12 @@ function workViews(lists: Lists, snapshot: TeamsSnapshot): WorkView[] {
 /** `port` is null for a device that may only look. */
 export function WorkList(props: { work: readonly WorkView[]; now: number; port: AgentWorkPort | null; connected: boolean; onChanged: (work: AgentWorkDto) => void }) {
   if (!props.work.length) return <p className="quiet">Nobody has asked an agent for work yet.</p>;
-  return <ul className="team-runs">
-    {props.work.map((work) => <li key={`${work.projectId}:${work.id}`}>
-      <span className={`status-chip status-${work.tone}`}><StatusIcon tone={work.tone} />{work.label}</span>
-      <div className="team-run-main">
-        {work.taskId ? <a href={routeHref({ view: "change", projectId: work.projectId, taskId: work.taskId })}>{work.title}</a> : <strong>{work.title}</strong>}
-        <p className="field-hint">{work.projectName} · from {work.baseBranch} · {work.agentName} · asked by {work.askedBy}</p>
+  return <ul className="rows">
+    {props.work.map((work) => <li key={`${work.projectId}:${work.id}`} className="work-row">
+      <span className="status-chip" title={work.label}><StatusIcon tone={work.tone} /></span>
+      <div className="work-main">
+        <p>{work.taskId ? <a className="work-title" href={routeHref({ view: "change", projectId: work.projectId, taskId: work.taskId })}>{work.title}</a> : <strong className="work-title">{work.title}</strong>}</p>
+        <p className="field-hint">{work.label} · {work.agentName}, from {work.baseBranch} · asked by {work.askedBy}</p>
         {work.detail ? <p className="team-run-evidence">{work.detail}</p> : null}
         {work.branch || work.pullRequest ? <p className="field-hint">
           {work.pullRequest ? <>Pull request {work.pullRequest.url
@@ -86,7 +86,7 @@ export function WorkList(props: { work: readonly WorkView[]; now: number; port: 
         <details><summary>What was asked</summary><pre className="team-instructions">{work.instructions}</pre></details>
         {props.port && work.cancellable ? <CancelWork work={work} port={props.port} connected={props.connected} onChanged={props.onChanged} /> : null}
       </div>
-      <Elapsed since={work.createdAtEpochMs} now={props.now} />
+      <span className="work-side"><span>{work.projectName}</span><Elapsed since={work.createdAtEpochMs} now={props.now} /></span>
     </li>)}
   </ul>;
 }
@@ -106,7 +106,7 @@ function CancelWork(props: { work: WorkView; port: AgentWorkPort; connected: boo
     });
   };
   return <>
-    <button type="button" className="button" disabled={busy || !props.connected} aria-busy={busy || undefined} aria-label={`Cancel ${work.title}`} onClick={cancel}>{busy ? "Cancelling…" : "Cancel"}</button>
+    <button type="button" className="button small" disabled={busy || !props.connected} aria-busy={busy || undefined} aria-label={`Cancel ${work.title}`} onClick={cancel}>{busy ? "Cancelling…" : "Cancel"}</button>
     {error ? <p className="access-error" role="alert">{error}</p> : null}
   </>;
 }
@@ -164,7 +164,7 @@ export function NewWork(props: { snapshot: TeamsSnapshot; port: AgentWorkPort; c
   };
   return <section className="detail-section">
     <h3 className="section-title">New work</h3>
-    <p className="terminal-notice" role="note">Everyone who can sign in to this server sees the request and what the agent makes of it, and the request is quoted on the pull request. <strong>Write no secrets in it.</strong></p>
+    <p className="terminal-notice" role="note">Everyone on this server sees the request, and the pull request quotes it. <strong>Write no secrets in it.</strong></p>
     <form className="access-form team-form" onSubmit={(event) => { event.preventDefault(); submit(); }}>
       <div className="setup-selects team-selects">
         <label htmlFor={`${id}-project`}>Project</label>
@@ -184,12 +184,12 @@ export function NewWork(props: { snapshot: TeamsSnapshot; port: AgentWorkPort; c
       <input id={`${id}-title`} value={title} maxLength={WORK_LIMITS.titleCharacters} autoComplete="off" disabled={busy} onChange={(event) => { setTitle(event.target.value); edited(); }} />
       <label htmlFor={`${id}-instructions`}>What should be done</label>
       <textarea id={`${id}-instructions`} className="setup-select team-instructions-input" rows={8} value={instructions} disabled={busy} aria-describedby={`${id}-instructions-hint`} onChange={(event) => { setInstructions(event.target.value); edited(); }} />
-      <p id={`${id}-instructions-hint`} className="field-hint">The agent works in a container of its own, on a new branch, and the server opens a pull request against {cleanLine(baseBranch, 255)}. It then takes the Project's Playbook like any other.</p>
+      <p id={`${id}-instructions-hint`} className="field-hint">The server opens a pull request against {cleanLine(baseBranch, 255)}.</p>
       {error ? <p className="access-error" role="alert">{error}</p> : null}
       <div className="access-actions">
         <button type="submit" className="button primary" disabled={busy || !props.connected} aria-busy={busy || undefined}>{busy ? "Asking…" : "Start work"}</button>
       </div>
-      {started ? <p className="decide-done" role="status">Asked. It is in the list below.</p> : null}
+      {started ? <p className="decide-done" role="status">Asked. It is in the list.</p> : null}
     </form>
   </section>;
 }

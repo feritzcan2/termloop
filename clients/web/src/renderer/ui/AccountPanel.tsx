@@ -51,7 +51,7 @@ export function AccountPanel(props: { account: AccountInfo; identity: IdentitySt
           <button type="button" className="button" onClick={() => setConfirming(false)} autoFocus>Cancel</button>
         </div>
       </div>
-      : <button type="button" className="appearance-toggle" onClick={() => setConfirming(true)}
+      : <button type="button" className="menu-item" onClick={() => setConfirming(true)}
         title="Removes this browser's key. It does not revoke the device on the server.">
         <Glyph name="signOut" />Sign out on this browser
       </button>}
