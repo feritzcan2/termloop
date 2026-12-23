@@ -1,4 +1,4 @@
-//! Work people ask Team agents for. GitHub, Git, and the container are only
+//! Work people and workflows ask Team agents for. GitHub, Git, and the container are only
 //! waited for on blocking workers, between holds of the core lock.
 
 use std::sync::atomic::Ordering;
@@ -46,8 +46,9 @@ pub(super) async fn advance(state: &AppState) {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();
         let ended = core.end_finished_agent_work(now);
+        let workflow = core.advance_workflow_pull_requests(now);
         let (due, changed) = core.plan_due_agent_work(now);
-        (ended || changed, due)
+        (ended || workflow || changed, due)
     };
     if changed {
         invalidate(state).await;
@@ -84,11 +85,17 @@ pub(super) async fn submit(
     params: PlaybookChangeSubmitParams,
     state: &AppState,
 ) -> Result<Value, CoreError> {
-    let submission = state
-        .core
-        .lock()
-        .await
-        .plan_work_submission(token, &params.summary)?;
+    let mut core = state.core.lock().await;
+    let noted = core.settle_work_cause(token, params.outcome.as_deref(), &params.summary)?;
+    if let Some(answer) = noted {
+        drop(core);
+        tracing::info!("an agent found a cause outside the change and submitted nothing");
+        invalidate(state).await;
+        state.tracker_runtime_wake.notify_one();
+        return Ok(answer);
+    }
+    let submission = core.plan_work_submission(token, &params.summary)?;
+    drop(core);
     let state = state.clone();
     tokio::spawn(async move {
         let core = state.core.clone();

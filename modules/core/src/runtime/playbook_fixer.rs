@@ -124,6 +124,16 @@ pub enum ChangeSubmissionRefusal {
     Busy,
     #[error("The summary must be one plain sentence that says what was changed.")]
     Summary,
+    #[error(
+        "The summary becomes public. It seems to hold a credential or an address of a person: say it in your own words without that."
+    )]
+    NotForThePublic,
+    #[error(
+        "Say with outcome what you found: change, notCausedByThisChange, or unsure. Nothing was submitted."
+    )]
+    OutcomeMissing,
+    #[error("outcome is only for a run that was told to find a cause. Nothing was submitted.")]
+    OutcomeNotAsked,
 }
 
 /// Whether the App or a stored token may push to `repository`, or the typed reason to wait.

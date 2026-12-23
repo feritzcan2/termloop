@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, PlaybookAgentAction, PlaybookConfiguration,
-    PlaybookStepAction, valid_outside_tool,
+    PlaybookStepAction, PlaybookStepAnswer, valid_outside_tool,
 };
 use termloop_platform::{PrivateCommandExit, PrivateCommandRequest, run_private_command};
 
@@ -335,14 +335,29 @@ impl CoreRuntime {
             .flat_map(|step| step.on_yes_actions.iter().chain(&step.on_no_actions))
             .collect::<Vec<_>>();
         for step in next.all_milestones() {
-            for action in step.on_yes_actions.iter().chain(&step.on_no_actions) {
-                if let PlaybookStepAction::Agent(agent) = action
-                    && !known.contains(&action)
-                    && let Some(problem) = self.agent_action_problem(agent)
-                {
+            let answered = [
+                (PlaybookStepAnswer::Yes, &step.on_yes_actions),
+                (PlaybookStepAnswer::No, &step.on_no_actions),
+            ];
+            for (answer, action) in answered
+                .into_iter()
+                .flat_map(|(answer, actions)| actions.iter().map(move |action| (answer, action)))
+                .filter(|(_, action)| !known.contains(action))
+            {
+                let (name, problem) = match action {
+                    PlaybookStepAction::Comment { .. } => continue,
+                    PlaybookStepAction::Agent(agent) => {
+                        (&agent.name, self.agent_action_problem(agent))
+                    }
+                    PlaybookStepAction::PullRequest(opens) => (
+                        &opens.name,
+                        self.pull_request_action_problem(step, answer, opens),
+                    ),
+                };
+                if let Some(problem) = problem {
                     return Err(CoreError::InvalidParams(format!(
-                        "action \"{}\" of step \"{}\": {problem}",
-                        agent.name, step.title
+                        "action \"{name}\" of step \"{}\": {problem}",
+                        step.title
                     )));
                 }
             }
@@ -391,10 +406,13 @@ pub fn without_outside_instructions(method: &str, mut result: Value) -> Value {
         match value {
             Value::Array(values) => values.iter_mut().for_each(strip),
             Value::Object(fields) => {
-                let acts = matches!(
-                    fields.get("kind").and_then(Value::as_str),
-                    Some("agent" | "act" | "outsideAction")
-                ) && fields.get("tools").is_some_and(Value::is_array);
+                let acts = match fields.get("kind").and_then(Value::as_str) {
+                    Some("agent" | "act" | "outsideAction") => {
+                        fields.get("tools").is_some_and(Value::is_array)
+                    }
+                    Some("pullRequest" | "opensPullRequest") => true,
+                    _ => false,
+                };
                 if acts {
                     fields.remove("instructions");
                 }

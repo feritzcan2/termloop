@@ -120,8 +120,16 @@ impl CoreRuntime {
                                     .iter()
                                     .chain(&milestone.on_no_actions)
                                     .any(|action| {
-                                        matches!(action, PlaybookStepAction::Agent(action)
-                                            if action.team_agent_id.as_deref() == Some(id))
+                                        match action {
+                                            PlaybookStepAction::Comment { .. } => None,
+                                            PlaybookStepAction::Agent(action) => {
+                                                action.team_agent_id.as_deref()
+                                            }
+                                            PlaybookStepAction::PullRequest(action) => {
+                                                Some(action.team_agent_id.as_str())
+                                            }
+                                        }
+                                        .is_some_and(|named| named == id)
                                     })
                         })
                         .map(move |milestone| Attachment {

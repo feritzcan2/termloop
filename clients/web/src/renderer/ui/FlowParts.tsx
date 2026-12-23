@@ -115,12 +115,12 @@ export function Waiting(props: { view: StepView; projectId: string } & Placing) 
 export function ActionNode(props: { action: SideAction; view: StepView; titleLines?: number; detailLines?: number } & Picking & Placing) {
   const { action, view } = props;
   return <button type="button" className={`flow-action${action.mark ? ` is-${action.mark}` : ""}`} style={props.style} title={`${action.title}\n${action.detail}`} aria-controls={props.panelId} onClick={props.onSelect}>
-    <span className="flow-tile" aria-hidden="true"><Glyph name={action.kind === "comment" ? "comment" : "send"} /></span>
+    <span className="flow-tile" aria-hidden="true"><Glyph name={action.kind === "comment" ? "comment" : action.kind === "pullRequest" ? "pullRequest" : "send"} /></span>
     <span className="flow-action-text">
       {action.mark ? <MarkWord mark={action.mark} /> : null}
       <strong style={clamped(props.titleLines)}>{action.title}</strong><span className="visually-hidden">. </span>
       <span className="flow-action-by" style={clamped(props.detailLines)}>{action.detail}</span>
-      <span className="visually-hidden">. After a {action.answer} at {stepName(view.step)}. The change does not wait for it.</span>
+      <span className="visually-hidden">. After a {action.answer} at {stepName(view.step)}. The change {action.waits ? "waits until it is merged" : "does not wait for it"}.</span>
     </span>
   </button>;
 }

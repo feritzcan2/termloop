@@ -41,7 +41,7 @@ const STATES: Record<AgentWorkState, Readonly<{ label: string; tone: StatusTone 
   cancelled: { label: "Cancelled", tone: "notRecorded" },
 };
 
-const SOURCES: Record<AgentWorkSource, string> = { dashboard: "the dashboard", cli: "the command line" };
+const SOURCES: Record<AgentWorkSource, string> = { dashboard: "the dashboard", cli: "the command line", workflow: "the workflow" };
 
 const WAITS: Record<AgentWorkWaitReason, string> = {
   projectLimit: "Other requests of this Project are being worked on. It starts when one ends.",
@@ -106,6 +106,7 @@ export function trackedBranches(project: TeamsProjectSnapshot): readonly string[
 
 function detailOf(work: AgentWorkDto): string {
   if (work.state === "queued") return workWaitLabel(work.waitReason);
+  if (work.finding) return `${work.finding === "unsure" ? "It could not tell what caused the problem." : "This change did not cause the problem."} ${cleanText(work.detail, 1_000)}`.trim();
   if (work.state !== "failed") return cleanText(work.summary ?? work.detail, 1_000);
   const why = work.failure ? FAILURES[work.failure] ?? `It failed: ${cleanLine(work.failure, 60)}.` : "";
   return [why, cleanText(work.detail, 1_000)].filter(Boolean).join(" ");
@@ -120,7 +121,7 @@ export function workView(work: AgentWorkDto, project: TeamsProjectSnapshot): Wor
     projectName: cleanLine(project.project.name, 120) || "Unnamed Project",
     title: cleanLine(work.title, 120) || "Untitled work",
     instructions: cleanText(work.instructions, 8_192),
-    askedBy: `${actorLabel(work.requestedBy)}, through ${SOURCES[work.source] ?? cleanLine(work.source, 40)}`,
+    askedBy: work.workflow ? `the workflow, after "${cleanLine(work.workflow.milestoneTitle, 120)}" was answered ${work.workflow.answer} for #${work.workflow.pullRequestNumber}` : `${actorLabel(work.requestedBy)}, through ${SOURCES[work.source] ?? cleanLine(work.source, 40)}`,
     agentName: cleanLine(work.teamAgentName, 80) || "Unnamed agent",
     baseBranch: cleanLine(work.baseBranch, 255),
     label: state.label,

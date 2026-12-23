@@ -24,6 +24,8 @@ pub(crate) enum JobKind {
     Tell,
     /// An agent does something outside TermLoop once a step is answered.
     Act,
+    /// An agent opens a pull request of its own once a step is answered.
+    PullRequest,
 }
 
 /// One Job of any kind, as clients and the workflow assistant see it.
@@ -106,6 +108,14 @@ impl Job {
                 tools: Some(tools.clone()),
                 ..Self::new(&job.id, &job.name, JobKind::Act)
             },
+            PlaybookJobContent::PullRequest {
+                instructions,
+                team_agent_id,
+            } => Self {
+                instructions: Some(instructions.clone()),
+                team_agent_id: team_agent_id.clone(),
+                ..Self::new(&job.id, &job.name, JobKind::PullRequest)
+            },
             PlaybookJobContent::Tell { text } => Self {
                 text: Some(text.clone()),
                 ..Self::new(&job.id, &job.name, JobKind::Tell)
@@ -127,14 +137,14 @@ impl Job {
         let expected = match self.kind {
             JobKind::Ask => [true, false, false, false, false],
             JobKind::Wait => [false, true, false, false, false],
-            JobKind::Do => [false, false, true, false, false],
+            JobKind::Do | JobKind::PullRequest => [false, false, true, false, false],
             JobKind::Tell => [false, false, false, true, false],
             JobKind::Act => [false, false, true, false, true],
         };
-        let names_agent = matches!(self.kind, JobKind::Do | JobKind::Act);
+        let names_agent = matches!(self.kind, JobKind::Do | JobKind::Act | JobKind::PullRequest);
         if fields != expected || (self.team_agent_id.is_some() && !names_agent) {
             return Err(wrong(
-                "an ask Job has only a question, a wait Job only a deterministicCheck, a do Job instructions and optionally teamAgentId, an act Job the same and tools, and a tell Job only a text",
+                "an ask Job has only a question, a wait Job only a deterministicCheck, a do or pullRequest Job instructions and optionally teamAgentId, an act Job the same and tools, and a tell Job only a text",
             ));
         }
         let id = self.id.clone();
@@ -180,6 +190,14 @@ impl Job {
                     instructions: text(&self.instructions),
                     team_agent_id: self.team_agent_id.clone(),
                     tools: self.tools.clone().unwrap_or_default(),
+                },
+            }),
+            JobKind::PullRequest => Kept::Job(PlaybookJob {
+                id,
+                name,
+                content: PlaybookJobContent::PullRequest {
+                    instructions: text(&self.instructions),
+                    team_agent_id: self.team_agent_id.clone(),
                 },
             }),
             JobKind::Tell => Kept::Job(PlaybookJob {
@@ -229,6 +247,14 @@ pub(crate) fn built_in_jobs() -> Vec<Job> {
             instructions.fix_the_problem,
         ),
     ]);
+    jobs.push(Job {
+        kind: JobKind::PullRequest,
+        ..work(
+            "open-a-fix-pull-request",
+            "Open a fix pull request",
+            instructions.open_a_fix_pull_request,
+        )
+    });
     jobs.extend(waits);
     jobs.extend([
         Job {
@@ -301,10 +327,9 @@ impl CoreRuntime {
                     id,
                     revision,
                 ),
-                JobKind::Do | JobKind::Tell | JobKind::Act => {
-                    self.store
-                        .delete_playbook_job(&self.write_authority, project_id, id, revision)
-                }
+                JobKind::Do | JobKind::Tell | JobKind::Act | JobKind::PullRequest => self
+                    .store
+                    .delete_playbook_job(&self.write_authority, project_id, id, revision),
             }
             .map_err(store_error)?;
         }
@@ -398,6 +423,7 @@ mod tests {
                 "Tests cover the change?",
                 "Write missing tests",
                 "Fix the problem",
+                "Open a fix pull request",
                 "PR is merged",
                 "CI is green",
                 "Reached a branch",

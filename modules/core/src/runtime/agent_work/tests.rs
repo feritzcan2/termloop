@@ -18,13 +18,13 @@ use crate::runtime::playbook_fixer::submission::tests::FakeHost;
 use crate::runtime::playbook_fixer::submission::{PushedChange, SubmissionFailure};
 use crate::session_launch::{PlannedEvaluator, PlaybookEvaluationLaunch, planned_evaluator};
 
-const TOKEN: &str = "work-token";
-const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
+pub(crate) const TOKEN: &str = "work-token";
+pub(crate) const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
-struct Working {
-    run: Run,
+pub(crate) struct Working {
+    pub(crate) run: Run,
     host: Arc<FakeWorkHost>,
-    writer: String,
+    pub(crate) writer: String,
 }
 
 fn ada() -> PlaybookDecisionActor {
@@ -37,7 +37,7 @@ fn ada() -> PlaybookDecisionActor {
 impl Working {
     /// A Project that tracks `main`, on a server where everything work needs
     /// is there.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut run = Run::new("read");
         run.enable();
         let runner = GitRunner::discover().unwrap();
@@ -71,7 +71,7 @@ impl Working {
         working
     }
 
-    fn save_agent(&mut self, id: Option<&str>, permission: &str) {
+    pub(crate) fn save_agent(&mut self, id: Option<&str>, permission: &str) {
         let library = self.run.runtime.list_team_agents();
         let mut params = json!({
             "name": "Writer",
@@ -110,7 +110,7 @@ impl Working {
         answer["work"]["id"].as_str().unwrap().to_owned()
     }
 
-    fn list(&self) -> Vec<Value> {
+    pub(crate) fn list(&self) -> Vec<Value> {
         self.run
             .runtime
             .list_agent_work(json!({"projectId": self.run.project}))
@@ -140,7 +140,7 @@ impl Working {
         self.pass(termloop_platform::current_epoch_ms())
     }
 
-    fn started(&mut self) -> String {
+    pub(crate) fn started(&mut self) -> String {
         let mut started = self.start();
         assert_eq!(started.len(), 1, "{:?}", self.list());
         let (run_id, plan) = started.remove(0);
@@ -155,7 +155,7 @@ impl Working {
     }
 
     /// The server stopped what ended runs left, and removed their containers.
-    fn sweep(&mut self) {
+    pub(crate) fn sweep(&mut self) {
         let runtime = &mut self.run.runtime;
         for session in runtime.obsolete_playbook_evaluator_sessions().unwrap() {
             runtime
@@ -169,14 +169,14 @@ impl Working {
         }
     }
 
-    fn cancel(&mut self, id: &str) -> Value {
+    pub(crate) fn cancel(&mut self, id: &str) -> Value {
         self.run
             .runtime
             .cancel_agent_work(json!({"projectId": self.run.project, "id": id}))
             .unwrap()
     }
 
-    fn exit(&mut self, run_id: &str) {
+    pub(crate) fn exit(&mut self, run_id: &str) {
         let session = self.run.runtime.agent_work.runs[run_id].session_id.clone();
         self.run
             .runtime
@@ -185,7 +185,7 @@ impl Working {
             .unwrap();
     }
 
-    fn submit(&mut self, outcome: Result<WorkOutcome, WorkRefusal>) -> Value {
+    pub(crate) fn submit(&mut self, outcome: Result<WorkOutcome, WorkRefusal>) -> Value {
         let submission = self
             .run
             .runtime
@@ -197,7 +197,7 @@ impl Working {
     }
 }
 
-fn pushed(pull_request: Result<u64, &'static str>) -> Result<WorkOutcome, WorkRefusal> {
+pub(crate) fn pushed(pull_request: Result<u64, &'static str>) -> Result<WorkOutcome, WorkRefusal> {
     Ok(WorkOutcome {
         pushed: PushedChange {
             commit: COMMIT.into(),
@@ -457,7 +457,7 @@ fn work_that_lacks_something_waits_with_a_typed_reason() {
 fn a_taken_branch_fails_the_request_before_anything_is_built() {
     let mut working = Working::new();
     let id = working.ask("one");
-    let branch = agent_work_branch(&id, "Add page one");
+    let branch = agent_work_branch(&id, "Add page one", AgentWorkSource::Dashboard);
     *working.host.default_branch.lock().unwrap() = branch.to_uppercase();
     assert!(working.start().is_empty());
     assert_eq!(working.row(&id)["state"], "failed");

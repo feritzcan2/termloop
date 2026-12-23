@@ -3,7 +3,7 @@ import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
 import { MATCH_WORDS, personHasTo, sameChangeWords, type LaterPullRequest } from "../model/later-pull-request.js";
-import type { ActionRunView } from "../model/action-model.js";
+import { BELONG_TOGETHER, type ActionRunView } from "../model/action-model.js";
 import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
 import { routeHref } from "../state/route.js";
@@ -44,6 +44,9 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
         {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
         {change.closedUnmerged && !change.closed ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
+        {change.opened.map((pull) => <p key={pull.label}><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">{pull.label}</a> : pull.label}</strong> <span className="quiet">{pull.standing}</span>{pull.taskId ? <> <a href={routeHref({ view: "change", projectId: change.projectId, taskId: pull.taskId })}>See it here</a></> : null}</p>)}
+        {change.openedFor.map((origin) => <p key={`${origin.taskId}:${origin.step}`}>{origin.fix ? "Fixes" : "Follows from"} <a href={routeHref({ view: "change", projectId: change.projectId, taskId: origin.taskId })}>{origin.title}</a> <span className="quiet">at {origin.step}</span></p>)}
+        {change.perChange && (change.opened.length || change.openedFor.length) ? <p className="quiet">{BELONG_TOGETHER}</p> : null}
         {change.verdictOnOlderCommit ? <p className="stale-note">The current verdict was given for an older commit than the pull request head.</p> : null}
       </header>
       <div className="detail-main">
@@ -261,7 +264,7 @@ function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; on
     {props.runs.map((run) => <li key={run.key}>
       <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
       <div className="team-run-main">
-        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}</p>
+        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
         {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
         {run.repeatId && props.onActAgain ? <RunAgain id={run.repeatId} act={props.onActAgain} /> : null}

@@ -1,7 +1,9 @@
 use super::*;
 use termloop_domain::{
-    AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX, AgentWorkFailure, AgentWorkRecord,
-    AgentWorkSource, AgentWorkState, PlaybookDecisionActor,
+    AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX, AgentWorkFailure, AgentWorkOrigin,
+    AgentWorkRecord, AgentWorkSource, AgentWorkState, PlaybookActionPullRequest,
+    PlaybookActionPullRequestState, PlaybookActionRun, PlaybookActionState, PlaybookActionWork,
+    PlaybookDecisionActor, PlaybookStepActionKind, PlaybookStepAnswer,
 };
 
 fn work(id: &str) -> AgentWorkRecord {
@@ -29,6 +31,8 @@ fn work(id: &str) -> AgentWorkRecord {
         failure: None,
         detail: None,
         commands: None,
+        origin: None,
+        finding: None,
     }
 }
 
@@ -172,5 +176,143 @@ fn a_project_has_bounded_open_work_and_keeps_the_newest() {
     assert_eq!(kept.len(), AGENT_WORK_PER_PROJECT_MAX);
     assert_eq!(kept[0].id, "open-1");
     assert!(kept.iter().all(|work| work.id != "open-0"));
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_run_and_its_work_start_together_and_never_twice() {
+    let path = std::env::temp_dir().join(format!(
+        "termloop-agent-work-{}.json",
+        termloop_platform::generate_opaque_id()
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    store
+        .insert_project(
+            &authority,
+            ProjectRecord {
+                id: "project".into(),
+                name: "project".into(),
+                folder_path: "/tmp/project".into(),
+            },
+        )
+        .unwrap();
+    let waiting = PlaybookActionRun {
+        id: "run".into(),
+        project_id: "project".into(),
+        task_id: "task".into(),
+        milestone_id: "step".into(),
+        milestone_title: "Step".into(),
+        entry: 0,
+        head_commit: "a".repeat(40),
+        answer: PlaybookStepAnswer::No,
+        kind: PlaybookStepActionKind::PullRequest,
+        created_at_epoch_ms: 1,
+        state: PlaybookActionState::Waiting,
+        reason: None,
+        attempts: 0,
+        last_attempt_at_epoch_ms: None,
+        unconfirmed: false,
+        comment_id: None,
+        finished_at_epoch_ms: None,
+        name: Some("Fix it".into()),
+        message: None,
+        waits: true,
+        work: None,
+        pull_request: None,
+    };
+    super::super::records::playbook_action::add_runs(&mut store.state, vec![waiting.clone()]);
+    let running = PlaybookActionRun {
+        state: PlaybookActionState::Running,
+        attempts: 1,
+        unconfirmed: true,
+        work: Some(PlaybookActionWork {
+            id: "one".into(),
+            repository: "acme/widgets".into(),
+            base_branch: "develop".into(),
+        }),
+        ..waiting
+    };
+    let asked = |id: &str| AgentWorkRecord {
+        source: AgentWorkSource::Workflow,
+        origin: Some(AgentWorkOrigin {
+            action_run_id: "run".into(),
+            milestone_title: "Step".into(),
+            answer: PlaybookStepAnswer::No,
+            pull_request_number: 7,
+            commit: "a".repeat(40),
+            evidence: "It does not start.".into(),
+            finds_cause: true,
+        }),
+        ..work(id)
+    };
+    // Another request than the run names, and one that names no run.
+    for wrong in [asked("two"), work("one")] {
+        assert!(
+            store
+                .start_playbook_pull_request(&authority, running.clone(), wrong)
+                .is_err()
+        );
+    }
+    assert!(store.agent_work().is_empty());
+    store
+        .start_playbook_pull_request(&authority, running.clone(), asked("one"))
+        .unwrap();
+
+    let mut reopened = Store::open(&path).unwrap();
+    assert!(
+        reopened
+            .start_playbook_pull_request(&authority, running.clone(), asked("two"))
+            .is_err()
+    );
+    // Its work says how far it got, so a restart leaves the run alone.
+    reopened
+        .settle_outside_actions_on_restart(&authority, 5)
+        .unwrap();
+    assert_eq!(
+        reopened.playbook_action_runs(),
+        std::slice::from_ref(&running)
+    );
+    assert_eq!(reopened.agent_work().len(), 1);
+
+    let opened = PlaybookActionPullRequest {
+        repository: "acme/widgets".into(),
+        number: 9,
+        base_branch: "develop".into(),
+        state: PlaybookActionPullRequestState::Open,
+        shared: false,
+        merge_commit: None,
+        merged_at_epoch_ms: None,
+    };
+    reopened
+        .update_playbook_action_run(
+            &authority,
+            PlaybookActionRun {
+                state: PlaybookActionState::Done,
+                unconfirmed: false,
+                finished_at_epoch_ms: Some(6),
+                pull_request: Some(opened.clone()),
+                ..running
+            },
+        )
+        .unwrap();
+    let merged = PlaybookActionPullRequest {
+        state: PlaybookActionPullRequestState::Merged,
+        merge_commit: Some("b".repeat(40)),
+        merged_at_epoch_ms: Some(7),
+        ..opened.clone()
+    };
+    assert!(
+        reopened
+            .follow_playbook_pull_request(&authority, merged.clone())
+            .unwrap()
+    );
+    for known in [merged, opened] {
+        assert!(
+            !reopened
+                .follow_playbook_pull_request(&authority, known)
+                .unwrap()
+        );
+    }
     std::fs::remove_file(path).unwrap();
 }

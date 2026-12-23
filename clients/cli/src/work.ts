@@ -54,8 +54,8 @@ export async function runWork(client: ControlCaller, params: WorkParams, readFil
 }
 
 function workLines(work: AgentWorkDto): string[] {
-  const reason = work.waitReason ?? work.failure;
-  const by = work.requestedBy.kind === "local" ? "the server's owner" : work.requestedBy.deviceName ?? "a paired device";
+  const reason = work.waitReason ?? work.failure ?? work.finding;
+  const by = work.workflow ? `step ${work.workflow.milestoneTitle}, answered ${work.workflow.answer} for #${work.workflow.pullRequestNumber},` : work.requestedBy.kind === "local" ? "the server's owner" : work.requestedBy.deviceName ?? "a paired device";
   return [
     `${plain(work.title)} (${plain(work.id)}): ${plain(work.state)}${reason ? `, ${plain(reason)}` : ""}`,
     `  From ${plain(work.baseBranch)}, by ${plain(work.teamAgentName)}; asked by ${plain(by)} through ${plain(work.source)}`,

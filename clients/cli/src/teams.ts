@@ -456,6 +456,8 @@ function exitsText(milestone: PlaybookMilestoneDto): string {
 function actionsText({ onYesActions, onNoActions }: PlaybookMilestoneDto): string {
   const told = (actions: PlaybookMilestoneDto["onYesActions"], answer: string) => (actions ?? []).map((action) => action.kind === "agent"
     ? `, on ${answer} an agent does ${JSON.stringify(plain(action.name ?? ""))} outside TermLoop with ${(action.tools ?? []).map(plain).join(", ")}`
+    : action.kind === "pullRequest"
+    ? `, on ${answer} Team agent ${plain(action.teamAgentId ?? "")} does ${JSON.stringify(plain(action.name ?? ""))} and TermLoop opens a pull request with it, ${action.waits ? "which the change waits for" : "and the change goes on"}`
     : `, comments on ${answer}`).join("");
   return `${told(onYesActions, "yes")}${told(onNoActions, "no")}`;
 }
@@ -561,9 +563,17 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
         if (run.commands) lines.push(`    Its commands: ${commandsLine(run.commands)}`);
       }
       const wait = runtime.fixerWaits?.find(here);
+      for (const opened of runtime.actionRuns?.filter((entry) => here(entry) && entry.kind === "pullRequest") ?? []) {
+        const pull = opened.pullRequest;
+        const result = pull ? `#${pull.number} to ${plain(pull.baseBranch)}, ${plain(pull.state)}${pull.shared ? ", opened for another change" : ""}` : plain(opened.state);
+        const reason = opened.reason ?? opened.waitReason;
+        lines.push(`    ${plain(opened.name ?? "Pull request")}: ${result}${reason ? ` (${plain(reason)})` : ""}${opened.holds ? "; the change waits for it" : ""}`);
+        if (opened.message) lines.push(`      Its agent: ${plain(opened.message)}`);
+      }
       if (wait) lines.push(`    Fixer has not started: ${wait.reason ? `${FIXER_REASONS[wait.reason] ?? EVALUATION_REASONS[wait.reason] ?? "waiting"} (${plain(wait.reason)})` : "it starts soon"}`);
     }
   });
+  if (runtime.pullRequestNeeds?.length) lines.push(`A step opens pull requests, and this Project lacks: ${runtime.pullRequestNeeds.map((need) => need === "runEnvironment" ? "a run environment that is turned on" : "a GitHub App or access token that may write").join(", ")}.`);
   for (const stopped of runtime.stoppedTasks ?? []) {
     const why = stopped.reason === "stepEntryLimitReached"
       ? `exits led to ${plain(stopped.limitedMilestoneTitle ?? "a step")} too often`

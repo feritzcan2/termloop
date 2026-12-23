@@ -5,7 +5,7 @@ import type { FlowRelease } from "./flow-changes.js";
 import type { FlowLane, FlowStop } from "./flow-path.js";
 import { toolParts } from "./outside-tools.js";
 import { cleanLine, cleanText } from "./untrusted.js";
-import { actionName, stepActions, stepAgentAction, stepComment } from "./workflow-actions.js";
+import { actionName, stepActions, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
 import { toolsLabel } from "./outside-tools.js";
 import { agentDecides, agentName, duration, type NamedAgents } from "./workflow-facts.js";
@@ -44,6 +44,8 @@ export type SideAction = Readonly<{
   title: string;
   /** Who does it, and where. */
   detail: string;
+  /** The change goes no further before it is over. */
+  waits: boolean;
   mark: ChangeMark | null;
 }>;
 
@@ -55,8 +57,9 @@ function places(action: PlaybookStepActionDto): string {
 
 export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents: NamedAgents, changed: ProposedFlow["actions"] | null): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => action.kind === "comment"
-    ? { kind: action.kind, answer, mark, title: "Post a comment", detail: "TermLoop, on the pull request" }
-    : { kind: action.kind, answer, mark, title: actionName(action), detail: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Agent"}, ${places(action)}` };
+    ? { kind: action.kind, answer, mark, waits: false, title: "Post a comment", detail: "TermLoop, on the pull request" }
+    : action.kind === "pullRequest" ? { kind: action.kind, answer, mark, waits: action.waits === true, title: actionName(action), detail: `${agentName(action.teamAgentId ?? "", agents)}, ${action.waits ? "the change waits" : "the change goes on"}` }
+    : { kind: action.kind, answer, mark, waits: false, title: actionName(action), detail: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Agent"}, ${places(action)}` };
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [
     ...stepActions(step, answer).map((action) => side(action, known.find((value) => value.kind === action.kind)?.mark ?? null)),
@@ -111,10 +114,12 @@ export function saidOf(steps: Steps, index: number, agents: NamedAgents): string
   return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}.${outside(step, "yes", agents)} If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, "no", agents)}`;
 }
 
-/** What an agent does outside TermLoop after one answer, as a sentence. */
+/** What an agent does beside the way after one answer, as a sentence. */
 function outside(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents: NamedAgents): string {
   const action = stepAgentAction(step, answer);
-  return action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.` : "";
+  const opened = stepPullRequest(step, answer);
+  const opens = opened ? ` After a ${answer}, ${agentName(opened.teamAgentId ?? "", agents)} does "${actionName(opened)}" and TermLoop opens a pull request with it; ${!opened.waits ? "the change does not wait for it" : answer === "no" ? "the change waits until it is merged, then the question is asked again" : "the change waits until it is merged"}.` : "";
+  return opens + (action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.` : "");
 }
 
 /** What its agent reads beside the repository and the pull request. */
@@ -195,6 +200,7 @@ export function jobsAfter(jobs: readonly PlaybookJobDto[], steps: Steps, index: 
       case "do": return open && agentDecides(step) && !step.fixerTeamAgentId ? offer("An agent does it on a no, then it is asked again.", `When "${name}" says no, have an agent do "${title}" and ask again.`) : [];
       case "tell": return stepComment(step, "yes") === null ? offer("Posts a comment on the pull request.", `When "${name}" says yes, post "${title}" on the pull request.`) : [];
       case "act": return stepAgentAction(step, "yes") === null ? offer("An agent does it outside TermLoop, on a yes.", `When "${name}" says yes, have an agent do "${title}".`) : [];
+      case "pullRequest": return stepPullRequest(step, "no") === null ? offer("An agent writes code and TermLoop opens a pull request, on a no.", `When "${name}" says no, have an agent do "${title}" in a pull request of its own.`) : [];
       default: return [];
     }
   });

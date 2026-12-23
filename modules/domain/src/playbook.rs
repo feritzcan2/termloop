@@ -732,6 +732,7 @@ impl PlaybookMilestone {
                 .is_none_or(crate::PlaybookStepOnEnter::is_valid)
             && crate::playbook_actions_problem(&self.on_yes_actions).is_none()
             && crate::playbook_actions_problem(&self.on_no_actions).is_none()
+            && !crate::playbook_no_waits_and_leaves(&self.on_no, &self.on_no_actions)
             // Whether an exit's step exists is a rule about the whole
             // pipeline, checked when it is saved.
             && match &self.on_yes {

@@ -1,11 +1,11 @@
-//! Work a person asked a Team agent to do: a title, instructions, and the
-//! tracked branch it starts from. The agent's change becomes one commit on a
-//! new branch and a pull request of the server's own App. Who may ask, and
-//! from where, is decided before a request gets here.
+//! Work a person or a workflow asked a Team agent to do: a title,
+//! instructions, and the tracked branch it starts from. The agent's change
+//! becomes one commit on a new branch and a pull request of the server's own
+//! App. Who may ask, and from where, is decided before a request gets here.
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PlaybookDecisionActor, PlaybookRunCommands};
+use crate::{PlaybookDecisionActor, PlaybookRunCommands, PlaybookStepAnswer};
 
 /// Kept per Project, the newest, besides those that are not over yet.
 pub const AGENT_WORK_PER_PROJECT_MAX: usize = 50;
@@ -18,6 +18,8 @@ pub const AGENT_WORK_INSTRUCTIONS_MAX_BYTES: usize = 8 * 1_024;
 pub const AGENT_WORK_DETAIL_MAX_BYTES: usize = 1_000;
 /// The folder of every branch the server makes for work.
 const BRANCH_FOLDER: &str = "termloop";
+/// What follows the folder for a branch no person asked for.
+const WORKFLOW_BRANCH: &str = "workflow-";
 const BRANCH_ID_CHARS: usize = 8;
 const BRANCH_SLUG_MAX_CHARS: usize = 40;
 
@@ -27,6 +29,8 @@ const BRANCH_SLUG_MAX_CHARS: usize = 40;
 pub enum AgentWorkSource {
     Dashboard,
     Cli,
+    /// A step of the Project's workflow was answered.
+    Workflow,
 }
 
 impl AgentWorkSource {
@@ -35,6 +39,7 @@ impl AgentWorkSource {
         match self {
             Self::Dashboard => "the TermLoop dashboard",
             Self::Cli => "the TermLoop command line",
+            Self::Workflow => "this Project's TermLoop workflow",
         }
     }
 }
@@ -70,6 +75,48 @@ impl AgentWorkState {
             _ => false,
         }
     }
+}
+
+/// What asked for work of a workflow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentWorkOrigin {
+    /// The stored `PlaybookActionRun`.
+    pub action_run_id: String,
+    pub milestone_title: String,
+    pub answer: PlaybookStepAnswer,
+    /// The pull request whose change was answered about.
+    pub pull_request_number: u64,
+    /// The commit that change landed as, or its head before that.
+    pub commit: String,
+    /// What the step's judge wrote. Untrusted.
+    pub evidence: String,
+    /// The agent finds the cause first, and writes nothing when it is not the
+    /// change.
+    pub finds_cause: bool,
+}
+
+pub const AGENT_WORK_EVIDENCE_MAX_BYTES: usize = 2 * 1_024;
+
+impl AgentWorkOrigin {
+    fn is_valid(&self) -> bool {
+        !self.action_run_id.trim().is_empty()
+            && self.action_run_id.len() <= 256
+            && !self.milestone_title.trim().is_empty()
+            && self.milestone_title.len() <= 1_000
+            && self.pull_request_number > 0
+            && crate::valid_commit_oid(&self.commit)
+            && self.evidence.len() <= AGENT_WORK_EVIDENCE_MAX_BYTES
+    }
+}
+
+/// Why an agent that looked for a cause wrote nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentWorkFinding {
+    /// The server, permissions, a flaky check, or somebody else's change.
+    NotCausedByChange,
+    Unsure,
 }
 
 /// Why work failed.
@@ -138,6 +185,12 @@ pub struct AgentWorkRecord {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub commands: Option<PlaybookRunCommands>,
+    /// Present exactly for the source workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<AgentWorkOrigin>,
+    /// Only with nothingToSubmit; `detail` has the agent's reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finding: Option<AgentWorkFinding>,
 }
 
 pub fn valid_agent_work_title(title: &str) -> bool {
@@ -157,7 +210,7 @@ pub fn valid_agent_work_instructions(instructions: &str) -> bool {
 
 /// The branch a piece of work is pushed to. The server names it; the title
 /// only makes it readable.
-pub fn agent_work_branch(id: &str, title: &str) -> String {
+pub fn agent_work_branch(id: &str, title: &str, source: AgentWorkSource) -> String {
     let id = id
         .chars()
         .filter(char::is_ascii_alphanumeric)
@@ -175,10 +228,64 @@ pub fn agent_work_branch(id: &str, title: &str) -> String {
             slug.push('-');
         }
     }
+    let kind = match source {
+        AgentWorkSource::Workflow => WORKFLOW_BRANCH,
+        AgentWorkSource::Dashboard | AgentWorkSource::Cli => "",
+    };
     match slug.trim_end_matches('-') {
-        "" => format!("{BRANCH_FOLDER}/{id}"),
-        slug => format!("{BRANCH_FOLDER}/{id}-{slug}"),
+        "" => format!("{BRANCH_FOLDER}/{kind}{id}"),
+        slug => format!("{BRANCH_FOLDER}/{kind}{id}-{slug}"),
     }
+}
+
+/// Whether a workflow's own work is pushed to branches of this name. It lasts
+/// longer than any record, and holds for every Project and server of the
+/// repository. A person who picks such a name only gets less done for it.
+pub fn is_workflow_branch(branch: &str) -> bool {
+    branch
+        .strip_prefix(BRANCH_FOLDER)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| rest.starts_with(WORKFLOW_BRANCH))
+}
+
+/// Whether `text` seems to hold a credential or an address of a person, so it
+/// must not become public. It knows usual forms only.
+pub fn may_not_be_public(text: &str) -> bool {
+    const STARTS: [&str; 13] = [
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "ghu_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "xox",
+        "sk-",
+        "AKIA",
+        "ASIA",
+        "eyJ",
+        "AIza",
+    ];
+    let address = |word: &str| {
+        word.split_once('@').is_some_and(|(name, host)| {
+            !name.is_empty() && host.split('.').filter(|part| !part.is_empty()).count() > 1
+        })
+    };
+    text.contains("-----BEGIN")
+        || text
+            .split(|character: char| {
+                character.is_whitespace() || "\"'`=:;,()[]{}<>|".contains(character)
+            })
+            .any(|word| {
+                address(word)
+                    || (word.len() >= 16 && STARTS.iter().any(|start| word.starts_with(start)))
+            })
+        || text.contains("://")
+            && text.split("://").skip(1).any(|rest| {
+                rest.split(['/', '?', ' '])
+                    .next()
+                    .is_some_and(|host| host.contains('@'))
+            })
 }
 
 impl AgentWorkRecord {
@@ -226,6 +333,15 @@ impl AgentWorkRecord {
                 .as_deref()
                 .is_none_or(|detail| text(detail, AGENT_WORK_DETAIL_MAX_BYTES))
             && self.commands.is_none_or(|commands| commands.is_valid())
+            && self.origin.is_some() == (self.source == AgentWorkSource::Workflow)
+            && self.origin.as_ref().is_none_or(AgentWorkOrigin::is_valid)
+            && (self.finding.is_none()
+                || (self.state == AgentWorkState::NothingToSubmit
+                    && self.detail.is_some()
+                    && self
+                        .origin
+                        .as_ref()
+                        .is_some_and(|origin| origin.finds_cause)))
     }
 
     /// Whether both ask for the same thing.
@@ -255,6 +371,7 @@ impl AgentWorkRecord {
                 failure: next.failure,
                 detail: next.detail.clone(),
                 commands: next.commands,
+                finding: next.finding,
                 ..self.clone()
             } == *next
     }
@@ -277,9 +394,38 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                agent_work_branch("0F8A12BC-7d1e-4b5f-9f8e-000000000000", title),
+                agent_work_branch(
+                    "0F8A12BC-7d1e-4b5f-9f8e-000000000000",
+                    title,
+                    AgentWorkSource::Cli
+                ),
                 branch
             );
+            assert!(!is_workflow_branch(branch));
+        }
+        let own = agent_work_branch("0f8a12bc", "Fix it", AgentWorkSource::Workflow);
+        assert_eq!(own, "termloop/workflow-0f8a12bc-fix-it");
+        assert!(is_workflow_branch(&own));
+        assert!(!is_workflow_branch("feature/termloop/workflow-1"));
+    }
+
+    #[test]
+    fn credentials_and_addresses_are_not_for_the_public() {
+        for text in [
+            "Use ghp_0123456789abcdef0123",
+            "token=github_pat_0123456789abcdef",
+            "clone https://me:secret@example.com/x",
+            "-----BEGIN PRIVATE KEY-----",
+            "asked by dana@example.com",
+        ] {
+            assert!(may_not_be_public(text), "{text}");
+        }
+        for text in [
+            "Read the limit from the settings instead of 10",
+            "Update @acme/widgets to 2.1",
+            "Skip sk- prefixed ids",
+        ] {
+            assert!(!may_not_be_public(text), "{text}");
         }
     }
 

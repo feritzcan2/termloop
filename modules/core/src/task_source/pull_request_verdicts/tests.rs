@@ -1005,6 +1005,8 @@ impl Fixture {
                     watched: None,
                     changes: None,
                     releases: None,
+                    opened: Vec::new(),
+                    opened_failure: None,
                 })),
                 at,
             )

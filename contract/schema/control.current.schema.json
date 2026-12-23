@@ -4105,9 +4105,9 @@
     "playbookJobKind": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookJobKind",
-      "description": "ask: an agent answers a question and changes nothing. do: an agent changes the pull request and TermLoop pushes it. wait: TermLoop reads the answer itself. tell: TermLoop comments on the pull request. act: an agent does something outside TermLoop with outside tools an admin allowed. More kinds may follow.",
+      "description": "ask: an agent answers a question and changes nothing. do: an agent changes the pull request and TermLoop pushes it. wait: TermLoop reads the answer itself. tell: TermLoop comments on the pull request. act: an agent does something outside TermLoop with outside tools an admin allowed. pullRequest: an agent writes code and TermLoop opens a new pull request with it. More kinds may follow.",
       "type": "string",
-      "enum": ["ask", "do", "wait", "tell", "act"]
+      "enum": ["ask", "do", "wait", "tell", "act", "pullRequest"]
     },
     "playbookJobDto": {
       "x-codegen": true,
@@ -4123,8 +4123,8 @@
         "builtIn": { "type": "boolean" },
         "question": { "description": "Present exactly for ask.", "type": "string", "minLength": 1, "maxLength": 9216, "x-utf8-max-bytes": 9216 },
         "deterministicCheck": { "description": "Present exactly for wait. A baseBranch of null with changeReachedBranch means the step names the branch.", "$ref": "#/$defs/playbookDeterministicCheckDto" },
-        "instructions": { "description": "Present for do and act. A connection that only reads does not get those of an act.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
-        "teamAgentId": { "description": "For do and act: the Team agent it is meant for, when one is named. It may be gone.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "instructions": { "description": "Present for do, act and pullRequest. A connection that only reads does not get those of an act or a pullRequest.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "teamAgentId": { "description": "For do, act and pullRequest: the Team agent it is meant for, when one is named. It may be gone.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
         "tools": { "description": "Present exactly for act: the exact names of the outside tools it may use.", "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "text": { "description": "Present exactly for tell: the Markdown posted on the pull request, with {{step}} and {{answer}} filled in.", "type": "string", "minLength": 1, "maxLength": 2048, "x-utf8-max-bytes": 2048 }
       }
@@ -4384,9 +4384,9 @@
     "workflowProposalAttentionKind": {
       "x-codegen": true,
       "x-codegen-name": "WorkflowProposalAttentionKind",
-      "description": "permission: a Team agent gets to run commands or write code. publicComment: TermLoop will post new words on pull requests. outsideAction: an agent will do something outside TermLoop, with the full instructions and tools named here. outsideTools: a Team agent may use more tools of the server's account while it decides a step; the tools named here are all it would have.",
+      "description": "permission: a Team agent gets to run commands or write code. publicComment: TermLoop will post new words on pull requests. outsideAction: an agent will do something outside TermLoop, with the full instructions and tools named here. outsideTools: a Team agent may use more tools of the server's account while it decides a step; the tools named here are all it would have. opensPullRequest: a Team agent will write code and open pull requests by itself, which everyone who can see the repository can see.",
       "type": "string",
-      "enum": ["permission", "publicComment", "outsideAction", "outsideTools"]
+      "enum": ["permission", "publicComment", "outsideAction", "outsideTools", "opensPullRequest"]
     },
     "workflowProposalAttentionDto": {
       "x-codegen": true,
@@ -4407,6 +4407,8 @@
         "text": { "type": "string", "minLength": 1, "maxLength": 2048, "x-utf8-max-bytes": 2048 },
         "actionName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "instructions": { "description": "A connection that only reads does not get them.", "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "waits": { "description": "For opensPullRequest: whether the change waits until that pull request landed.", "type": "boolean" },
+        "needs": { "description": "For opensPullRequest: what the Project still lacks for it. Absent when nothing is known to be missing.", "type": "array", "minItems": 1, "maxItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/playbookPullRequestNeed" } },
         "tools": { "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } }
       }
     },
@@ -4559,9 +4561,9 @@
     "agentWorkSource": {
       "x-codegen": true,
       "x-codegen-name": "AgentWorkSource",
-      "description": "Where a request came from. More values may follow.",
+      "description": "Where a request came from. workflow: a step of the Project's workflow was answered; agentWork.start refuses it, and requestedBy then says local. More values may follow.",
       "type": "string",
-      "enum": ["dashboard", "cli"]
+      "enum": ["dashboard", "cli", "workflow"]
     },
     "agentWorkStartResult": {
       "x-codegen": true,
@@ -4687,6 +4689,26 @@
         "serverRestarted"
       ]
     },
+    "agentWorkWorkflowDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkWorkflowDto",
+      "description": "Which answer of the workflow asked for it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["milestoneTitle", "answer", "pullRequestNumber"],
+      "properties": {
+        "milestoneTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "pullRequestNumber": { "description": "The pull request of the change that was answered about.", "type": "integer", "minimum": 1, "x-rust-type": "u64" }
+      }
+    },
+    "agentWorkFinding": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkFinding",
+      "description": "notCausedByChange: the agent found another cause than the change. unsure: it could not tell. Nothing was pushed, and detail has its reason.",
+      "type": "string",
+      "enum": ["notCausedByChange", "unsure"]
+    },
     "agentWorkDto": {
       "x-codegen": true,
       "x-codegen-name": "AgentWorkDto",
@@ -4715,7 +4737,9 @@
         "summary": { "description": "The agent's own words about its change. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
         "failure": { "$ref": "#/$defs/agentWorkFailure" },
         "detail": { "description": "More about the end, for a person. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
-        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
+        "workflow": { "description": "Present exactly for the source workflow.", "$ref": "#/$defs/agentWorkWorkflowDto" },
+        "finding": { "description": "Only with nothingToSubmit.", "$ref": "#/$defs/agentWorkFinding" }
       }
     },
     "projectRunEnvironmentGetResult": {
@@ -19143,12 +19167,19 @@
         }
       }
     },
+    "playbookPullRequestNeed": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookPullRequestNeed",
+      "description": "What a step that opens a pull request needs and the Project lacks. runEnvironment: it has no run environment turned on. githubConnection: the server has no GitHub App or token that could write. Whether an existing one may write is only known once it is tried.",
+      "type": "string",
+      "enum": ["runEnvironment", "githubConnection"]
+    },
     "playbookStepActionKind": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepActionKind",
-      "description": "comment: posts text on the change's pull request as the server's GitHub App. agent: an agent does what instructions say outside TermLoop, once, with exactly the named outside tools.",
+      "description": "comment: posts text on the change's pull request as the server's GitHub App. agent: an agent does what instructions say outside TermLoop, once, with exactly the named outside tools. pullRequest: a Team agent that may write changes the code on a new branch, once, and TermLoop opens a pull request with it. TermLoop never merges it.",
       "type": "string",
-      "enum": ["comment", "agent"]
+      "enum": ["comment", "agent", "pullRequest"]
     },
     "playbookStepActionDto": {
       "x-codegen": true,
@@ -19166,10 +19197,11 @@
           "maxLength": 2048,
           "x-utf8-max-bytes": 2048
         },
-        "name": { "description": "Present exactly for agent: what it does, in a few words.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "jobId": { "description": "For agent: the Job it was copied from. For people only.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
-        "teamAgentId": { "description": "For agent: the Team agent whose provider and model it runs with; that agent's own instructions are not used. Absent runs Claude with its defaults.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
-        "instructions": { "description": "For agent, and required there when it is saved: what an admin told it to do, in plain text. A connection that only reads does not get it.", "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "name": { "description": "Present exactly for agent and pullRequest: what it does, in a few words.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "jobId": { "description": "For agent and pullRequest: the Job it was copied from. For people only.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "teamAgentId": { "description": "For agent: the Team agent whose provider and model it runs with; that agent's own instructions are not used. Absent runs Claude with its defaults. Required for pullRequest: the Team agent that writes, whose permission is write.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
+        "instructions": { "description": "For agent and pullRequest, and required there when it is saved: what an admin told it to do, in plain text. A connection that only reads does not get it.", "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "waits": { "description": "Present exactly for pullRequest. true: the change stays at its step after a no, or does not reach the next step's check after a yes, until that pull request landed. After a no it also says that the pull request fixes the cause: the agent looks for the cause first and opens nothing when the change did not cause it. false: the change goes on without it.", "type": "boolean" },
         "tools": { "description": "Present exactly for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update.", "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } }
       }
     },
@@ -19183,7 +19215,7 @@
     "playbookActionReason": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionReason",
-      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has neither its GitHub App on the repository nor an access token stored for its owner, and nothing is posted with the server's own login. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. For an agent: toolNotAllowed: an admin no longer allows a tool it needs. agentUnavailable: its Team agent is gone or cannot run here. providerUnsupported: only Claude can do this for now. agentCouldNotStart: nothing was done. agentReportedFailure: the agent said so, message has its sentence. noReport, timedOut, serverStopped: it started and ended without an outcome. The rest is what GitHub answered.",
+      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has neither its GitHub App on the repository nor an access token stored for its owner, and nothing is posted with the server's own login. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. For an agent: toolNotAllowed: an admin no longer allows a tool it needs. agentUnavailable: its Team agent is gone or cannot run here. providerUnsupported: only Claude can do this for now. agentCouldNotStart: nothing was done. agentReportedFailure: the agent said so, message has its sentence. noReport, timedOut, serverStopped: it started and ended without an outcome. For a pullRequest: runEnvironmentOff: the Project has none turned on. branchNotTracked: the Project does not track the branch it would go to. agentCannotWrite: its Team agent's permission is not write. tooManyAtOnce, dailyLimit: a fixed limit is reached, and it waits. behindAnother: another change on the same branch waits for a pull request of its own first. openedByWorkflow: the change is itself a pull request a workflow opened. noLongerNeeded: the change moved on or a person decided. notStartedInTime: what it needs was missing for a day. notCausedByChange, causeUnsure, nothingToSubmit: with done, why there is no pull request; message has the agent's reason. changeNotSubmitted: nothing was pushed. pullRequestNotOpened: the branch was pushed without a pull request. cancelled: a person stopped it. The rest is what GitHub answered.",
       "type": "string",
       "enum": [
         "publishingOff",
@@ -19206,8 +19238,38 @@
         "agentReportedFailure",
         "noReport",
         "timedOut",
-        "serverStopped"
+        "serverStopped",
+        "runEnvironmentOff",
+        "branchNotTracked",
+        "agentCannotWrite",
+        "tooManyAtOnce",
+        "dailyLimit",
+        "behindAnother",
+        "openedByWorkflow",
+        "noLongerNeeded",
+        "notStartedInTime",
+        "notCausedByChange",
+        "causeUnsure",
+        "nothingToSubmit",
+        "changeNotSubmitted",
+        "pullRequestNotOpened",
+        "cancelled"
       ]
+    },
+    "playbookActionPullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionPullRequestDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "url", "baseBranch", "state", "shared"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "url": { "type": "string", "minLength": 1, "maxLength": 2048 },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "state": { "type": "string", "enum": ["open", "merged", "closedUnmerged"] },
+        "shared": { "description": "It was opened for another change that failed on the same branch, and this change waits for the same one.", "type": "boolean" },
+        "taskId": { "description": "The Task of this Project it was imported as, once it was. In a workflow with a pull request per branch it is a change of its own with its own later pull requests.", "type": "string", "minLength": 1, "maxLength": 256 }
+      }
     },
     "playbookActionRunDto": {
       "x-codegen": true,
@@ -19229,14 +19291,18 @@
         "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "commentId": { "description": "GitHub's id of the posted comment.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "id": { "description": "For playbook.actionRunAgain.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "name": { "description": "For agent: what it does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 80 },
-        "message": { "description": "For agent: the sentence its agent reported. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 }
+        "name": { "description": "For agent and pullRequest: what it does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "message": { "description": "For agent and pullRequest: the sentence its agent reported. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 },
+        "waits": { "description": "For pullRequest: the change waits for it.", "type": "boolean" },
+        "holds": { "description": "For pullRequest, present when true: the change is held at its step for it right now.", "type": "boolean" },
+        "waitReason": { "description": "For pullRequest: why its agent has not started yet, when the reason lies with the server.", "$ref": "#/$defs/agentWorkWaitReason" },
+        "pullRequest": { "description": "For pullRequest, once there is one.", "$ref": "#/$defs/playbookActionPullRequestDto" }
       }
     },
     "playbookActionRunAgainParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionRunAgainParams",
-      "description": "Starts an agent action once more that failed or ended unclear. What it may already have done outside is done a second time.",
+      "description": "Starts an agent or pullRequest action once more that failed or ended unclear. What it may already have done is done a second time.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "actionRunId"],
@@ -20267,6 +20333,14 @@
           "type": "array",
           "maxItems": 200,
           "items": { "$ref": "#/$defs/playbookActionRunDto" }
+        },
+        "pullRequestNeeds": {
+          "description": "What the steps that open a pull request need and the Project lacks. Absent when no step opens one or nothing is known to be missing.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/playbookPullRequestNeed" }
         },
         "processingTaskIds": {
           "description": "Every Task whose own Playbook step check is running. Each Task is checked independently.",

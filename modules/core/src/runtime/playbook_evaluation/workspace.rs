@@ -866,13 +866,7 @@ impl CoreRuntime {
             (Some(playbook), Some(step_id)) => Self::evaluation_commit_at(
                 playbook,
                 &step_id,
-                |branch| {
-                    self.store
-                        .task_landings()
-                        .iter()
-                        .find(|landing| landing.task_id == task_id && landing.branch == branch)
-                        .map(|landing| landing.commit_oid.clone())
-                },
+                |branch| self.landed_with_its_fixes(task_id, branch),
                 head,
             ),
             _ => EvaluationCommit::PullRequestHead { head },

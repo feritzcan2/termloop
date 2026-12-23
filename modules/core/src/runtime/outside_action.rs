@@ -471,7 +471,7 @@ impl CoreRuntime {
             .ok_or(CoreError::NotFound)?;
         if run.run_again().is_none() {
             return Err(CoreError::InvalidParams(
-                "actionRunId: only an agent action that failed or ended unclear can run again"
+                "actionRunId: only an action of an agent that failed or ended unclear can run again"
                     .into(),
             ));
         }

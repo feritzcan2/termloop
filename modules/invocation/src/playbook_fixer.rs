@@ -162,6 +162,7 @@ pub fn playbook_fixer_headless(
             review_feedback: context.task.review_feedback.as_ref(),
             team_agent,
             job: context.job.as_ref(),
+            sections: Vec::new(),
             command_timeout_seconds: environment.command_timeout_seconds,
             label: "Task Playbook fix",
         },
@@ -189,6 +190,8 @@ pub(super) struct ChangePrompt<'a> {
     pub(super) review_feedback: Option<&'a PlaybookReviewFeedback>,
     pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
     pub(super) job: Option<&'a termloop_domain::PlaybookStepFixerJob>,
+    /// What only this launch says, after everything else, in this order.
+    pub(super) sections: Vec<(&'static PromptTemplate, Vec<(&'static str, String)>)>,
     pub(super) command_timeout_seconds: u32,
     pub(super) label: &'static str,
 }
@@ -255,6 +258,21 @@ pub(super) fn unattended_change_launch(
         delivered.push_str("\n\n");
         delivered.push_str(bind_ordered(template.body(), &values)?.trim());
         bindings.extend(values.map(|(name, value)| (name.to_owned(), value.to_owned())));
+        source.push_str(&format!(" + resources/prompts/{}.md", template.id));
+    }
+    for (template, values) in prompt.sections {
+        assistant::validate_template_asset(template)?;
+        let borrowed = values
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        delivered.push_str("\n\n");
+        delivered.push_str(bind_ordered(template.body(), &borrowed)?.trim());
+        bindings.extend(
+            values
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value)),
+        );
         source.push_str(&format!(" + resources/prompts/{}.md", template.id));
     }
     let mut resolved = playbook_evaluation::resolve_headless_manifest(

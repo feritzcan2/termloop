@@ -764,6 +764,8 @@ fn a_failed_refresh_and_a_jira_source_touch_no_landing() {
             watched: None,
             changes: None,
             releases: None,
+            opened: Vec::new(),
+            opened_failure: None,
         },
         95,
     );
@@ -958,4 +960,68 @@ fn a_landing_failure_is_visible_keeps_what_was_learned_and_clears_on_a_clean_pas
             .failure,
         None
     );
+}
+
+#[test]
+fn a_pull_request_of_a_workflow_is_followed_until_it_merged() {
+    use PlaybookActionPullRequestState::{ClosedUnmerged, Merged, Open};
+    let opened = |number, state| PlaybookActionPullRequest {
+        repository: "acme/widgets".into(),
+        number,
+        base_branch: "development".into(),
+        state,
+        shared: false,
+        merge_commit: None,
+        merged_at_epoch_ms: None,
+    };
+    let host = FakeHost {
+        followed: vec![
+            (
+                9,
+                FollowedPullRequestState::Merged(merged(9, "development", "fix", 'a', 'm', 50)),
+            ),
+            (10, FollowedPullRequestState::ClosedUnmerged),
+            (11, FollowedPullRequestState::Unknown),
+        ],
+        ..FakeHost::default()
+    };
+    let known = [
+        opened(9, Open),
+        opened(10, Open),
+        opened(11, Open),
+        opened(12, Open),
+        opened(13, ClosedUnmerged),
+        opened(14, ClosedUnmerged),
+        PlaybookActionPullRequest {
+            repository: "acme/elsewhere".into(),
+            ..opened(15, Open)
+        },
+    ];
+    let see = |host: &FakeHost, known: &[PlaybookActionPullRequest]| {
+        observe_opened(
+            host,
+            &repository(),
+            &branches(&["development"]),
+            known,
+            &HashSet::from([12, 13]),
+            0,
+        )
+    };
+    let seen = see(&host, &known).unwrap();
+    assert_eq!(
+        seen.iter()
+            .map(|seen| (seen.number, seen.state))
+            .collect::<Vec<_>>(),
+        [(13, Open), (9, Merged), (10, ClosedUnmerged)]
+    );
+    assert_eq!(seen[1].merge_commit, Some(oid('m')));
+    assert_eq!(*host.merge_calls.borrow(), [vec![9, 10, 11]]);
+    // With nothing to ask, nothing is asked.
+    assert!(see(&host, &known[3..4]).unwrap().is_empty());
+    assert_eq!(host.merge_calls.borrow().len(), 1);
+    let failing = FakeHost {
+        merges_failure: Some(ProviderFailure::ProviderUnavailable),
+        ..FakeHost::default()
+    };
+    assert!(see(&failing, &known).is_err());
 }

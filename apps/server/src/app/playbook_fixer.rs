@@ -64,6 +64,16 @@ pub(super) async fn submit(
     params: PlaybookChangeSubmitParams,
     state: &AppState,
 ) -> Result<Value, CoreError> {
+    // This run was never asked for a cause, and a finding is no change.
+    if params
+        .outcome
+        .as_deref()
+        .is_some_and(|said| said != "change")
+    {
+        return Err(CoreError::ChangeSubmissionRefused(
+            termloop_core::ChangeSubmissionRefusal::OutcomeNotAsked,
+        ));
+    }
     let submission = state
         .core
         .lock()

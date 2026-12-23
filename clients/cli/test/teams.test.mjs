@@ -413,7 +413,7 @@ test("playbook show and apply carry a step's actions", async () => {
     { ...merged, onYesActions: text("é".repeat(1025)), onNoActions: [...text("a"), ...text("b")] },
   ] }).join("\n");
   assert.match(problems, /step 1 .*: onYesActions\.text can only fill in/);
-  assert.match(problems, /step 1 .*: onNoActions\.kind must be "comment" or "agent"; a fix is the step's fixerTeamAgentId/);
+  assert.match(problems, /step 1 .*: onNoActions\.kind must be "comment", "agent" or "pullRequest"; a fix is the step's fixerTeamAgentId/);
   assert.match(problems, /step 2 .*: onYesActions\.text must be 1-2048 bytes/);
   assert.match(problems, /step 2 .*: onNoActions: only one comment/);
 
@@ -436,6 +436,28 @@ test("playbook show and apply carry an agent action", async () => {
   const playbook = { ...acting, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
   const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
   assert.match(shown.human, /, comments on yes, on yes an agent does "Tell Dana" outside TermLoop with mcp__chat__send_message\n/);
+});
+
+test("playbook show, apply and runtime carry a pull request a step opens", async () => {
+  const [review] = EXAMPLE_PLAYBOOK.milestones;
+  const fix = { kind: "pullRequest", name: "Opens a fix", teamAgentId: "writer", instructions: "Fix it.", waits: true };
+  const opening = { ...EXAMPLE_PLAYBOOK, milestones: [{ ...review, onNoActions: [fix] }] };
+  assert.deepEqual(playbookProblems(opening), []);
+  const problems = playbookProblems({ ...opening, milestones: [{ ...review, onYesActions: [fix, fix], onNoActions: [{ kind: "pullRequest", name: "x", instructions: "x" }] }] }).join("\n");
+  assert.match(problems, /onYesActions: only one pull request per answer/);
+  assert.match(problems, /onNoActions\.teamAgentId must name/);
+  assert.match(problems, /onNoActions\.waits must be true/);
+  const playbook = { ...opening, projectId: PROJECT, revision: 1, updatedAtEpochMs: 1 };
+  const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);
+  assert.match(shown.human, /, on no Team agent writer does "Opens a fix" and TermLoop opens a pull request with it, which the change waits for\n/);
+  const runtime = {
+    activePipelineName: "P", doneTaskIds: [], evaluations: [], pullRequestNeeds: ["runEnvironment"],
+    steps: [{ milestoneId: review.id, waitingTaskIds: ["t1"], progress: [] }],
+    actionRuns: [{ taskId: "t1", milestoneId: review.id, milestoneTitle: "R", kind: "pullRequest", answer: "no", name: "Opens a fix", headCommit: "a".repeat(40), state: "done", createdAtEpochMs: 1, waits: true, holds: true, pullRequest: { number: 9, url: "https://github.com/acme/widgets/pull/9", baseBranch: "main", state: "open", shared: false } }],
+  };
+  const told = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 }, "playbook.runtime": runtime, "task.list": { items: [] } }), parseTeamsArgs("playbook-runtime", ["--project", PROJECT]), noFile);
+  assert.match(told.human, /Opens a fix: #9 to main, open; the change waits for it/);
+  assert.match(told.human, /this Project lacks: a run environment that is turned on/);
 });
 
 test("playbook show, apply and runtime know a step's exits", async () => {

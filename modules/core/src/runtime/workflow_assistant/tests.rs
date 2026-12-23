@@ -608,6 +608,142 @@ fn a_team_agent_with_outside_tools_is_proposed_only_with_allowed_ones_and_applie
     assert!(agent(&mut talk).unwrap().get("outsideTools").is_none());
 }
 
+/// A step that waits for the change on `main`, one that is asked about it
+/// there, and an agent that may write. `actions` go on the second step.
+fn after_the_merge(talk: &Talk, actions: Value) -> Value {
+    let mut steps = talk.kept_steps();
+    let mut asked = json!({
+        "id": "works", "title": "It works on main", "teamAgentId": "pr-reviewer",
+        "completeWhen": "The change works on main.",
+    });
+    for (field, value) in actions.as_object().unwrap() {
+        asked[field] = value.clone();
+    }
+    steps.extend([
+        json!({
+            "id": "landed", "title": "On main",
+            "deterministicCheck": {"kind": "changeReachedBranch", "baseBranch": "main"},
+        }),
+        asked,
+    ]);
+    json!({
+        "title": "Open a pull request",
+        "workflow": {"steps": steps},
+        "teamAgents": [{
+            "id": "writer", "name": "Writer", "description": "Writes",
+            "instructions": "Small diffs.", "provider": "claude", "permission": "write",
+        }],
+    })
+}
+
+#[test]
+fn a_pull_request_is_proposed_for_any_answer_and_any_purpose() {
+    let fix = json!({"onNoActions": [{
+        "kind": "pullRequest", "jobId": "open-a-fix-pull-request",
+        "teamAgentId": "writer", "waits": true,
+    }]});
+    let docs = json!({"onYesActions": [{
+        "kind": "pullRequest", "name": "Writes the documentation",
+        "instructions": "Describe what this change does for its users.",
+        "teamAgentId": "writer", "waits": false,
+    }]});
+    let follow_up = json!({
+        "onYesActions": [{
+            "kind": "pullRequest", "name": "Updates the examples",
+            "instructions": "Bring the examples up to date.",
+            "teamAgentId": "writer", "waits": true,
+        }],
+        "onNoActions": [{
+            "kind": "pullRequest", "name": "Notes what is open",
+            "instructions": "Add it to the known problems.",
+            "teamAgentId": "writer", "waits": false,
+        }],
+        "onNo": {"kind": "stop"},
+    });
+    for (actions, field, name, waits) in [
+        (fix, "onNoActions", "Open a fix pull request", true),
+        (docs, "onYesActions", "Writes the documentation", false),
+        (follow_up, "onYesActions", "Updates the examples", true),
+    ] {
+        let mut talk = Talk::asked("Open a pull request for that");
+        assert_eq!(
+            talk.read()["pullRequestNeeds"],
+            json!(["runEnvironment", "githubConnection"])
+        );
+        let proposal = after_the_merge(&talk, actions);
+        let answer = talk.propose(proposal);
+        assert_eq!(answer["status"], "delivered", "{name}: {answer}");
+        let view = talk.view();
+        let told = view["proposal"]["attention"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["kind"] == "opensPullRequest")
+            .unwrap()
+            .clone();
+        assert_eq!(told["actionName"], name);
+        assert_eq!(told["teamAgentName"], "Writer");
+        assert_eq!(told["waits"], waits);
+        assert_eq!(told["needs"], json!(["runEnvironment", "githubConnection"]));
+        assert!(!told["instructions"].as_str().unwrap().is_empty());
+        // Who only reads sees that it happens, not what an admin wrote.
+        let reading = crate::without_outside_instructions("workflowAssistant.get", view);
+        assert!(
+            reading["proposal"]["attention"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row.get("instructions").is_none())
+        );
+        assert_eq!(talk.decide("apply")["accepted"], true);
+        let playbook = talk.playbook();
+        let step = playbook["milestones"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["id"] == "works")
+            .unwrap();
+        assert_eq!(step[field][0]["kind"], "pullRequest");
+        assert_eq!(step[field][0]["name"], name);
+        assert_eq!(step[field][0]["waits"], waits);
+    }
+}
+
+#[test]
+fn an_incomplete_or_impossible_pull_request_is_refused_in_words() {
+    let whole = json!({
+        "kind": "pullRequest", "jobId": "open-a-fix-pull-request",
+        "teamAgentId": "writer", "waits": true,
+    });
+    let without = |field: &str| {
+        let mut action = whole.clone();
+        action.as_object_mut().unwrap().remove(field);
+        json!({"onNoActions": [action]})
+    };
+    let mut judge = whole.clone();
+    judge["teamAgentId"] = json!("pr-reviewer");
+    for (actions, reason) in [
+        (without("waits"), "needs waits"),
+        (without("teamAgentId"), "needs a teamAgentId"),
+        (without("jobId"), "needs the jobId"),
+        (json!({"onNoActions": [judge]}), "may not write code"),
+        (
+            json!({"onNoActions": [whole], "onNo": {"kind": "stop"}}),
+            "keeps it at the step",
+        ),
+    ] {
+        let mut talk = Talk::asked("Fix it when it breaks");
+        talk.read();
+        let proposal = after_the_merge(&talk, actions);
+        let refused = talk.propose(proposal);
+        assert_eq!(refused["status"], "refused", "{reason}");
+        assert!(
+            refused["reason"].as_str().unwrap().contains(reason),
+            "{reason}: {refused}"
+        );
+    }
+}
+
 #[test]
 fn a_proposal_can_change_the_jobs_and_use_one_it_adds() {
     let mut talk = Talk::asked("Do it");

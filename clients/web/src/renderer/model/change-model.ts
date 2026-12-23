@@ -15,7 +15,7 @@ import type {
   TeamAgentDto,
 } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
-import { stepActionRuns, type ActionRunView } from "./action-model.js";
+import { heldForPerson, openedFor, stepActionRuns, type ActionRunView, type OpenedFor, type OpenedPullRequest } from "./action-model.js";
 import { changeFix, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
@@ -150,6 +150,12 @@ export type ChangeView = Readonly<{
   stop: StopView | null;
   /** The agent that fixes, or fixed, the pull request at any step. */
   fix: ChangeFixView | null;
+  /** Pull requests its steps opened, the newest first. */
+  opened: readonly OpenedPullRequest[];
+  /** The changes it was opened for, when a workflow opened it. */
+  openedFor: readonly OpenedFor[];
+  /** Every change needs a pull request of its own to the next branch. */
+  perChange: boolean;
   /** Fixes pushed at steps that have since left the Playbook. */
   removedStepFixes: readonly FixerRunView[];
   /** Where the change has landed, in order of arrival. Empty when the server
@@ -471,6 +477,7 @@ export function changeView(
   const awaited = currentMilestone && awaitedBranch(currentMilestone);
   const takenBack = awaited ? decidingPullRequest(later, awaited) : null;
   const landings = landingViews(task.pull_request_landings, candidate?.number ?? null, later.map((pull) => pull.number));
+  const held = heldForPerson(task.id, snapshot);
   const manualMove = snapshot.runtime?.lastManualMoves?.find((move) => move.taskId === task.id);
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"
@@ -501,6 +508,7 @@ export function changeView(
     sinceEpochMs,
     attention: closedUnmerged && !closed ? CLOSED_UNMERGED_ATTENTION
       : stop && !closed ? { kind: "stopped", label: `Stopped at ${stop.stepTitle}` }
+      : held ? held.person ? { kind: "blocked", label: `"${held.name}" did not get merged. A person decides how this change goes on` } : null
       : currentMilestone ? attentionFor(currentMilestone, currentProgress, evaluation)
         ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
       : null,
@@ -509,6 +517,9 @@ export function changeView(
     route: changeRoute(route, path, milestones),
     stop,
     fix: changeFix(task.id, snapshot),
+    opened: steps.flatMap((step) => step.actions.flatMap((run) => run.pullRequest ? [run.pullRequest] : [])),
+    openedFor: openedFor(task.id, snapshot),
+    perChange: snapshot.playbook?.changePath === "pullRequestPerChange",
     removedStepFixes: removedStepFixes(milestones, task.id, snapshot, repository),
     landings,
     furthestBranch: landings.at(-1)?.branch ?? null,

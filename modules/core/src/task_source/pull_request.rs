@@ -13,9 +13,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use termloop_domain::{
-    GITHUB_PULL_REQUEST_SITE_BASE_URL, IssueLink, IssueLinkProvider, PlaybookChangePath,
-    TaskBranchBinding, TaskRecord, TaskSourceBranchNaming, TaskSourceProvider, TaskSourceScope,
-    github_pull_request_repository,
+    GITHUB_PULL_REQUEST_SITE_BASE_URL, IssueLink, IssueLinkProvider, PlaybookActionPullRequest,
+    PlaybookChangePath, TaskBranchBinding, TaskRecord, TaskSourceBranchNaming, TaskSourceProvider,
+    TaskSourceScope, github_pull_request_repository,
 };
 use termloop_gitio::{GitRefName, GitRunner};
 use termloop_providers::{
@@ -29,6 +29,7 @@ use super::change_pull_requests::{
 };
 use super::pull_request_landing::{
     FollowedTaskChange, PullRequestLandingObservation, is_carrier_branch, observe_landings,
+    observe_opened,
 };
 use super::pull_request_watch::{PullRequestWatchObservation, observe_watched};
 use super::{
@@ -62,6 +63,8 @@ pub struct TaskSourcePullRequestRefresh {
     pub(super) watched: Vec<FollowedTaskChange>,
     /// The pull requests this server itself opened.
     own: Vec<OwnPullRequest>,
+    /// Those a workflow opened that had not merged yet.
+    opened: Vec<PlaybookActionPullRequest>,
     /// Set when each change has a pull request of its own per branch.
     changes: Option<ChangeMatchPlan>,
     /// Set when release pull requests carry the changes.
@@ -126,6 +129,10 @@ pub struct TaskSourceObservation {
     /// The open release pull requests; `None` when the Project has none by
     /// its own word.
     pub releases: Option<ReleasePullRequestObservation>,
+    /// The pull requests a workflow opened that stand differently now.
+    pub opened: Vec<PlaybookActionPullRequest>,
+    /// Why some of them were not looked at. Asked again on the next refresh.
+    pub opened_failure: Option<TaskSourceFailure>,
 }
 
 /// Pull-request facts a candidate carries beyond the provider-neutral shape.
@@ -156,6 +163,8 @@ impl TaskSourceRefreshOutcome {
                 watched: None,
                 changes: None,
                 releases: None,
+                opened: Vec::new(),
+                opened_failure: None,
             }),
             Self::Observed(observation) => Ok(*observation),
             Self::Failure {
@@ -241,6 +250,17 @@ impl TaskSourcePullRequestRefresh {
                 &open_numbers,
                 rotation,
             ));
+        }
+        match observe_opened(
+            github,
+            &repository,
+            &self.tracked_branches,
+            &self.opened,
+            &open_numbers,
+            rotation,
+        ) {
+            Ok(opened) => observation.opened = opened,
+            Err(failure) => observation.opened_failure = Some(provider_failure(failure)),
         }
         let listed_all = !observation.truncated;
         observation.watched = observe_watched(
@@ -386,6 +406,8 @@ pub(super) fn pull_request_candidates(
         watched: None,
         changes: None,
         releases: None,
+        opened: Vec::new(),
+        opened_failure: None,
     }
 }
 
@@ -662,6 +684,7 @@ impl CoreRuntime {
                     watched: self.watched_task_changes(&followed),
                     followed,
                     own: self.own_pull_requests(&source.project_id),
+                    opened: self.followed_workflow_pull_requests(&source.project_id),
                     changes: self.change_match_plan(source),
                     releases: (self.change_path_of(&source.project_id)
                         == Some(PlaybookChangePath::ReleasePullRequest))

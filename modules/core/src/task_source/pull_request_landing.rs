@@ -25,8 +25,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use termloop_domain::{
-    IssueLinkProvider, PullRequestCarrierDecision, TaskLanding, TaskSourceConfiguration,
-    TaskSourceProvider, github_pull_request_repository, valid_commit_oid,
+    IssueLinkProvider, PlaybookActionPullRequest, PlaybookActionPullRequestState,
+    PullRequestCarrierDecision, TaskLanding, TaskSourceConfiguration, TaskSourceProvider,
+    github_pull_request_repository, valid_commit_oid,
 };
 use termloop_providers::{
     CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
@@ -285,6 +286,66 @@ pub(crate) fn observe_landings(
         }
     }
     observation
+}
+
+/// Which of the pull requests a workflow `opened` stand differently now. One
+/// that was closed is looked at again only when it is listed as open.
+/// Blocking: asks the host. Never call under the core lock.
+pub(super) fn observe_opened(
+    host: &dyn PullRequestLandingHost,
+    repository: &GitHubRepository,
+    tracked_branches: &[String],
+    opened: &[PlaybookActionPullRequest],
+    open_numbers: &HashSet<u64>,
+    rotation: usize,
+) -> Result<Vec<PlaybookActionPullRequest>, ProviderFailure> {
+    use PlaybookActionPullRequestState::{ClosedUnmerged, Merged, Open};
+    let slug = format!("{}/{}", repository.owner, repository.name);
+    let opened = opened
+        .iter()
+        .filter(|known| known.repository.eq_ignore_ascii_case(&slug))
+        .collect::<Vec<_>>();
+    let mut changed = opened
+        .iter()
+        .filter(|known| known.state == ClosedUnmerged && open_numbers.contains(&known.number))
+        .map(|known| PlaybookActionPullRequest {
+            state: Open,
+            ..(*known).clone()
+        })
+        .collect::<Vec<_>>();
+    let mut gone = opened
+        .iter()
+        .filter(|known| known.state == Open && !open_numbers.contains(&known.number))
+        .map(|known| known.number)
+        .collect::<Vec<_>>();
+    if gone.len() > MAX_FOLLOWED_PULL_REQUESTS {
+        let start = rotation % gone.len();
+        gone.rotate_left(start);
+        gone.truncate(MAX_FOLLOWED_PULL_REQUESTS);
+    }
+    if gone.is_empty() {
+        return Ok(changed);
+    }
+    for (number, state) in host.merges(repository, tracked_branches, &gone)?.followed {
+        let Some(known) = opened.iter().find(|known| known.number == number) else {
+            continue;
+        };
+        match state {
+            FollowedPullRequestState::Merged(merged) => changed.push(PlaybookActionPullRequest {
+                state: Merged,
+                base_branch: merged.base_branch,
+                merge_commit: Some(merged.merge_commit_oid),
+                merged_at_epoch_ms: Some(merged.merged_at_epoch_ms),
+                ..(*known).clone()
+            }),
+            FollowedPullRequestState::ClosedUnmerged => changed.push(PlaybookActionPullRequest {
+                state: ClosedUnmerged,
+                ..(*known).clone()
+            }),
+            FollowedPullRequestState::Open | FollowedPullRequestState::Unknown => {}
+        }
+    }
+    Ok(changed)
 }
 
 /// The pull requests asked about by number: every followed one that has not
