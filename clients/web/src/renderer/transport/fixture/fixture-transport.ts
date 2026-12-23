@@ -4,12 +4,14 @@ import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
 import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
+import { switchDeveloper } from "./fixture-developers.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureTeam, fixtureTeamAgents } from "./fixture-team.js";
 import { fixtureWorkflow, type FixtureWorkflowOptions } from "./fixture-workflow.js";
+import type { DevelopersPort } from "../../state/developers.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
@@ -22,7 +24,7 @@ import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixtu
     - `stale`: data arrives, then the source drops (stale banner).
     - `loading`: never delivers a snapshot.
     - `admin`: the demo data, signed in as a full-scope device that can
-      decide by hand, add Projects, change settings and ask the assistant; all apply in memory.
+      decide by hand, add Projects, change settings, turn developers on and off, and ask the assistant; all apply in memory.
     - `viewer`: the demo data, signed in as a read-only device. */
 export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
 
@@ -109,6 +111,17 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     },
   };
 
+  const developers: DevelopersPort = {
+    setEnabled: async (projectId, login, enabled) => {
+      await new Promise((resolve) => setTimer(() => resolve(null), latencyMs));
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      const next = project && switchDeveloper(project, login, enabled);
+      if (!next?.developers) return { ok: false, message: "The server does not know this developer any more." };
+      putProject(next);
+      return { ok: true, value: next.developers };
+    },
+  };
+
   const team = fixtureTeam({
     admin: scenario === "admin",
     now,
@@ -127,7 +140,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const work = fixtureAgentWork(scenario === "admin", (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
 
   return {
-    ...(scenario === "admin" ? { decide, setup, settings } : {}),
+    ...(scenario === "admin" ? { decide, setup, settings, developers } : {}),
     ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), work, workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;

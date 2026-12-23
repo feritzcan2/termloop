@@ -5,6 +5,7 @@ import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
+import type { DevelopersPort } from "../state/developers.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
@@ -22,6 +23,8 @@ export type ProjectionSource = Readonly<{
   setup?: ProjectSetupPort | undefined;
   /** Changes Project settings; absent when the source cannot. */
   settings?: ProjectSettingsPort | undefined;
+  /** Turns developers on and off; absent when the source cannot. */
+  developers?: DevelopersPort | undefined;
   /** Reads and changes run environments; absent when the source cannot. */
   runEnvironment?: RunEnvironmentPort | undefined;
   /** Lists every agent's runs; absent when the source cannot. */

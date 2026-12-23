@@ -4,6 +4,7 @@ import type { Standing } from "./change-lines.js";
 import { awaitedBranch, projectChanges, type Attention, type ChangeView } from "./change-model.js";
 import { laterBranch, ticketKey, type ChangePath } from "./change-path.js";
 import { WAITS_ALONE } from "./fixer-model.js";
+import { OFF_WORDS } from "./off-change.js";
 import { decidingPullRequest } from "./later-pull-request.js";
 
 /** One change at a step it stands at. */
@@ -117,17 +118,17 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
   let astray = 0;
   const needing = new Set<string>();
   for (const change of changes) for (const stands of change.standings) {
-    if (stands.index < 0) { astray += 1; needing.add(change.taskId); continue; }
+    if (stands.index < 0) { if (change.off) continue; astray += 1; needing.add(change.taskId); continue; }
     const list = at.get(stands.milestoneId) ?? [];
     const later = laterBranch(steps[stands.index]!, path);
     const pr = change.pullRequest;
     // A pull request that was closed needs a person wherever it stands.
-    const told = standing(change, change.closedUnmerged && change.attention ? { ...stands, attention: change.attention } : stands, project, later, now);
+    const told = change.off ? { text: OFF_WORDS, tone: "idle" as const } : standing(change, change.closedUnmerged && change.attention ? { ...stands, attention: change.attention } : stands, project, later, now);
     if (told.tone === "needs") needing.add(change.taskId);
     list.push({
       taskId: change.taskId, label: labelOf(change), title: change.title, ...told,
       // Work a later pull request misses is for a person to look at.
-      no: stands.verdict === "blocked" && later === null,
+      no: !change.off && stands.verdict === "blocked" && later === null,
       pull: pr?.url ? { number: pr.number, url: pr.url } : null,
       reason: change.steps[stands.index]?.evidence ?? "",
     });
@@ -147,13 +148,13 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
     releases.set(branch, [...releases.get(branch) ?? [], { number, title, url, draft, complete, carries, unlisted: release.taskIds.length - carries.length }]);
   }
   // One matters until a person has seen its possible changes through.
-  const moving = new Map(changes.filter((change) => change.position.kind !== "done").map((change) => [change.taskId, change]));
+  const moving = new Map(changes.filter((change) => !change.off && change.position.kind !== "done").map((change) => [change.taskId, change]));
   const unmatched = path.unmatched.flatMap(({ number, url, ownTaskId, taskIds }): FlowUnmatched[] => {
     const possible = taskIds.flatMap((taskId) => { const change = moving.get(taskId); return change ? [{ taskId, label: labelOf(change), title: change.title }] : []; });
     return possible.length && (ownTaskId === null || moving.get(ownTaskId)?.closedUnmerged === false) ? [{ number, url, ownTaskId, changes: possible }] : [];
   });
   return {
-    at, releases, astray, unmatched, moving: changes.filter((change) => change.standings.length).length, needs: needing.size,
-    done: changes.filter((change) => change.position.kind === "done").length,
+    at, releases, astray, unmatched, moving: changes.filter((change) => !change.off && change.standings.length).length, needs: needing.size,
+    done: changes.filter((change) => !change.off && change.position.kind === "done").length,
   };
 }

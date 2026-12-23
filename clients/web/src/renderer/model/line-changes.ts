@@ -1,5 +1,6 @@
 import type { ActionRunView } from "./action-model.js";
 import type { ChangeView } from "./change-model.js";
+import { OFF_WORDS } from "./off-change.js";
 import type { ChangeLine, Standing } from "./change-lines.js";
 import type { ChangePath } from "./change-path.js";
 import { changeLabel } from "./flow-changes.js";
@@ -10,7 +11,7 @@ import { firstStep } from "./workflow-lines.js";
     missing; `fixing` is a no that an agent works on. */
 export type StepCounts = Readonly<{ passed: number; no: number; needs: number; unchecked: number; fixing: number; waiting: number; checking: number; /** Merged although it said no. */ merged: number; /** The service all of `unchecked` miss, when it is one. */ noAccessTo?: string }>;
 /** `reached`: how many changes the line has started for. */
-export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
+export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** The same for changes whose developer is off, which nothing else counts. */ off: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
 
 export function actionKey(stepId: string, { kind, answer }: Pick<ActionRunView, "kind" | "answer">): string {
   return `${stepId}:${answer}:${kind}`;
@@ -64,9 +65,13 @@ function countedAt(change: ChangeView): readonly CountedAt[] {
   ];
 }
 
-export function lineCounts(changes: readonly ChangeView[]): LineCounts {
+export function lineCounts(all: readonly ChangeView[]): LineCounts {
+  const changes = all.filter((change) => !change.off);
   const steps = new Map<string, StepCounts>();
   const reached: number[] = [];
+  const off: number[] = [];
+  const reach = (counts: number[], change: ChangeView) => change.lines.forEach((line, at) => { counts[at] = (counts[at] ?? 0) + Number(line.state !== "notStarted"); });
+  for (const change of all) reach(change.off ? off : reached, change);
   const missing = new Map<string, Set<string | null>>();
   for (const change of changes) {
     for (const { stepId, as, noAccessTo } of countedAt(change)) {
@@ -74,10 +79,9 @@ export function lineCounts(changes: readonly ChangeView[]): LineCounts {
       steps.set(stepId, { ...known, [as]: known[as] + 1 });
       if (as === "unchecked") missing.set(stepId, (missing.get(stepId) ?? new Set()).add(noAccessTo));
     }
-    change.lines.forEach((line, at) => { reached[at] = (reached[at] ?? 0) + Number(line.state !== "notStarted"); });
   }
   for (const [id, [service, ...others]] of missing) if (service && !others.length) steps.set(id, { ...steps.get(id)!, noAccessTo: service });
-  return { steps, reached, actions: actionCounts(changes) };
+  return { steps, reached, off, actions: actionCounts(changes) };
 }
 
 /** `ask`: a person has to do something. `run`: it runs now. */
@@ -103,7 +107,7 @@ export function countedParts(counts: StepCounts = NONE): readonly CountedPart[] 
 export type CountedChange = Readonly<{ taskId: string; name: string; reason: string; pull: Readonly<{ number: number; url: string }> | null }>;
 
 export function changesCounted(changes: readonly ChangeView[], stepId: string, key: Counted, path: Pick<ChangePath, "kind">): readonly CountedChange[] {
-  return changes.filter((change) => countedAt(change).some((at) => at.stepId === stepId && at.as === key)).map((change) => {
+  return changes.filter((change) => !change.off && countedAt(change).some((at) => at.stepId === stepId && at.as === key)).map((change) => {
     const step = change.steps.find((value) => value.milestoneId === stepId);
     const pr = change.pullRequest;
     return { taskId: change.taskId, name: namedChange(changeLabel(change, path), change.title), reason: step?.decisionReason || step?.evidence || "", pull: pr?.url ? { number: pr.number, url: pr.url } : null };
@@ -132,6 +136,7 @@ export function changeAnswer(change: ChangeView, stepId: string, standing: strin
   const reason = step.decisionReason || step.evidence;
   const now = told(standing);
   const says = (...parts: AnswerPart[]): CardAnswer => ({ parts, reason, yes: false });
+  if (stands && change.off) return says({ text: stands.verdict === "evaluating" ? "Checking now" : stands.stopped || stands.verdict === "blocked" ? "No" : "Stands here" });
   if (stands) switch (standsAs(stands)) {
     case "no": return says({ text: `No, ${inside(now ?? "Needs you")}`, tone: "no" });
     case "fixing": return says({ text: "No" }, { text: inside(now ?? "Being fixed"), ...stands.fixing ? { tone: "run" as const } : {} });
@@ -154,7 +159,7 @@ const inside = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 export function lineNote(change: ChangeView, at: ChangeLine, standing: string | undefined): AnswerPart | null {
   const { line, state, index } = at;
   const asks = at.needs ? { tone: "ask" as const } : {};
-  if (state === "notStarted" || line.start !== null && index === line.first) return { text: told(standing) ?? (at.needs ? at.word : "Has not happened yet"), ...asks };
+  if (state === "notStarted" || line.start !== null && index === line.first) return { text: (change.off ? null : told(standing)) ?? (at.needs ? at.word : "Has not happened yet"), ...asks };
   if (state === "notFollowed") return { text: at.word };
   if (state === "done") return firstStep(line) < line.end && change.steps[line.end - 1]?.state === "passed" ? null : { text: at.word };
   // It stands at a step that is not in the workflow any more.
@@ -165,6 +170,7 @@ export function lineNote(change: ChangeView, at: ChangeLine, standing: string | 
     it is out of the ordinary. */
 export function changeNote(change: ChangeView): string | null {
   if (change.closed) return "This change is closed.";
+  if (change.off) return `${OFF_WORDS}. Nothing new starts for this change.`;
   if (change.closedUnmerged) return "Its pull request was closed without merging.";
   if (!change.independent) return null;
   const at = change.lines.findIndex((line) => line.tone === "blocked" || line.state === "stopped");

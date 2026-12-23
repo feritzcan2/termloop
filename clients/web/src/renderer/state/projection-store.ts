@@ -2,6 +2,7 @@ import type { TeamsTransport, TeamsTransportEvent } from "../transport/teams-tra
 import type { DecisionOutcome, IdentityState, PositionDecision } from "./decision.js";
 import type { GitHubAppPort } from "./github-app.js";
 import type { ProjectSettingsPort } from "./project-settings.js";
+import type { DevelopersPort } from "./developers.js";
 import type { ProjectSetupPort } from "./project-setup.js";
 import type { AgentWorkPort } from "./agent-work.js";
 import type { RunsPort } from "./runs.js";
@@ -77,6 +78,9 @@ export class ProjectionStore {
   /** Present only when the transport can change Project settings at all. */
   readonly settings: ProjectSettingsPort | undefined;
 
+  /** Present only when the transport can turn developers on and off at all. */
+  readonly developers: DevelopersPort | undefined;
+
   /** Present only when the transport serves run environments. */
   readonly runEnvironment: RunEnvironmentPort | undefined;
 
@@ -100,6 +104,7 @@ export class ProjectionStore {
     this.decide = decide ? (decision) => decide(decision) : undefined;
     this.setup = transport.setup;
     this.settings = transport.settings;
+    this.developers = transport.developers;
     this.runEnvironment = transport.runEnvironment;
     this.runs = transport.runs;
     this.work = transport.work;

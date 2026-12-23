@@ -5,6 +5,7 @@ import { cleanLine } from "../model/untrusted.js";
 import { isTeamRoute, routeHref, type Route, type TeamRoute } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
+import { DevelopersView, type DeveloperControls } from "./Developers.js";
 import { NewWorkView, type AgentWorkAccess } from "./AgentWork.js";
 import { BoardView } from "./Board.js";
 import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
@@ -57,7 +58,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref({ view: "runs", filter: {} });
       else if (route.view === "addProject" || route.view === "github" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "workflow" && route.taskId) window.location.hash = workflowPlace(route);
-      else if (route.view === "change" || route.view === "projectSettings" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
@@ -73,7 +74,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} terminals={props.terminals ?? null} />
       </main>
     </div></Shell>
   </>;
@@ -115,6 +116,12 @@ export function settingsControlsFor(source: ProjectionSource, state: ProjectionS
   return { port: source.settings, connected: state.phase === "live" };
 }
 
+/** Developers are turned on and off on the same terms as decisions. */
+export function developerControlsFor(source: ProjectionSource, state: ProjectionState): DeveloperControls | null {
+  if (!source.developers || state.identity.kind !== "reported" || state.identity.identity.scope !== "full") return null;
+  return { port: source.developers, connected: state.phase === "live" };
+}
+
 /** What the agent and server pages may do: anyone reads, only a connection the server
     reported as full scope edits. */
 export function teamAccessFor(source: ProjectionSource, state: ProjectionState): TeamAccess {
@@ -125,7 +132,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -150,10 +157,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
   if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
   if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -166,6 +173,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
+  if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
@@ -176,7 +184,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   const { port, admin, connected } = props.team;
-  const actAgain = port && admin && connected ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
-  const unmatched = flowChanges(project, changePathOf(project), now)?.unmatched.filter((pull) => pull.ownTaskId === change.taskId || pull.changes.some((value) => value.taskId === change.taskId));
-  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} decide={props.decide} terminals={props.terminals} onActAgain={actAgain} />;
+  const actAgain = port && admin && connected && !change.off ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
+  const unmatched = change.off ? undefined : flowChanges(project, changePathOf(project), now)?.unmatched.filter((pull) => pull.ownTaskId === change.taskId || pull.changes.some((value) => value.taskId === change.taskId));
+  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} admin={admin} decide={props.decide} terminals={props.terminals} onActAgain={actAgain} />;
 }

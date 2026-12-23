@@ -1,5 +1,6 @@
 import {
   TermLoopControlError,
+  type DeveloperListResult,
   type ParamsFor,
   type PlaybookDto,
   type PlaybookRuntimeResult,
@@ -24,6 +25,7 @@ export const DASHBOARD_METHODS = [
   "playbook.runtime",
   "taskSource.list",
   "taskSource.candidateList",
+  "developer.list",
   "session.list",
   "teamAgent.list",
   "control.subscribe",
@@ -109,6 +111,16 @@ async function loadPullRequests(reads: DashboardReads, unavailable: Unavailable,
   return { sources, candidates: candidateLists.flatMap((list) => list?.pullRequestCandidates ?? []) };
 }
 
+/** Read only where a source follows just the developers that are on. A server
+    without the list works for everyone. */
+async function loadDevelopers(reads: DashboardReads, unavailable: Unavailable, projectId: string, sources: readonly TaskSourcePullRequestDto[]): Promise<DeveloperListResult | null> {
+  if (!sources.some((source) => source.onlyEnabledDevelopers)) return null;
+  return part(unavailable, "developer.list", projectId, () => reads.call("developer.list", { projectId }).catch((error: unknown) => {
+    if (error instanceof TermLoopControlError && error.code === "methodNotFound") return null;
+    throw error;
+  }), null);
+}
+
 async function loadProject(reads: DashboardReads, unavailable: Unavailable, project: ProjectDto, sessions: readonly SessionDto[] | null): Promise<TeamsProjectSnapshot> {
   const projectId = project.id;
   const [playbook, runtime, tasks, pullRequests] = await Promise.all([
@@ -117,6 +129,7 @@ async function loadProject(reads: DashboardReads, unavailable: Unavailable, proj
     part<TaskDto[]>(unavailable, "task.list", projectId, () => loadTasks(reads, projectId), []),
     loadPullRequests(reads, unavailable, projectId),
   ]);
+  const developers = await loadDevelopers(reads, unavailable, projectId, pullRequests.sources);
   // `changeFacts.headOid` has no daemon source yet; it stays absent and the
   // views fall back to the last reviewed commit.
   return {
@@ -126,6 +139,7 @@ async function loadProject(reads: DashboardReads, unavailable: Unavailable, proj
     tasks,
     pullRequestSources: pullRequests.sources,
     pullRequestCandidates: pullRequests.candidates,
+    ...(developers ? { developers } : {}),
     ...(sessions ? { sessions: sessions.filter((session) => session.project_id === projectId) } : {}),
   };
 }

@@ -22,6 +22,7 @@ import type {
   TaskSourcePullRequestCandidateDto,
   TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
+import { withDevelopers, type DeveloperSpec } from "./fixture-developers.js";
 import { fixtureEnvironment } from "./fixture-run-environment.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
@@ -119,6 +120,8 @@ export type ProjectSpec = Readonly<{
   unmatchedPullRequests?: readonly UnmatchedPullRequestDto[];
   /** Its results are written to its pull requests. */
   publishResults?: boolean;
+  /** Agents work only on the pull requests of those that are on. */
+  developers?: readonly DeveloperSpec[];
 }>;
 
 /** A healthy pull-request source. */
@@ -358,7 +361,7 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
   };
   const changeFacts = Object.fromEntries(project.changes.flatMap((change) =>
     change.headOid ? [[change.taskId, { headOid: change.headOid }]] : []));
-  return {
+  const snapshot: TeamsProjectSnapshot = {
     project: { id: project.id, name: project.name, folder_path: project.folder },
     playbook,
     runtime,
@@ -371,4 +374,5 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       ...(change.agentAt ? [fixtureSession(project, change, "agent")] : []),
     ]),
   };
+  return project.developers ? withDevelopers(snapshot, project.developers) : snapshot;
 }

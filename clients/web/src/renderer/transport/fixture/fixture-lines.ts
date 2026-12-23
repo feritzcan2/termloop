@@ -10,13 +10,13 @@ const H = 60 * M;
 const D = 24 * H;
 
 type LineSpec = readonly [state: PlaybookTaskLineDto["state"], startedAgo?: number, milestoneId?: string];
-const on = (starts: readonly (string | null)[], now: number, states: readonly LineSpec[]): PlaybookTaskLineDto[] => states.map(([state, ago, milestoneId], at) => ({
+export const on = (starts: readonly (string | null)[], now: number, states: readonly LineSpec[]): PlaybookTaskLineDto[] => states.map(([state, ago, milestoneId], at) => ({
   startMilestoneId: starts[at]!, state, ...(milestoneId ? { milestoneId } : {}), ...(ago === undefined ? {} : { startedAtEpochMs: now - ago }),
 }));
 
-const answered = (verdict: AnswerSpec["verdict"], evidence: string, atEpochMs: number, more: Partial<AnswerSpec> = {}): AnswerSpec => ({ verdict, evidence, decidedAtEpochMs: atEpochMs, nextAttemptAtEpochMs: null, ...more });
+export const answered = (verdict: AnswerSpec["verdict"], evidence: string, atEpochMs: number, more: Partial<AnswerSpec> = {}): AnswerSpec => ({ verdict, evidence, decidedAtEpochMs: atEpochMs, nextAttemptAtEpochMs: null, ...more });
 
-const oid = (seed: number) => seed.toString(16).padStart(2, "0").repeat(20);
+export const oid = (seed: number) => seed.toString(16).padStart(2, "0").repeat(20);
 
 function orders(now: number): ProjectSpec {
   const starts = [null, "merged-dev", "on-master"];

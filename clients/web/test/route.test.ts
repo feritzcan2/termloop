@@ -51,6 +51,7 @@ describe("routes", () => {
     ["#/add-project", { view: "addProject" }, "#/add-project"],
     ["#/projects/p1", { view: "board", projectId: "p1", attentionOnly: false }, "#/projects/p1"],
     ["#/projects/p1/settings", { view: "projectSettings", projectId: "p1" }, "#/projects/p1/settings"],
+    ["#/projects/p1/developers", { view: "developers", projectId: "p1" }, "#/projects/p1/developers"],
     ["#/projects/p1/workflow", { view: "workflow", projectId: "p1" }, "#/projects/p1/workflow"],
     ["#/projects/p1/changes/t1", { view: "change", projectId: "p1", taskId: "t1" }, "#/projects/p1/changes/t1"],
   ])("still opens the old link %s", (old, route, link) => {

@@ -58,7 +58,9 @@ export function chainPlaces(taskId: string, project: TeamsProjectSnapshot, posit
   return projectLines(project).map((line) => ({ line, ...place(line), startedAtEpochMs: null }));
 }
 
-export const NOT_FOLLOWED = "Reached before lines were turned on, not checked";
+/** Of a branch reached before lines, or its developer, were turned on. */
+export const NOT_FOLLOWED = "Reached before this was turned on, not checked";
+export const MERGED_WITHOUT_YES = "Merged without a yes";
 
 const NEEDS: Partial<Record<Attention["kind"], string>> = { blocked: "Stopped at a no", humanGate: "Waits for approval", closedUnmerged: "Closed without merging", cannotEvaluate: "Couldn't check" };
 
@@ -77,7 +79,7 @@ export function changeLine(place: LinePlace, standing: Standing | undefined): Ch
 
 /** Merged before its steps said yes: people decided, and nobody waits. */
 export function mergedLine(place: LinePlace, answeredNo: boolean): ChangeLine {
-  return { ...place, tone: answeredNo || place.state === "stopped" ? "blocked" : "notRecorded", word: "Merged without a yes", short: "Merged without a yes", needs: false };
+  return { ...place, tone: answeredNo || place.state === "stopped" ? "blocked" : "notRecorded", word: MERGED_WITHOUT_YES, short: MERGED_WITHOUT_YES, needs: false };
 }
 
 /** The one a list shows where there is room for one: what needs a person,

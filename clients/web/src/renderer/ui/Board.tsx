@@ -1,11 +1,13 @@
 import type { TaskSourceFailureReason } from "@termloop/contract/current";
-import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
+import { DONE_COLUMN_ID, OFF_COLUMN_ID, STOPPED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
 import { needsYou } from "../model/line-changes.js";
+import { OFF_WORDS } from "../model/off-change.js";
 import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
+import { developersHref, EveryoneOff } from "./Developers.js";
 import { LineStates } from "./LineStates.js";
 import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
@@ -29,10 +31,12 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
   return <div className="board-view calm">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
-      <a className="button quiet" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
+      <a className="button quiet board-workflow" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
+      <a className="button quiet" href={developersHref(board.projectId)}>Developers</a>
       <a className="button quiet" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
     </PageHead>
     <h2 className="visually-hidden">{board.name}</h2>
+    {board.everyoneOff ? <EveryoneOff projectId={board.projectId} /> : null}
     {hasChanges ? <div className="view-bar">
       <nav className="segmented" aria-label="Layout">
         <a href={href({ layout: "board" })} aria-current={layout === "board" ? "true" : undefined}><Glyph name="board" />Board</a>
@@ -85,7 +89,7 @@ function ColumnHead(props: { column: BoardColumn }) {
   return <header className="column-head">
     {column.gate
       ? <GateBadge gate={column.gate} compact />
-      : <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === STOPPED_COLUMN_ID ? "stopped" : "pending"} />}
+      : <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === STOPPED_COLUMN_ID ? "stopped" : column.id === OFF_COLUMN_ID ? "off" : "pending"} />}
     <h3 id={`col-${column.id}`} title={column.title}>{column.title}</h3>
     <span className="column-count">{column.changes.length}</span>
     {column.attentionCount ? <span className="status-dot" title={`${column.attentionCount} need a person`}><span className="visually-hidden">{column.attentionCount} need a person</span></span> : null}
@@ -106,7 +110,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     </h4>
     {change.attention ? <AttentionNote attention={change.attention} /> : null}
     <div className="card-chips">
-      {change.lines.length > 1 && !change.closedUnmerged ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} asks={needsYou(change)} />}
+      {change.lines.length > 1 && !change.closedUnmerged && !change.off ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} asks={needsYou(change)} />}
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </div>
     <div className="card-foot">
@@ -124,7 +128,7 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
     .filter((group) => group.changes.length > 0);
   if (groups.length === 0) {
     return <div className="page-body"><StatePanel title="Nothing needs a person">
-      <p>Every open change in {board.name} is moving on its own.</p>
+      <p>No open change in {board.name} waits for one.</p>
     </StatePanel></div>;
   }
   return <div className="list" aria-label={`${board.name} changes by step`}>
@@ -155,7 +159,7 @@ export function ChangeRow(props: { change: ChangeView; now: number; showProject?
         {change.lines.length > 1 ? <span className="row-fact row-lines"><LineStates lines={change.lines} /></span> : <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>}
         <span className="row-fact row-minor">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
       </>}
-    <NextActorCell actor={nextActor(change)} />
+    {change.off ? <span className="next-actor" aria-hidden="true"><span>{OFF_WORDS}</span></span> : <NextActorCell actor={nextActor(change)} />}
     {props.showProject ? <span className="row-fact row-project">{change.projectName}</span> : null}
     <Elapsed since={change.sinceEpochMs} now={now} />
   </div>;

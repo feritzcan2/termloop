@@ -41,6 +41,11 @@ export function StatusIcon(props: { tone: StatusTone }) {
         <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <path d="M5 5l4 4M9 5 5 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>;
+    case "off":
+      return <svg {...BOX} className="status-icon tone-off">
+        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M3.2 10.8 10.8 3.2" stroke="currentColor" strokeWidth="1.5" />
+      </svg>;
     case "notRecorded":
       return <svg {...BOX} className="status-icon tone-notRecorded">
         <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />

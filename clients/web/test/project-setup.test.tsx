@@ -218,10 +218,10 @@ describe("adding a Project through the daemon transport", () => {
     const failed = await setup.finish(plan);
     expect(failed).toEqual({ ok: false, message: "Applying the setup failed: stop here" });
     succeedWrites();
-    expect(await setup.finish(plan)).toEqual({ ok: true, value: { sourceCreated: true, pipelineName: "Pull request to master", branches: plan.trackedBranches } });
+    expect(await setup.finish(plan)).toEqual({ ok: true, value: { sourceCreated: true, developersStartOff: true, pipelineName: "Pull request to master", branches: plan.trackedBranches } });
     expect(sent["taskSource.pullRequestCreate"]!.at(-1)).toEqual({
       projectId: PROJECT.id, name: "Pull requests", trackedBranches: ["development", "master"], importPolicy: "autoAdd",
-      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true, expectedRevision: 7,
+      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true, onlyEnabledDevelopers: true, expectedRevision: 7,
     });
     expect(sent["playbook.template"]!.at(-1)).toEqual({ template: "reviewMergesAndEnvironmentChecks", trackedBranches: ["development", "master"] });
     expect(sent["playbook.update"]!.at(-1)).toMatchObject({ projectId: PROJECT.id, activePipelineName: "Pull request to master", expectedPlaybookRevision: 0, expectedRevision: 8 });
@@ -237,7 +237,7 @@ describe("adding a Project through the daemon transport", () => {
     succeedWrites();
     existingSource();
     const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: "claude-sonnet", publishResults: true });
-    expect(result).toEqual({ ok: true, value: { sourceCreated: false, pipelineName: "Pull request to master", branches: ["development", "master"] } });
+    expect(result).toEqual({ ok: true, value: { sourceCreated: false, developersStartOff: false, pipelineName: "Pull request to master", branches: ["development", "master"] } });
     expect(sent["taskSource.pullRequestCreate"]).toBeUndefined();
     // The source already publishes, as chosen.
     expect(sent["taskSource.pullRequestUpdate"]).toBeUndefined();

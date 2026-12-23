@@ -1,11 +1,12 @@
 import type { TaskSourceFailureReason, TaskSourceRuntimeState } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 import { candidatesByTask, changeView, gateKind, projectChanges, type AttentionKind, type ChangeView, type GateKind } from "./change-model.js";
+import { everyoneOff } from "./developer-model.js";
 import { cleanLine } from "./untrusted.js";
 
 export type BoardColumn = Readonly<{
-  /** Milestone id, or `done` / `stopped` / `unplaced` for the synthetic
-      columns. */
+  /** Milestone id, or `done` / `stopped` / `unplaced` / `off` for the
+      synthetic columns. */
   id: string;
   title: string;
   gate: GateKind | null;
@@ -30,11 +31,14 @@ export type ProjectBoard = Readonly<{
   columns: readonly BoardColumn[];
   changeCount: number;
   attentionCount: number;
+  /** Nothing starts here, as every developer is off. */
+  everyoneOff: boolean;
   sources: readonly SourceView[];
 }>;
 
 export const DONE_COLUMN_ID = "done";
 export const STOPPED_COLUMN_ID = "stopped";
+export const OFF_COLUMN_ID = "off";
 export const UNPLACED_COLUMN_ID = "unplaced";
 
 /** Attention first (the kind people act on soonest first), then the oldest.
@@ -49,10 +53,12 @@ export function byUrgency(left: ChangeView, right: ChangeView): number {
 }
 
 /** Changes grouped into one column per Playbook milestone, in Playbook order,
-    then Done. Columns for changes that stopped, and for ones the runtime has
-    not placed yet, appear only when there are any. */
+    then Done. Columns for changes that stopped, for ones the runtime has not
+    placed yet, and for ones whose developer is off, wherever they stand,
+    appear only when there are any. */
 export function projectBoard(snapshot: TeamsProjectSnapshot): ProjectBoard {
-  const changes = projectChanges(snapshot);
+  const all = projectChanges(snapshot);
+  const changes = all.filter((change) => !change.off);
   const milestones = snapshot.playbook?.milestones ?? [];
   const column = (id: string, title: string, gate: GateKind | null, members: ChangeView[]): BoardColumn => {
     const sorted = [...members].sort(byUrgency);
@@ -72,13 +78,17 @@ export function projectBoard(snapshot: TeamsProjectSnapshot): ProjectBoard {
   columns.push(column(DONE_COLUMN_ID, "Done", null, changes.filter((change) => change.position.kind === "done")));
   const stopped = changes.filter((change) => change.position.kind === "stopped");
   if (stopped.length) columns.push(column(STOPPED_COLUMN_ID, "Stopped", null, stopped));
+  const off = all.filter((change) => change.off);
+  // First where it is all there is, or the board would look empty.
+  if (off.length) columns[changes.length ? "push" : "unshift"](column(OFF_COLUMN_ID, "Off", null, off));
   return {
     projectId: snapshot.project.id,
     name: cleanLine(snapshot.project.name, 120) || "Unnamed Project",
     pipelineName: snapshot.playbook ? cleanLine(snapshot.playbook.activePipelineName, 120) : null,
     columns,
-    changeCount: changes.length,
+    changeCount: all.length,
     attentionCount: changes.filter((change) => change.attention).length,
+    everyoneOff: everyoneOff(snapshot),
     sources: snapshot.pullRequestSources.map((source) => ({
       id: source.id,
       name: cleanLine(source.name, 120),

@@ -5,6 +5,7 @@ import { awaitedBranch, readsOnlyHere } from "../model/change-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
+import { everyoneOff } from "../model/developer-model.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { jobsAfter } from "../model/flow-words.js";
 import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, type Counted } from "../model/line-changes.js";
@@ -17,6 +18,7 @@ import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } 
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
+import { EveryoneOff } from "./Developers.js";
 import { Glyph } from "./icons.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
@@ -198,6 +200,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     </PageHead>
     <h2 className="visually-hidden">Workflow</h2>
     <div className="workflow">
+      {everyoneOff(props.project) ? <EveryoneOff projectId={project.id} /> : null}
       {rows ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
       <div className="workflow-stage">
         {rows ? <div className="workflow-lines">

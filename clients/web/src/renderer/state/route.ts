@@ -11,6 +11,7 @@ import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
     - `#/projects/<projectId>?list&step=<id>`  the changes at one step
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
     - `#/projects/<projectId>/settings`      the Project's settings
+    - `#/projects/<projectId>/developers`    whose pull requests agents work on
     - `#/projects/<projectId>/workflow`      its steps and where each answer leads
     - `#/projects/<projectId>/workflow?ask=<kind>:<id>`  the same, about to ask
       the assistant about a step or an agent, or for a `new-agent`
@@ -44,6 +45,7 @@ export type Route =
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list"; step?: string }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
   | Readonly<{ view: "projectSettings"; projectId: string }>
+  | Readonly<{ view: "developers"; projectId: string }>
   | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk; taskId?: string }>;
 
 /** What the assistant is asked about. The server also knows a Job as a
@@ -144,6 +146,7 @@ export function parseRoute(hash: string): Route {
     };
   }
   if (segments[2] === "settings" && segments.length === 3) return { view: "projectSettings", projectId };
+  if (segments[2] === "developers" && segments.length === 3) return { view: "developers", projectId };
   if (segments[2] === "workflow" && segments.length === 3) {
     const flags = query.split("&");
     const ask = parseAsk(flags);
@@ -189,6 +192,8 @@ export function routeHref(route: Route): string {
       return `#/projects/${encodeURIComponent(route.projectId)}/changes/${encodeURIComponent(route.taskId)}`;
     case "projectSettings":
       return `#/projects/${encodeURIComponent(route.projectId)}/settings`;
+    case "developers":
+      return `#/projects/${encodeURIComponent(route.projectId)}/developers`;
     case "workflow": {
       const flags = [
         ...route.ask ? [`ask=${route.ask === "new-agent" ? route.ask : `${route.ask.kind}:${encodeURIComponent(route.ask.id)}`}`] : [],

@@ -19,7 +19,8 @@ export function settingsAllowed(method: string, connectionScope: AccessDeviceSco
 type UpdateCall = (method: "taskSource.pullRequestUpdate", params: ParamsFor<"taskSource.pullRequestUpdate">) => Promise<ResultFor<"taskSource.pullRequestUpdate">>;
 
 /** Changes only whether `source` publishes its results. The operation takes
-    the whole source, so `source` must be the server's current one; its
+    the whole source, but keeps what is left out: whether it follows only the
+    developers that are on. So `source` must be the server's current one; its
     generation makes the server refuse an outdated copy. */
 export async function updatePublishResults(call: UpdateCall, source: TaskSourcePullRequestDto, publish: boolean, stateRevision: number): Promise<void> {
   if ((source.publishVerdicts ?? false) === publish) return;
