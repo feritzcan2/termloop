@@ -18291,7 +18291,7 @@
           "type": "boolean"
         },
         "keepWatching": {
-          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that came after the yes sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent when the step is not watched.",
+          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that the yes was given without knowing sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent when the step is not watched.",
           "type": "boolean"
         },
         "teamAgentId": {
@@ -18442,7 +18442,7 @@
           "type": "boolean"
         },
         "keepWatching": {
-          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that came after the yes sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent keeps what the stored step of this id has; false ends the watch.",
+          "description": "Once a Task passed this step, TermLoop keeps reading its pull request until that is merged or closed. Failing CI on the current head commit, a merge conflict, a review that requests changes, or a new unresolved review comment that the yes was given without knowing sends the Task back here from any later step, as an exit that counts toward maxStepEntries. Only feedback of the repository's owners, members and collaborators counts. Not allowed on a human gate. Absent keeps what the stored step of this id has; false ends the watch.",
           "type": "boolean"
         },
         "teamAgentId": {
@@ -19797,6 +19797,13 @@
         "savedPipelines"
       ],
       "properties": {
+        "maxStepEntries": {
+          "description": "The entry limit this template needs, to send along. Absent when the default fits.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "x-rust-type": "u32"
+        },
         "neededAgents": {
           "description": "Team agents the template works best with but leaves unset, because no server has one by itself. Set field on the step to such an agent. Absent when it needs none.",
           "type": "array",

@@ -1867,7 +1867,7 @@ fn a_watch_and_the_return_it_causes_are_one_commit_and_go_with_the_task() {
         conflict: PlaybookWatchedConflict::Conflicting {
             since_epoch_ms: Some(20),
         },
-        handled_until_epoch_ms: 20,
+        ..PlaybookPullRequestWatch::default()
     };
     let route_move = PlaybookTaskRoute::in_order("task-1", &milestones, 1).return_to_watched(
         &milestones,
@@ -1878,7 +1878,6 @@ fn a_watch_and_the_return_it_causes_are_one_commit_and_go_with_the_task() {
                 PlaybookWatchReasonKind::MergeConflict,
                 None,
             )],
-            latest_fact_at_epoch_ms: 20,
         },
         3,
         30,

@@ -198,7 +198,10 @@ impl CoreRuntime {
             pull_request_head_commit: head_oid,
             checkout,
             ci_results: prepared.ci_results.clone(),
-            review_feedback: prepared.review_feedback.clone(),
+            review_feedback: prepared
+                .watched_read
+                .as_ref()
+                .map(|read| read.feedback.clone()),
             team_agent: None,
             run_environment: None,
         })
@@ -1318,10 +1321,15 @@ mod tests {
             );
             let (plan, ..) = fresh_plan(&mut runtime, &claim);
             let given = plan.playbook_evaluator_context.unwrap().review_feedback;
-            let conflict = runtime
-                .store
-                .playbook_pull_request_watch("pr-task")
-                .map(|watch| watch.conflict);
+            let watch = runtime.store.playbook_pull_request_watch("pr-task");
+            let conflict = watch.map(|watch| watch.conflict);
+            if let Some(watch) = watch {
+                let run = &claim.capability.as_ref().unwrap().check_id;
+                assert_eq!(watch.reads.len(), 1);
+                assert_eq!(&watch.reads[0].run_id, run);
+                assert!(watch.reads[0].seen.is_some());
+                assert_eq!(watch.reads[0].yes_at_epoch_ms, None);
+            }
             if watched {
                 let Some(termloop_invocation::PlaybookReviewFeedback::Read {
                     conflicting: Some(true),

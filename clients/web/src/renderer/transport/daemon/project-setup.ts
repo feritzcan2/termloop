@@ -152,6 +152,7 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
     activePipelineName: template.activePipelineName,
     milestones: template.milestones,
     savedPipelines: template.savedPipelines,
+    ...(template.maxStepEntries === undefined ? {} : { maxStepEntries: template.maxStepEntries }),
     expectedPlaybookRevision: current.playbook?.revision ?? 0,
     expectedRevision: current.stateRevision,
   });

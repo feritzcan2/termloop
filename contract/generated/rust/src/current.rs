@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:895d58d2d79ed4eb52ffbec0b766e152c4369f3cc10cff4941d7969835b756c6";
+    "sha256:a58f860bad3693e4ec86d2b5f22ff353926378c54bac15b9537348544e736373";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -9565,6 +9565,8 @@ pub enum PlaybookNeededAgentField {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaybookTemplateResult {
+    #[serde(rename = "maxStepEntries", skip_serializing_if = "Option::is_none")]
+    pub max_step_entries: Option<u32>,
     #[serde(rename = "neededAgents", skip_serializing_if = "Option::is_none")]
     pub needed_agents: Option<Vec<PlaybookNeededAgentDto>>,
     #[serde(rename = "activePipelineName")]
@@ -36121,7 +36123,13 @@ fn validate_playbook_needed_agent_field(value: &Value) -> bool {
 )]
 fn validate_playbook_template_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
-        object.get("neededAgents").is_none_or(|field| {
+        object.get("maxStepEntries").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                    && (number.as_u64().is_some_and(|number| number <= 10_u64))
+            })
+        }) && object.get("neededAgents").is_none_or(|field| {
             field.as_array().is_some_and(|items| {
                 items.len() >= 1
                     && items.len() <= 24
@@ -36149,6 +36157,7 @@ fn validate_playbook_template_result(value: &Value) -> bool {
             })
         }) && object.keys().all(|key| {
             [
+                "maxStepEntries",
                 "neededAgents",
                 "activePipelineName",
                 "milestones",

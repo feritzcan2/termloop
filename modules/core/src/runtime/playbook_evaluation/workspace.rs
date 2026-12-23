@@ -29,7 +29,7 @@ use termloop_domain::{
 };
 
 use super::commit_ci::{CommitCiSource, read_commit_ci};
-use super::review_feedback::{PullRequestWatchSource, read_review_feedback};
+use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
 use super::run_container::cache::RunCacheMount;
 use super::run_container::{
@@ -95,7 +95,7 @@ pub struct PreparedEvaluation {
     pub workspace: EvaluationWorkspace,
     pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
     /// What reviewers still ask for. Read only for a watched step.
-    pub review_feedback: Option<termloop_invocation::PlaybookReviewFeedback>,
+    pub watched_read: Option<WatchedRunRead>,
     /// The container for the run's commands, when its agent runs any.
     pub run: Option<PreparedRun>,
 }
@@ -300,23 +300,20 @@ impl EvaluationWorkspacePlan {
     /// container comes after it, since the run's time starts with it.
     pub fn prepare(self) -> Result<PreparedEvaluation, EvaluationWorkspaceFailure> {
         let workspace = self.provider.prepare(&self.request)?;
+        // Before CI: a check that turns red in between may bring the Task back
+        // once more, but is never taken as known to a run nobody told.
+        let watched_read = self.feedback.as_ref().map(|plan| {
+            read_for_run(
+                plan.source.as_deref(),
+                self.request.repository.as_deref(),
+                self.request.pull_request_number,
+            )
+        });
         let ci_results = read_commit_ci(
             self.ci_source.as_deref(),
             self.request.repository.as_deref(),
             &workspace.commit,
         );
-        let review_feedback = self.feedback.as_ref().map(|plan| {
-            plan.source.as_deref().map_or(
-                termloop_invocation::PlaybookReviewFeedback::Unavailable,
-                |source| {
-                    read_review_feedback(
-                        source,
-                        self.request.repository.as_deref(),
-                        self.request.pull_request_number,
-                    )
-                },
-            )
-        });
         let run = self
             .run
             .map(|run| {
@@ -332,7 +329,7 @@ impl EvaluationWorkspacePlan {
         Ok(PreparedEvaluation {
             workspace,
             ci_results,
-            review_feedback,
+            watched_read,
             run,
         })
     }
@@ -544,11 +541,18 @@ impl CoreRuntime {
         });
         match (prepared, task_id) {
             (Ok(prepared), Some(task_id)) if current => {
-                if let Some(termloop_invocation::PlaybookReviewFeedback::Read {
-                    conflicting, ..
-                }) = &prepared.review_feedback
+                if let Some(read) = &prepared.watched_read
+                    && let Some(milestone_id) = self
+                        .claimed_step_milestone(capability)
+                        .map(|milestone| milestone.id.clone())
                 {
-                    self.note_watched_conflict(&task_id, *conflicting, now)?;
+                    self.note_watched_run(
+                        &task_id,
+                        milestone_id,
+                        run_id,
+                        read,
+                        &prepared.workspace.commit,
+                    )?;
                 }
                 if let Some(run) = &prepared.run {
                     self.set_check_deadline(capability, run.container.ends_at_epoch_ms());

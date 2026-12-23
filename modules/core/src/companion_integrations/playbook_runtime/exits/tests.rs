@@ -158,7 +158,7 @@ impl Walk {
             .map_or(0, |route| route.entries_of(step))
     }
 
-    fn move_by_hand(&mut self, passed: u64) -> Value {
+    pub(crate) fn move_by_hand(&mut self, passed: u64) -> Value {
         let playbook = self
             .runtime
             .store

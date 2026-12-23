@@ -32,9 +32,29 @@ fn steward() -> Vec<PlaybookMilestone> {
 }
 
 fn fact(kind: PlaybookWatchReasonKind, at_epoch_ms: u64) -> PlaybookWatchFact {
-    PlaybookWatchFact {
-        reason: PlaybookWatchReason::new(kind, None),
+    PlaybookWatchFact::feedback(
+        PlaybookWatchReason::new(kind, None),
+        &format!("{kind:?}{at_epoch_ms}"),
         at_epoch_ms,
+    )
+}
+
+fn comment(id: &str, at_epoch_ms: u64) -> PlaybookWatchFact {
+    PlaybookWatchFact::feedback(
+        PlaybookWatchReason::new(PlaybookWatchReasonKind::ReviewComment, None),
+        id,
+        at_epoch_ms,
+    )
+}
+
+/// What run `run` of "healthy" was given, and its yes at `yes_at`.
+fn read(run: &str, seen: Option<&[PlaybookWatchFact]>, yes_at: Option<u64>) -> PlaybookWatchedRead {
+    PlaybookWatchedRead {
+        milestone_id: "healthy".into(),
+        run_id: run.into(),
+        read_at_epoch_ms: 5,
+        seen: seen.map(PlaybookSeenFacts::of),
+        yes_at_epoch_ms: yes_at,
     }
 }
 
@@ -66,23 +86,21 @@ fn a_fact_returns_to_the_earliest_yes_it_came_after() {
     let steps = steward();
     let route = PlaybookTaskRoute::in_order("task", &steps, 3);
     let answers = [yes("opened", 5), yes("healthy", 10), yes("tested", 20)];
-    let back = |facts: &[PlaybookWatchFact], handled| {
+    let back = |facts: &[PlaybookWatchFact], handled: &[PlaybookWatchFact]| {
+        let watch = PlaybookPullRequestWatch {
+            handled: PlaybookSeenFacts::of(handled),
+            ..PlaybookPullRequestWatch::default()
+        };
         route
-            .watch_return(&steps, &answers, 3, facts, handled)
-            .map(|back| {
-                (
-                    back.target,
-                    back.reasons.len(),
-                    back.latest_fact_at_epoch_ms,
-                )
-            })
+            .watch_return(&steps, &answers, 3, facts, &watch)
+            .map(|back| (back.target, back.reasons.len()))
     };
     use PlaybookWatchReasonKind::{CiFailed, MergeConflict};
-    // What was there when the step said yes does not count.
-    assert_eq!(back(&[fact(CiFailed, 10)], 0), None);
-    assert_eq!(back(&[fact(CiFailed, 15)], 0), Some((1, 1, 15)));
-    // Nor what the Task was already moved for.
-    assert_eq!(back(&[fact(CiFailed, 15)], 15), None);
+    // Nothing was read for these yeses, so their time decides.
+    assert_eq!(back(&[fact(CiFailed, 10)], &[]), None);
+    assert_eq!(back(&[fact(CiFailed, 15)], &[]), Some((1, 1)));
+    // What the Task was already taken back for is not new again.
+    assert_eq!(back(&[fact(CiFailed, 15)], &[fact(CiFailed, 15)]), None);
     assert_eq!(
         back(
             &[
@@ -90,10 +108,98 @@ fn a_fact_returns_to_the_earliest_yes_it_came_after() {
                 fact(MergeConflict, 25),
                 fact(CiFailed, 9)
             ],
-            15
+            &[fact(CiFailed, 15)]
         ),
-        Some((1, 2, 30))
+        Some((1, 2))
     );
+}
+
+#[test]
+fn a_yes_settles_what_its_own_run_was_given_whatever_the_clocks_say() {
+    let steps = steward();
+    let route = PlaybookTaskRoute::in_order("task", &steps, 3);
+    let answers = [yes("healthy", 100), yes("tested", 1_000)];
+    let returns = |read: PlaybookWatchedRead, fact: PlaybookWatchFact| {
+        let mut watch = PlaybookPullRequestWatch::default();
+        watch.note_read(read);
+        assert!(watch.is_valid());
+        route
+            .watch_return(&steps, &answers, 3, &[fact], &watch)
+            .is_some()
+    };
+    let given = [comment("given", 400)];
+    let run = |yes_at| read("run", Some(&given), yes_at);
+    // Given to the run, though GitHub's clock is ahead of this one.
+    assert!(!returns(run(Some(100)), comment("given", 400)));
+    // Not given to it, though it came long before the yes.
+    assert!(returns(run(Some(100)), comment("meanwhile", 50)));
+    assert!(returns(run(Some(100)), comment("after", 200)));
+    // A run that never answered, or another yes: only the time decides.
+    for other in [None, Some(90)] {
+        assert!(!returns(run(other), comment("meanwhile", 50)));
+        assert!(returns(run(other), comment("given", 400)));
+    }
+    // GitHub did not answer: what came after it was asked is not known.
+    let unread = || read("run", None, Some(100));
+    assert!(!returns(unread(), comment("earlier", 5)));
+    assert!(returns(unread(), comment("meanwhile", 50)));
+    // A conflict of unknown beginning settles only where it was read or a
+    // person looked.
+    let conflict = || {
+        PlaybookWatchedConflict::NeverSeen
+            .seen(true, 7)
+            .fact()
+            .unwrap()
+    };
+    assert!(returns(run(Some(100)), conflict()));
+    assert!(returns(unread(), conflict()));
+    assert!(!returns(run(None), conflict()));
+    assert!(!returns(
+        read("run", Some(&[conflict()]), Some(100)),
+        conflict()
+    ));
+}
+
+#[test]
+fn only_the_run_that_was_given_a_read_ties_its_yes_to_it() {
+    let mut watch = PlaybookPullRequestWatch::default();
+    watch.note_read(read("died", Some(&[]), None));
+    watch.note_yes("healthy", "other", 7);
+    watch.note_yes("tested", "died", 7);
+    assert_eq!(watch.reads[0].yes_at_epoch_ms, None);
+    watch.note_read(read("next", Some(&[]), None));
+    watch.note_yes("healthy", "died", 7);
+    assert_eq!(watch.reads.len(), 1);
+    assert_eq!(watch.reads[0].yes_at_epoch_ms, None);
+    watch.note_yes("healthy", "next", 7);
+    assert_eq!(watch.reads[0].yes_at_epoch_ms, Some(7));
+    for removed in 0..=crate::PLAYBOOK_MILESTONES_MAX {
+        watch.note_read(PlaybookWatchedRead {
+            milestone_id: format!("removed-{removed}"),
+            ..read("run", None, None)
+        });
+    }
+    assert!(watch.is_valid());
+}
+
+#[test]
+fn more_facts_than_are_kept_by_name_are_settled_up_to_the_oldest_kept() {
+    let mut facts = (1..=SEEN_FACTS_MAX as u64 + 50)
+        .map(|at| comment(&format!("c{at}"), at))
+        .collect::<Vec<_>>();
+    facts.push(
+        PlaybookWatchedConflict::Conflicting {
+            since_epoch_ms: None,
+        }
+        .fact()
+        .unwrap(),
+    );
+    let seen = PlaybookSeenFacts::of(&facts);
+    assert!(seen.is_valid());
+    assert!(facts.iter().all(|fact| seen.contains(fact)));
+    assert!(!seen.contains(&comment("new", 100)));
+    let long = PlaybookWatchFact::failed_check(&"é".repeat(400), 9);
+    assert!(PlaybookSeenFacts::of(&[long]).is_valid());
 }
 
 #[test]
@@ -108,7 +214,7 @@ fn a_return_reopens_the_watched_step_and_the_entry_limit_ends_the_loop() {
                 &answers,
                 3,
                 &[fact(PlaybookWatchReasonKind::ReviewComment, 50)],
-                0,
+                &PlaybookPullRequestWatch::default(),
             )
             .unwrap();
         let moved = route.return_to_watched(&steps, 3, &back, 2, NOW);
@@ -138,7 +244,6 @@ fn a_return_reopens_the_watched_step_and_the_entry_limit_ends_the_loop() {
             PlaybookWatchReasonKind::CiFailed,
             Some("build"),
         )],
-        latest_fact_at_epoch_ms: 60,
     };
     let moved = route.return_to_watched(&steps, 3, &back, 2, NOW);
     assert!(moved.route.is_valid() && moved.route.is_stopped());

@@ -6,16 +6,18 @@
 //! evaluator then judges what it means.
 //!
 //! The Task's route, its entry limit, and its last exit are the ones every
-//! other exit uses. Only what GitHub gives no time for, and the last fact the
-//! Task was moved for, is kept beside them.
+//! other exit uses. Kept beside them is only what each watched step's run was
+//! told, what the Task was last taken back for, and since when it conflicts.
 
 use termloop_domain::{
-    PlaybookPosition, PlaybookPullRequestWatch, PlaybookWatchFact, PlaybookWatchReason,
-    PlaybookWatchReasonKind, PlaybookWatchedConflict, TrackerReport, TrackerReportKind,
+    PlaybookPosition, PlaybookPullRequestWatch, PlaybookSeenFacts, PlaybookWatchFact,
+    PlaybookWatchReason, PlaybookWatchReasonKind, PlaybookWatchedConflict, PlaybookWatchedRead,
+    TrackerReport, TrackerReportKind,
 };
 use termloop_providers::{ReviewFeedbackKind, WatchedPullRequest};
 
 use super::exit_line;
+use crate::runtime::playbook_evaluation::review_feedback::WatchedRunRead;
 use crate::{CoreError, CoreRuntime, store_error};
 
 impl CoreRuntime {
@@ -51,19 +53,38 @@ impl CoreRuntime {
             })
     }
 
-    /// Keeps whether the pull request conflicts, as the evaluator of a watched
-    /// step is about to be told: its yes then covers that conflict.
-    pub(crate) fn note_watched_conflict(
+    /// Keeps what GitHub said right before run `run_id` of a watched step, as
+    /// its evaluator is about to be told: the yes of that run settles this and
+    /// nothing that came later.
+    pub(crate) fn note_watched_run(
         &mut self,
         task_id: &str,
-        conflicting: Option<bool>,
-        seen_at_epoch_ms: u64,
+        milestone_id: String,
+        run_id: &str,
+        read: &WatchedRunRead,
+        commit: &str,
     ) -> Result<(), CoreError> {
         let mut watch = self.pull_request_watch(task_id);
-        let Some(conflicting) = conflicting else {
-            return Ok(());
+        let conflicting = read.pull_request.as_ref().and_then(|read| read.conflicting);
+        if let Some(conflicting) = conflicting {
+            watch.conflict = watch.conflict.seen(conflicting, read.read_at_epoch_ms);
+        }
+        // A conflict GitHub was still working out is not one the run knew of.
+        let conflict = if conflicting == Some(true) {
+            watch.conflict
+        } else {
+            PlaybookWatchedConflict::NeverSeen
         };
-        watch.conflict = watch.conflict.seen(conflicting, seen_at_epoch_ms);
+        watch.note_read(PlaybookWatchedRead {
+            milestone_id,
+            run_id: run_id.to_owned(),
+            read_at_epoch_ms: read.read_at_epoch_ms,
+            seen: read.pull_request.as_ref().map(|read| {
+                let same_head = read.head_oid.as_deref() == Some(commit);
+                PlaybookSeenFacts::of(&watch_facts(read, same_head, conflict))
+            }),
+            yes_at_epoch_ms: None,
+        });
         self.store_watch(watch, None)
     }
 
@@ -96,8 +117,8 @@ impl CoreRuntime {
     }
 
     /// Takes what was read about the Task's pull request at
-    /// `read_at_epoch_ms`. A fact later than the yes of a watched step behind
-    /// the Task takes it back there.
+    /// `read_at_epoch_ms`. A fact that the yes of a watched step behind the
+    /// Task was given without takes it back there.
     pub(crate) fn apply_watched_pull_request(
         &mut self,
         task_id: &str,
@@ -110,6 +131,14 @@ impl CoreRuntime {
             return Ok(());
         };
         let mut watch = self.pull_request_watch(task_id);
+        // Read before a run was told more: it says nothing that is new.
+        if watch
+            .reads
+            .iter()
+            .any(|run| run.read_at_epoch_ms > read_at_epoch_ms)
+        {
+            return Ok(());
+        }
         if let Some(conflicting) = read.conflicting {
             watch.conflict = watch.conflict.seen(conflicting, read_at_epoch_ms);
         }
@@ -128,14 +157,14 @@ impl CoreRuntime {
                     &standing.answers,
                     standing.standing,
                     &facts,
-                    watch.handled_until_epoch_ms,
+                    &watch,
                 )?;
                 Some((playbook, back))
             })
         else {
             return self.store_watch(watch, None);
         };
-        watch.handled_until_epoch_ms = back.latest_fact_at_epoch_ms;
+        watch.handled = PlaybookSeenFacts::of(&facts);
         let route_move = standing.route.return_to_watched(
             &playbook.milestones,
             standing.standing,
@@ -204,42 +233,27 @@ fn watch_facts(
     same_head: bool,
     conflict: PlaybookWatchedConflict,
 ) -> Vec<PlaybookWatchFact> {
-    let fact = |kind, detail: Option<&str>, at_epoch_ms| PlaybookWatchFact {
-        reason: PlaybookWatchReason::new(kind, detail),
-        at_epoch_ms,
-    };
     let checks = read
         .failed_checks
         .iter()
         .filter(|_| same_head)
-        .map(|check| {
-            fact(
-                PlaybookWatchReasonKind::CiFailed,
-                Some(&check.name),
-                check.failed_at_epoch_ms,
-            )
-        });
-    let conflicts = match conflict {
-        PlaybookWatchedConflict::Conflicting {
-            since_epoch_ms: Some(since),
-        } => Some(fact(PlaybookWatchReasonKind::MergeConflict, None, since)),
-        _ => None,
-    };
+        .map(|check| PlaybookWatchFact::failed_check(&check.name, check.failed_at_epoch_ms));
     let feedback = read
         .feedback
         .iter()
         .filter(|item| !item.author_reply)
-        .map(|item| match item.kind {
-            ReviewFeedbackKind::ChangesRequested => fact(
-                PlaybookWatchReasonKind::ChangesRequested,
-                Some(&item.author),
-                item.given_at_epoch_ms,
-            ),
-            ReviewFeedbackKind::Comment => fact(
-                PlaybookWatchReasonKind::ReviewComment,
-                item.path.as_deref(),
-                item.given_at_epoch_ms,
-            ),
+        .map(|item| {
+            let reason = match item.kind {
+                ReviewFeedbackKind::ChangesRequested => PlaybookWatchReason::new(
+                    PlaybookWatchReasonKind::ChangesRequested,
+                    Some(&item.author),
+                ),
+                ReviewFeedbackKind::Comment => PlaybookWatchReason::new(
+                    PlaybookWatchReasonKind::ReviewComment,
+                    item.path.as_deref(),
+                ),
+            };
+            PlaybookWatchFact::feedback(reason, &item.id, item.given_at_epoch_ms)
         });
-    checks.chain(conflicts).chain(feedback).collect()
+    checks.chain(conflict.fact()).chain(feedback).collect()
 }

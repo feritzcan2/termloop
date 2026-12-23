@@ -50,24 +50,52 @@ impl PullRequestWatchSource for GitHubClient {
     }
 }
 
-/// Blocking: one request, and a second only when there is feedback.
-pub(super) fn read_review_feedback(
-    source: &dyn PullRequestWatchSource,
+/// What GitHub said about a watched step's pull request just before its run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WatchedRunRead {
+    /// Before anything the run is given was read.
+    pub read_at_epoch_ms: u64,
+    /// `None` when GitHub did not answer.
+    pub pull_request: Option<WatchedPullRequest>,
+    /// What the agent is told of it.
+    pub feedback: PlaybookReviewFeedback,
+}
+
+/// Blocking: one request, and a second only when there is feedback. Without a
+/// source it is given as not read.
+pub(super) fn read_for_run(
+    source: Option<&dyn PullRequestWatchSource>,
     repository: Option<&str>,
     number: Option<u64>,
+) -> WatchedRunRead {
+    let read_at_epoch_ms = termloop_platform::current_epoch_ms();
+    let read = source.and_then(|source| {
+        let repository = repository.and_then(GitHubRepository::from_slug)?;
+        let number = number?;
+        let read = source
+            .watched_pull_requests(&repository, &[number])
+            .ok()?
+            .into_iter()
+            .find(|read| read.number == number)?;
+        let feedback = review_feedback(source, &repository, read.clone());
+        Some((read, feedback))
+    });
+    let (pull_request, feedback) = read.map_or(
+        (None, PlaybookReviewFeedback::Unavailable),
+        |(read, feedback)| (Some(read), feedback),
+    );
+    WatchedRunRead {
+        read_at_epoch_ms,
+        pull_request,
+        feedback,
+    }
+}
+
+fn review_feedback(
+    source: &dyn PullRequestWatchSource,
+    repository: &GitHubRepository,
+    mut read: WatchedPullRequest,
 ) -> PlaybookReviewFeedback {
-    let (Some(repository), Some(number)) =
-        (repository.and_then(GitHubRepository::from_slug), number)
-    else {
-        return PlaybookReviewFeedback::Unavailable;
-    };
-    let Some(mut read) = source
-        .watched_pull_requests(&repository, &[number])
-        .ok()
-        .and_then(|read| read.into_iter().find(|read| read.number == number))
-    else {
-        return PlaybookReviewFeedback::Unavailable;
-    };
     // The newest that fit.
     read.feedback
         .sort_by_key(|item| std::cmp::Reverse(item.given_at_epoch_ms));
@@ -83,7 +111,7 @@ pub(super) fn read_review_feedback(
         Vec::new()
     } else {
         source
-            .review_feedback_texts(&repository, &ids)
+            .review_feedback_texts(repository, &ids)
             .unwrap_or_default()
     };
     PlaybookReviewFeedback::Read {

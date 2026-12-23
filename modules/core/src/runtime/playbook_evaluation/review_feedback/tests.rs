@@ -107,7 +107,7 @@ fn the_newest_feedback_is_read_with_its_text_oldest_first() {
     };
     let PlaybookReviewFeedback::Read {
         items, complete, ..
-    } = read_review_feedback(&source, Some("acme/widgets"), Some(7))
+    } = read_for_run(Some(&source), Some("acme/widgets"), Some(7)).feedback
     else {
         panic!("it was read");
     };
@@ -123,7 +123,7 @@ fn a_failed_read_is_said_to_be_unavailable_and_no_feedback_asks_for_no_text() {
         ..FakeWatch::default()
     };
     assert_eq!(
-        read_review_feedback(&source, Some("acme/widgets"), Some(7)),
+        read_for_run(Some(&source), Some("acme/widgets"), Some(7)).feedback,
         PlaybookReviewFeedback::Read {
             conflicting: Some(false),
             complete: true,
@@ -138,7 +138,7 @@ fn a_failed_read_is_said_to_be_unavailable_and_no_feedback_asks_for_no_text() {
         (None, Some(7)),
     ] {
         assert_eq!(
-            read_review_feedback(&source, repository, number),
+            read_for_run(Some(&source), repository, number).feedback,
             PlaybookReviewFeedback::Unavailable
         );
     }

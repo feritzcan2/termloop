@@ -154,8 +154,9 @@ pub use playbook_waiting::{
     playbook_watches_in_use, watch_command_arguments,
 };
 pub use playbook_watching::{
-    PlaybookPullRequestWatch, PlaybookWatchFact, PlaybookWatchReason, PlaybookWatchReasonKind,
-    PlaybookWatchReturn, PlaybookWatchedConflict, watch_reasons_text,
+    PlaybookPullRequestWatch, PlaybookSeenFacts, PlaybookWatchFact, PlaybookWatchReason,
+    PlaybookWatchReasonKind, PlaybookWatchReturn, PlaybookWatchedConflict, PlaybookWatchedRead,
+    watch_reasons_text,
 };
 mod pull_request_verdict_publication;
 mod task_landing;

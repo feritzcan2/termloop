@@ -34,6 +34,11 @@ pub enum PlaybookTemplate {
     ReviewAndTests,
 }
 
+/// Every review round brings a Task into the watched step once more, and the
+/// first arrival counts too: seven rounds, where the default leaves two. Below
+/// the most a Playbook allows, so an admin can still raise it.
+const PR_STEWARD_STEP_ENTRIES_MAX: u32 = 8;
+
 const PR_HEALTH_CRITERIA: &str = "The pull request is healthy at its current head commit. Answer no (blocked), naming every problem you found, when any of these holds: a CI check failed; it conflicts with its base branch; a reviewer's requested change or an unresolved review comment is not answered yet, by the code or by a reply that settles it; or the change has a defect that should block merging. Report it as pending, not as blocked, while CI is still running or while CI results, the conflict state, or the review state could not be read. Check reviewers' claims in the code; feedback that asks for something outside this pull request's purpose is not a problem of it.";
 const TESTS_COVER_CRITERIA: &str = "Tests cover the change at the pull request's current head commit: every behaviour it adds or changes, and every defect it fixes, has a test in the repository's existing test suite that would fail without the change. A change without behaviour to test, such as documentation or formatting, needs none. Report missing coverage as blocked and name each untested behaviour with its file. Report it as pending while CI is still running.";
 
@@ -162,6 +167,9 @@ pub fn build_playbook_template(
         "milestones": milestones,
         "savedPipelines": [],
     });
+    if template == PlaybookTemplate::PrSteward {
+        document["maxStepEntries"] = json!(PR_STEWARD_STEP_ENTRIES_MAX);
+    }
     if let Some((milestone_id, reason)) = missing_fixer(template) {
         document["neededAgents"] = json!([{
             "milestoneId": milestone_id,
@@ -339,6 +347,10 @@ mod tests {
         assert_eq!(milestones[1]["keepWatching"], true);
         assert_eq!(milestones[1]["teamAgentId"], "pr-reviewer");
         assert!(milestones[2].get("keepWatching").is_none());
+        assert_eq!(document["maxStepEntries"], 8);
+        let other = build_playbook_template(PlaybookTemplate::ReviewAndTests, &branches(&["main"]))
+            .unwrap();
+        assert!(other.get("maxStepEntries").is_none());
     }
 
     #[test]

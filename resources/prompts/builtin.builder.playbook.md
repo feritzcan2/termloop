@@ -466,8 +466,8 @@ pull request after the step passed, until that pull request is merged or
 closed. When a CI check fails on the current commit, a merge conflict appears,
 a reviewer requests changes, or a new unresolved review comment arrives, the
 Task goes back to that step from any later step and the step is evaluated
-again. What was already there when the step passed does not count, running CI is
-not a problem, and only feedback from the repository's owners, members, and
+again. What the step's evaluator was told before it passed the step does not
+count, what arrived while it worked does, running CI is not a problem, and only feedback from the repository's owners, members, and
 collaborators counts. Each return counts toward the Playbook's limit of step
 entries, so it cannot repeat forever.
 
