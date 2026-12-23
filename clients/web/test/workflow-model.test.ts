@@ -278,6 +278,14 @@ describe("a change that walks through exits", () => {
     const skips = view("skips");
     expect(skips.steps.map((step) => [step.state, step.walked, step.isCurrent])).toEqual([["passed", true, false], ["notReached", false, false], ["waiting", true, true]]);
     expect(skips.route).toEqual({ walked: [{ milestoneId: "a", title: "First", arrivals: 0 }, { milestoneId: "c", title: "Third", arrivals: 2 }], lastExit: "First was answered yes → Third" });
+    const lastExit = (exit: object) => {
+      const moved = { ...project, runtime: { ...project.runtime!, taskRoutes: [{ taskId: "skips", path: ["a", "c"], stepEntries: [], lastExit: { milestoneId: "c", milestoneTitle: "Third", answer: "no" as const, to: "step" as const, toMilestoneId: "a", toMilestoneTitle: "First", takenAtEpochMs: NOW, ...exit } }] } };
+      return findChange({ ...snapshot, projects: [moved] }, "p", "skips")!.route!.lastExit;
+    };
+    // A watched step took it back: no step was answered.
+    expect(lastExit({ watchReasons: [{ kind: "ciFailed", detail: "CI / build\u202E" }, { kind: "mergeConflict" }] })).toBe("Back to First: CI check CI / build failed and the pull request got a merge conflict");
+    expect(lastExit({ watchReasons: [{ kind: "changesRequested", detail: "ada" }] })).toBe("Back to First: ada requested changes");
+    expect(lastExit({ to: "stopped", stopReason: "stepEntryLimitReached", watchReasons: [{ kind: "reviewComment", detail: "src/a.ts" }] })).toBe("Stopped: a new review comment on src/a.ts");
     // An answer taken back returned it to a step the path kept more after.
     const back = { ...project, runtime: { ...project.runtime!, taskRoutes: [{ taskId: "skips", path: ["a", "c", "b"], stepEntries: [] }] } };
     expect(findChange({ ...snapshot, projects: [back] }, "p", "skips")!.route!.walked.map((step) => step.title)).toEqual(["First", "Third"]);

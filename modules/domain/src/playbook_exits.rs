@@ -127,11 +127,12 @@ impl std::fmt::Display for PlaybookExitProblem {
     }
 }
 
-/// Whether any of these steps leaves by something other than the defaults.
+/// Whether any of these steps leaves by something other than the defaults, or
+/// is watched after its yes, which can take a Task back to it.
 pub fn playbook_has_exits(milestones: &[PlaybookMilestone]) -> bool {
     milestones
         .iter()
-        .any(|step| !step.on_yes.is_default() || !step.on_no.is_default())
+        .any(|step| !step.on_yes.is_default() || !step.on_no.is_default() || step.keep_watching)
 }
 
 /// The first reason these steps cannot be walked, if there is one: every exit
@@ -266,6 +267,11 @@ pub struct PlaybookExitTaken {
     pub to_milestone_title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<PlaybookStopReason>,
+    /// What TermLoop saw on the pull request that ended the yes of
+    /// `to_milestone_id`. Empty when an answer caused the exit; else nobody
+    /// answered `milestone_id`, which is only where the Task stood.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watch_reasons: Vec<crate::PlaybookWatchReason>,
     pub taken_at_epoch_ms: u64,
 }
 
@@ -291,6 +297,10 @@ impl PlaybookExitTaken {
                 _ => false,
             }
             && (self.to == PlaybookExitEnd::Stopped) == self.stop_reason.is_some()
+            && (self.watch_reasons.is_empty()
+                || (self.answer == PlaybookStepAnswer::No
+                    && self.to_milestone_id.is_some()
+                    && crate::playbook_watching::watch_reasons_are_valid(&self.watch_reasons)))
     }
 }
 
@@ -444,7 +454,7 @@ impl PlaybookTaskRoute {
             .map_or(PlaybookPosition::Done, PlaybookPosition::At)
     }
 
-    fn place_of(&self, milestone_id: &str) -> Option<usize> {
+    pub(crate) fn place_of(&self, milestone_id: &str) -> Option<usize> {
         self.path
             .iter()
             .position(|step| step.milestone_id == milestone_id)
@@ -481,6 +491,54 @@ impl PlaybookTaskRoute {
             entry.count -= 1;
         }
         self.entries.retain(|entry| entry.count > 0);
+    }
+
+    fn drop_after(&mut self, place: usize, dropped: &mut Vec<String>) {
+        dropped.extend(self.path.drain(place + 1..).map(|step| step.milestone_id));
+    }
+
+    /// Leaves the step at `place` for `entered`, or stops there when `entered`
+    /// was entered too often. Writes where that led into `taken` and returns
+    /// the steps to judge again.
+    pub(crate) fn enter(
+        &mut self,
+        place: usize,
+        entered: &PlaybookMilestone,
+        entries_max: u32,
+        taken: &mut PlaybookExitTaken,
+    ) -> Vec<String> {
+        let mut retired = Vec::new();
+        taken.to_milestone_id = Some(entered.id.clone());
+        taken.to_milestone_title = Some(entered.title.clone());
+        self.drop_after(place, &mut retired);
+        if self.entries_of(&entered.id) >= entries_max {
+            taken.to = PlaybookExitEnd::Stopped;
+            taken.stop_reason = Some(PlaybookStopReason::StepEntryLimitReached);
+            return retired;
+        }
+        retired.push(entered.id.clone());
+        match self.place_of(&entered.id) {
+            Some(back) => {
+                self.drop_after(back, &mut retired);
+                self.path[back].left_on = None;
+            }
+            None => self.path.push(PlaybookRouteStep {
+                milestone_id: entered.id.clone(),
+                left_on: None,
+            }),
+        }
+        match self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.milestone_id == entered.id)
+        {
+            Some(entry) => entry.count += 1,
+            None => self.entries.push(PlaybookStepEntries {
+                milestone_id: entered.id.clone(),
+                count: 1,
+            }),
+        }
+        retired
     }
 
     /// Takes the exit of `milestones[from]` for `answer`. `None` when the
@@ -540,71 +598,27 @@ impl PlaybookTaskRoute {
             to_milestone_id: None,
             to_milestone_title: None,
             stop_reason: None,
+            watch_reasons: Vec::new(),
             taken_at_epoch_ms: now_epoch_ms,
         };
         let mut retired = Vec::new();
-        let drop_after = |route: &mut Self, place: usize, retired: &mut Vec<String>| {
-            retired.extend(
-                route
-                    .path
-                    .drain(place + 1..)
-                    .map(|dropped| dropped.milestone_id),
-            );
-        };
         match target {
             Ok(target) => {
                 let entered = &milestones[target];
-                taken.to_milestone_id = Some(entered.id.clone());
-                taken.to_milestone_title = Some(entered.title.clone());
                 let walked_before = route
                     .path
                     .get(place + 1)
                     .is_some_and(|next| next.milestone_id == entered.id);
                 if walked_before {
                     // Nothing after this step changed.
-                } else if route.entries_of(&entered.id) >= entries_max {
-                    drop_after(&mut route, place, &mut retired);
-                    taken.to = PlaybookExitEnd::Stopped;
-                    taken.stop_reason = Some(PlaybookStopReason::StepEntryLimitReached);
+                    taken.to_milestone_id = Some(entered.id.clone());
+                    taken.to_milestone_title = Some(entered.title.clone());
                 } else {
-                    drop_after(&mut route, place, &mut retired);
-                    match route.place_of(&entered.id) {
-                        Some(back) => {
-                            // The answer that sent the Task back stays with
-                            // its step; the steps in between are reopened.
-                            retired.push(entered.id.clone());
-                            retired.extend(
-                                route
-                                    .path
-                                    .drain(back + 1..)
-                                    .map(|dropped| dropped.milestone_id)
-                                    .filter(|id| *id != step.id),
-                            );
-                            route.path[back].left_on = None;
-                        }
-                        None => {
-                            retired.push(entered.id.clone());
-                            route.path.push(PlaybookRouteStep {
-                                milestone_id: entered.id.clone(),
-                                left_on: None,
-                            });
-                        }
-                    }
-                    match route
-                        .entries
-                        .iter_mut()
-                        .find(|entry| entry.milestone_id == entered.id)
-                    {
-                        Some(entry) => entry.count += 1,
-                        None => route.entries.push(PlaybookStepEntries {
-                            milestone_id: entered.id.clone(),
-                            count: 1,
-                        }),
-                    }
+                    retired = route.enter(place, entered, entries_max, &mut taken);
                 }
             }
             Err(end) => {
-                drop_after(&mut route, place, &mut retired);
+                route.drop_after(place, &mut retired);
                 taken.to = end;
                 if end == PlaybookExitEnd::Stopped {
                     taken.stop_reason = Some(PlaybookStopReason::StepAnsweredNo);
@@ -614,6 +628,7 @@ impl PlaybookTaskRoute {
         route.finished = taken.to == PlaybookExitEnd::Done;
         route.stopped_on = taken.stop_reason.map(|_| evidence.to_owned());
         route.last_exit = Some(taken.clone());
+        // The answer that sent the Task on stays with its step.
         retired.retain(|id| *id != step.id);
         Some(PlaybookRouteMove {
             route,
@@ -738,4 +753,4 @@ impl PlaybookTaskRoute {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -6,7 +6,9 @@ import type { SetupReadiness } from "./server-readiness.js";
     template and a default agent. The daemon refuses every step for a
     read-only device; the dashboard only offers it to a full-scope one. */
 
-export type SetupTemplate = PlaybookTemplateKind;
+/** The shapes this form offers; the server knows more, which name agents an
+    admin has to set up first. */
+export type SetupTemplate = Extract<PlaybookTemplateKind, "reviewAndMerges" | "reviewMergesAndEnvironmentChecks">;
 
 export const SETUP_TEMPLATES: readonly Readonly<{ id: SetupTemplate; title: string; description: string }>[] = [
   {

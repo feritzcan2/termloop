@@ -445,6 +445,7 @@ impl Store {
             {
                 return Err(StoreError::ConstraintViolation);
             }
+            super::playbook_watching::note_yes(&mut next, &record);
             super::playbook_evaluation::apply_finished(&mut next, record)?;
         }
         if let Some(route_move) = route_move {

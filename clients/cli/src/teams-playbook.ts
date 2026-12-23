@@ -74,7 +74,7 @@ export const EXAMPLE_PLAYBOOK: PlaybookDocument = {
 
 const MILESTONE_KEYS = [
   "id", "title", "gate", "completeWhen", "whileWaiting", "retryDelaySeconds", "approver", "deterministicCheck",
-  "agentReport", "rewind", "restartOnNewPullRequest", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery", "checkId", "onYes", "onNo", "onYesActions", "onNoActions",
+  "agentReport", "rewind", "restartOnNewPullRequest", "keepWatching", "evaluatorModels", "teamAgentId", "fixerTeamAgentId", "activeHours", "onEnter", "stewardDelivery", "checkId", "onYes", "onNo", "onYesActions", "onNoActions",
 ] as const;
 
 /// Reads a Playbook file: either a document like `EXAMPLE_PLAYBOOK`, or the
@@ -220,9 +220,11 @@ function milestoneProblems(milestone: PlaybookMilestoneDraftDto, earlier: Playbo
     if (m.agentReport === "trusted") problems.push("a human gate cannot trust an agent report");
     if (m.rewind) problems.push("a human gate cannot rewind");
     if (m.restartOnNewPullRequest) problems.push("a human gate cannot restart on a new pull request");
+    if (m.keepWatching) problems.push("a human gate cannot keep watching the pull request");
   } else if (m.gate === "automatic" && m.approver !== null && m.approver !== undefined) {
     problems.push("an automatic gate has no approver (use null)");
   }
+  if (m.keepWatching !== undefined && typeof m.keepWatching !== "boolean") problems.push("keepWatching must be true or false");
   if (m.agentReport !== undefined && !REPORTS.includes(m.agentReport as string)) problems.push("agentReport must be \"off\", \"signal\" or \"trusted\"");
   const check = m.deterministicCheck;
   if (check !== null && check !== undefined) {

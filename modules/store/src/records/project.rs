@@ -169,6 +169,9 @@ impl Store {
             .playbook_task_routes
             .retain(|route| !task_ids.contains(&route.task_id));
         self.state
+            .playbook_pull_request_watches
+            .retain(|watch| !task_ids.contains(&watch.task_id));
+        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
         self.state

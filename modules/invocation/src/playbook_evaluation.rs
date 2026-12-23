@@ -146,6 +146,8 @@ pub struct PlaybookEvaluatorTaskContext {
     pub checkout: PlaybookEvaluatorCheckout,
     /// What CI reported for that commit, the same for every provider.
     pub ci_results: PlaybookEvaluatorCiResults,
+    /// What reviewers still ask for; only for a step that is kept watched.
+    pub review_feedback: Option<PlaybookReviewFeedback>,
     /// The Team agent the step names, when it names one.
     pub team_agent: Option<PlaybookEvaluatorTeamAgent>,
     /// The container this run may run commands in, when it has one. Only the
@@ -519,6 +521,11 @@ fn bind_task_context(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value))
         .collect();
+    review_feedback::append_review_feedback(
+        context.review_feedback.as_ref(),
+        &mut bindings,
+        &mut rendered,
+    )?;
     team_agent::append_team_agent(
         &team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         context.team_agent.as_ref(),

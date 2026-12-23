@@ -103,6 +103,10 @@ pub(crate) struct PlaybookMilestoneDraft {
     /// Absent in snapshots and drafts written before the opt-in existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) restart_on_new_pull_request: bool,
+    /// Absent keeps what the stored step has, so a client that does not know
+    /// it never ends the watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) keep_watching: Option<bool>,
     /// Absent in snapshots and drafts written before per-step models, and
     /// for every step that follows the Project's evaluator settings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -918,6 +922,9 @@ fn materialize_pipeline(
             agent_report: draft.agent_report,
             rewind: draft.rewind.clone(),
             restart_on_new_pull_request: draft.restart_on_new_pull_request,
+            keep_watching: draft
+                .keep_watching
+                .unwrap_or_else(|| current_milestone.is_some_and(|step| step.keep_watching)),
             evaluator_models: draft.evaluator_models.clone(),
             team_agent_id: draft.team_agent_id.clone(),
             fixer_team_agent_id: draft.fixer_team_agent_id.clone(),
@@ -1090,6 +1097,9 @@ fn playbook_projection(
             "activeHours": value.active_hours,
             "stewardDelivery": value.steward_delivery,
         });
+        if value.keep_watching {
+            projected["keepWatching"] = json!(true);
+        }
         if let Some(team_agent_id) = &value.team_agent_id {
             projected["teamAgentId"] = json!(team_agent_id);
         }

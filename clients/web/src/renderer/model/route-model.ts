@@ -1,4 +1,4 @@
-import type { PlaybookExitTakenDto, PlaybookMilestoneDto, PlaybookStoppedTaskDto, PlaybookTaskRouteDto } from "@termloop/contract/current";
+import type { PlaybookExitTakenDto, PlaybookMilestoneDto, PlaybookStoppedTaskDto, PlaybookTaskRouteDto, PlaybookWatchReasonKind } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 
@@ -28,10 +28,24 @@ export function stoppedTask(taskId: string, snapshot: TeamsProjectSnapshot): Pla
   return snapshot.runtime?.stoppedTasks?.find((stopped) => stopped.taskId === taskId) ?? null;
 }
 
+const WATCH_REASON_WORDS: Record<PlaybookWatchReasonKind, (detail: string) => string> = {
+  ciFailed: (check) => check ? `CI check ${check} failed` : "CI failed",
+  mergeConflict: () => "the pull request got a merge conflict",
+  changesRequested: (reviewer) => `${reviewer || "a reviewer"} requested changes`,
+  reviewComment: (path) => path ? `a new review comment on ${path}` : "a new review comment",
+};
+
+/** What ended a watched step's yes, in words; empty when an answer moved it. */
+function watchReasonWords(exit: PlaybookExitTakenDto): string {
+  return (exit.watchReasons ?? []).map((reason) => WATCH_REASON_WORDS[reason.kind](cleanLine(reason.detail, 120))).join(" and ");
+}
+
 function lastExitLabel(exit: PlaybookExitTakenDto): string {
   const to = exit.to === "done" ? "Done"
     : exit.to === "step" ? title(exit.toMilestoneTitle)
     : "Stopped";
+  const seen = watchReasonWords(exit);
+  if (seen) return `${exit.to === "stopped" ? "Stopped" : `Back to ${title(exit.toMilestoneTitle)}`}: ${seen}`;
   return `${title(exit.milestoneTitle)} was answered ${exit.answer} → ${to}`;
 }
 

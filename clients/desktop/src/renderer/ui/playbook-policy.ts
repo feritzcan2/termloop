@@ -173,6 +173,9 @@ export function playbookMilestoneFieldIssues(
   if (milestone.gate === "human" && milestone.restartOnNewPullRequest) {
     gate.push("A human gate cannot restart its Task on a new pull request.");
   }
+  if (milestone.gate === "human" && milestone.keepWatching) {
+    gate.push("A human gate cannot keep watching the pull request.");
+  }
   if (milestone.gate === "human") {
     if (milestone.approver === null) approver = ["A human gate names its approver."];
     else approver = requiredTextIssues(milestone.approver, PLAYBOOK_APPROVER_MAX_BYTES, "Approver");
@@ -639,6 +642,7 @@ export function playbookMilestoneWithGate<T extends PlaybookMilestoneDraft>(
       deterministicCheck: null,
       agentReport: milestone.agentReport === "trusted" ? PLAYBOOK_DEFAULT_AGENT_REPORT : milestone.agentReport,
       ...(milestone.restartOnNewPullRequest ? { restartOnNewPullRequest: false } : {}),
+      ...(milestone.keepWatching ? { keepWatching: false } : {}),
     }
     : { ...milestone, gate, approver: null };
 }

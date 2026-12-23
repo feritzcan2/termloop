@@ -750,6 +750,7 @@ fn a_failed_refresh_and_a_jira_source_touch_no_landing() {
             candidates: vec![],
             truncated: false,
             landings: None,
+            watched: None,
         },
         95,
     );

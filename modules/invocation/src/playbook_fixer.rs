@@ -157,6 +157,7 @@ pub fn playbook_fixer_headless(
             team_agent_template: &PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
             names: &VALUES,
             values,
+            review_feedback: context.task.review_feedback.as_ref(),
             team_agent,
             job: context.job.as_ref(),
             command_timeout_seconds: environment.command_timeout_seconds,
@@ -180,6 +181,7 @@ pub(super) struct ChangePrompt<'a> {
     /// The asset's values, in the order it uses them.
     pub(super) names: &'a [&'static str],
     pub(super) values: Vec<(&'static str, String)>,
+    pub(super) review_feedback: Option<&'a PlaybookReviewFeedback>,
     pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
     pub(super) job: Option<&'a termloop_domain::PlaybookStepFixerJob>,
     pub(super) command_timeout_seconds: u32,
@@ -217,6 +219,7 @@ pub(super) fn unattended_change_launch(
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.to_owned()))
         .collect::<Vec<_>>();
+    review_feedback::append_review_feedback(prompt.review_feedback, &mut bindings, &mut delivered)?;
     team_agent::append_team_agent(
         prompt.team_agent_template,
         Some(prompt.team_agent),

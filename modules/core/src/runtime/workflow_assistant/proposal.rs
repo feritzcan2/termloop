@@ -90,6 +90,7 @@ struct StepDraft {
     on_yes_actions: Option<Vec<PlaybookStepAction>>,
     on_no_actions: Option<Vec<PlaybookStepAction>>,
     retry_delay_seconds: Option<u64>,
+    keep_watching: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -757,6 +758,7 @@ fn new_step(id: String) -> PlaybookMilestoneDraft {
         agent_report: PlaybookAgentReportPolicy::Off,
         rewind: None,
         restart_on_new_pull_request: false,
+        keep_watching: None,
         evaluator_models: None,
         team_agent_id: None,
         fixer_team_agent_id: None,
@@ -837,6 +839,7 @@ fn completed_step(
         }
         step.retry_delay_seconds = seconds;
     }
+    step.keep_watching = draft.keep_watching.or(step.keep_watching);
     if let Some(check) = &step.deterministic_check {
         if check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch
             && check

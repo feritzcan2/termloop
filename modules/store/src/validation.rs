@@ -129,6 +129,10 @@ const STATE_RULES: &[StateRule] = &[
         super::records::playbook_route::routes_are_invalid,
     ),
     (
+        "playbook pull request watches",
+        super::records::playbook_watching::watches_are_invalid,
+    ),
+    (
         "pull request verdict publications",
         super::records::verdict_publication::publications_are_invalid,
     ),

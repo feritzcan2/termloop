@@ -139,6 +139,7 @@ mod playbook_evaluation;
 mod playbook_exits;
 mod playbook_job;
 mod playbook_waiting;
+mod playbook_watching;
 pub use playbook_check::{
     PLAYBOOK_CHECK_NAME_MAX_CHARS, PLAYBOOK_CHECK_QUESTION_MAX_BYTES, PLAYBOOK_CHECKS_MAX,
     PlaybookCheck, PlaybookCheckContent, PlaybookCheckLibrary, valid_playbook_check_id,
@@ -169,6 +170,11 @@ pub use playbook_waiting::{
     PlaybookStepOnEnter, PlaybookWaitingOn, PlaybookWaitingOnKind, PlaybookWatch,
     PlaybookWatchRefusal, builtin_watch_command, playbook_watches_are_valid,
     playbook_watches_in_use, watch_command_arguments,
+};
+pub use playbook_watching::{
+    PlaybookPullRequestWatch, PlaybookSeenFacts, PlaybookWatchFact, PlaybookWatchReason,
+    PlaybookWatchReasonKind, PlaybookWatchReturn, PlaybookWatchedConflict, PlaybookWatchedRead,
+    watch_reasons_text,
 };
 mod pull_request_verdict_publication;
 mod task_landing;

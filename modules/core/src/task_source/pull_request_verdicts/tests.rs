@@ -1001,6 +1001,7 @@ impl Fixture {
                     candidates: vec![],
                     truncated: false,
                     landings: Some(landings),
+                    watched: None,
                 }),
                 at,
             )

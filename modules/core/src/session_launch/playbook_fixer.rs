@@ -38,7 +38,7 @@ impl CoreRuntime {
                 base_commit: workspace.base_commit.clone(),
                 reason: termloop_invocation::PlaybookEvaluatorCheckoutReason::PullRequestHead,
             },
-            prepared.ci_results.clone(),
+            prepared,
         ) else {
             return Ok(None);
         };

@@ -35,6 +35,7 @@ pub use workflow_assistant::{
     workflow_assistant_headless,
 };
 mod project_workflow;
+mod review_feedback;
 mod run_environment;
 mod team_agent;
 pub use agent_fork::{
@@ -49,6 +50,10 @@ pub use jira_task::{
 pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
+};
+pub use review_feedback::{
+    PLAYBOOK_REVIEW_FEEDBACK_BLOCK_MAX_BYTES, PLAYBOOK_REVIEW_FEEDBACK_TEXT_MAX_BYTES,
+    PlaybookReviewFeedback, PlaybookReviewFeedbackItem, PlaybookReviewFeedbackKind,
 };
 pub use run_environment::{
     PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment, PlaybookEvaluatorSetupCommand,
@@ -171,7 +176,7 @@ const ROUTINE_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const PLAYBOOK_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.playbook",
-    version: 38,
+    version: 39,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook.md"),
 };
 
@@ -328,6 +333,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
+        review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
         team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
