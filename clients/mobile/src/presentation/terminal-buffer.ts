@@ -56,6 +56,9 @@ export interface TerminalBuffer {
   readonly inputDelivery?: "sending" | "confirmed" | "sent" | "uncertain";
   readonly outputRevision?: number;
   readonly continuityNotice?: string;
+  /// Advances when the display was rebuilt from an unmatched replay. Row ids start
+  /// over there, so rows held from before it cannot be compared with rows after it.
+  readonly displayRevision?: number;
   /// Set only after the gateway HTTP preflight proves the saved route cannot
   /// answer. A plain socket close remains a generic reconnecting state.
   readonly connectionIssue?: "gatewayUnreachable" | undefined;
