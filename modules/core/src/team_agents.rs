@@ -92,6 +92,13 @@ impl CoreRuntime {
         agents
     }
 
+    pub(crate) fn team_agent(&self, id: Option<&str>) -> Option<TeamAgent> {
+        let id = id?;
+        self.effective_team_agents()
+            .into_iter()
+            .find(|agent| agent.id == id)
+    }
+
     fn team_agent_attachments<'a>(&'a self, id: &'a str) -> impl Iterator<Item = Attachment<'a>> {
         self.store.projects().iter().flat_map(move |project| {
             let playbook = self.store.playbook_for_project(&project.id);

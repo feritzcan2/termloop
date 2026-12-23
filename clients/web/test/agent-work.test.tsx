@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { TermLoopControlError, type AgentWorkDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
-import { projectRepository, trackedBranches, workView } from "../src/renderer/model/work-model.js";
+import { trackedBranches, workFailureLabel, workWaitLabel } from "../src/renderer/model/work-model.js";
 import { workDraftProblem, type WorkDraft } from "../src/renderer/state/agent-work.js";
 import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
@@ -11,7 +11,7 @@ import { agentWorkAllowed, daemonAgentWork } from "../src/renderer/transport/dae
 import { fixtureAgentWork, fixtureWork } from "../src/renderer/transport/fixture/fixture-agent-work.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
-import { NewWork, WorkList } from "../src/renderer/ui/AgentWork.js";
+import { NewWork, NewWorkView } from "../src/renderer/ui/AgentWork.js";
 import { ControlFailure } from "./fake-access-server.js";
 
 const NOW = Date.UTC(2026, 11, 22);
@@ -23,12 +23,8 @@ const [WORKING, OPENED] = fixtureWork("proj-payments", NOW) as [AgentWorkDto, Ag
 const DRAFT: WorkDraft = { projectId: "proj-payments", baseBranch: "development", title: "Do it", instructions: "All of it.", teamAgentId: "agent-code-fixer" };
 const port = fixtureAgentWork(true, () => "Code Fixer");
 
-function list(work: readonly AgentWorkDto[], admin: boolean, project = PAYMENTS): string {
-  return renderToStaticMarkup(createElement(WorkList, { work: work.map((value) => workView(value, project)), now: NOW, port: admin ? port : null, connected: true, onChanged: () => undefined }));
-}
-
 function form(snapshot: TeamsSnapshot): string {
-  return renderToStaticMarkup(createElement(NewWork, { snapshot, port, connected: true, onStarted: () => undefined }));
+  return renderToStaticMarkup(createElement(NewWork, { snapshot, port, connected: true }));
 }
 
 function daemon(identity: ConnectionIdentity, answer: (method: string) => unknown) {
@@ -46,43 +42,12 @@ function daemon(identity: ConnectionIdentity, answer: (method: string) => unknow
 }
 
 describe("the work model", () => {
-  it("says what a request is doing, who asked and what its commands did", () => {
-    const view = workView(WORKING, PAYMENTS);
-    expect(view).toMatchObject({ label: "Working", tone: "evaluating", agentName: "Code Fixer", baseBranch: "development", commands: "Ran 4 commands, 1 failed, last exit 0", cancellable: "working", pullRequest: null });
-    expect(view.askedBy).toMatch(/, through the dashboard$/);
-  });
-
-  it("says why a request waits or failed, and never offers to cancel one that is over", () => {
-    expect(workView({ ...WORKING, state: "queued", waitReason: "githubAppPullRequestsRead" }, PAYMENTS).detail).toContain("may not open pull requests");
-    expect(workView({ ...WORKING, state: "queued" }, PAYMENTS).detail).toBe("It starts soon.");
-    const failed = workView({ ...WORKING, state: "failed", failure: "branchRefused", detail: "ref\u202e exists" }, PAYMENTS);
-    expect(failed.detail).toContain("exists already. ref exists");
-    expect(failed.cancellable).toBeNull();
-  });
-
-  it("does not break on a state, reason or failure of a newer server", () => {
-    const newer = { ...WORKING, source: "slack", state: "paused" } as unknown as AgentWorkDto;
-    expect(workView(newer, PAYMENTS)).toMatchObject({ label: "paused", cancellable: null });
-    expect(workView({ ...WORKING, state: "queued", waitReason: "moonPhase" } as unknown as AgentWorkDto, PAYMENTS).detail).toBe("It waits: moonPhase.");
-  });
-
-  it("links the pull request only to the one repository the Project's sources reported", () => {
-    const repository = projectRepository(PAYMENTS);
-    expect(workView(OPENED, PAYMENTS).pullRequest).toEqual({ label: "#1190", url: `https://github.com/${repository?.owner}/${repository?.name}/pull/1190` });
-    const [first] = PAYMENTS.pullRequestCandidates;
-    if (!first) throw new Error("the fixture has candidates");
-    const mixed = { ...PAYMENTS, pullRequestCandidates: [first, { ...first, repositoryName: "other" }] };
-    expect(workView(OPENED, mixed).pullRequest?.url).toBeNull();
-    const hostile = { ...PAYMENTS, pullRequestCandidates: [{ ...first, repositoryOwner: "evil/../x" }] };
-    expect(workView(OPENED, hostile).pullRequest?.url).toBeNull();
-  });
-
-  it("links to the change only once the Project has it", () => {
-    const task = PAYMENTS.tasks[0];
-    if (!task) throw new Error("the fixture has Tasks");
-    expect(workView({ ...OPENED, taskId: task.id }, PAYMENTS).taskId).toBe(task.id);
-    expect(workView({ ...OPENED, taskId: "gone" }, PAYMENTS).taskId).toBeNull();
-    expect(list([{ ...OPENED, taskId: task.id }], false)).toContain(`#/projects/proj-payments/changes/${encodeURIComponent(task.id)}`);
+  it("says why a request waits or failed, also for a newer server's words", () => {
+    expect(workWaitLabel("githubAppPullRequestsRead")).toContain("may not open pull requests");
+    expect(workWaitLabel(undefined)).toBe("It starts soon.");
+    expect(workWaitLabel("moonPhase" as never)).toBe("It waits: moonPhase.");
+    expect(workFailureLabel("branchRefused")).toContain("exists already.");
+    expect(workFailureLabel("moonPhase" as never)).toBe("It failed: moonPhase.");
   });
 
   it("offers only branches an enabled source tracks", () => {
@@ -102,22 +67,11 @@ describe("the work draft", () => {
 });
 
 describe("the work page", () => {
-  it("shows a viewer the list without anything to press", () => {
-    const html = list([WORKING, OPENED], false);
-    expect(html).toContain("Show the refund reason on receipts");
-    expect(html).toContain("Opened a pull request");
-    expect(html).toContain("termloop/4b1d9e02-send-retry-after-when-the-limiter");
-    expect(html).not.toMatch(/<button|<form/);
-  });
-
-  it("offers an admin to cancel only what is not over", () => {
-    expect(list([WORKING, OPENED], true).match(/<button/g)).toHaveLength(1);
-  });
-
-  it("shows what people and agents wrote as text", () => {
-    const html = list([{ ...OPENED, title: "<img src=x>", instructions: "<script>1</script>", summary: "<b>done</b>" }], true);
-    expect(html).not.toMatch(/<img|<script|<b>/);
-    expect(html).toContain("&lt;script&gt;");
+  it("is a form for an admin and a sentence for a viewer", () => {
+    const page = (admin: boolean) => renderToStaticMarkup(createElement(NewWorkView, { snapshot: SNAPSHOT, access: { port, admin, connected: true } }));
+    expect(page(true)).toContain("<form");
+    expect(page(false)).not.toMatch(/<form|<button/);
+    expect(page(false)).toContain("Only an admin can ask agents for work");
   });
 
   it("offers only agents that may write, and warns about who reads the request", () => {
@@ -138,7 +92,6 @@ describe("the work page", () => {
 
 describe("the daemon's work port", () => {
   it("lets only a full-scope device ask or cancel", async () => {
-    expect(agentWorkAllowed("agentWork.list", "readOnly", VIEWER)).toBe(true);
     for (const method of ["agentWork.start", "agentWork.cancel"]) {
       expect(agentWorkAllowed(method, "full", ADMIN)).toBe(true);
       expect(agentWorkAllowed(method, "readOnly", VIEWER)).toBe(false);
@@ -161,21 +114,22 @@ describe("the daemon's work port", () => {
     const refused = daemon(ADMIN, (method) => method === "agentWork.start" ? { accepted: false, refusal: "tooManyOpen" } : { cancelled: false, refusal: "alreadySubmitting", work: WORKING });
     expect(await refused.work.start("r", DRAFT)).toMatchObject({ ok: false, message: expect.stringContaining("too many requests") });
     expect(await refused.work.cancel("p", "w", "working")).toMatchObject({ ok: false, message: expect.stringContaining("being pushed") });
-    const older = daemon(VIEWER, () => new ControlFailure("methodNotFound", "x"));
-    expect(await older.work.list("p")).toMatchObject({ ok: false, message: expect.stringContaining("older version") });
+    const older = daemon(ADMIN, () => new ControlFailure("methodNotFound", "x"));
+    expect(await older.work.start("r", DRAFT)).toMatchObject({ ok: false, message: expect.stringContaining("older version") });
   });
 });
 
 describe("the fixture", () => {
-  it("shows two requests, and takes and cancels one for an admin only", async () => {
-    const admin = createFixtureTransport({ scenario: "admin" }).work;
-    const viewer = createFixtureTransport({ scenario: "viewer" }).work;
-    expect(await viewer?.list("proj-payments")).toMatchObject({ ok: true, value: [{ state: "working" }, { state: "pushedAndOpened" }] });
-    expect(await viewer?.start("r", DRAFT)).toMatchObject({ ok: false });
-    expect(await admin?.start("r", DRAFT)).toMatchObject({ ok: true, value: { state: "queued" } });
-    await admin?.start("r", DRAFT);
-    expect(await admin?.cancel("proj-payments", "r", "queued")).toMatchObject({ ok: true, value: { state: "cancelled" } });
-    const after = await admin?.list("proj-payments");
-    expect(after?.ok && after.value).toHaveLength(3);
+  it("takes and cancels a request for an admin only, and lists it as a run", async () => {
+    const admin = createFixtureTransport({ scenario: "admin" });
+    const viewer = createFixtureTransport({ scenario: "viewer" });
+    expect(await viewer.work?.start("r", DRAFT)).toMatchObject({ ok: false });
+    expect(await admin.work?.start("r", DRAFT)).toMatchObject({ ok: true, value: { state: "queued" } });
+    await admin.work?.start("r", DRAFT);
+    const run = { projectId: "proj-payments", kind: "work", id: "r" } as const;
+    expect(await admin.runs?.get(run)).toMatchObject({ ok: true, value: { run: { result: "waiting", workState: "queued" } } });
+    expect(await admin.work?.cancel("proj-payments", "r", "queued")).toMatchObject({ ok: true, value: { state: "cancelled" } });
+    expect(await admin.runs?.get(run)).toMatchObject({ ok: true, value: { run: { outcome: "cancelled" } } });
+    expect(await viewer.runs?.get(run)).toMatchObject({ ok: false });
   });
 });

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use termloop_domain::{
     PlaybookChangePath, PlaybookDeterministicCheck, PlaybookDeterministicCheckKind,
     PlaybookPosition, PlaybookStepProgress, PlaybookStepVerdict, TaskLanding, TaskStatus,
@@ -811,6 +811,7 @@ fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     // Merged, but a ticket proves nothing.
     assert!(walk.landed_on_master().is_none());
 
+    walk.runtime.keep_run_history(true);
     let (claim, plan) = walk.compare();
     let (forked, permission, context) = plan.evaluator();
     assert_eq!((forked, permission), (false, "plan"));
@@ -835,6 +836,23 @@ fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     let comparison = &projected["change_pull_requests"][0]["comparison"];
     assert_eq!(comparison["result"], "same");
     assert_eq!(comparison["second_head_oid"], SECOND_A);
+
+    // It is a run like every other check, and says what was compared.
+    let page = walk.runtime.handle("agentRun.list", json!({})).unwrap();
+    let row = &page["entries"][0];
+    assert_eq!(
+        (&row["kind"], &row["result"]),
+        (&json!("check"), &json!("yes"))
+    );
+    let detail = walk
+        .runtime
+        .handle(
+            "agentRun.get",
+            json!({"projectId": walk.project, "kind": "check", "id": row["id"]}),
+        )
+        .unwrap();
+    assert!(detail["asked"].as_str().unwrap().contains(SECOND_A));
+    assert!(detail["evidence"].as_str().unwrap().contains("inlined"));
 
     // The next refresh knows nothing of the comparison and keeps it.
     walk.found(record);

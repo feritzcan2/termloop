@@ -1202,6 +1202,9 @@ mod tests {
         // Everyone paired sees the work people asked agents for; only an
         // admin device asks for any or cancels it.
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentWork.list"));
+        // A viewer sees every run of an agent, as an admin does.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.list"));
+        assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.get"));
         for method in ["agentWork.start", "agentWork.cancel"] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [

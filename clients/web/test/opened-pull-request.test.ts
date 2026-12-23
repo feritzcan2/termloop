@@ -1,14 +1,13 @@
-import type { AgentWorkDto, PlaybookActionRunDto, PlaybookMilestoneDto } from "@termloop/contract/current";
+import type { PlaybookActionRunDto, PlaybookMilestoneDto } from "@termloop/contract/current";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { findChange } from "../src/renderer/model/board-model.js";
 import { sideActions } from "../src/renderer/model/flow-actions.js";
 import { saidOf } from "../src/renderer/model/flow-words.js";
-import { workView } from "../src/renderer/model/work-model.js";
+import { runDetailView } from "../src/renderer/model/run-model.js";
 import { stepFacts } from "../src/renderer/model/workflow-facts.js";
 import { attentionLabel } from "../src/renderer/model/workflow-proposal.js";
-import { fixtureWork } from "../src/renderer/transport/fixture/fixture-agent-work.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { ChangeDetailView } from "../src/renderer/ui/ChangeDetail.js";
 
@@ -87,8 +86,9 @@ describe("a pull request a step opened", () => {
   });
 
   it("is work the workflow asked for", () => {
-    const project = demoSnapshot(NOW).projects.find((value) => value.project.id === "proj-payments")!;
-    const work: AgentWorkDto = { ...fixtureWork("proj-payments", NOW)[0]!, source: "workflow", state: "nothingToSubmit", workflow: { milestoneTitle: "It works", answer: "no", pullRequestNumber: 7 }, finding: "unsure", detail: "Two causes fit." };
-    expect(workView(work, project)).toMatchObject({ askedBy: 'the workflow, after "It works" was answered no for #7', detail: "It could not tell what caused the problem. Two causes fit." });
+    const run = { id: "w", kind: "work", projectId: "proj-payments", result: "no", outcome: "nothingToSubmit", atEpochMs: NOW, finishedAtEpochMs: NOW } as const;
+    expect(runDetailView({ run, workflow: { milestoneTitle: "It works", answer: "no", pullRequestNumber: 7 }, finding: "unsure", detail: "Two causes fit." }, demoSnapshot(NOW), NOW)).toMatchObject({
+      cause: 'The workflow asked for it, after "It works" was answered no for #7.', why: "It could not tell what caused the problem. Two causes fit.",
+    });
   });
 });

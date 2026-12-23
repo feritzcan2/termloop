@@ -203,8 +203,16 @@ fn an_answer_starts_one_closed_off_agent_that_reports_once() {
     // Answers from before the action stay without one.
     assert!(fixture.view().is_null());
     assert!(fixture.nothing_starts(NOW));
+    fixture.runtime().keep_run_history(true);
     fixture.answer(PlaybookStepVerdict::Passed, NOW);
     assert_eq!(fixture.view()["state"], "waiting");
+    let runs = |fixture: &mut Fixture| fixture.runtime().handle("agentRun.list", json!({}));
+    // No agent started yet, so it is no run.
+    let none = runs(&mut fixture).unwrap();
+    assert_eq!(
+        (&none["current"], &none["entries"]),
+        (&json!([]), &json!([]))
+    );
     // Comments are another worker's.
     assert!(fixture.runtime().plan_next_playbook_action(NOW).is_none());
 
@@ -245,6 +253,24 @@ fn an_answer_starts_one_closed_off_agent_that_reports_once() {
     assert_eq!(view["state"], "done");
     assert_eq!(view["message"], "Wrote Dana.");
     assert_eq!(view["name"], "Tell Dana");
+    let row = runs(&mut fixture).unwrap()["entries"][0].clone();
+    assert_eq!(
+        (&row["kind"], &row["outcome"]),
+        (&json!("action"), &json!("done"))
+    );
+    assert_eq!(row["provider"], "claude");
+    assert_eq!(row["actionName"], "Tell Dana");
+    assert_eq!(row["pullRequestNumber"], 7);
+    let project = fixture.run.project.clone();
+    let detail = fixture
+        .runtime()
+        .handle(
+            "agentRun.get",
+            json!({"projectId": project, "kind": "action", "id": row["id"]}),
+        )
+        .unwrap();
+    assert_eq!(detail["asked"], "Write Dana.");
+    assert_eq!(detail["summary"], "Wrote Dana.");
     // Its token opens nothing any more, and nothing repeats.
     assert!(
         fixture

@@ -37,6 +37,8 @@
       "playbookCheck.list",
       "teamAgent.list",
       "agentWork.list",
+      "agentRun.list",
+      "agentRun.get",
       "playbookJob.list",
       "workflowAssistant.get",
       "githubApp.status"
@@ -1797,6 +1799,14 @@
       "params": { "$ref": "#/$defs/agentWorkCancelParams" },
       "result": { "$ref": "#/$defs/agentWorkCancelResult" }
     },
+    "agentRun.list": {
+      "params": { "$ref": "#/$defs/agentRunListParams" },
+      "result": { "$ref": "#/$defs/agentRunListResult" }
+    },
+    "agentRun.get": {
+      "params": { "$ref": "#/$defs/agentRunGetParams" },
+      "result": { "$ref": "#/$defs/agentRunGetResult" }
+    },
     "playbookJob.list": {
       "params": { "$ref": "#/$defs/playbookJobListParams" },
       "result": { "$ref": "#/$defs/playbookJobListResult" }
@@ -2869,6 +2879,8 @@
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
+        "agentRun.list",
+        "agentRun.get",
         "playbookJob.list",
         "workflowAssistant.get",
         "workflowAssistant.send",
@@ -4539,6 +4551,128 @@
         "proposal": { "$ref": "#/$defs/workflowProposalDto" },
         "changeHistory": { "description": "The newest count, when somebody asked for one.", "$ref": "#/$defs/changeHistoryDto" },
         "changePathMismatch": { "$ref": "#/$defs/changePathMismatchDto" }
+      }
+    },
+    "agentRunKind": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunKind",
+      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow.",
+      "type": "string",
+      "enum": ["check", "fix", "action", "work"]
+    },
+    "agentRunResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunResult",
+      "description": "waiting: the check could not answer yet, or the work waits for its turn. failed also stands for one that was cancelled or ended unclear.",
+      "type": "string",
+      "enum": ["running", "yes", "no", "waiting", "failed"]
+    },
+    "agentRunOutcome": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunOutcome",
+      "description": "The result in the run's own word.",
+      "type": "string",
+      "enum": ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed"]
+    },
+    "agentRunListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "projectId": { "description": "Only this Project's runs; every Project's without it.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskId": { "description": "Only runs about this Task, or whose pull request became it.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "result": { "$ref": "#/$defs/agentRunResult" },
+        "cursor": { "description": "nextCursor of the page before. New runs do not move what follows it.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 100, "x-rust-type": "u32" }
+      }
+    },
+    "agentRunListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunListResult",
+      "description": "Every kept run of an agent. Not: TermLoop's own checks and comments, and answers of the assistant.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["current", "entries"],
+      "properties": {
+        "current": { "description": "Runs that are not over, those at work first. Only on the first page.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
+        "entries": { "description": "Runs that are over, the newest first.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
+        "nextCursor": { "description": "Absent when nothing older is kept.", "type": "string", "minLength": 1, "maxLength": 400 }
+      }
+    },
+    "agentRunDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunDto",
+      "description": "One run. What is not recorded is left out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "projectId", "result", "outcome", "atEpochMs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "kind": { "$ref": "#/$defs/agentRunKind" },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "result": { "$ref": "#/$defs/agentRunResult" },
+        "outcome": { "$ref": "#/$defs/agentRunOutcome" },
+        "atEpochMs": { "description": "What the list is ordered by: when it started, or when work was asked for.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "teamAgentId": { "description": "The Team agent may no longer exist.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "agentName": { "description": "The name it had. Untrusted display text, like every other text here.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "provider": { "type": "string", "enum": ["claude", "codex"] },
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "taskId": { "description": "The Task it is about, or that its pull request became, while there is one.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "description": "The title of its Task as it was, or of its work.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" }
+      }
+    },
+    "agentRunGetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunGetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "kind", "id"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "kind": { "$ref": "#/$defs/agentRunKind" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "agentRunGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunGetResult",
+      "description": "One run with everything recorded about it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["run"],
+      "properties": {
+        "run": { "description": "For an action whose work is known: that work.", "$ref": "#/$defs/agentRunDto" },
+        "asked": { "description": "What the agent was asked: the step's question, the finding it had to fix, or its instructions. Untrusted.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "criteria": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/playbookCriterionCheckDto" } },
+        "exitTaken": { "$ref": "#/$defs/playbookExitTakenDto" },
+        "summary": { "description": "The agent's own words about what it did.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
+        "detail": { "description": "More about how it ended, for a person.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
+        "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
+        "readingOnly": { "description": "It could have run commands, but the Project had no run environment.", "type": "boolean" },
+        "commit": { "description": "The commit it looked at or started from.", "type": "string", "minLength": 1, "maxLength": 64 },
+        "pushedCommit": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "attempt": { "description": "Which attempt of the step's fixer it was.", "type": "integer", "minimum": 1, "x-rust-type": "u32" },
+        "answer": { "description": "The answer that led to it.", "$ref": "#/$defs/playbookStepAnswer" },
+        "actionReason": { "$ref": "#/$defs/playbookActionReason" },
+        "failure": { "$ref": "#/$defs/agentWorkFailure" },
+        "finding": { "$ref": "#/$defs/agentWorkFinding" },
+        "waitReason": { "$ref": "#/$defs/agentWorkWaitReason" },
+        "requestedBy": { "$ref": "#/$defs/playbookDecisionActorDto" },
+        "source": { "$ref": "#/$defs/agentWorkSource" },
+        "workflow": { "$ref": "#/$defs/agentWorkWorkflowDto" },
+        "askedByTaskId": { "description": "For work of a workflow: the Task whose step asked for it.", "type": "string", "minLength": 1, "maxLength": 256 }
       }
     },
     "agentWorkStartParams": {

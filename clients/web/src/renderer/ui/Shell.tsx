@@ -2,31 +2,41 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { overview, type Overview } from "../model/board-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import type { ProjectionState } from "../state/projection-store.js";
-import { isTeamRoute, routeHref, type Route } from "../state/route.js";
+import { routeHref, type Route } from "../state/route.js";
 import type { AccountInfo } from "./AccountPanel.js";
 import { AccountMenu } from "./AccountMenu.js";
+import type { RunFilter } from "../state/runs.js";
 import { useMediaQuery } from "./hooks.js";
 import { Glyph, type GlyphName } from "./icons.js";
 
-/** The four places of the dashboard. The route decides which one is open. */
-export type Area = "work" | "flow" | "team" | "settings";
+/** The five places of the dashboard. The route decides which one is open. */
+export type Area = "changes" | "workflow" | "agents" | "runs" | "settings";
 
 export function areaOf(route: Route): Area {
-  if (isTeamRoute(route)) return "team";
-  if (route.view === "workflow") return "flow";
-  if (route.view === "projectSettings" || route.view === "addProject" || route.view === "github") return "settings";
-  return "work";
+  switch (route.view) {
+    case "workflow":
+      return "workflow";
+    case "teamAgents": case "teamAgent": case "teamTools":
+      return "agents";
+    case "runs": case "run": case "newWork":
+      return "runs";
+    case "projectSettings": case "addProject": case "github": case "teamMembers": case "teamRuntimes":
+      return "settings";
+    default:
+      return "changes";
+  }
 }
 
 const AREAS: readonly Readonly<{ id: Area; label: string; glyph: GlyphName }>[] = [
-  { id: "work", label: "Work", glyph: "work" },
-  { id: "flow", label: "Flow", glyph: "workflow" },
-  { id: "team", label: "Team", glyph: "agent" },
+  { id: "changes", label: "Changes", glyph: "pullRequest" },
+  { id: "workflow", label: "Workflow", glyph: "workflow" },
+  { id: "agents", label: "Agents", glyph: "agent" },
+  { id: "runs", label: "Runs", glyph: "list" },
   { id: "settings", label: "Settings", glyph: "settings" },
 ];
 
 /** What the signed-in person may be offered in the navigation. */
-export type ShellOffers = Readonly<{ addProject: boolean; addAgent: boolean }>;
+export type ShellOffers = Readonly<{ addProject: boolean; addAgent: boolean; giveWork: boolean }>;
 
 type PanelControl = Readonly<{ open: boolean; toggle: () => void }>;
 const PanelContext = createContext<PanelControl | null>(null);
@@ -82,24 +92,25 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
     },
   }), [open, narrow, routeKey]);
 
-  // Flow opens at the Project last looked at.
+  // Workflow opens at the Project last looked at.
   const projectId = "projectId" in route ? route.projectId : null;
   const [lastProject, setLastProject] = useState(projectId);
   if (projectId && projectId !== lastProject) setLastProject(projectId);
   const projects = model?.projects ?? [];
-  const flowProject = projects.find((project) => project.projectId === lastProject) ?? projects[0];
+  const workflowProject = projects.find((project) => project.projectId === lastProject) ?? projects[0];
   const area = areaOf(route);
   const hrefs: Record<Area, string | null> = {
-    work: routeHref({ view: "overview" }),
-    flow: flowProject ? routeHref({ view: "workflow", projectId: flowProject.projectId }) : null,
-    team: routeHref({ view: "teamAgents" }),
+    changes: routeHref({ view: "overview" }),
+    workflow: workflowProject ? routeHref({ view: "workflow", projectId: workflowProject.projectId }) : null,
+    agents: routeHref({ view: "teamAgents" }),
+    runs: routeHref({ view: "runs", filter: {} }),
     settings: routeHref({ view: "github" }),
   };
 
   return <PanelContext.Provider value={control}>
     <div className="shell">
       <div className="rail">
-        <a className="rail-mark" href={hrefs.work!} title="TermLoop Teams"><span aria-hidden="true">T</span><span className="visually-hidden">TermLoop Teams, overview</span></a>
+        <a className="rail-mark" href={hrefs.changes!} title="TermLoop Teams"><span aria-hidden="true">T</span><span className="visually-hidden">TermLoop Teams, overview</span></a>
         <nav aria-label="Areas">
           <ul className="rail-areas">
             {AREAS.map(({ id, label, glyph }) => <li key={id}>
@@ -107,7 +118,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
                 ? <span className="rail-item" aria-disabled="true" title="Add a Project first"><Glyph name={glyph} />{label}</span>
                 : <a className="rail-item" href={hrefs[id]} aria-current={area === id ? "true" : undefined}>
                   <Glyph name={glyph} />{label}
-                  {id === "work" && model?.needsPerson.length ? <span className="status-dot" title={`${model.needsPerson.length} need a person`}><span className="visually-hidden">, {model.needsPerson.length} need a person</span></span> : null}
+                  {id === "changes" && model?.needsPerson.length ? <span className="status-dot" title={`${model.needsPerson.length} need a person`}><span className="visually-hidden">, {model.needsPerson.length} need a person</span></span> : null}
                 </a>}
             </li>)}
           </ul>
@@ -118,7 +129,7 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
         id={PANEL_ID} ref={panelRef} className="panel" hidden={!open} aria-labelledby={`${PANEL_ID}-title`}
         onKeyDown={(event) => { if (narrow && event.key === "Escape") { event.preventDefault(); setDrawerRoute(null); } }}
       >
-        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} flowProject={flowProject?.projectId} />
+        <AreaPanel area={area} state={state} route={route} model={model} offers={props.offers} workflowProject={workflowProject?.projectId} />
       </aside>
       {narrow && open ? <div className="panel-scrim" onClick={control.toggle} /> : null}
       {props.children}
@@ -126,23 +137,38 @@ export function Shell(props: { state: ProjectionState; route: Route; account: Ac
   </PanelContext.Provider>;
 }
 
+type PanelProps = Readonly<{ area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers; workflowProject: string | undefined }>;
+
+/** What the plus sign at the top of the panel adds, for those who may. */
+function panelOffer({ area, route, offers, workflowProject }: PanelProps): Readonly<{ href: string; label: string; current: boolean }> | null {
+  switch (area) {
+    case "workflow":
+      return null;
+    case "agents":
+      return offers.addAgent && workflowProject ? { href: routeHref({ view: "workflow", projectId: workflowProject, ask: "new-agent" }), label: "New agent", current: false } : null;
+    case "runs":
+      return offers.giveWork ? { href: routeHref({ view: "newWork" }), label: "Give an agent work", current: route.view === "newWork" } : null;
+    default:
+      return offers.addProject ? { href: routeHref({ view: "addProject" }), label: "Add project", current: route.view === "addProject" } : null;
+  }
+}
+
 /** The open area's rows. */
-function AreaPanel(props: { area: Area; state: ProjectionState; route: Route; model: Overview | null; offers: ShellOffers; flowProject: string | undefined }) {
-  const { area, state, route, model, offers } = props;
+function AreaPanel(props: PanelProps) {
+  const { area, state, route, model } = props;
   const title = AREAS.find((value) => value.id === area)!.label;
-  const add = area === "team"
-    ? offers.addAgent && props.flowProject ? { href: routeHref({ view: "workflow", projectId: props.flowProject, ask: "new-agent" }), label: "New agent", current: false } : null
-    : area !== "flow" && offers.addProject ? { href: routeHref({ view: "addProject" }), label: "Add project", current: route.view === "addProject" } : null;
+  const add = panelOffer(props);
   return <>
     <header className="panel-head">
       <h2 id={`${PANEL_ID}-title`}>{title}</h2>
       {add ? <a className="icon-button" href={add.href} aria-label={add.label} title={add.label} aria-current={add.current ? "page" : undefined}><Glyph name="add" /></a> : null}
     </header>
     <nav className="side-nav" aria-label={title}>
-      {area === "work" ? <WorkRows state={state} route={route} model={model} />
-        : area === "flow" ? <FlowRows state={state} route={route} model={model} />
-          : area === "team" ? <TeamRows state={state} route={route} />
-            : <SettingsRows state={state} route={route} model={model} />}
+      {area === "changes" ? <ChangesRows state={state} route={route} model={model} />
+        : area === "workflow" ? <WorkflowRows state={state} route={route} model={model} />
+          : area === "agents" ? <AgentsRows state={state} route={route} />
+            : area === "runs" ? <RunsRows state={state} route={route} model={model} />
+              : <SettingsRows state={state} route={route} model={model} />}
     </nav>
   </>;
 }
@@ -153,14 +179,13 @@ function currentProject(route: Route): string | null {
   return "projectId" in route ? route.projectId : null;
 }
 
-function WorkRows({ state, route, model }: RowsProps) {
+function ChangesRows({ state, route, model }: RowsProps) {
   const needs = model?.needsPerson.length ?? 0;
   return <>
     <ul className="nav-list">
       <NavRow href={routeHref({ view: "overview" })} glyph="overview" label="Overview" current={route.view === "overview"} count={needs || undefined} countOf="need a person" />
-      <NavRow href={routeHref({ view: "work" })} glyph="agent" label="Agent work" current={route.view === "work"} />
     </ul>
-    <h3 className="nav-section">Changes</h3>
+    <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} glyph="project" label={project.name}
       current={currentProject(route) === project.projectId} count={project.changeCount} countOf="open" needs={project.attentionCount}
@@ -172,10 +197,10 @@ function WorkRows({ state, route, model }: RowsProps) {
   </>;
 }
 
-function FlowRows({ state, route, model }: RowsProps) {
+function WorkflowRows({ state, route, model }: RowsProps) {
   const steps = new Map(state.snapshot?.projects.map((project) => [project.project.id, project.playbook?.milestones.length ?? 0]));
   return <>
-    <h3 className="nav-section">Workflows</h3>
+    <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "workflow", projectId: project.projectId })} glyph="workflow" label={project.name}
       current={currentProject(route) === project.projectId} count={steps.get(project.projectId)} countOf="steps"
@@ -183,27 +208,43 @@ function FlowRows({ state, route, model }: RowsProps) {
   </>;
 }
 
-function TeamRows({ state, route }: Omit<RowsProps, "model">) {
+function AgentsRows({ state, route }: Omit<RowsProps, "model">) {
   const agents = state.snapshot?.teamAgents?.agents ?? [];
   return <>
-    <h3 className="nav-section">Agents</h3>
     <ul className="nav-list">
       <NavRow href={routeHref({ view: "teamAgents" })} glyph="people" label="All agents" current={route.view === "teamAgents"} count={state.snapshot?.teamAgents ? agents.length : undefined} />
       {agents.map((agent) => <NavRow key={agent.id} href={routeHref({ view: "teamAgent", agentId: agent.id })} glyph="agent" label={cleanLine(agent.name, 80) || "Unnamed agent"} current={route.view === "teamAgent" && route.agentId === agent.id} />)}
-      <NavRow href={routeHref({ view: "teamTools" })} glyph="outside" label="Tools" current={route.view === "teamTools"} />
     </ul>
-    <h3 className="nav-section">People and server</h3>
+    <h3 className="nav-section">Server</h3>
     <ul className="nav-list">
-      <NavRow href={routeHref({ view: "teamMembers" })} glyph="person" label="Members" current={route.view === "teamMembers"} />
-      <NavRow href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
+      <NavRow href={routeHref({ view: "teamTools" })} glyph="outside" label="Outside tools" current={route.view === "teamTools"} />
     </ul>
+  </>;
+}
+
+function RunsRows({ state, route, model }: RowsProps) {
+  const filter = route.view === "runs" ? route.filter : null;
+  const only = (key: keyof RunFilter, value: string) => filter !== null && filter[key] === value && Object.keys(filter).length === 1;
+  return <>
+    <ul className="nav-list">
+      <NavRow href={routeHref({ view: "runs", filter: {} })} glyph="list" label="All runs" current={filter !== null && !Object.keys(filter).length} />
+      <NavRow href={routeHref({ view: "runs", filter: { result: "running" } })} glyph="clock" label="Running now" current={only("result", "running")} />
+    </ul>
+    <h3 className="nav-section">Projects</h3>
+    <ProjectRows state={state} model={model}>{(project) => <NavRow
+      key={project.projectId} href={routeHref({ view: "runs", filter: { projectId: project.projectId } })} glyph="project" label={project.name} current={only("projectId", project.projectId)}
+    />}</ProjectRows>
   </>;
 }
 
 function SettingsRows({ state, route, model }: RowsProps) {
   return <>
     <h3 className="nav-section">Server</h3>
-    <ul className="nav-list"><NavRow href={routeHref({ view: "github" })} glyph="pullRequest" label="GitHub" current={route.view === "github"} /></ul>
+    <ul className="nav-list">
+      <NavRow href={routeHref({ view: "github" })} glyph="pullRequest" label="GitHub" current={route.view === "github"} />
+      <NavRow href={routeHref({ view: "teamMembers" })} glyph="person" label="Members" current={route.view === "teamMembers"} />
+      <NavRow href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
+    </ul>
     <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "projectSettings", projectId: project.projectId })} glyph="project" label={project.name} current={currentProject(route) === project.projectId}

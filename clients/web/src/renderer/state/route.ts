@@ -1,5 +1,6 @@
 import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
 import { repositoryInputProblem } from "./project-setup.js";
+import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
 
 /** Hash routes, so the daemon can serve the bundle as static files without
     rewrite rules and every view stays deep-linkable:
@@ -15,18 +16,28 @@ import { repositoryInputProblem } from "./project-setup.js";
       the assistant about a step or an agent, or for a `new-agent`
     - `#/add-project`                        add a Project (admins only)
     - `#/add-project?repository=<owner/name>`  the same, for this repository
-    - `#/work`                               work people asked agents for
-    - `#/team/agents`                        the server's Team agents
-    - `#/team/agents/<agentId>`              one agent
-    - `#/team/members`                       who has access
-    - `#/team/tools`                         what agents may use outside
-    - `#/team/runtimes`                      the agent programs on the server
-    - `#/github`                             the server's GitHub connection */
+    - `#/agents`                             the server's Team agents
+    - `#/agents/<agentId>`                   one agent
+    - `#/tools`                              what agents may use outside
+    - `#/runs`                               every run of an agent, narrowed by
+      `?agent=`, `project=`, `change=<taskId>` and `result=`
+    - `#/runs/<projectId>/<kind>/<runId>`    one run
+    - `#/runs/new`                           give an agent work (admins only)
+    - `#/members`                            who has access
+    - `#/runtimes`                           the agent programs on the server
+    - `#/github`                             the server's GitHub connection
+
+    Links from before still open their page: `#/work`, `#/team`,
+    `#/team/agents`, `#/team/agents/<agentId>`, `#/team/members`,
+    `#/team/tools` and `#/team/runtimes`. They are read as they are, never
+    rewritten, so the back button works across them. */
 export type Route =
   | Readonly<{ view: "overview" }>
   | Readonly<{ view: "addProject"; repository?: string }>
   | Readonly<{ view: "github" }>
-  | Readonly<{ view: "work" }>
+  | Readonly<{ view: "runs"; filter: RunFilter }>
+  | Readonly<{ view: "run"; run: RunKey }>
+  | Readonly<{ view: "newWork" }>
   | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list"; step?: string }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
@@ -53,12 +64,34 @@ export function isTeamRoute(route: Route): route is TeamRoute {
   return route.view === "teamAgents" || route.view === "teamAgent" || route.view === "teamMembers" || route.view === "teamTools" || route.view === "teamRuntimes";
 }
 
-function parseTeamRoute(segments: readonly string[]): TeamRoute {
+/** The pages that were under Team once. */
+function parseOldTeamRoute(segments: readonly string[]): TeamRoute {
   if (segments[1] === "members") return { view: "teamMembers" };
   if (segments[1] === "tools") return { view: "teamTools" };
   if (segments[1] === "runtimes") return { view: "teamRuntimes" };
-  const agentId = segments[1] === "agents" && segments[2] && segments.length === 3 ? decode(segments[2]) : null;
+  return parseAgents(segments[1] === "agents" ? segments.slice(1) : []);
+}
+
+function parseAgents(segments: readonly string[]): TeamRoute {
+  const agentId = segments[1] && segments.length === 2 ? decode(segments[1]) : null;
   return agentId ? { view: "teamAgent", agentId } : { view: "teamAgents" };
+}
+
+function parseRuns(segments: readonly string[], query: string): Route {
+  if (segments[1] === "new" && segments.length === 2) return { view: "newWork" };
+  const kind = RUN_KINDS.find((value) => value === segments[2]);
+  const [projectId, id] = [decode(segments[1] ?? ""), decode(segments[3] ?? "")];
+  if (kind && projectId && id && segments.length === 4) return { view: "run", run: { projectId, kind, id } };
+  const flags = query.split("&");
+  const flag = (name: string) => decode(flags.find((value) => value.startsWith(`${name}=`))?.slice(name.length + 1) ?? "");
+  const [agentId, project, taskId] = [flag("agent"), flag("project"), flag("change")];
+  const result = RUN_RESULTS.find((value) => value === flag("result"));
+  return { view: "runs", filter: { ...(agentId ? { agentId } : {}), ...(project ? { projectId: project } : {}), ...(taskId ? { taskId } : {}), ...(result ? { result } : {}) } };
+}
+
+function runsHref({ agentId, projectId, taskId, result }: RunFilter): string {
+  const flags = Object.entries({ agent: agentId, project: projectId, change: taskId, result }).flatMap(([name, value]) => value ? [`${name}=${encodeURIComponent(value)}`] : []);
+  return `#/runs${flags.length ? `?${flags.join("&")}` : ""}`;
 }
 
 function decode(segment: string): string | null {
@@ -86,8 +119,13 @@ export function parseRoute(hash: string): Route {
     return { view: "addProject", ...(repository && repositoryInputProblem(repository) === null ? { repository } : {}) };
   }
   if (segments[0] === "github" && segments.length === 1) return { view: "github" };
-  if (segments[0] === "work" && segments.length === 1) return { view: "work" };
-  if (segments[0] === "team") return parseTeamRoute(segments);
+  if (segments[0] === "agents") return parseAgents(segments);
+  if (segments[0] === "tools" && segments.length === 1) return { view: "teamTools" };
+  if (segments[0] === "members" && segments.length === 1) return { view: "teamMembers" };
+  if (segments[0] === "runtimes" && segments.length === 1) return { view: "teamRuntimes" };
+  if (segments[0] === "runs") return parseRuns(segments, query);
+  if (segments[0] === "work" && segments.length === 1) return { view: "runs", filter: {} };
+  if (segments[0] === "team") return parseOldTeamRoute(segments);
   if (segments[0] !== "projects" || !segments[1]) return { view: "overview" };
   const projectId = decode(segments[1]);
   if (!projectId) return { view: "overview" };
@@ -122,18 +160,22 @@ export function routeHref(route: Route): string {
       return `#/add-project${route.repository ? `?repository=${encodeURIComponent(route.repository)}` : ""}`;
     case "github":
       return "#/github";
-    case "work":
-      return "#/work";
+    case "runs":
+      return runsHref(route.filter);
+    case "run":
+      return `#/runs/${encodeURIComponent(route.run.projectId)}/${route.run.kind}/${encodeURIComponent(route.run.id)}`;
+    case "newWork":
+      return "#/runs/new";
     case "teamAgents":
-      return "#/team/agents";
+      return "#/agents";
     case "teamAgent":
-      return `#/team/agents/${encodeURIComponent(route.agentId)}`;
+      return `#/agents/${encodeURIComponent(route.agentId)}`;
     case "teamMembers":
-      return "#/team/members";
+      return "#/members";
     case "teamTools":
-      return "#/team/tools";
+      return "#/tools";
     case "teamRuntimes":
-      return "#/team/runtimes";
+      return "#/runtimes";
     case "board": {
       const flags = [route.attentionOnly ? "attention" : "", route.layout === "list" ? "list" : "", route.step ? `step=${encodeURIComponent(route.step)}` : ""].filter(Boolean);
       return `#/projects/${encodeURIComponent(route.projectId)}${flags.length ? `?${flags.join("&")}` : ""}`;

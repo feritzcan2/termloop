@@ -25,7 +25,7 @@ export function fixtureWork(projectId: string, now: number): AgentWorkDto[] {
 }
 
 /** Work requests in memory. Nothing runs them, so a new one stays queued. */
-export function fixtureAgentWork(admin: boolean, agentName: (id: string) => string): AgentWorkPort {
+export function fixtureAgentWork(admin: boolean, agentName: (id: string) => string): AgentWorkPort & Readonly<{ all: () => readonly AgentWorkDto[] }> {
   const lists = new Map<string, AgentWorkDto[]>();
   const listOf = (projectId: string) => {
     const list = lists.get(projectId) ?? fixtureWork(projectId, Date.now());
@@ -35,7 +35,10 @@ export function fixtureAgentWork(admin: boolean, agentName: (id: string) => stri
   const settle = <T>(value: WorkResult<T>) => new Promise<WorkResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   const refused = { ok: false, message: "This device can only view, so it cannot ask agents for work." } as const;
   return {
-    list: (projectId) => settle({ ok: true, value: listOf(projectId) }),
+    all: () => {
+      listOf("proj-payments");
+      return [...lists.values()].flat();
+    },
     start: (requestId, { projectId, ...draft }) => {
       if (!admin) return settle(refused);
       const known = listOf(projectId).find((work) => work.id === requestId);

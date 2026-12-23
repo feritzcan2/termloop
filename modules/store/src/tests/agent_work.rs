@@ -6,7 +6,7 @@ use termloop_domain::{
     PlaybookDecisionActor, PlaybookStepActionKind, PlaybookStepAnswer,
 };
 
-fn work(id: &str) -> AgentWorkRecord {
+pub(crate) fn work(id: &str) -> AgentWorkRecord {
     AgentWorkRecord {
         id: id.into(),
         project_id: "project".into(),

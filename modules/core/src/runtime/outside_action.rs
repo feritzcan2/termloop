@@ -18,9 +18,9 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentLaunchSelection, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
-    PlaybookAgentAction, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
-    outside_action_message, valid_tracked_branch_name,
+    AgentLaunchSelection, AgentRunNote, PlaybookActionReason, PlaybookActionRun,
+    PlaybookActionState, PlaybookAgentAction, PlaybookStepAction, PlaybookStepActionKind,
+    PlaybookStepAnswer, outside_action_message, valid_tracked_branch_name,
 };
 
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
@@ -87,6 +87,7 @@ struct Report {
 /// An agent action ready to start.
 struct Ready {
     selection: AgentLaunchSelection,
+    team_agent_id: Option<String>,
     context: termloop_invocation::OutsideActionContext,
 }
 
@@ -169,6 +170,7 @@ impl CoreRuntime {
     ) -> Option<Box<AgentLaunchPlan>> {
         let run_id = run.id.clone();
         let project_id = run.project_id.clone();
+        let task_id = run.task_id.clone();
         // Recorded first: without this no agent starts.
         if !self.keep_action_run(PlaybookActionRun {
             state: PlaybookActionState::Running,
@@ -180,6 +182,13 @@ impl CoreRuntime {
         }) {
             return None;
         }
+        let agent = self.team_agent(ready.team_agent_id.as_deref());
+        let note = AgentRunNote {
+            provider: Some(PROVIDER.into()),
+            asked: Some(ready.context.instructions.clone()),
+            ..AgentRunNote::default()
+        };
+        self.note_agent_run(&project_id, &run_id, Some(&task_id), agent.as_ref(), note);
         let directory = empty_directory(self.store.state_directory())?;
         let plan = self
             .plan_outside_action(
@@ -230,7 +239,11 @@ impl CoreRuntime {
             .ok_or(Obstacle::Final(
                 PlaybookActionReason::PullRequestUnavailable,
             ))?;
-        Ok(Ready { selection, context })
+        Ok(Ready {
+            selection,
+            context,
+            team_agent_id: action.team_agent_id.clone(),
+        })
     }
 
     /// The model it runs with: its Team agent's, else Claude's defaults.

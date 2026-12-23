@@ -199,6 +199,7 @@ impl Store {
             .retain(|configuration| configuration.project_id != project_id);
         next.playbook_evaluations
             .retain(|record| record.project_id != project_id);
+        next.pending_runs.checks_deleted(project_id);
         next.playbook_step_progress
             .retain(|progress| !task_ids.contains(&progress.task_id));
         next.playbook_manual_moves

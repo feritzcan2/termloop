@@ -81,27 +81,6 @@
 .github-permissions ul { margin: .15rem 0; padding-left: 1.1rem; list-style: disc; }
 .github-tokens + .github-token-add { margin-top: .8571rem; }
 
-/* ---------- Work people asked agents for: the requests, the form beside ---------- */
-.work-layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 24rem; }
-.work-form { padding: 1.1429rem 1.4286rem 2rem; border-left: 1px solid var(--border); }
-.work-form .detail-section { border: 0; padding: 0; }
-.work-form .setup-selects { grid-template-columns: 6.5rem minmax(0, 1fr); margin-top: .5714rem; }
-.work-form .setup-selects label { margin: 0; font-weight: 400; color: var(--muted-foreground); }
-.work-form .terminal-notice { font-size: var(--text-caption); }
-.work-form .terminal-notice::before { top: 1rem; }
-.work-row { position: relative; display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: 0 .8571rem; padding: .7143rem var(--page-gutter); }
-.work-row > .status-chip { height: 1.3929rem; }
-.work-main { display: grid; gap: .1429rem; min-width: 0; overflow-wrap: anywhere; }
-.work-main .button { justify-self: start; margin-top: .4286rem; }
-.work-main .team-run-evidence { margin: 0; }
-.work-title { font-weight: var(--weight-medium); color: var(--foreground); }
-.work-side { display: flex; gap: 1rem; font-size: var(--text-caption); color: var(--muted-foreground); }
-.work-list > .access-error, .work-list > .quiet { margin: .8571rem var(--page-gutter); }
-
-@media (max-width: 1100px) {
-  .work-layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .work-form { border-left: 0; padding-inline: var(--page-gutter); }
-}
 @media (max-width: 1000px) {
   .settings-page > .detail-section { padding-left: 0; }
   .settings-page > .detail-section h3.section-title { position: static; width: auto; }

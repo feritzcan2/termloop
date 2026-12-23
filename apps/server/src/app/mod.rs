@@ -457,6 +457,8 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         terminal.clone(),
         runtime_epoch,
     )?;
+    // Only a dashboard shows older runs, so nothing else keeps them.
+    core.keep_run_history(access_plane.serves_dashboard());
     let shell_history_store = match termloop_core::ShellHistoryStore::open(&state_directory) {
         Ok(store) => Some(store),
         Err(error) => {

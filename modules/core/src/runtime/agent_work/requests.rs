@@ -186,7 +186,7 @@ impl CoreRuntime {
             .find(|work| work.id == work_id)
     }
 
-    pub(super) fn project_agent_work(&self, work: &AgentWorkRecord) -> Value {
+    pub(crate) fn project_agent_work(&self, work: &AgentWorkRecord) -> Value {
         let mut row = json!(work);
         if let Some(fields) = row.as_object_mut() {
             for private in ["requestId", "repository", "baseCommit", "origin"] {
@@ -240,7 +240,7 @@ impl CoreRuntime {
     }
 
     /// The Task the pull request of `work` was imported as.
-    pub(super) fn task_of_agent_work(&self, work: &AgentWorkRecord) -> Option<&str> {
+    pub(crate) fn task_of_agent_work(&self, work: &AgentWorkRecord) -> Option<&str> {
         self.task_of_pull_request(
             Some(&work.project_id),
             work.repository.as_deref()?,

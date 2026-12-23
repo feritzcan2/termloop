@@ -447,6 +447,11 @@ impl AccessPlane {
         browser::request_origin_admitted(&browser.allowed_origins, headers)
     }
 
+    /// Whether this daemon serves the dashboard to browsers.
+    pub(in crate::app) fn serves_dashboard(&self) -> bool {
+        self.web_root().is_some()
+    }
+
     fn web_root(&self) -> Option<PathBuf> {
         browser::web_root_path(
             &self

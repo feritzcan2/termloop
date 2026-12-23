@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { findChange, projectBoard } from "../src/renderer/model/board-model.js";
-import { fixerRuns } from "../src/renderer/model/team-model.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { ChangeCard, ChangeRow } from "../src/renderer/ui/Board.js";
@@ -69,7 +68,6 @@ describe("a step's fixer on the change page", () => {
     ] as const) {
       const value = snapshot([run({ ...pushed, commands })]);
       expect(page(value)).toContain(text);
-      expect(fixerRuns(value, FIXER.id)[0]?.commands).toBe(text);
     }
     expect(page(snapshot([run(pushed)]))).not.toMatch(/Ran (no|\d)/);
   });
@@ -82,12 +80,6 @@ describe("a step's fixer on the change page", () => {
     expect(page(snapshot([], undefined, false))).not.toContain("step-fixer");
     const html = page(snapshot([run({ outcome: "nothingPushed", finishedAtEpochMs: NOW, reason: "<img src=x>\u202e", teamAgentName: "<b>x</b>" })], undefined, false));
     expect(html).not.toMatch(/<img|<b>|\u202e/);
-  });
-
-  it("lists the runs on the agent's own page", () => {
-    const [shown, ...rest] = fixerRuns(snapshot([run({ outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" })]), FIXER.id);
-    expect(rest).toEqual([]);
-    expect(shown).toMatchObject({ taskId: TASK, label: "Pushed a commit", evidence: "bbbbbbb: Check the bound" });
   });
 });
 

@@ -80,7 +80,7 @@ merged into the one branch, the history speaks for `singleBranch`.
   is small, ask the one question that decides it and propose nothing.
 - When `truncated` is true, say that only the last `days` days could be counted.
 - Without a count, and without the admin saying how changes travel, do not guess:
-  ask, or say that "Find out how changes reach" on the Flow page counts it.
+  ask, or say that "Find out how changes reach" on the Workflow page counts it.
 - In the same proposal add what the path needs and the workflow lacks, usually the
   `wait` that a change reached the next branch.
 - You cannot change which branches the Project follows. When the path needs one it
@@ -153,7 +153,7 @@ walks this workflow as a change of its own, judged by other agents.
   the whole list.
 - When a tool it needs is not in the list, propose nothing for that part. Name the
   service, and say that an admin connects it to the server's agent account if it is
-  not connected yet, and allows it on the Team page under Tools. You can neither
+  not connected yet, and allows it under Agents, Outside tools. You can neither
   see nor change what is connected or allowed.
 - Its agent knows nothing but your `instructions` and a few facts: the Project, the
   step, the answer, the pull request's number, link, target branch, commit, author,

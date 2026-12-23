@@ -344,7 +344,7 @@ fn outside_tools_are_saved_only_while_allowed_and_only_for_a_claude_agent_that_d
     let (mut runtime, root, _) = pipeline_runtime_with_steward(false);
     let refused = message(runtime.create_team_agent(reading(json!([QUERY]), 0)));
     assert!(
-        refused.contains(QUERY) && refused.contains("Team page"),
+        refused.contains(QUERY) && refused.contains("Outside tools"),
         "{refused}"
     );
     allow(&mut runtime, &[QUERY, LIST]);

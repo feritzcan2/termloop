@@ -1,6 +1,7 @@
 use crate::{CoreWriteAuthority, CurrentState, Store, StoreError};
 use termloop_domain::{
-    PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
+    PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PastAgentRun, PlaybookEvaluationOutcome,
+    PlaybookEvaluationRecord,
 };
 
 pub(crate) fn records_are_invalid(state: &CurrentState) -> bool {
@@ -96,7 +97,8 @@ impl Store {
                 .min_by_key(|(_, r)| (r.started_at_epoch_ms, &r.id))
                 .map(|(i, _)| i)
                 .ok_or(StoreError::ConstraintViolation)?;
-            self.state.playbook_evaluations.remove(oldest);
+            let past = self.state.playbook_evaluations.remove(oldest);
+            self.state.pending_runs.past_run(PastAgentRun::Check(past));
         }
         self.state.playbook_evaluations.push(record);
         self.commit_or_restore(previous).map(|_| ())

@@ -1,45 +1,7 @@
-import type { AgentWorkDto, AgentWorkFailure, AgentWorkSource, AgentWorkState, AgentWorkWaitReason } from "@termloop/contract/current";
+import type { AgentWorkFailure, AgentWorkSource, AgentWorkWaitReason } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
-import type { StatusTone } from "../ui/icons.js";
-import { actorLabel } from "./change-model.js";
-import { commandsLabel, type ChangeRepository } from "./fixer-model.js";
-import { cleanLine, cleanText, githubPullRequestUrl, shortCommit } from "./untrusted.js";
-
-/** One piece of work somebody asked an agent for. All texts are cleaned. */
-export type WorkView = Readonly<{
-  id: string;
-  projectId: string;
-  projectName: string;
-  title: string;
-  instructions: string;
-  /** Who asked, and through what. */
-  askedBy: string;
-  agentName: string;
-  baseBranch: string;
-  label: string;
-  tone: StatusTone;
-  /** Why it waits, what the agent says it did, or why it ended. */
-  detail: string;
-  commands: string;
-  branch: string | null;
-  pushedCommit: string | null;
-  pullRequest: Readonly<{ label: string; url: string | null }> | null;
-  /** The change it became, once the Project imported the pull request. */
-  taskId: string | null;
-  createdAtEpochMs: number;
-  /** The state a cancel would apply to; null when there is nothing to cancel. */
-  cancellable: AgentWorkState | null;
-}>;
-
-const STATES: Record<AgentWorkState, Readonly<{ label: string; tone: StatusTone }>> = {
-  queued: { label: "Queued", tone: "waiting" },
-  preparing: { label: "Preparing", tone: "evaluating" },
-  working: { label: "Working", tone: "evaluating" },
-  pushedAndOpened: { label: "Opened a pull request", tone: "passed" },
-  nothingToSubmit: { label: "Submitted nothing", tone: "notRecorded" },
-  failed: { label: "Failed", tone: "blocked" },
-  cancelled: { label: "Cancelled", tone: "notRecorded" },
-};
+import type { ChangeRepository } from "./fixer-model.js";
+import { cleanLine } from "./untrusted.js";
 
 const SOURCES: Record<AgentWorkSource, string> = { dashboard: "the dashboard", cli: "the command line", workflow: "the workflow" };
 
@@ -86,6 +48,14 @@ const FAILURES: Record<AgentWorkFailure, string> = {
   serverRestarted: "The server restarted while it worked.",
 };
 
+export function workSourceLabel(source: AgentWorkSource | undefined): string {
+  return (source && SOURCES[source]) ?? (cleanLine(source, 40) || "the server");
+}
+
+export function workFailureLabel(failure: AgentWorkFailure): string {
+  return FAILURES[failure] ?? `It failed: ${cleanLine(failure, 60)}.`;
+}
+
 export function workWaitLabel(reason: AgentWorkWaitReason | undefined): string {
   if (!reason) return "It starts soon.";
   return WAITS[reason] ?? `It waits: ${cleanLine(reason, 60)}.`;
@@ -102,37 +72,4 @@ export function projectRepository(project: TeamsProjectSnapshot): ChangeReposito
 /** The branches work can start from. */
 export function trackedBranches(project: TeamsProjectSnapshot): readonly string[] {
   return [...new Set(project.pullRequestSources.filter((source) => source.enabled).flatMap((source) => source.trackedBranches))];
-}
-
-function detailOf(work: AgentWorkDto): string {
-  if (work.state === "queued") return workWaitLabel(work.waitReason);
-  if (work.finding) return `${work.finding === "unsure" ? "It could not tell what caused the problem." : "This change did not cause the problem."} ${cleanText(work.detail, 1_000)}`.trim();
-  if (work.state !== "failed") return cleanText(work.summary ?? work.detail, 1_000);
-  const why = work.failure ? FAILURES[work.failure] ?? `It failed: ${cleanLine(work.failure, 60)}.` : "";
-  return [why, cleanText(work.detail, 1_000)].filter(Boolean).join(" ");
-}
-
-export function workView(work: AgentWorkDto, project: TeamsProjectSnapshot): WorkView {
-  const state = STATES[work.state] ?? { label: cleanLine(work.state, 40), tone: "notRecorded" as const };
-  const number = work.pullRequestNumber;
-  return {
-    id: work.id,
-    projectId: project.project.id,
-    projectName: cleanLine(project.project.name, 120) || "Unnamed Project",
-    title: cleanLine(work.title, 120) || "Untitled work",
-    instructions: cleanText(work.instructions, 8_192),
-    askedBy: work.workflow ? `the workflow, after "${cleanLine(work.workflow.milestoneTitle, 120)}" was answered ${work.workflow.answer} for #${work.workflow.pullRequestNumber}` : `${actorLabel(work.requestedBy)}, through ${SOURCES[work.source] ?? cleanLine(work.source, 40)}`,
-    agentName: cleanLine(work.teamAgentName, 80) || "Unnamed agent",
-    baseBranch: cleanLine(work.baseBranch, 255),
-    label: state.label,
-    tone: state.tone,
-    detail: detailOf(work),
-    commands: commandsLabel(work.commands),
-    branch: work.branch ? cleanLine(work.branch, 255) : null,
-    pushedCommit: shortCommit(work.pushedCommit),
-    pullRequest: number === undefined ? null : { label: `#${number}`, url: githubPullRequestUrl(projectRepository(project), number) },
-    taskId: work.taskId !== undefined && project.tasks.some((task) => task.id === work.taskId) ? work.taskId : null,
-    createdAtEpochMs: work.createdAtEpochMs,
-    cancellable: work.state === "queued" || work.state === "preparing" || work.state === "working" ? work.state : null,
-  };
 }

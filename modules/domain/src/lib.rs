@@ -12,6 +12,12 @@ pub use agent_library::{
     valid_agent_profile_id, valid_personal_agent_id,
 };
 
+mod agent_run;
+pub use agent_run::{
+    AGENT_RUN_ASKED_MAX_BYTES, AGENT_RUNS_PER_KIND_MAX, AgentRun, AgentRunKind, AgentRunNote,
+    PAST_AGENT_RUNS_PER_KIND_MAX, PastAgentRun,
+};
+
 mod archive;
 pub use archive::{
     SessionArchiveOperation, SessionArchiveOperationState, TaskArchiveOperation,

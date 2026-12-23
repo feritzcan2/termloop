@@ -1,0 +1,217 @@
+import type { AgentRunDto, AgentRunGetResult, AgentRunOutcome, AgentRunResult, AgentWorkState, PlaybookCriterionStatus } from "@termloop/contract/current";
+import type { RunFilter, RunKey } from "../state/runs.js";
+import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
+import type { StatusTone } from "../ui/icons.js";
+import { actionReasonLabel } from "./action-model.js";
+import { actorLabel } from "./change-model.js";
+import { formatDuration } from "./duration.js";
+import { commandsLabel } from "./fixer-model.js";
+import { providerMark, type FlowMark } from "./flow-tools.js";
+import { providerLabel } from "./team-model.js";
+import { cleanLine, cleanText, githubCommitUrl, githubPullRequestUrl, shortCommit } from "./untrusted.js";
+import { projectRepository, workFailureLabel, workSourceLabel, workWaitLabel } from "./work-model.js";
+
+/** One run as a row of a list. All texts are cleaned. */
+export type RunView = Readonly<{
+  key: RunKey;
+  mark: FlowMark;
+  agentName: string;
+  /** The agent's page, while the server has the agent. */
+  agentId: string | null;
+  projectName: string;
+  /** The change's title, or what the agent was asked for. */
+  title: string;
+  pullRequest: string | null;
+  /** The change's page, while there is one. */
+  taskId: string | null;
+  /** The step, or what its action does. */
+  at: string;
+  label: string;
+  tone: StatusTone;
+  over: boolean;
+  atEpochMs: number;
+  duration: string;
+  /** The state a cancel would apply to; null when there is nothing to cancel. */
+  cancellable: AgentWorkState | null;
+}>;
+
+const OUTCOMES: Record<AgentRunOutcome, Readonly<{ label: string; tone: StatusTone }>> = {
+  queued: { label: "Waits for its turn", tone: "waiting" },
+  preparing: { label: "Getting ready", tone: "evaluating" },
+  running: { label: "Running", tone: "evaluating" },
+  passed: { label: "Yes", tone: "passed" },
+  waiting: { label: "Not proven yet", tone: "waiting" },
+  blocked: { label: "No", tone: "blocked" },
+  rewound: { label: "No, sent back", tone: "blocked" },
+  interrupted: { label: "Interrupted", tone: "notRecorded" },
+  pushed: { label: "Pushed a commit", tone: "passed" },
+  nothingPushed: { label: "Pushed nothing", tone: "blocked" },
+  done: { label: "Done", tone: "passed" },
+  unclear: { label: "Ended unclear", tone: "notRecorded" },
+  pullRequestOpened: { label: "Opened a pull request", tone: "passed" },
+  nothingToSubmit: { label: "Changed nothing", tone: "notRecorded" },
+  cancelled: { label: "Cancelled", tone: "notRecorded" },
+  failed: { label: "Did not finish", tone: "blocked" },
+};
+
+export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Waiting", failed: "Failed" };
+
+function projectOf(snapshot: TeamsSnapshot, projectId: string): TeamsProjectSnapshot | undefined {
+  return snapshot.projects.find((value) => value.project.id === projectId);
+}
+
+/** The name the run had. One without a name ran as its provider's own agent,
+    or is of an agent that was deleted before names were kept. */
+function agentNameOf(run: AgentRunDto): string {
+  const name = cleanLine(run.agentName, 80);
+  if (name) return name;
+  if (run.teamAgentId) return "Deleted agent";
+  return run.provider ? providerLabel(run.provider) : "Agent";
+}
+
+export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number): RunView {
+  const project = projectOf(snapshot, run.projectId);
+  const outcome = OUTCOMES[run.outcome] ?? { label: cleanLine(run.outcome, 40), tone: "notRecorded" as const };
+  const over = run.finishedAtEpochMs !== undefined;
+  const cancellable = run.workState === "queued" || run.workState === "preparing" || run.workState === "working" ? run.workState : null;
+  return {
+    key: { projectId: run.projectId, kind: run.kind, id: run.id },
+    mark: providerMark(run.provider),
+    agentName: agentNameOf(run),
+    agentId: snapshot.teamAgents?.agents.some((agent) => agent.id === run.teamAgentId) ? run.teamAgentId! : null,
+    projectName: cleanLine(project?.project.name, 120) || "Unnamed Project",
+    title: cleanLine(run.title, 200) || (run.kind === "work" ? "Untitled work" : "Untitled change"),
+    pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
+    taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
+    at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120),
+    label: outcome.label,
+    tone: outcome.tone,
+    over,
+    atEpochMs: run.atEpochMs,
+    duration: run.startedAtEpochMs === undefined ? "" : formatDuration(run.startedAtEpochMs, run.finishedAtEpochMs ?? now),
+    cancellable,
+  };
+}
+
+/** The runs of one day, as the server's clock in UTC has it. */
+export type RunDay = Readonly<{ day: string; label: string; runs: readonly RunView[] }>;
+
+const DAY = 24 * 60 * 60_000;
+const dayOf = (epochMs: number) => new Date(epochMs).toISOString().slice(0, 10);
+
+export function runDays(runs: readonly RunView[], now: number): readonly RunDay[] {
+  const days: { day: string; label: string; runs: RunView[] }[] = [];
+  for (const run of runs) {
+    const day = dayOf(run.atEpochMs);
+    const last = days.at(-1);
+    if (last?.day === day) { last.runs.push(run); continue; }
+    days.push({ day, label: day === dayOf(now) ? "Today" : day === dayOf(now - DAY) ? "Yesterday" : day, runs: [run] });
+  }
+  return days;
+}
+
+const CRITERIA: Record<PlaybookCriterionStatus, Readonly<{ label: string; tone: StatusTone }>> = {
+  met: { label: "Met", tone: "passed" },
+  unmet: { label: "Not met", tone: "blocked" },
+  unknown: { label: "Not known", tone: "waiting" },
+};
+
+export type CriterionView = Readonly<{ criterion: string; evidence: string; label: string; tone: StatusTone }>;
+
+/** A commit or a pull request, linked when its repository is known. */
+export type RunReference = Readonly<{ label: string; url: string | null }>;
+
+/** One run with everything that is recorded of it. What is empty or null was
+    not recorded, and the page leaves it out. */
+export type RunDetailView = RunView & Readonly<{
+  kind: AgentRunDto["kind"];
+  /** Why it ran, in a sentence; empty when nobody can tell. */
+  cause: string;
+  askedLabel: string;
+  asked: string;
+  /** What the agent answered or said about what it did. */
+  said: string;
+  /** Why it waits, failed or changed nothing. */
+  why: string;
+  criteria: readonly CriterionView[];
+  commands: string;
+  model: string;
+  provider: string;
+  pullRequestUrl: string | null;
+  commit: RunReference | null;
+  pushedCommit: RunReference | null;
+  branch: string;
+  baseBranch: string;
+  stepTitle: string;
+  actionName: string;
+  /** The change whose step asked for this work, while there is one. */
+  askedByTaskId: string | null;
+  startedAtEpochMs: number | null;
+  finishedAtEpochMs: number | null;
+}>;
+
+function causeOf(detail: AgentRunGetResult): string {
+  const { run, workflow } = detail;
+  const step = cleanLine(workflow?.milestoneTitle ?? run.stepTitle, 200);
+  if (workflow) return `The workflow asked for it, after "${step}" was answered ${workflow.answer} for #${workflow.pullRequestNumber}.`;
+  if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
+  if (run.kind === "fix") return `"${step}" was answered no${detail.attempt ? `. This was attempt ${detail.attempt} to fix it` : ""}.`;
+  if (run.kind === "action" && detail.answer) return `"${step}" was answered ${detail.answer}.`;
+  return "";
+}
+
+function whyOf(detail: AgentRunGetResult): string {
+  const { run } = detail;
+  if (run.outcome === "queued") return workWaitLabel(detail.waitReason);
+  const finding = detail.finding === "unsure" ? "It could not tell what caused the problem." : detail.finding ? "This change did not cause the problem." : "";
+  return [
+    detail.failure ? workFailureLabel(detail.failure) : "",
+    detail.actionReason ? actionReasonLabel(detail.actionReason) : "",
+    finding,
+    cleanText(detail.detail, 1_000),
+  ].filter(Boolean).join(" ");
+}
+
+const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked" };
+
+export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot, now: number): RunDetailView {
+  const { run } = detail;
+  const project = projectOf(snapshot, run.projectId);
+  const repository = project ? projectRepository(project) : null;
+  const reference = (oid: string | undefined): RunReference | null => {
+    const label = shortCommit(oid);
+    return label ? { label, url: githubCommitUrl(repository, oid) } : null;
+  };
+  return {
+    ...runView(run, snapshot, now),
+    kind: run.kind,
+    cause: causeOf(detail),
+    askedLabel: ASKED[run.kind] ?? "What was asked",
+    asked: cleanText(detail.asked, 8_192),
+    said: cleanText(detail.evidence ?? detail.summary, 1_000),
+    why: whyOf(detail),
+    criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({
+      criterion: cleanLine(criterion, 300), evidence: cleanText(evidence, 600), ...(CRITERIA[status] ?? { label: cleanLine(status, 40), tone: "notRecorded" as const }),
+    })),
+    commands: detail.readingOnly ? "Only read: the Project had no run environment" : commandsLabel(detail.commands),
+    model: cleanLine(run.model, 80),
+    provider: run.provider ? providerLabel(run.provider) : "",
+    pullRequestUrl: run.pullRequestNumber === undefined ? null : githubPullRequestUrl(repository, run.pullRequestNumber),
+    commit: reference(detail.commit),
+    pushedCommit: reference(detail.pushedCommit),
+    branch: cleanLine(detail.branch, 255),
+    baseBranch: cleanLine(detail.baseBranch, 255),
+    stepTitle: cleanLine(run.stepTitle, 200),
+    actionName: cleanLine(run.actionName, 200),
+    askedByTaskId: detail.askedByTaskId !== undefined && project?.tasks.some((task) => task.id === detail.askedByTaskId) ? detail.askedByTaskId : null,
+    startedAtEpochMs: run.startedAtEpochMs ?? null,
+    finishedAtEpochMs: run.finishedAtEpochMs ?? null,
+  };
+}
+
+/** The agents a list can be narrowed to: those of the server, and the one
+    asked for even when it was deleted. */
+export function runAgentChoices(snapshot: TeamsSnapshot, filter: RunFilter): readonly Readonly<{ id: string; name: string }>[] {
+  const known = (snapshot.teamAgents?.agents ?? []).map((agent) => ({ id: agent.id, name: cleanLine(agent.name, 80) || "Unnamed agent" }));
+  return !filter.agentId || known.some((agent) => agent.id === filter.agentId) ? known : [...known, { id: filter.agentId, name: "Deleted agent" }];
+}

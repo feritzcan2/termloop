@@ -19,10 +19,10 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    IssueLinkProvider, PlaybookCriterionCheck, PlaybookCriterionStatus, PlaybookFixerOutcome,
-    PlaybookFixerRunRecord, PlaybookMilestone, PlaybookRunCommands, PlaybookStepVerdict,
-    ProjectRunEnvironment, TaskStatus, TeamAgent, TeamAgentPermission, fold_case,
-    github_pull_request_repository,
+    AgentRunNote, IssueLinkProvider, PlaybookCriterionCheck, PlaybookCriterionStatus,
+    PlaybookFixerOutcome, PlaybookFixerRunRecord, PlaybookMilestone, PlaybookRunCommands,
+    PlaybookStepVerdict, ProjectRunEnvironment, TaskStatus, TeamAgent, TeamAgentPermission,
+    fold_case, github_pull_request_repository,
 };
 use termloop_invocation::PlaybookFixerFinding;
 use termloop_providers::{GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository};
@@ -613,6 +613,11 @@ impl CoreRuntime {
             .find(|routine| routine.id == milestone.routine_id)
             .map(|routine| routine.prompt.clone())
             .ok_or(None)?;
+        let writer = agent.clone();
+        let note = AgentRunNote {
+            asked: Some(request.finding.evidence.clone()),
+            ..AgentRunNote::default()
+        };
         let now = termloop_platform::current_epoch_ms();
         let record = PlaybookFixerRunRecord {
             id: run_id.to_owned(),
@@ -654,6 +659,7 @@ impl CoreRuntime {
                 rules.effective_fixer_attempts_max(),
             )
             .map_err(|_| None)?;
+        self.note_agent_run(&project_id, run_id, Some(task_id), Some(&writer), note);
         let (session_id, runtime_epoch) = plan.session_identity();
         self.occupy_evaluation_workspace(run_id, &session_id);
         self.playbook_fixer.requests.remove(key);

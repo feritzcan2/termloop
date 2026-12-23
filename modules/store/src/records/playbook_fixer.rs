@@ -1,5 +1,5 @@
 use termloop_domain::{
-    PLAYBOOK_FIXER_RUNS_PER_PROJECT_MAX, PlaybookFixerOutcome, PlaybookFixerRunRecord,
+    PLAYBOOK_FIXER_RUNS_PER_PROJECT_MAX, PastAgentRun, PlaybookFixerOutcome, PlaybookFixerRunRecord,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -82,7 +82,8 @@ impl Store {
                 self.state = previous;
                 return Err(StoreError::ConstraintViolation);
             };
-            self.state.playbook_fixer_runs.remove(oldest);
+            let past = self.state.playbook_fixer_runs.remove(oldest);
+            self.state.pending_runs.past_run(PastAgentRun::Fix(past));
         }
         self.state.playbook_fixer_runs.push(run);
         self.commit_or_restore(previous).map(|_| ())

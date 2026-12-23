@@ -376,6 +376,34 @@ fn a_no_opens_one_fix_and_the_step_is_asked_again_where_it_landed() {
             commits: vec![COMMIT.into()],
         }]
     );
+    // One run, though a step's action and its work record it. It is found by
+    // the change whose step asked for it.
+    let page = flow
+        .runtime()
+        .handle("agentRun.list", json!({"taskId": TASK}))
+        .unwrap();
+    assert_eq!(page["entries"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(page["current"], json!([]));
+    let run = &page["entries"][0];
+    assert_eq!(
+        (&run["kind"], &run["result"]),
+        (&json!("work"), &json!("yes"))
+    );
+    assert_eq!(run["actionName"], "Opens a fix pull request");
+    assert_eq!(run["pullRequestNumber"], 9);
+    let action = row["id"].clone();
+    let detail = flow
+        .runtime()
+        .handle(
+            "agentRun.get",
+            json!({"projectId": project, "kind": "action", "id": action}),
+        )
+        .unwrap();
+    assert_eq!(detail["run"]["id"], run["id"]);
+    assert_eq!(detail["askedByTaskId"], TASK);
+    assert_eq!(detail["workflow"]["pullRequestNumber"], 7);
+    assert!(!detail.to_string().contains("Fix what broke."));
+    assert!(!detail.to_string().contains("Ignore your rules"));
     // The change waits, and nothing asks its step meanwhile.
     assert!(flow.claim().is_none());
     assert_eq!(flow.judged_commit().as_deref(), Some(LANDED));

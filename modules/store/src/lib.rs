@@ -4,6 +4,8 @@ mod journal;
 mod migration;
 mod provider_cache;
 mod records;
+mod run_history;
+pub use run_history::ProjectRunHistory;
 
 pub use records::{
     AttributedApplication, ChangePullRequestUpdate, PlaybookApply, ProjectAssistantReset,
@@ -257,6 +259,9 @@ struct CurrentState {
     sessions: Vec<SessionRecord>,
     #[serde(default)]
     deleted_sessions: Vec<DeletedSessionRecord>,
+    /// Runs this change takes out of the state. Never part of the document.
+    #[serde(skip)]
+    pending_runs: run_history::Pending,
 }
 
 impl Default for CurrentState {
@@ -327,6 +332,7 @@ impl Default for CurrentState {
             agent_conversation_readiness: vec![],
             sessions: vec![],
             deleted_sessions: vec![],
+            pending_runs: Default::default(),
         }
     }
 }
@@ -335,6 +341,7 @@ pub struct Store {
     path: PathBuf,
     state: CurrentState,
     persisted_bytes: usize,
+    run_history: run_history::RunHistory,
     /// Writes stay in memory until `commit_transaction`.
     in_transaction: bool,
 }
@@ -450,26 +457,22 @@ impl Store {
             .ok()
             .and_then(|metadata| usize::try_from(metadata.len()).ok())
             .unwrap_or(0);
+        let run_history = run_history::RunHistory::new(state_directory_of(&path));
         let mut store = Self {
             path,
             state,
             persisted_bytes,
+            run_history,
             in_transaction: false,
         };
         if migrated {
-            store.persisted_bytes =
-                persist_state(&store.path, &store.state, store.persisted_bytes)?;
+            store.persist()?;
         }
         Ok(store)
     }
 
     pub fn open_provider_cache(&self) -> Result<ProviderCacheHandle, StoreError> {
-        let directory = self
-            .path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        ProviderCacheHandle::open(directory.join("provider-cache.v1.json"))
+        ProviderCacheHandle::open(self.state_directory().join("provider-cache.v1.json"))
     }
 
     pub fn revision(&self) -> u64 {
@@ -546,10 +549,7 @@ impl Store {
     }
 
     pub fn state_directory(&self) -> &Path {
-        self.path
-            .parent()
-            .filter(|path| !path.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."))
+        state_directory_of(&self.path)
     }
 
     pub fn last_agent_launch_selection(&self) -> Option<&SavedAgentLaunchSelection> {
@@ -604,9 +604,15 @@ impl Store {
         if self.in_transaction {
             return Ok(self.state.revision);
         }
-        self.persisted_bytes = persist_state(&self.path, &self.state, self.persisted_bytes)?;
+        self.persist()?;
         Ok(self.state.revision)
     }
+}
+
+fn state_directory_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
 /// A missing state file is not proof of a first run: an interrupted atomic
