@@ -39,6 +39,7 @@
       "agentWork.list",
       "agentRun.list",
       "agentRun.get",
+      "developer.list",
       "playbookJob.list",
       "workflowAssistant.get",
       "githubApp.status"
@@ -1807,6 +1808,14 @@
       "params": { "$ref": "#/$defs/agentRunGetParams" },
       "result": { "$ref": "#/$defs/agentRunGetResult" }
     },
+    "developer.list": {
+      "params": { "$ref": "#/$defs/developerListParams" },
+      "result": { "$ref": "#/$defs/developerListResult" }
+    },
+    "developer.setEnabled": {
+      "params": { "$ref": "#/$defs/developerSetEnabledParams" },
+      "result": { "$ref": "#/$defs/developerListResult" }
+    },
     "playbookJob.list": {
       "params": { "$ref": "#/$defs/playbookJobListParams" },
       "result": { "$ref": "#/$defs/playbookJobListResult" }
@@ -2881,6 +2890,8 @@
         "agentWork.cancel",
         "agentRun.list",
         "agentRun.get",
+        "developer.list",
+        "developer.setEnabled",
         "playbookJob.list",
         "workflowAssistant.get",
         "workflowAssistant.send",
@@ -4552,6 +4563,55 @@
         "proposal": { "$ref": "#/$defs/workflowProposalDto" },
         "changeHistory": { "description": "The newest count, when somebody asked for one.", "$ref": "#/$defs/changeHistoryDto" },
         "changePathMismatch": { "$ref": "#/$defs/changePathMismatchDto" }
+      }
+    },
+    "developerListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "developerSetEnabledParams": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperSetEnabledParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "login", "enabled"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "login": { "description": "One of developer.list, compared without case. An unknown one is refused.", "type": "string", "minLength": 1, "maxLength": 256, "x-utf8-max-bytes": 256 },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "developerListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperListResult",
+      "description": "Everyone who opened an imported pull request of the Project.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "onlyEnabled", "developers"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "onlyEnabled": { "description": "Agents work only on the changes of developers that are on. False: on everyone's.", "type": "boolean" },
+        "developers": { "description": "Those on first, then by latest pull request.", "type": "array", "items": { "$ref": "#/$defs/developerDto" } }
+      }
+    },
+    "developerDto": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["login", "bot", "enabled", "openPullRequests"],
+      "properties": {
+        "login": { "description": "As GitHub spells it.", "type": "string", "minLength": 1, "maxLength": 256, "x-utf8-max-bytes": 256 },
+        "bot": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "openPullRequests": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "lastPullRequestAtEpochMs": { "description": "When the latest one was opened. Absent when not known.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
     "agentRunKind": {
@@ -17921,6 +17981,10 @@
           "type": "boolean",
           "description": "Present and true only while the source publishes its Tasks' Playbook verdicts to their pull requests as commit statuses and one comment. Absent means off."
         },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Present and true only while agents work only on the pull requests of developers that are on (developer.list). Absent means on everyone's."
+        },
         "verdictPublication": { "$ref": "#/$defs/taskSourceVerdictPublicationDto" },
         "releasePullRequests": {
           "description": "The open pull requests from one tracked branch to another last seen, when the Playbook's changePath is releasePullRequest. They gate nothing. Absent when there are none.",
@@ -18047,6 +18111,10 @@
         "publishVerdicts": {
           "type": "boolean",
           "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Agents work only on the pull requests of developers an admin turned on. Omitted means off on create and unchanged on update."
         }
       }
     },
@@ -18085,6 +18153,10 @@
         "publishVerdicts": {
           "type": "boolean",
           "description": "Publish the source's Tasks' Playbook verdicts to their pull requests. Never a review or an approval. Omitted means off on create and unchanged on update."
+        },
+        "onlyEnabledDevelopers": {
+          "type": "boolean",
+          "description": "Agents work only on the pull requests of developers an admin turned on. Omitted means off on create and unchanged on update."
         }
       }
     },
@@ -20559,6 +20631,13 @@
             "minLength": 1,
             "maxLength": 256
           }
+        },
+        "offTaskIds": {
+          "description": "Open Tasks whose developer is off: nothing new starts for them and none needs a person. Present only when the source has onlyEnabledDevelopers.",
+          "type": "array",
+          "maxItems": 512,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 }
         },
         "stoppedTasks": {
           "description": "Tasks an exit stopped before done, each needing a person. They are in no step's waitingTaskIds and not in doneTaskIds. Omitted when there is none.",

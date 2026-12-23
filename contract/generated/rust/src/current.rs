@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:7b46bfb492c6f311346b9474cb7b8a44d6d0fe941e92af30b20cbc4fb7b4c802";
+    "sha256:e4c4776e905d64b66751a772c998f1d00722d8a19f3e805bfdc91811a1773da3";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -505,6 +505,8 @@ pub const METHODS: &[&str] = &[
     "agentWork.cancel",
     "agentRun.list",
     "agentRun.get",
+    "developer.list",
+    "developer.setEnabled",
     "playbookJob.list",
     "workflowAssistant.get",
     "workflowAssistant.send",
@@ -578,6 +580,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "agentWork.list",
     "agentRun.list",
     "agentRun.get",
+    "developer.list",
     "playbookJob.list",
     "workflowAssistant.get",
     "githubApp.status",
@@ -2227,6 +2230,47 @@ pub struct WorkflowAssistantDto {
     pub change_history: Option<ChangeHistoryDto>,
     #[serde(rename = "changePathMismatch", skip_serializing_if = "Option::is_none")]
     pub change_path_mismatch: Option<ChangePathMismatchDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperListParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperSetEnabledParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub login: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperListResult {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "onlyEnabled")]
+    pub only_enabled: bool,
+    pub developers: Vec<DeveloperDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperDto {
+    pub login: String,
+    pub bot: bool,
+    pub enabled: bool,
+    #[serde(rename = "openPullRequests")]
+    pub open_pull_requests: u64,
+    #[serde(
+        rename = "lastPullRequestAtEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_pull_request_at_epoch_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -8746,6 +8790,11 @@ pub struct TaskSourcePullRequestDto {
     pub updated_at_epoch_ms: u64,
     #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
     pub publish_verdicts: Option<bool>,
+    #[serde(
+        rename = "onlyEnabledDevelopers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_enabled_developers: Option<bool>,
     #[serde(rename = "verdictPublication", skip_serializing_if = "Option::is_none")]
     pub verdict_publication: Option<TaskSourceVerdictPublicationDto>,
     #[serde(
@@ -8853,6 +8902,11 @@ pub struct TaskSourcePullRequestCreateParams {
     pub expected_revision: u64,
     #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
     pub publish_verdicts: Option<bool>,
+    #[serde(
+        rename = "onlyEnabledDevelopers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_enabled_developers: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8876,6 +8930,11 @@ pub struct TaskSourcePullRequestUpdateParams {
     pub expected_revision: u64,
     #[serde(rename = "publishVerdicts", skip_serializing_if = "Option::is_none")]
     pub publish_verdicts: Option<bool>,
+    #[serde(
+        rename = "onlyEnabledDevelopers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub only_enabled_developers: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10493,6 +10552,8 @@ pub struct PlaybookRuntimeResult {
     pub steps: Vec<PlaybookRuntimeStepDto>,
     #[serde(rename = "doneTaskIds")]
     pub done_task_ids: Vec<String>,
+    #[serde(rename = "offTaskIds", skip_serializing_if = "Option::is_none")]
+    pub off_task_ids: Option<Vec<String>>,
     #[serde(rename = "stoppedTasks", skip_serializing_if = "Option::is_none")]
     pub stopped_tasks: Option<Vec<PlaybookStoppedTaskDto>>,
     #[serde(rename = "taskRoutes", skip_serializing_if = "Option::is_none")]
@@ -13327,6 +13388,7 @@ pub type AgentProfileFavoriteResult = AgentLibraryResult;
 pub type TeamAgentListParams = EmptyParams;
 pub type TeamAgentCreateResult = TeamAgentSaveResult;
 pub type TeamAgentUpdateResult = TeamAgentSaveResult;
+pub type DeveloperSetEnabledResult = DeveloperListResult;
 pub type WorkflowAssistantGetParams = WorkflowAssistantParams;
 pub type WorkflowAssistantSendResult = WorkflowAssistantResult;
 pub type WorkflowAssistantFindChangePathParams = WorkflowAssistantParams;
@@ -14181,6 +14243,8 @@ fn validate_method(value: &Value) -> bool {
             "agentWork.cancel",
             "agentRun.list",
             "agentRun.get",
+            "developer.list",
+            "developer.setEnabled",
             "playbookJob.list",
             "workflowAssistant.get",
             "workflowAssistant.send",
@@ -17679,6 +17743,128 @@ fn validate_workflow_assistant_dto(value: &Value) -> bool {
                     "proposal",
                     "changeHistory",
                     "changePathMismatch",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_list_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_set_enabled_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("login").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 256 && text.len() <= 256
+            })
+        }) && object
+            .get("enabled")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["projectId", "login", "enabled"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("onlyEnabled")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("developers").is_some_and(|field| {
+                field
+                    .as_array()
+                    .is_some_and(|items| items.iter().all(|item| validate_developer_dto(item)))
+            })
+            && object
+                .keys()
+                .all(|key| ["projectId", "onlyEnabled", "developers"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("login").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 256 && text.len() <= 256
+            })
+        }) && object.get("bot").is_some_and(|field| field.is_boolean())
+            && object
+                .get("enabled")
+                .is_some_and(|field| field.is_boolean())
+            && object.get("openPullRequests").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("lastPullRequestAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "login",
+                    "bot",
+                    "enabled",
+                    "openPullRequests",
+                    "lastPullRequestAtEpochMs",
                 ]
                 .contains(&key.as_str())
             })
@@ -35047,6 +35233,9 @@ fn validate_task_source_pull_request_dto(value: &Value) -> bool {
                 .get("publishVerdicts")
                 .is_none_or(|field| field.is_boolean())
             && object
+                .get("onlyEnabledDevelopers")
+                .is_none_or(|field| field.is_boolean())
+            && object
                 .get("verdictPublication")
                 .is_none_or(|field| validate_task_source_verdict_publication_dto(field))
             && object.get("releasePullRequests").is_none_or(|field| {
@@ -35087,6 +35276,7 @@ fn validate_task_source_pull_request_dto(value: &Value) -> bool {
                     "createdAtEpochMs",
                     "updatedAtEpochMs",
                     "publishVerdicts",
+                    "onlyEnabledDevelopers",
                     "verdictPublication",
                     "releasePullRequests",
                     "unmatchedPullRequests",
@@ -35331,6 +35521,9 @@ fn validate_task_source_pull_request_create_params(value: &Value) -> bool {
             && object
                 .get("publishVerdicts")
                 .is_none_or(|field| field.is_boolean())
+            && object
+                .get("onlyEnabledDevelopers")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "projectId",
@@ -35341,6 +35534,7 @@ fn validate_task_source_pull_request_create_params(value: &Value) -> bool {
                     "refreshIntervalSeconds",
                     "expectedRevision",
                     "publishVerdicts",
+                    "onlyEnabledDevelopers",
                 ]
                 .contains(&key.as_str())
             })
@@ -35417,6 +35611,9 @@ fn validate_task_source_pull_request_update_params(value: &Value) -> bool {
             && object
                 .get("publishVerdicts")
                 .is_none_or(|field| field.is_boolean())
+            && object
+                .get("onlyEnabledDevelopers")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "sourceId",
@@ -35429,6 +35626,7 @@ fn validate_task_source_pull_request_update_params(value: &Value) -> bool {
                     "expectedGeneration",
                     "expectedRevision",
                     "publishVerdicts",
+                    "onlyEnabledDevelopers",
                 ]
                 .contains(&key.as_str())
             })
@@ -39737,6 +39935,17 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("offTaskIds").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 256
+                            })
+                        })
+                })
+            })
             && object.get("stoppedTasks").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 512
@@ -39788,6 +39997,7 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                     "processingTaskId",
                     "steps",
                     "doneTaskIds",
+                    "offTaskIds",
                     "stoppedTasks",
                     "taskRoutes",
                     "taskLines",
@@ -48804,6 +49014,14 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentRunGetParams>(params.clone()).is_ok()
                 && validate_agent_run_get_params(params)
         }
+        "developer.list" => {
+            serde_json::from_value::<DeveloperListParams>(params.clone()).is_ok()
+                && validate_developer_list_params(params)
+        }
+        "developer.setEnabled" => {
+            serde_json::from_value::<DeveloperSetEnabledParams>(params.clone()).is_ok()
+                && validate_developer_set_enabled_params(params)
+        }
         "playbookJob.list" => {
             serde_json::from_value::<PlaybookJobListParams>(params.clone()).is_ok()
                 && validate_playbook_job_list_params(params)
@@ -49933,6 +50151,14 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agentRun.get" => {
             serde_json::from_value::<AgentRunGetResult>(result.clone()).is_ok()
                 && validate_agent_run_get_result(result)
+        }
+        "developer.list" => {
+            serde_json::from_value::<DeveloperListResult>(result.clone()).is_ok()
+                && validate_developer_list_result(result)
+        }
+        "developer.setEnabled" => {
+            serde_json::from_value::<DeveloperSetEnabledResult>(result.clone()).is_ok()
+                && validate_developer_list_result(result)
         }
         "playbookJob.list" => {
             serde_json::from_value::<PlaybookJobListResult>(result.clone()).is_ok()
