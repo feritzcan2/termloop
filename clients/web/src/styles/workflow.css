@@ -20,11 +20,7 @@ main > .workflow { flex: 1 1 0; }
 
 /* What a proposal does, as a sign and a word. */
 .mark-word { flex: none; display: inline-flex; gap: .25rem; font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1.5; color: var(--foreground); white-space: nowrap; }
-.mark-word.is-added > span { color: var(--status-passed); }
-.mark-word.is-changed > span { color: var(--warning-text); }
-.mark-word.is-removed > span { color: var(--status-blocked); }
 .flow-mark { display: block; overflow: visible; flex: none; width: 1.7143rem; height: 1.7143rem; }
-.flow-more { font-size: var(--text-caption); font-weight: var(--weight-strong); }
 
 /* The mark of who answers a step, on a change's page. */
 .kind-badge { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-micro); font-weight: var(--weight-medium); color: var(--muted-foreground); white-space: nowrap; }
@@ -46,9 +42,7 @@ main > .workflow { flex: 1 1 0; }
 .step-panel, .path-story { margin-top: .2857rem; }
 .step-story, .step-note { color: var(--muted-foreground); }
 .step-exits { display: grid; gap: .5714rem; margin-bottom: 0; }
-.step-exits dt { font-weight: var(--weight-strong); color: var(--muted-foreground); }
-.step-exits .yes dt { color: var(--flow-good-text); }
-.step-exits .no dt { color: var(--danger-text); }
+.step-exits dt { color: var(--muted-foreground); }
 .step-exits dd { margin: 0; }
 .step-changes h4 { display: flex; gap: .7143rem; font-weight: 400; }
 .step-changes h4 a { color: var(--muted-foreground); }
@@ -63,7 +57,6 @@ main > .workflow { flex: 1 1 0; }
 .step-change-state.no { color: var(--danger-text); }
 .step-change-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; color: var(--muted-foreground); }
 .step-change-pull { font-size: var(--text-caption); }
-.step-followed { padding: .7143rem .8571rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); }
 .step-followed h4 { font-weight: var(--weight-strong); }
 .step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
 .step-add > summary { list-style: none; cursor: pointer; }
@@ -82,7 +75,6 @@ main > .workflow { flex: 1 1 0; }
 .step-release li a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
 .step-release li span:last-child { flex: none; }
 .step-release-id { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.step-release .ready { color: var(--status-passed); }
 .step-tools { display: inline-flex; align-items: center; gap: .2857rem; margin-left: auto; flex: none; }
 .facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3571rem 1.4286rem; font-size: var(--text-label); }
 .facts > div { display: contents; }

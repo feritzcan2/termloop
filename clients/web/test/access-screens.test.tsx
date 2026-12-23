@@ -104,8 +104,7 @@ describe("a change without a reported head commit", () => {
     expect(change.headCommitReported).toBe(false);
     const markup = renderToStaticMarkup(createElement(ChangeDetailView, { change, now: NOW }));
     if (change.headCommit) expect(markup).toContain("Last reviewed commit");
-    else expect(markup).toContain("not reported");
-    expect(markup).not.toContain("<dt>Head commit</dt><dd class=\"mono\"");
+    expect(markup).not.toContain("<dt>Head commit");
   });
 
   it("calls it the head commit when the daemon reports one", () => {

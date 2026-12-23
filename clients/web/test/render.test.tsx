@@ -119,7 +119,7 @@ describe("a pull request closed without merging", () => {
     const fees = findChange(snapshot, "proj-payments", "task-fees")!;
     const markup = renderToStaticMarkup(createElement(ChangeDetailView, { change: fees, now: NOW }));
     expect(markup).toMatch(/<header class="detail-head">.*Pull request closed without merging/);
-    expect(markup).toMatch(new RegExp(`<dt>Status</dt><dd><span class="status-chip status-closedUnmerged">.*?</svg>${LABEL}</span>`));
+    expect(markup).toMatch(new RegExp(`<dt>Status</dt><dd><span class="status-chip status-closedUnmerged asks">.*?</svg>${LABEL}</span>`));
     expect(markup).toContain("closed without merging, so nothing landed");
   });
 });

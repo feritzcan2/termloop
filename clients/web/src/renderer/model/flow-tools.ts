@@ -1,10 +1,9 @@
 import type { TeamAgentDto } from "@termloop/contract/current";
 import { toolParts } from "./outside-tools.js";
 
-/** The marks on the lines. A mark of a product stands only for something that is
-    really it: a Team agent's provider, GitHub where TermLoop reads or writes
-    it, and an outside service by the name of its tools. */
-export type FlowMark = "github" | "claude" | "codex" | "slack" | "newRelic" | "atlassian" | "service" | "agent" | "person" | "checks" | "commands" | "stop" | "tick" | "action";
+/** The mark of a product stands only for something that is really it: a Team
+    agent's provider, or an outside service by the name of its tools. */
+export type FlowMark = "github" | "claude" | "codex" | "slack" | "newRelic" | "atlassian" | "service" | "agent" | "commands";
 
 const PROVIDERS: Readonly<Record<string, FlowMark>> = { claude: "claude", codex: "codex" };
 
@@ -21,7 +20,7 @@ export function serviceMark(service: string): FlowMark {
   return SERVICES.find(([name]) => name.test(service.replace(/-/g, " ")))?.[1] ?? "service";
 }
 
-/** One thing an agent can use, as a small mark on its card. */
+/** One thing an agent can use, named on its card. */
 export type FlowTool = Readonly<{ mark: FlowMark | null; name: string; /** What is behind it, on hover and for a screen reader. */ detail: string }>;
 
 /** A service is one mark, however many of its tools are allowed. */
@@ -44,7 +43,7 @@ export function answeringTools(agent: Known, environment: boolean): FlowTool[] {
 
 const SHOWN = 3;
 
-/** At most three marks: the last one counts what is not shown. */
+/** At most three: the last one counts what is not shown. */
 export function foldedTools(tools: readonly FlowTool[]): readonly FlowTool[] {
   if (tools.length <= SHOWN) return tools;
   const hidden = tools.slice(SHOWN - 1);

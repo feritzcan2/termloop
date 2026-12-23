@@ -2,7 +2,7 @@ import type { PlaybookDto, PlaybookMilestoneDto } from "@termloop/contract/curre
 import { awaitedBranch } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
 import { sideActions, type SideAction } from "./flow-actions.js";
-import { answeringTools, foldedTools, providerMark, type FlowMark, type FlowTool } from "./flow-tools.js";
+import { answeringTools, foldedTools, type FlowTool } from "./flow-tools.js";
 import { fixerOf, saidOf, yesGoesOn } from "./flow-words.js";
 import { cleanLine } from "./untrusted.js";
 import { noTarget, stepLabel, stepName, yesTarget, type ExitTarget } from "./workflow-exits.js";
@@ -13,9 +13,6 @@ import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 /** Where an answer leads, as a line under a card. `to` is the step it names,
     so it can be pointed at. */
 export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
-
-/** The agent that changes the pull request after a no. */
-export type FixerView = Readonly<{ sign: FlowMark; title: string; who: string }>;
 
 type Asked = Readonly<{
   step: PlaybookMilestoneDto;
@@ -28,16 +25,13 @@ type Asked = Readonly<{
   goesOn: boolean;
 }>;
 
-export type CardView = Asked & Readonly<{ sign: FlowMark; title: string; who: string; tools: readonly FlowTool[]; fixer: FixerView | null }>;
+export type CardView = Asked & Readonly<{ title: string; who: string; tools: readonly FlowTool[] }>;
 
 export type LineRow = Readonly<{
   line: WorkflowLine;
   /** Null for the pull request being opened. */
   event: Asked | null;
   cards: readonly CardView[];
-  /** What follows its last step. `joins`: the next line, in a workflow that
-      is one chain. */
-  end: Readonly<{ kind: "finish" | "joins"; text: string }>;
 }>;
 
 export type LinesInput = Readonly<{
@@ -72,30 +66,22 @@ export function lineRows({ playbook, proposed, agents, path, environment }: Line
     return {
       step, mark, goesOn, said: saidOf(steps, index, agents, independent),
       exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"))],
-      actions: [...sideActions(step, "yes", agents, changed), ...sideActions(step, "no", agents, changed)],
+      actions: [...sideActions(step, "yes", changed), ...sideActions(step, "no", changed)],
     };
   };
   const card = (step: PlaybookMilestoneDto): CardView => {
     const agent = agents.find((value) => value.id === step.teamAgentId);
     const own = !agentDecides(step);
-    const fixer = placeOf(step.id) < 0 ? null : fixerOf(step, agents);
     const agentWho = step.teamAgentId ? agentName(step.teamAgentId, agents) : "Default agent";
     return {
       ...asked(step), title: stepName(step),
-      sign: own ? step.deterministicCheck?.kind === "pullRequestChecksPassing" ? "checks" : "github" : step.gate === "human" ? "person" : step.teamAgentId ? providerMark(agent?.provider) : "agent",
       who: own ? "Read by TermLoop" : step.gate === "human" ? `Approval: ${cleanLine(step.approver, 80) || "a person"}` : agentWho,
       tools: own ? [] : foldedTools(answeringTools(agent, environment)),
-      fixer: fixer === null ? null : { sign: providerMark(agents.find((value) => value.id === step.fixerTeamAgentId)?.provider), title: cleanLine(step.fixerJob?.name, 80) || "Fix the problem", who: fixer },
     };
   };
-  return lines.map((line, at): LineRow => {
-    const next = lines[at + 1];
-    return {
-      line, event: line.start === null ? null : asked(drawn[line.first]!),
-      cards: drawn.slice(firstStep(line), line.end).map(card),
-      end: independent || !next ? { kind: "finish", text: independent ? "Finished" : "Done" } : { kind: "joins", text: `then waits until ${next.branch} is reached` },
-    };
-  });
+  return lines.map((line): LineRow => ({
+    line, event: line.start === null ? null : asked(drawn[line.first]!), cards: drawn.slice(firstStep(line), line.end).map(card),
+  }));
 }
 
 function named(steps: readonly PlaybookMilestoneDto[], target: Extract<ExitTarget, { kind: "step" }>): NonNullable<ExitWords["to"]> {
@@ -114,11 +100,13 @@ function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: 
   const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "no", text, to, fresh });
   if (laterBranch(step, path) !== null) return [said(target.kind === "stay" ? "if it differs from the first pull request, waits for you" : "if it differs from the first pull request,", target.kind === "step" ? named(steps, target) : null)];
   const merge = awaitedBranch(step) !== null;
-  const fixed = fixerOf(step, agents) !== null;
+  const fixer = fixerOf(step, agents);
+  const job = cleanLine(step.fixerJob?.name, 80);
+  const tries = fixer === null ? null : `${fixer} tries ${job ? `"${job}"` : "a fix"}`;
   switch (target.kind) {
-    case "stay": return merge ? [] : [said(fixed ? "a fix is tried, then it is asked again" : "waits, then is asked again")];
-    case "stopped": return [said(fixed ? "a fix is tried, else it stops, needs you" : "stops, needs you")];
+    case "stay": return merge ? [] : [said(tries ? `${tries}, then it is asked again` : "asked again later")];
+    case "stopped": return [said(tries ? `${tries}, else it stops` : "stops")];
     case "missing": return [said("leads to a step that was removed")];
-    default: return target.kind === "step" ? [said(`${fixed ? "a fix is tried, else " : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];
+    default: return target.kind === "step" ? [said(`${tries ? `${tries}, else ` : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];
   }
 }

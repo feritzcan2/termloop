@@ -32,7 +32,7 @@ export function FollowChanges(props: { project: TeamsProjectSnapshot; taskId: st
       {listed.map(({ change, label }) => <li key={change.taskId}>
         <a className="follow-item" href={href(change.taskId)} aria-current={change.taskId === taskId ? "true" : undefined} onClick={props.onChoose} title={change.title}>
           <span className="follow-title">{label === change.title ? change.title : <><span className="follow-label">{label}</span> {change.title}</>}</span>
-          {needsYou(change) ? <span className="status-dot"><span className="visually-hidden">Needs a person. </span></span> : null}
+          {needsYou(change) ? <span className={change.lines.some((line) => line.needs) ? undefined : "status-dot"}><span className="visually-hidden">Needs a person. </span></span> : null}
           <LineStates lines={change.lines} />
         </a>
       </li>)}
@@ -43,10 +43,10 @@ export function FollowChanges(props: { project: TeamsProjectSnapshot; taskId: st
 }
 
 /** The same above the lines, where no panel stands beside them. */
-export function ChangePicker(props: { project: TeamsProjectSnapshot; taskId: string | undefined; title: string }) {
+export function ChangePicker(props: { project: TeamsProjectSnapshot; taskId: string | undefined; /** One is, and its name stands below. */ following: boolean }) {
   const [open, setOpen] = useState(false);
   return <details className="change-picker" open={open} onToggle={(event) => setOpen(event.currentTarget.open)} onKeyDown={(event) => { if (event.key === "Escape" && open && !event.defaultPrevented) { event.preventDefault(); setOpen(false); } }}>
-    <summary><span className="quiet">Following</span> <strong>{props.title}</strong></summary>
+    <summary>{props.following ? "Choose another change" : <><span className="quiet">Following</span> <strong>All changes</strong></>}</summary>
     <FollowChanges project={props.project} taskId={props.taskId} onChoose={() => setOpen(false)} />
   </details>;
 }

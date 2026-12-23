@@ -161,7 +161,6 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);
   const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
-  const working = useMemo(() => atWork(props.project), [props.project]);
   const enabled = environment?.enabled ?? false;
   const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled }), [drawn, shown, names, path, enabled]);
   const all = useMemo(() => projectChanges(props.project), [props.project]);
@@ -186,7 +185,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const standing = playbook?.milestones.find((value) => value.id === selected?.id);
   const readingOnly = selected !== undefined && readsOnlyHere(props.project, selected) && standing?.teamAgentId === selected.teamAgentId;
   const branches = [...new Set(drawn?.milestones.flatMap((value) => awaitedBranch(value) ?? []) ?? path.tracked)];
-  const chained = playbook !== null && !playbook.independentLines && !proposal && (rows?.length ?? 0) > 1;
+  const chained = !drawn?.independentLines && (rows?.length ?? 0) > 1;
   const pathProps = { facts, path, now: standingPath.kind, branches, onFind: findPath };
 
   const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
@@ -203,13 +202,12 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       {rows ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
       <div className="workflow-stage">
         {rows ? <div className="workflow-lines">
-          {beside ? null : <ChangePicker project={props.project} taskId={props.taskId} title={followed?.title ?? "All changes"} />}
+          {beside ? null : <ChangePicker project={props.project} taskId={props.taskId} following={followed !== null} />}
           {followed ? <FollowedChange change={followed} note={changeNote(followed)} />
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p>
-            : drawn?.independentLines && rows.length > 1 ? <p className="lines-head quiet">Each line starts by itself. None waits for another.</p>
-            : chained && canAsk ? <p className="lines-head"><span className="quiet">These lines are one chain: each waits until the one before is finished.</span> <button type="button" className="button small" disabled={busy || turnRuns(assistant?.turn)} onClick={() => send(LINES_REQUEST, null)}>Ask to let each start by itself</button></p> : null}
+            : chained ? <p className="lines-head quiet">These lines are one chain: each waits until the one before is finished.{canAsk && !proposal ? <> <button type="button" className="button small" disabled={busy || turnRuns(assistant?.turn)} onClick={() => send(LINES_REQUEST, null)}>Ask to let each start by itself</button></> : null}</p> : null}
           <WorkflowLines
-            rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} working={working} now={now}
+            rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
             selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
           />
@@ -274,12 +272,4 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       </footer> : null}
     </div>
   </>;
-}
-
-/** The steps whose agent answers now, or whose fixer is at work. */
-function atWork({ runtime }: TeamsProjectSnapshot): ReadonlySet<string> {
-  return new Set([
-    ...(runtime?.steps ?? []).filter((step) => runtime!.evaluations.some((run) => run.routineId === step.routineId && run.sessionId !== null && !run.reason)).map((step) => step.milestoneId),
-    ...(runtime?.fixerRuns ?? []).filter((run) => run.outcome === "inProgress").map((run) => run.milestoneId),
-  ]);
 }

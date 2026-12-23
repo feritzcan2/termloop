@@ -56,10 +56,9 @@ export function StepPanel(props: Readonly<{
       <div className="no"><dt>{story.unclear === null ? "No" : "Work is missing"}</dt><dd>{story.no}</dd></div>
       {story.unclear === null ? null : <div><dt>The agent cannot tell</dt><dd>{story.unclear}</dd></div>}
     </dl>
-    {props.followed ? <section className="step-followed">
-      <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>: {props.followed.answer.word}</h4>
-      {listed ? null : <>{props.followed.answer.now ? <p>{props.followed.answer.now}</p> : null}
-      {props.followed.answer.text ? <p className="quiet">{props.followed.answer.text}</p> : null}</>}
+    {props.followed && !listed ? <section className="step-followed">
+      <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>{props.followed.answer.parts.length ? `: ${props.followed.answer.parts.map((part) => part.text).join(", ")}` : null}</h4>
+      {props.followed.answer.reason ? <p className="quiet">{props.followed.answer.reason}</p> : null}
     </section> : null}
     <ChangesHere here={props.here} stepId={step.id} projectId={props.projectId} />
     {props.releases.map((release) => <ReleaseCarries key={release.number} release={release} projectId={props.projectId} />)}
@@ -130,6 +129,8 @@ function heading(step: PlaybookMilestoneDto, fact: Fact, agents: NamedAgents): s
     case "Told to": return `What ${name(agentDecides(step) ? step.fixerTeamAgentId : undefined)} is told`;
     case "Told to on yes": return "What the agent that acts on yes is told";
     case "Told to on no": return "What the agent that acts on no is told";
+    case "Told to for it on yes": return "What the agent that opens a pull request on yes is told";
+    case "Told to for it on no": return "What the agent that opens a pull request on no is told";
     default: return fact.label;
   }
 }

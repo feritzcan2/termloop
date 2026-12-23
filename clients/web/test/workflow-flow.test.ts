@@ -78,9 +78,8 @@ describe("the words on it", () => {
 
   it("says in a line what a no really does, and tells all of it beside the lines", () => {
     const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
-    expect(exits(list)).toEqual([["no a fix is tried, else on to Two"], ["yes goes to One", "no stops, needs you"]]);
-    expect(one(list)[0]!.cards[0]!.fixer).toEqual({ title: "Fix the problem", sign: "codex", who: "Fixer" });
-    expect(exits(steps({ id: "a" }))).toEqual([["no waits, then is asked again"]]);
+    expect(exits(list)).toEqual([["no Fixer tries a fix, else on to Two"], ["yes goes to One", "no stops"]]);
+    expect(exits(steps({ id: "a" }))).toEqual([["no asked again later"]]);
     // A merge that is only waited for has no other way.
     expect(exits(steps(to("a", "dev")))).toEqual([[]]);
     expect(told(list, 0, agents, 3, way())).toContain("If it is still no after 3 tries, it goes to Two.");
@@ -105,18 +104,18 @@ describe("the words on it", () => {
   it("tells what an agent does by its name, its services only from its tools, and an unknown kind by its name", () => {
     const act = (name: string, tools: string[]) => ({ kind: "agent" as const, name, instructions: "x", tools });
     const [step] = steps({ id: "a", onYesActions: [{ kind: "comment", text: "x" }, act("Tell Dana in Slack", ["mcp__claude_ai_Wiki__send", "mcp__claude_ai_Wiki__find"])], onNoActions: [act("File <b>it</b>\u202e", ["mcp__claude_ai_Slack__a", "mcp__New_Relic__a", "mcp__jira__a"])] });
-    const [comment, tell] = sideActions(step!, "yes", [], null);
-    expect(comment).toMatchObject({ sign: "github", title: "Comment", tools: [] });
+    const [comment, tell] = sideActions(step!, "yes", null);
+    expect(comment).toMatchObject({ title: "comment on the pull request", effect: "", tools: [] });
     // Named after a service it does not hold.
-    expect(tell).toMatchObject({ sign: "claude", title: "Tell Dana in Slack", lines: ["Acts, no answer"], tools: [{ mark: "service", name: "Wiki", detail: "Wiki: send, find" }] });
-    expect(sideActions(step!, "no", [], null)[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });
+    expect(tell).toMatchObject({ title: "Tell Dana in Slack", tools: [{ mark: "service", name: "Wiki", detail: "Wiki: send, find" }] });
+    expect(sideActions(step!, "no", null)[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });
     for (const words of [saidOf([step!], 0, []), told([step!], 0, [], null, way())]) {
       expect(words.indexOf('does "Tell Dana')).toBeLessThan(words.search(/If no:|No:/));
       expect(words.indexOf('does "File')).toBeGreaterThan(words.search(/If no:|No:/));
       expect(words).toContain('does "Tell Dana');
     }
     const later = { ...step!, onYesActions: [{ kind: "somethingNew", name: "Fix the deploy" }] } as unknown as PlaybookMilestoneDto;
-    expect(sideActions(later, "yes", [], null)).toMatchObject([{ sign: "action", title: "Fix the deploy", tools: [] }]);
+    expect(sideActions(later, "yes", null)).toMatchObject([{ title: "Fix the deploy", tools: [] }]);
   });
 
   it("shows at an agent only what sets it apart", () => {

@@ -35,7 +35,7 @@
 .path-line + .path-line { margin-top: var(--space-5); }
 .path-line > h4 { font-size: var(--text-heading); font-weight: var(--weight-strong); }
 .path-line > h4 span { font-weight: 400; color: var(--muted-foreground); }
-.path-line > .line-state { margin: .1429rem 0 .8571rem; color: var(--muted-foreground); }
+.path-line > .path { margin-top: .7143rem; }
 .properties .line-states { display: grid; }
 /* The rail's marker already shows the icon beside the word. */
 .path-head > .status-chip { font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -69,7 +69,6 @@
 /* "Where this change is": the same rail, one stop per branch. */
 .trail .path-step { padding-bottom: 1rem; }
 .trail .path-marker svg { width: 1.0714rem; height: 1.0714rem; color: var(--muted-foreground); }
-.trail .path-step.furthest .path-marker svg { color: var(--status-passed); }
 .trail .path-head h4 { font-family: var(--font-mono); font-size: .92em; }
 .carrier { color: var(--muted-foreground); }
 .trail-note { margin-top: .5rem; }

@@ -45,10 +45,10 @@ describe("the lines of a workflow", () => {
 
   it("begin at the pull request and at each branch a step waits for", () => {
     expect(shape(step("a"), on("dev", "development"), step("b"), step("c"), on("live", "master"))).toEqual([
-      ["PR opened", "to development", null, 0, 1], ["Merged", "to development", "dev", 1, 4], ["On master", "merged or picked", "live", 4, 5],
+      ["PR opened", "to development", null, 0, 1], ["Merged to development", "", "dev", 1, 4], ["On master", "merged or picked", "live", 4, 5],
     ]);
     // Nothing to do for an open pull request: it has no line.
-    expect(shape(on("dev", "development"), step("b"))).toEqual([["Merged", "to development", "dev", 0, 2]]);
+    expect(shape(on("dev", "development"), step("b"))).toEqual([["Merged to development", "", "dev", 0, 2]]);
     expect(shape()).toEqual([]);
   });
 
@@ -63,7 +63,7 @@ describe("one change on every line", () => {
   it("has a state on each, however the others stand", () => {
     // Merged although the review said no: both are told.
     expect(words(change("task-orders-limit"))).toEqual([["PR", "Stopped, needs you"], ["development", "Running now"], ["master", "Has not happened yet"]]);
-    expect(changeNote(change("task-orders-limit"))).toBe('Merged although "PR review" said no. The development line started anyway.');
+    expect(changeNote(change("task-orders-limit"))).toBe('Merged although "PR review" said no.');
     // On master while development still says no.
     expect(words(change("task-orders-refund")).map(([, word]) => word)).toEqual(["Finished", expect.stringMatching(/no/), "Reached"]);
     expect(words(change("task-orders-index")).map(([, word]) => word)).toEqual(["Finished", "Finished", "Reached"]);
@@ -92,11 +92,10 @@ describe("one change on every line", () => {
   });
 
   it("counts for all changes at each step and each line", () => {
-    const { steps, reached, needs } = lineCounts(projectChanges(ORDERS));
+    const { steps, reached } = lineCounts(projectChanges(ORDERS));
     expect(reached).toEqual([6, 4, 2]);
-    expect(needs[0]).toBe(1);
-    expect(steps.get("pr-review")).toEqual({ passed: 4, no: 1, waiting: 0, checking: 1 });
-    expect(steps.get("release-note")).toEqual({ passed: 3, no: 1, waiting: 0, checking: 0 });
+    expect(steps.get("pr-review")).toEqual({ passed: 4, no: 1, needs: 0, fixing: 0, waiting: 0, checking: 1 });
+    expect(steps.get("release-note")).toEqual({ passed: 3, no: 0, needs: 0, fixing: 1, waiting: 0, checking: 0 });
   });
 
   it("is found by its title, number, author or branch, those that need a person first", () => {
@@ -155,26 +154,55 @@ describe("the page", () => {
   };
   const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
   const all = (selector: string) => [...host.querySelectorAll<HTMLElement>(selector)].map((value) => value.textContent!);
+  const ANSWER = ".line-answer > p:first-child";
+  /** What a line's heading says, without the action under it. */
+  const headings = () => lines().map((line) => [...line.querySelectorAll(".line-event > p:not(.visually-hidden)")].map((text) => text.textContent));
   const button = (text: string) => [...host.querySelectorAll("button")].find((value) => value.textContent === text)!;
   const talk = (more: Partial<WorkflowAssistantDto>): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-orders", messages: [], ...more } }) });
 
   it("shows one change with its answers, and which line it has not reached", async () => {
     await show(ORDERS, { taskId: "task-orders-limit" });
     expect(all(".lines-head h3")).toEqual(["Limit order size per customer"]);
-    expect(all(".line-answer strong")).toEqual(["No", "Not asked", "Checking now"]);
+    expect(all(ANSWER)).toEqual(["No, needs you", "Checking now"]);
     expect(lines().map((line) => line.classList.contains("off"))).toEqual([false, false, true]);
     expect(host.textContent).toContain("Merged although");
     await show(ORDERS, { taskId: "task-orders-currency" });
     expect(lines()[1]!.textContent).toContain(NOT_FOLLOWED);
-    expect(all(".line-answer strong")).toEqual(["Yes", "Yes", "Not checked"]);
+    expect(all(ANSWER)).toEqual(["Yes", "Yes"]);
     await show(ORDERS, { taskId: "gone" });
     expect(host.querySelector(".lines-head")!.textContent).toContain("no change with that link");
+  });
+
+  it("says each state once: in the card, or in the heading where no card has it", async () => {
+    await show(ORDERS, { taskId: "task-orders-limit" });
+    expect(headings()).toEqual([["to development", "3d ago"], ["14m ago"], ["in a release PR", "Has not happened yet"]]);
+    await show(ORDERS, { taskId: "task-orders-refund" });
+    expect(headings()[2]).toEqual(["in a release PR", "Reached, 2d ago"]);
+    expect(host.textContent).toContain("opens a PR and waits. #308 was closed without merging");
+    await show(ORDERS, { taskId: "task-orders-note" });
+    expect(all(ANSWER)).toEqual(["Yes", "No, fixing, 1st try"]);
+    expect(host.querySelector(".lines .says-no, .lines .says-ask")).toBeNull();
+    await show(project("proj-search"), { taskId: "task-search-synonyms" });
+    expect(all(ANSWER)).toEqual(["Yes", "Waits for approval"]);
+    expect(all(".lines .says-ask")).toEqual(["Waits for approval"]);
+    // The step that starts a line has no card, so its heading tells.
+    const billing = project("proj-billing");
+    const compared = projectChanges(billing).find((value) => value.title.includes("PAY-79") || value.pullRequest?.headBranch.includes("PAY-79"))!;
+    await show(billing, { taskId: compared.taskId });
+    expect(headings()[2]!.join(" ")).toContain("Needs you, #318 misses work");
+  });
+
+  it("says nothing at a step nobody has reached", async () => {
+    await show(project("proj-notify"));
+    expect(all(ANSWER)).toEqual(["1 passed", "1 passed", "1 waiting"]);
+    expect(host.textContent).not.toMatch(/0 passed|Nobody|Each line/);
   });
 
   it("starts a sentence for an empty line, and sends nothing", async () => {
     const send = vi.fn();
     await show(ORDERS, { port: { send } });
-    expect(lines()[2]!.textContent).toContain("Nothing happens here yet. Say what should be checked once a change is on master.");
+    // The box below is the way to ask for everything else.
+    expect(host.querySelectorAll(".line-empty button")).toHaveLength(1);
     await act(async () => lines()[2]!.querySelector<HTMLElement>(".line-empty button")!.click());
     expect(host.querySelector("textarea")!.value).toBe("Once a change is on master, ");
     expect(send).not.toHaveBeenCalled();
@@ -183,8 +211,9 @@ describe("the page", () => {
   it("gives a viewer everything to read and nothing to ask", async () => {
     await show(ORDERS, { admin: false });
     expect(lines()).toHaveLength(3);
-    expect(lines()[2]!.querySelectorAll(".line-end button")).toHaveLength(0);
+    expect(lines()[2]!.querySelector(".line-empty")!.textContent).toBe("No steps");
     await show(project("proj-billing"), { admin: false });
+    expect(host.querySelector(".lines-head")!.textContent).toBe("These lines are one chain: each waits until the one before is finished.");
     expect(button("Ask to let each start by itself")).toBeUndefined();
   });
 
@@ -192,7 +221,6 @@ describe("the page", () => {
     const send = vi.fn(async () => ({ ok: false as const, message: "" }));
     await show(project("proj-billing"), { port: { send } });
     expect(host.querySelector(".lines-head")!.textContent).toContain("These lines are one chain");
-    expect(all(".line-finish")).toEqual(["then waits until development is reached", "then waits until master is reached", "Done"]);
     await act(async () => button("Ask to let each start by itself").click());
     expect(send).toHaveBeenCalledWith("proj-billing", LINES_REQUEST, null);
   });
@@ -201,15 +229,15 @@ describe("the page", () => {
     await show(ORDERS, { port: talk({ proposal: fixtureProposal(ORDERS.playbook) }) });
     expect(lines().map((line) => line.querySelectorAll("article").length)).toEqual([3, 1, 0]);
     expect(all(".lines .mark-word")).toEqual(["+Added"]);
-    expect(all(".line-finish")).toEqual(["Finished", "Finished"]);
+    expect(host.querySelector(".lines-head")).toBeNull();
     const billing = project("proj-billing");
     const flow = proposedFlow(fixtureLinesProposal(billing.playbook!), { projectId: "proj-billing", playbook: billing.playbook, agents: [], jobs: [] })!;
     expect(flow.playbook.independentLines).toBe(true);
     await act(async () => root.render(null));
     await show(billing, { port: talk({ proposal: fixtureLinesProposal(billing.playbook!) }) });
-    expect(all(".line-finish")).toEqual(["Finished", "Finished", "Finished"]);
+    expect(host.querySelector(".lines-head")).toBeNull();
     await act(async () => button("Current").click());
-    expect(all(".line-finish")[0]).toContain("then waits");
+    expect(host.querySelector(".lines-head")!.textContent).toContain("one chain");
   });
 
   it("shows many changes a part at a time, and never hides the one that is followed", async () => {

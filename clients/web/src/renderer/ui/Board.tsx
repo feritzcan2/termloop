@@ -2,6 +2,7 @@ import type { TaskSourceFailureReason } from "@termloop/contract/current";
 import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
+import { needsYou } from "../model/line-changes.js";
 import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
@@ -25,7 +26,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
     });
   };
   const hasChanges = board.pipelineName !== null && props.board.changeCount > 0;
-  return <div className="board-view">
+  return <div className="board-view calm">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
       <a className="button quiet" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
@@ -105,7 +106,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     </h4>
     {change.attention ? <AttentionNote attention={change.attention} /> : null}
     <div className="card-chips">
-      {change.lines.length > 1 && !change.closedUnmerged ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} />}
+      {change.lines.length > 1 && !change.closedUnmerged ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} asks={needsYou(change)} />}
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </div>
     <div className="card-foot">
@@ -140,8 +141,8 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
 export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean }) {
   const { change, now } = props;
   const pr = change.pullRequest;
-  return <div className={`row change-row${props.showProject ? " with-project" : ""}`}>
-    <VerdictBadge verdict={change.verdict} bare />
+  return <div className={`row change-row calm${props.showProject ? " with-project" : ""}`}>
+    <VerdictBadge verdict={change.verdict} asks={needsYou(change)} bare />
     <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} short /> : <span title="No pull request">—</span>}</span>
     <span className="row-main">
       <a className="row-title stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>

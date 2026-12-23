@@ -36,8 +36,8 @@ export function verdictLabel(verdict: CurrentVerdict): string {
 }
 
 /** A status: a ring glyph that carries the colour, and a word. */
-export function VerdictBadge(props: { verdict: CurrentVerdict; bare?: boolean }) {
-  return <span className={`status-chip status-${props.verdict}${props.bare ? " bare" : ""}`} title={props.bare ? VERDICT_LABELS[props.verdict] : undefined}>
+export function VerdictBadge(props: { verdict: CurrentVerdict; bare?: boolean; /** A person has to do something. */ asks?: boolean }) {
+  return <span className={`status-chip status-${props.verdict}${props.bare ? " bare" : ""}${props.asks ? " asks" : ""}`} title={props.bare ? VERDICT_LABELS[props.verdict] : undefined}>
     <StatusIcon tone={props.verdict} />
     {props.bare ? <span className="visually-hidden">{VERDICT_LABELS[props.verdict]}</span> : VERDICT_LABELS[props.verdict]}
   </span>;

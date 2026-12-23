@@ -32,9 +32,8 @@ export type OpenedPullRequest = Readonly<{
   /** "Fix: #12", or "Pull request: #12" for anything else. */
   label: string;
   url: string | null;
-  /** Where it stands, for a small card. */
+  /** Where it stands, in a few words. */
   short: string;
-  tone: StatusTone;
   /** Where it stands and what this change does meanwhile. */
   standing: string;
   taskId: string | null;
@@ -125,9 +124,7 @@ function openedPullRequest(run: PlaybookActionRunDto): OpenedPullRequest | null 
   return {
     label: `${isFix(run) ? "Fix" : "Pull request"}: #${pull.number}`,
     url: httpsUrl(pull.url),
-    ...pull.state === "merged" ? { short: `#${pull.number} is merged`, tone: "passed" as const }
-      : pull.state === "closedUnmerged" ? { short: `#${pull.number} was closed without merging`, tone: "blocked" as const }
-      : { short: `#${pull.number} is open`, tone: "waiting" as const },
+    short: `#${pull.number} ${pull.state === "merged" ? "is merged" : pull.state === "closedUnmerged" ? "was closed without merging" : "is open"}`,
     standing: `${standing}${pull.shared ? " It was opened for another change that failed on the same branch." : ""}`,
     taskId: pull.taskId ?? null,
   };

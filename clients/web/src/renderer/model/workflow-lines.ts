@@ -19,10 +19,12 @@ export type WorkflowLine = Readonly<{
   first: number;
   end: number;
   name: string;
+  /** How a change gets there, where the name does not say it. */
   detail: string;
+  /** What starts it, inside a sentence. */
+  event: string;
   /** In a list, beside the others. */
   short: string;
-  tone: "pull" | "first" | "next";
 }>;
 
 type Steps = readonly PlaybookMilestoneDto[];
@@ -39,14 +41,14 @@ export function workflowLines(steps: Steps, path: Pick<ChangePath, "kind" | "tra
   const target = awaited !== undefined && path.tracked.includes(awaited) ? awaited : path.tracked[0] ?? awaited;
   const lines: WorkflowLine[] = [];
   if (starts[0] !== 0 && steps.length) {
-    lines.push({ key: "pull", start: null, branch: null, first: 0, end: starts[0] ?? steps.length, name: "PR opened", detail: target ? `to ${target}` : "", short: "PR", tone: "pull" });
+    lines.push({ key: "pull", start: null, branch: null, first: 0, end: starts[0] ?? steps.length, name: "PR opened", detail: target ? `to ${target}` : "", short: "PR", event: "the pull request is opened" });
   }
   starts.forEach((index, at) => {
     const branch = branches[at]!;
     const later = path.tracked.indexOf(branch) > 0 || path.tracked.length === 0 && at > 0;
     lines.push({
-      key: steps[index]!.id, start: steps[index]!.id, branch, first: index, end: starts[at + 1] ?? steps.length, short: branch, tone: at % 2 ? "next" : "first",
-      ...later ? { name: `On ${branch}`, detail: arrival(branch, path) } : { name: "Merged", detail: `to ${branch}` },
+      key: steps[index]!.id, start: steps[index]!.id, branch, first: index, end: starts[at + 1] ?? steps.length, short: branch,
+      ...later ? { name: `On ${branch}`, detail: arrival(branch, path), event: `a change is on ${branch}` } : { name: `Merged to ${branch}`, detail: "", event: `a change is merged to ${branch}` },
     });
   });
   return lines;
@@ -58,14 +60,9 @@ function arrival(branch: string, { kind, tracked }: Pick<ChangePath, "kind" | "t
   return kind === "releasePullRequest" ? "in a release PR" : "merged or picked";
 }
 
-/** The line's name inside a sentence. */
-export function lineEvent(line: WorkflowLine): string {
-  return line.branch === null ? "the pull request is opened" : line.name === "Merged" ? `a change is merged to ${line.branch}` : `a change is on ${line.branch}`;
-}
-
 /** The start of a request about a line that has no steps yet. */
 export function lineRequest(line: WorkflowLine): string {
-  return `Once ${lineEvent(line)}, `;
+  return `Once ${line.event}, `;
 }
 
 /** The steps of a line without the one that starts it. */

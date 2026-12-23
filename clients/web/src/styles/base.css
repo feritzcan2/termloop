@@ -87,6 +87,12 @@ summary:hover { color: var(--foreground); }
 .tone-closedUnmerged, .tone-stopped { color: var(--status-blocked); }
 .tone-evaluating circle:first-child { transform-origin: center; animation: spin 3s linear infinite; }
 .setup-dot, .github-dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
+/* About a change, colour asks a person to do something, or says very lightly
+   that something runs. All else is told apart by its shape and its word. */
+.calm .status-icon { color: var(--muted-foreground); }
+.calm .tone-evaluating { color: var(--status-evaluating); }
+.calm .asks > .status-icon { color: var(--status-waiting); }
+.calm .asks > :is(.tone-blocked, .tone-stopped, .tone-closedUnmerged) { color: var(--status-blocked); }
 .status-dot { flex: none; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-pending); }
 :is(.setup-dot, .github-dot).status-passed { color: var(--status-passed); }
 :is(.setup-dot, .github-dot).status-blocked { color: var(--status-blocked); }
