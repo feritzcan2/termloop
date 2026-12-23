@@ -36,7 +36,7 @@ export function fixtureProposal(playbook: PlaybookDto | null): WorkflowProposalD
     id: "proposal-tests", title: "Ask for tests after the review", state: "open", movedOn: false,
     attention: [{ kind: "permission", teamAgentId: TEST_WRITER.id, teamAgentName: TEST_WRITER.name, to: "write" }],
     content: {
-      workflow: { name: playbook?.activePipelineName ?? "Pull requests", maxStepEntries: playbook?.maxStepEntries ?? null, changePath: playbook?.changePath ?? null, steps: [...steps.slice(0, 1), tests, ...steps.slice(1)] },
+      workflow: { name: playbook?.activePipelineName ?? "Pull requests", maxStepEntries: playbook?.maxStepEntries ?? null, changePath: playbook?.changePath ?? null, ...linesOf(playbook), steps: [...steps.slice(0, 1), tests, ...steps.slice(1)] },
       teamAgents: [TEST_WRITER],
     },
   };
@@ -49,7 +49,7 @@ export function fixtureActProposal(playbook: PlaybookDto): WorkflowProposalDto {
   return {
     id: "proposal-act", title: "Write Lee in Chat after the review", state: "open", movedOn: false,
     attention: [{ kind: "outsideAction", milestoneId: steps[0]!.id, milestoneTitle: steps[0]!.title, answer: "yes", actionName: action.name, instructions: action.instructions, tools: [...action.tools] }],
-    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, steps } },
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, ...linesOf(playbook), steps } },
   };
 }
 
@@ -67,7 +67,17 @@ export function fixtureLogsProposal(playbook: PlaybookDto): WorkflowProposalDto 
   return {
     id: "proposal-logs", title: "Check in the logs that a change is used", state: "open", movedOn: false,
     attention: [{ kind: "outsideTools", teamAgentId: agent.id, teamAgentName: agent.name, tools: [...agent.outsideTools] }],
-    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, steps: playbook.milestones.flatMap((step) => step.id === "verified-dev" ? [draftOf(step), used] : [draftOf(step)]) }, teamAgents: [{ ...agent, outsideTools: [...agent.outsideTools] }] },
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, ...linesOf(playbook), steps: playbook.milestones.flatMap((step) => step.id === "verified-dev" ? [draftOf(step), used] : [draftOf(step)]) }, teamAgents: [{ ...agent, outsideTools: [...agent.outsideTools] }] },
+  };
+}
+
+const linesOf = (playbook: PlaybookDto | null) => playbook?.independentLines ? { independentLines: true } : {};
+
+/** What the assistant proposes when each line should start by itself. */
+export function fixtureLinesProposal(playbook: PlaybookDto): WorkflowProposalDto {
+  return {
+    id: "proposal-lines", title: "Let each line start by itself", state: "open", movedOn: false, attention: [],
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, independentLines: true, steps: playbook.milestones.map(draftOf) } },
   };
 }
 
@@ -75,7 +85,7 @@ export function fixtureLogsProposal(playbook: PlaybookDto): WorkflowProposalDto 
 export function fixturePathProposal(playbook: PlaybookDto): WorkflowProposalDto {
   return {
     id: "proposal-path", title: "Each change in a second pull request", state: "open", movedOn: false, attention: [],
-    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: "pullRequestPerChange", steps: playbook.milestones.map(draftOf) } },
+    content: { workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: "pullRequestPerChange", ...linesOf(playbook), steps: playbook.milestones.map(draftOf) } },
   };
 }
 
@@ -94,6 +104,7 @@ export function fixtureHistory(way: "second" | "release" | "single", now: number
 }
 
 const COUNTED_REPLY = "Most changes reach master in a pull request of their own: 73 of the 81 in the last 90 days, usually two days after development. Six more came as hotfixes that never were on development, and two were pushed directly.\n\nI suggest the path with a second pull request for each change. A hotfix stays possible; TermLoop then follows it as a change of its own.";
+const LINES_REPLY = "Each line then starts when its own event happens: the pull request is opened, or the change reaches the branch. No line waits for another, so a change that was merged early is still checked. The steps stay as they are. Changes that already reached a branch are not checked there after the fact.";
 const LOGS_REPLY = "After the check on dev, a new agent, Usage Checker, looks in the logs whether the change is used there without errors. While there are no calls yet, it looks again every hour.";
 const ACT_REPLY = "After a yes at the first step, an agent finds Lee in Chat and sends one direct message with the link. It acts outside TermLoop with the two tools an admin allowed, at most once for each answer, and the pull request goes on whether it worked or not.";
 const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
@@ -125,7 +136,7 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     switch (playbookOf(projectId)?.changePath) {
       case "pullRequestPerChange": return { changeHistory: fixtureHistory("second", now()) };
       case "singleBranch": return { changeHistory: fixtureHistory("single", now()) };
-      case "releasePullRequest": return { changeHistory: fixtureHistory("release", now()), changePathMismatch: { seems: "pullRequestPerChange", branch: "master", count: 11, sinceEpochMs: now() - 19 * DAY } };
+      case "releasePullRequest": return { changeHistory: fixtureHistory("release", now()), ...playbookOf(projectId)?.independentLines ? {} : { changePathMismatch: { seems: "pullRequestPerChange", branch: "master", count: 11, sinceEpochMs: now() - 19 * DAY } } };
       default: return {};
     }
   };
@@ -150,8 +161,9 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     const current = talk(projectId);
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
     const playbook = playbookOf(projectId);
-    const proposal = playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bchat\b/i.test(current.messages.at(-1)?.text ?? "") ? fixtureActProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(current.messages.at(-1)?.text ?? "") ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
+    const said = current.messages.at(-1)?.text ?? "";
+    const proposal = playbook && /\bindependently\b/i.test(said) ? fixtureLinesProposal(playbook) : playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bchat\b/i.test(said) ? fixtureActProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(said) ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : proposal.id === "proposal-lines" ? LINES_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {
@@ -206,7 +218,8 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
       if (workflow) {
         if (before && !versions.has(projectId)) keep(before, "", []);
         const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({ ...step, routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));
-        const playbook = { ...before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() }, activePipelineName: workflow.name, milestones: steps, ...(workflow.changePath ? { changePath: workflow.changePath } : {}) };
+        const { independentLines: _before, ...rest } = before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() };
+        const playbook: PlaybookDto = { ...rest, activePipelineName: workflow.name, milestones: steps, ...(workflow.changePath ? { changePath: workflow.changePath } : {}), ...(workflow.independentLines ? { independentLines: true } : {}) };
         keep(playbook, proposal.title, teamAgents.map((agent) => `Agent ${agent.name}`));
         options.putAgents(teamAgents);
         options.putPlaybook(playbook);

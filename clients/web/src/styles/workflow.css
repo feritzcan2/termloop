@@ -1,5 +1,5 @@
 /* ---------- A Project's workflow ----------
-   The canvas takes the page's height; the line to ask in stays below it. */
+   The lines take the page's height; the line to ask in stays below them. */
 .workflow { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 36rem; }
 main > .workflow { flex: 1 1 0; }
 .workflow-stage { position: relative; flex: 1 1 0; display: flex; min-height: 0; }
@@ -8,8 +8,6 @@ main > .workflow { flex: 1 1 0; }
 .workflow-none > * + * { margin-top: var(--space-2); }
 .flow-counts { color: var(--muted-foreground); white-space: nowrap; }
 .flow-counts a { color: var(--warning-text); }
-.flow-zoom { display: inline-flex; gap: .4286rem; }
-.flow-zoom .button:has(svg) { width: var(--control-height); padding: 0; justify-content: center; }
 
 /* Only what a person has to look at; how changes travel is in the details. */
 .flow-notices { flex: none; display: grid; gap: .2857rem; padding: .5714rem var(--page-gutter); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -20,109 +18,9 @@ main > .workflow { flex: 1 1 0; }
 .flow-unmatched .status-dot { display: inline-block; margin-right: .5rem; background: var(--status-waiting); }
 .workflow-none .flow-notices { padding-inline: 0; border: 0; }
 
-/* ---------- The flow ----------
-   Everything on the canvas is placed by model/flow-layout.ts, which counts
-   the lines of every text: 18 units for a name, 17 for what is below it, in
-   the sizes and paddings the model knows. */
-.flow { flex: 1; min-width: 0; display: flex; overflow: auto; cursor: grab; touch-action: pan-x pan-y; background: var(--flow-canvas) radial-gradient(var(--flow-dot) 1px, transparent 1.2px) 0 0 / 1.4286rem 1.4286rem local; }
-.flow.dragged { cursor: grabbing; user-select: none; }
-.flow-world { position: relative; flex: none; margin: auto; }
-.flow-world :is(.flow-zone, .flow-node, .flow-label, .flow-tool, .flow-tool-name, .flow-port, .flow-joint, .flow-word, .flow-plus, .flow-again, .flow-stop, .flow-lines) { position: absolute; }
-.flow-steps { list-style: none; margin: 0; padding: 0; }
-.flow-zone { border: 1px solid var(--lane); border-radius: 1rem; background: color-mix(in srgb, var(--lane) 6%, transparent); }
-.flow-zone > strong { display: block; padding: .6429rem 1rem 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: var(--weight-strong); line-height: 1.4286rem; color: var(--lane); }
-.flow-zone.tone-pull { --lane: var(--branch-pull); }
-.flow-zone.tone-first { --lane: var(--branch-first); }
-.flow-zone.tone-next { --lane: var(--branch-next); }
-.flow-mark { display: block; overflow: visible; flex: none; width: 1.7143rem; height: 1.7143rem; }
-
-/* The edge says how it stands with the changes there. */
-.flow-node {
-  display: flex; align-items: center; justify-content: center; gap: .8571rem; padding: 0 .7143rem; font: inherit; text-align: left; color: var(--foreground);
-  background: var(--flow-card); border: 2px solid var(--edge); border-radius: .7143rem; cursor: pointer; scroll-margin: 2.8571rem 5.7143rem; --edge: var(--flow-good);
-}
-.flow-node.tone-needs { --edge: var(--flow-needs); }
-.flow-node.tone-no { --edge: var(--flow-no); }
-.flow-node:hover:not(.done) { box-shadow: 0 0 0 4px var(--flow-halo); }
-.flow-node.selected { box-shadow: 0 0 0 4px color-mix(in srgb, var(--edge) 38%, var(--flow-canvas)); }
-.flow-node:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: .7143rem; }
-.flow-node > .flow-mark { width: 2.4286rem; height: 2.4286rem; }
-.flow-world .flow-node.start { border-radius: 2.8571rem .7143rem .7143rem 2.8571rem; }
-.flow-world .flow-node:is(.start, .small) > .flow-mark { width: 2.8571rem; height: 2.8571rem; }
-.flow-node.item { gap: .7143rem; }
-.flow-node:is(.item, .own) > .flow-mark { width: 1.8571rem; height: 1.8571rem; }
-.flow-node.done { cursor: inherit; padding: 0; }
-.flow-node.done > .flow-mark { width: 1.7143rem; height: 1.7143rem; }
-.flow-text { display: block; min-width: 0; font-size: 1rem; }
-.flow-text strong, .flow-text small { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.flow-text strong { font-weight: var(--weight-strong); line-height: 1.2857rem; }
-.flow-text small, .flow-label > a { font-size: .9286rem; font-weight: 400; line-height: 1.2143rem; color: var(--muted-foreground); }
-.flow-label { display: block; text-align: center; text-wrap: balance; }
-.flow-label.right { text-align: left; }
-.flow-label.left { text-align: right; }
-.flow-label > a { display: block; }
-.flow-badge { position: absolute; right: -.6429rem; top: -.7143rem; min-width: 1.5714rem; height: 1.5714rem; padding: 0 .4286rem; border-radius: .7857rem; background: var(--edge); color: var(--flow-card); font-size: .9286rem; font-weight: var(--weight-strong); line-height: 1.5714rem; text-align: center; font-variant-numeric: tabular-nums; }
-.flow-working { position: absolute; left: -.3571rem; top: -.3571rem; width: .7143rem; height: .7143rem; border-radius: 50%; background: var(--status-evaluating); box-shadow: 0 0 0 2px var(--flow-card); animation: kind-working 1.6s ease-in-out infinite; }
-
-.flow-tools { cursor: pointer; }
-.flow-tool { display: grid; place-items: center; border: 2px solid var(--flow-firm); border-radius: 50%; background: var(--flow-card); }
-.flow-tool .flow-mark { width: 47%; height: 47%; }
-.flow-more { font-size: 1rem; font-weight: var(--weight-strong); }
-.flow-tool-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: .9286rem; line-height: 1.2143rem; text-align: center; color: var(--muted-foreground); }
-
-.flow-lines { left: 0; top: 0; pointer-events: none; }
-.flow-line { fill: none; stroke: var(--way); stroke-width: 2; --way: var(--flow-good); }
-.flow-line.no { --way: var(--flow-no); }
-.flow-line.tool { --way: var(--flow-firm); stroke-dasharray: 5 5; }
-.flow-line:is(.return, .back, .fresh) { stroke-dasharray: 6 5; }
-.flow-line.gone { --way: var(--flow-firm); stroke-dasharray: 2 5; }
-.flow-line .tip { fill: var(--way); stroke: none; }
-.flow-port { width: 1rem; height: 1rem; border: 2px solid var(--flow-card); border-radius: 50%; background: var(--flow-good); transform: translate(-50%, -50%); }
-.flow-port.no { background: var(--flow-no); }
-.flow-joint { width: .7857rem; height: .7857rem; background: var(--flow-firm); transform: translate(-50%, -50%) rotate(45deg); }
-.flow-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9286rem; line-height: 1.1429rem; color: var(--flow-good-text); }
-.flow-word.no { color: var(--danger-text); }
-.flow-word:is(.waiting, .end) { color: var(--muted-foreground); }
-.flow-plus { display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; padding: 0; border: 1.5px solid var(--flow-no); border-radius: var(--radius-md); background: var(--flow-card); color: var(--flow-no); cursor: pointer; }
-.flow-plus:hover { background: var(--flow-halo); }
-:is(.flow-plus, .flow-again) svg { width: 1rem; height: 1rem; }
-.flow-again { display: grid; place-items: center; color: var(--flow-no); }
-.flow-stop { display: grid; place-items: center; border: 2px solid var(--flow-no); border-radius: 50%; background: var(--flow-card); color: var(--flow-no); }
-
-/* What a proposal does: a word at it, a dashed edge for what is new, and a
-   dotted, struck one for what goes. */
+/* What a proposal does, as a sign and a word. */
 .mark-word { flex: none; display: inline-flex; gap: .25rem; font-size: var(--text-micro); font-weight: var(--weight-medium); line-height: 1.5; color: var(--foreground); white-space: nowrap; }
-.mark-word.is-added > span { color: var(--status-passed); }
-.mark-word.is-changed > span { color: var(--warning-text); }
-.mark-word.is-removed > span { color: var(--status-blocked); }
-.flow-text .mark-word { font-size: .9286rem; line-height: 1.2857rem; }
-.flow-tag { position: absolute; left: .7143rem; top: -.8571rem; padding: 0 .4286rem; border-radius: var(--radius-sm); background: var(--flow-card); line-height: 1.2857rem; box-shadow: 0 0 0 1px var(--flow-firm); }
-.flow-tag .mark-word { font-size: .9286rem; line-height: 1.4286rem; }
-.flow-node.is-added { border-style: dashed; }
-.flow-node.is-removed { border-style: dotted; border-color: var(--flow-firm); color: var(--muted-foreground); }
-.flow-node.is-removed > .flow-mark { opacity: .5; }
-:is(.flow-node, .flow-label).is-removed .flow-text strong { text-decoration: line-through; color: var(--muted-foreground); }
-
-/* ---------- The same for a phone ---------- */
-.flow-list { flex: 1; min-width: 0; display: grid; gap: .8571rem; padding: var(--space-3) var(--page-gutter); background: var(--flow-canvas); }
-.flow-list .flow-zone { min-width: 0; padding-bottom: 1.1429rem; }
-.flow-list .flow-steps, .flow-list .flow-zone > .flow-node { margin: .8571rem 1rem 0; }
-.flow-list .flow-steps { display: grid; gap: 1.1429rem; }
-.flow-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5714rem; }
-.flow-list .flow-node { position: relative; width: 100%; min-height: 4rem; padding: .5714rem .8571rem; justify-content: flex-start; }
-.flow-list .flow-zone > .flow-node { width: calc(100% - 2rem); }
-.flow-list .flow-node.start { border-radius: 2rem .7143rem .7143rem 2rem; padding-left: 1.1429rem; }
-.flow-list .flow-text { flex: 1; }
-.flow-list-tools { flex: none; display: flex; gap: .4286rem; color: var(--muted-foreground); }
-.flow-list-tools .flow-mark { width: 1.2857rem; height: 1.2857rem; }
-.flow-list-tools .flow-more { font-size: .9286rem; }
-.flow-list-item { margin-left: 1.1429rem; padding-left: .8571rem; border-left: 2px solid var(--flow-good); }
-.flow-list-item.no { border-color: var(--flow-no); }
-.flow-list .flow-node.item { min-height: 3.4286rem; }
-.flow-exit { display: flex; flex-wrap: wrap; align-items: center; gap: .4286rem; min-height: 1.7143rem; padding-left: 1.1429rem; font-size: .9286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.flow-exit .flow-plus { margin-left: auto; width: 2.2857rem; height: 2.2857rem; }
-.flow-list-done { display: flex; align-items: center; gap: .5714rem; padding: 0 1rem; font-size: 1rem; }
-.flow-list-done .flow-mark { color: var(--flow-good); }
+.flow-mark { display: block; overflow: visible; flex: none; width: 1.7143rem; height: 1.7143rem; }
 
 /* The mark of who answers a step, on a change's page. */
 .kind-badge { display: inline-flex; align-items: center; gap: .35rem; font-size: var(--text-micro); font-weight: var(--weight-medium); color: var(--muted-foreground); white-space: nowrap; }
@@ -135,7 +33,7 @@ main > .workflow { flex: 1 1 0; }
 @keyframes kind-working { 50% { opacity: .35; } }
 
 
-/* ---------- Beside the flow, to read ---------- */
+/* ---------- Beside the lines, to read ---------- */
 .workflow-side { flex: none; width: 23.5714rem; max-width: 60%; overflow-y: auto; padding: var(--space-4) 1.2857rem var(--space-5); border-left: 1px solid var(--border); background: var(--page-canvas); overflow-wrap: anywhere; }
 .workflow-side > header { display: flex; align-items: flex-start; gap: .8571rem; }
 .workflow-side h3 { flex: 1; min-width: 0; padding-top: .2857rem; font-size: 1.1429rem; font-weight: var(--weight-strong); line-height: 1.4286rem; }
@@ -144,9 +42,7 @@ main > .workflow { flex: 1 1 0; }
 .step-panel, .path-story { margin-top: .2857rem; }
 .step-story, .step-note { color: var(--muted-foreground); }
 .step-exits { display: grid; gap: .5714rem; margin-bottom: 0; }
-.step-exits dt { font-weight: var(--weight-strong); color: var(--muted-foreground); }
-.step-exits .yes dt { color: var(--flow-good-text); }
-.step-exits .no dt { color: var(--danger-text); }
+.step-exits dt { color: var(--muted-foreground); }
 .step-exits dd { margin: 0; }
 .step-changes h4 { display: flex; gap: .7143rem; font-weight: 400; }
 .step-changes h4 a { color: var(--muted-foreground); }
@@ -161,6 +57,7 @@ main > .workflow { flex: 1 1 0; }
 .step-change-state.no { color: var(--danger-text); }
 .step-change-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; color: var(--muted-foreground); }
 .step-change-pull { font-size: var(--text-caption); }
+.step-followed h4 { font-weight: var(--weight-strong); }
 .step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
 .step-add > summary { list-style: none; cursor: pointer; }
 .step-add > summary::-webkit-details-marker { display: none; }
@@ -178,7 +75,6 @@ main > .workflow { flex: 1 1 0; }
 .step-release li a { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
 .step-release li span:last-child { flex: none; }
 .step-release-id { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
-.step-release .ready { color: var(--status-passed); }
 .step-tools { display: inline-flex; align-items: center; gap: .2857rem; margin-left: auto; flex: none; }
 .facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3571rem 1.4286rem; font-size: var(--text-label); }
 .facts > div { display: contents; }
@@ -205,15 +101,14 @@ main > .workflow { flex: 1 1 0; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: .1429rem; }
   .facts dd + dt, .facts > div:not(:first-child) dt { margin-top: .5rem; }
 }
-/* The list is as long as it is, and the details come after it. */
+/* The lines are as long as they are, and the details come after them. */
 @media (max-width: 700px) {
-  .flow-counts span, .flow-zoom { display: none; }
+  .flow-counts span { display: none; }
   main > .workflow { flex: 1 0 auto; }
   .workflow-stage { flex: none; flex-direction: column; }
-  .flow-list { flex: none; }
   .workflow-side { width: auto; max-width: none; padding-inline: var(--page-gutter); border: 0; border-top: 1px solid var(--border); overflow: visible; }
 }
-@media (prefers-reduced-motion: reduce) { .kind-mark.working::after, .flow-working { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .kind-mark.working::after { animation: none; } }
 
 /* ---------- One change's own path ---------- */
 .stopped-note, .route-note { display: grid; gap: .4rem; font-size: var(--text-label); overflow-wrap: anywhere; }

@@ -10,6 +10,8 @@ import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
 import { Unmatched } from "./FlowParts.js";
+import { LineStates } from "./LineStates.js";
+import { needsYou } from "../model/line-changes.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { TerminalsSection } from "./TerminalPanel.js";
@@ -31,7 +33,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
-  return <article className="detail" aria-labelledby="change-title">
+  return <article className="detail calm" aria-labelledby="change-title">
     <PageHead crumbs={[
       { label: "Overview", href: routeHref({ view: "overview" }) },
       { label: change.projectName, href: boardHref },
@@ -42,7 +44,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
         <h2 id="change-title">{change.title}</h2>
         {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
         {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
-        {change.stop && !change.closed ? <StoppedNote stop={change.stop} now={now} canMove={Boolean(props.decide && change.decisionBasis)} /> : null}
+        {change.stop && !change.closed ? <StoppedNote stop={change.stop} told={change.steps.some((step) => step.evidence.includes(change.stop!.evidence))} independent={change.independent} now={now} canMove={Boolean(props.decide && change.decisionBasis && change.steps[change.decisionBasis.passedMilestoneCount]?.milestoneId === change.standings.find((standing) => standing.stopped)?.milestoneId)} /> : null}
         {change.closedUnmerged && !change.closed ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
         {change.opened.map((pull) => <p key={pull.label}><strong>{pull.url ? <a href={pull.url} target="_blank" rel="noopener noreferrer nofollow">{pull.label}</a> : pull.label}</strong> <span className="quiet">{pull.standing}</span>{pull.taskId ? <> <a href={routeHref({ view: "change", projectId: change.projectId, taskId: pull.taskId })}>See it here</a></> : null}</p>)}
         {change.openedFor.map((origin) => <p key={`${origin.taskId}:${origin.step}`}>{origin.fix ? "Fixes" : "Follows from"} <a href={routeHref({ view: "change", projectId: change.projectId, taskId: origin.taskId })}>{origin.title}</a> <span className="quiet">at {origin.step}</span></p>)}
@@ -62,7 +64,12 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook steps.</p>
-            : <ol className="path">{change.steps.map((step, index) => <StepItem key={step.milestoneId} step={step} index={index} stopped={change.stop !== null} working={change.verdict === "evaluating" && step.isCurrent && step.gate !== "deterministic"} now={now} onActAgain={props.onActAgain ?? null} />)}</ol>}
+            : change.lines.length < 2 ? <Steps change={change} first={0} end={change.steps.length} now={now} onActAgain={props.onActAgain ?? null} />
+              : change.lines.map(({ line, state, word }) => <section key={line.key} className="path-line" aria-labelledby={`line-${line.key}`}>
+                <h4 id={`line-${line.key}`}>{line.name}{line.detail ? <> <span>{line.detail}</span></> : null}</h4>
+                {state === "notFollowed" ? <p className="quiet">{word}</p> : null}
+                <Steps change={change} first={line.first} end={line.end} now={now} onActAgain={props.onActAgain ?? null} />
+              </section>)}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
             {change.removedStepFixes.map((run) => <PushedFix key={run.key} run={run} now={now} showStep />)}
@@ -97,9 +104,9 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
       <aside className="properties" aria-labelledby="properties-heading">
         <h3 id="properties-heading" className="properties-title">Properties</h3>
         <dl>
-          <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />{change.closedUnmerged ? "Closed, pull request not merged" : "Closed"}</span> : <VerdictBadge verdict={change.verdict} />}</dd></div>
-          <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>
-          <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>
+          <div><dt>Status</dt><dd>{change.closed ? <span className="status-chip status-notReached"><StatusIcon tone="notReached" />{change.closedUnmerged ? "Closed, pull request not merged" : "Closed"}</span> : <VerdictBadge verdict={change.verdict} asks={needsYou(change)} />}</dd></div>
+          {change.lines.length > 1 ? <div><dt>Lines</dt><dd><LineStates lines={change.lines} words /></dd></div> : <div><dt>Step</dt><dd>{change.positionTitle}</dd></div>}
+          {change.standings.length > 1 ? null : <div><dt>At this step</dt><dd><Elapsed since={change.sinceEpochMs} now={now} prefix="for " /></dd></div>}
           <div><dt>Agent runs</dt><dd><a href={routeHref({ view: "runs", filter: { taskId: change.taskId } })}>See its runs</a></dd></div>
           {pr ? <>
             <div><dt>Pull request</dt><dd><PullRequestRef pullRequest={pr} />{pr.draft ? <span className="draft-tag">Draft</span> : null}</dd></div>
@@ -107,9 +114,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
             <div><dt>Branch</dt><dd className="mono wrap">{pr.headBranch} → {pr.baseBranch}</dd></div>
           </> : <div><dt>Pull request</dt><dd className="quiet">No pull request is linked to this change.</dd></div>}
           <div><dt>Furthest branch</dt><dd className={change.furthestBranch ? "mono wrap" : "quiet"}>{change.furthestBranch ?? "none yet"}</dd></div>
-          {change.headCommitReported || !change.headCommit
-            ? <div><dt>Head commit</dt><dd className={change.headCommit ? "mono" : "quiet"}>{change.headCommit ?? "not reported"}</dd></div>
-            : <div><dt>Last reviewed commit</dt><dd className="mono">{change.headCommit}</dd></div>}
+          {change.headCommit ? <div><dt>{change.headCommitReported ? "Head commit" : "Last reviewed commit"}</dt><dd className="mono">{change.headCommit}</dd></div> : null}
           <div><dt>Project</dt><dd><a href={boardHref}>{change.projectName}</a></dd></div>
         </dl>
       </aside>
@@ -165,13 +170,13 @@ const VERDICT_WORDS: Partial<Record<StepView["state"], string>> = { passed: "Pas
 
 /** The walk ended before Done. The reason and evidence are the server's
     record; evidence is untrusted and renders as text. */
-function StoppedNote(props: { stop: StopView; now: number; canMove: boolean }) {
+function StoppedNote(props: { stop: StopView; /** Its step gives the same reason below. */ told: boolean; /** Its other lines go on. */ independent: boolean; now: number; canMove: boolean }) {
   const { stop, now } = props;
   return <div className="stopped-note" role="note" aria-label="Stopped: needs a person">
-    <p><StatusIcon tone="stopped" /><strong>Stopped: needs a person</strong> <span className="quiet">{formatAgo(stop.atEpochMs, now)}</span></p>
+    <p className="asks"><StatusIcon tone="stopped" /><strong>Stopped: needs a person</strong> <span className="quiet">{formatAgo(stop.atEpochMs, now)}</span></p>
     <p>{stop.reason}</p>
-    {stop.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{stop.evidence}</div> : null}
-    <p className="quiet">{props.canMove ? "Pass the step, send the change back or have it checked again below." : "Nothing happens until an admin moves it."}</p>
+    {stop.evidence && !props.told ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{stop.evidence}</div> : null}
+    {props.canMove ? <p className="quiet">Pass the step, send the change back or have it checked again below.</p> : props.independent ? null : <p className="quiet">Nothing happens until an admin moves it.</p>}
   </div>;
 }
 
@@ -202,14 +207,24 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
   </div>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; working: boolean; now: number; onActAgain: ActAgain | null }) {
+/** The steps from `first` up to but not including `end`. */
+function Steps(props: { change: ChangeView; first: number; end: number; now: number; onActAgain: ActAgain | null }) {
+  const { change, first } = props;
+  return <ol className="path" start={first + 1}>{change.steps.slice(first, props.end).map((step, at) => {
+    const standing = change.standings.find((value) => value.index === first + at);
+    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} nested={change.lines.length > 1} />;
+  })}</ol>;
+}
+
+function StepItem(props: { step: StepView; index: number; stopped: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Under a line's own heading. */ nested: boolean }) {
   const { step, now } = props;
+  const Heading = props.nested ? "h5" : "h4";
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
-    <span className="path-marker" aria-hidden="true"><StatusIcon tone={step.state} /></span>
+    <span className={`path-marker${props.asks ? " asks" : ""}`} aria-hidden="true"><StatusIcon tone={props.working ? "evaluating" : step.state} /></span>
     <div className="path-body">
       <header className="path-head">
-        <h4><span className="path-index">{props.index + 1}.</span> {step.title}</h4>
-        <StepStateBadge state={step.state} />
+        <Heading><span className="path-index">{props.index + 1}.</span> {step.title}</Heading>
+        {props.working ? null : <StepStateBadge state={step.state} />}
         <KindBadge kind={step.kind} working={props.working} />
         {step.isCurrent ? <span className="current-tag">{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
@@ -231,9 +246,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; work
         : null}
       {step.readingOnly ? <p className="field-hint">{step.readingOnly}</p> : null}
       {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
-      {step.evidence
-        ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>
-        : step.state === "notReached" ? null : <p className="quiet">No evidence recorded.</p>}
+      {step.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div> : null}
       {step.fixer ? <StepFixer fixer={step.fixer} now={now} /> : null}
       {step.actions.length ? <StepActionRuns runs={step.actions} now={now} onActAgain={props.onActAgain} /> : null}
     </div>

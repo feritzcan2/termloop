@@ -2,9 +2,11 @@ import type { TaskSourceFailureReason } from "@termloop/contract/current";
 import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
+import { needsYou } from "../model/line-changes.js";
 import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
+import { LineStates } from "./LineStates.js";
 import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
 export type BoardLayout = "board" | "list";
@@ -24,7 +26,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
     });
   };
   const hasChanges = board.pipelineName !== null && props.board.changeCount > 0;
-  return <div className="board-view">
+  return <div className="board-view calm">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
       <a className="button quiet" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
@@ -104,7 +106,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     </h4>
     {change.attention ? <AttentionNote attention={change.attention} /> : null}
     <div className="card-chips">
-      <VerdictBadge verdict={change.verdict} />
+      {change.lines.length > 1 && !change.closedUnmerged ? <LineStates lines={change.lines} /> : <VerdictBadge verdict={change.verdict} asks={needsYou(change)} />}
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </div>
     <div className="card-foot">
@@ -135,12 +137,12 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
 
 /** One change as a row of an aligned list; the title link covers the whole
     row. With `showProject` the list mixes Projects, so the row names its
-    Project and step instead of its branch and author. */
+    Project instead of its branch and author. */
 export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean }) {
   const { change, now } = props;
   const pr = change.pullRequest;
-  return <div className={`row change-row${props.showProject ? " with-project" : ""}`}>
-    <VerdictBadge verdict={change.verdict} bare />
+  return <div className={`row change-row calm${props.showProject ? " with-project" : ""}`}>
+    <VerdictBadge verdict={change.verdict} asks={needsYou(change)} bare />
     <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} short /> : <span title="No pull request">—</span>}</span>
     <span className="row-main">
       <a className="row-title stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>
@@ -148,9 +150,9 @@ export function ChangeRow(props: { change: ChangeView; now: number; showProject?
       {change.fix ? <FixChip fix={change.fix} /> : null}
     </span>
     {props.showProject
-      ? <span className="row-fact row-minor row-step" title={change.positionTitle}>{change.positionTitle}</span>
+      ? <span className="row-fact row-minor row-step" title={change.positionTitle}>{change.lines.length > 1 ? <LineStates lines={change.lines} /> : change.positionTitle}</span>
       : <>
-        <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>
+        {change.lines.length > 1 ? <span className="row-fact row-lines"><LineStates lines={change.lines} /></span> : <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>}
         <span className="row-fact row-minor">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
       </>}
     <NextActorCell actor={nextActor(change)} />

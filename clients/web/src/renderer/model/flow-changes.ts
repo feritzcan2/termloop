@@ -1,10 +1,12 @@
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { byUrgency } from "./board-model.js";
+import type { Standing } from "./change-lines.js";
 import { awaitedBranch, projectChanges, type Attention, type ChangeView } from "./change-model.js";
 import { laterBranch, ticketKey, type ChangePath } from "./change-path.js";
+import { WAITS_ALONE } from "./fixer-model.js";
 import { decidingPullRequest } from "./later-pull-request.js";
 
-/** One change where it stands on the flow. */
+/** One change at a step it stands at. */
 export type FlowChange = Readonly<{
   taskId: string;
   /** Its ticket or its pull request's number. */
@@ -36,7 +38,7 @@ export type FlowRelease = Readonly<{
 /** A pull request that could be several changes. */
 export type FlowUnmatched = Readonly<{ number: number; url: string | null; ownTaskId: string | null; changes: readonly Readonly<{ taskId: string; label: string; title: string }>[] }>;
 
-/** The changes on the flow. Null when the server's view could not be read. */
+/** The changes in the workflow. Null when the server's view could not be read. */
 export type FlowChanges = Readonly<{
   at: ReadonlyMap<string, readonly FlowChange[]>;
   /** By the branch each leads to. */
@@ -67,21 +69,17 @@ const NEEDS: Record<Exclude<Attention["kind"], "blocked">, string> = {
   closedUnmerged: "closed", stopped: "stopped here", noEvaluator: "no agent can answer", cannotEvaluate: "cannot be checked", humanGate: "to approve", reverted: "taken back",
 };
 
-/** Waits of a fixer that end by themselves. */
-const FIXER_WAITS_ALONE: ReadonlySet<string | undefined> = new Set([undefined, "evaluationCapacity", "githubUnavailable"]);
-
-function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: string, later: string | null, now: number): Pick<FlowChange, "text" | "tone"> {
+function standing(change: ChangeView, { milestoneId: stepId, attention, verdict }: Standing, project: TeamsProjectSnapshot, later: string | null, now: number): Pick<FlowChange, "text" | "tone"> {
   const deciding = later === null ? null : decidingPullRequest(change.later, later);
   const found = deciding?.comparison?.result;
   const differs = found === "missing" ? `#${deciding!.number} misses work` : found === "unclear" ? `compare #${deciding!.number}` : null;
   const step = change.steps.find((value) => value.milestoneId === stepId);
   const here = (value: Readonly<{ taskId: string; milestoneId: string }>) => value.taskId === change.taskId && value.milestoneId === stepId;
   const runs = (project.runtime?.fixerRuns ?? []).filter(here).sort((left, right) => right.startedAtEpochMs - left.startedAtEpochMs);
-  const { attention } = change;
   if (attention?.kind === "blocked") {
     if (runs[0]?.outcome === "inProgress") return { text: `Fixing, ${ordinal(runs[0].attempt)} try`, tone: "busy" };
     const wait = project.runtime?.fixerWaits?.find(here);
-    if (wait && FIXER_WAITS_ALONE.has(wait.reason)) return { text: "Waits for its fixer", tone: "idle" };
+    if (wait && WAITS_ALONE.has(wait.reason)) return { text: "Waits for its fixer", tone: "idle" };
   }
   if (attention) {
     const tries = runs[0]?.attempt;
@@ -96,39 +94,44 @@ function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: str
     if (!deciding && own?.baseBranch === later) return { text: `#${own.number} is not merged yet`, tone: "idle" };
     if (!deciding) return closed ? { text: `#${closed.number} was closed, no other yet`, tone: "idle" } : { text: `No pull request to ${later} found yet`, tone: "idle" };
     if (deciding.proven) return deciding.state === "merged" ? { text: "Its first pull request is not merged", tone: "idle" } : { text: `#${deciding.number} is not merged yet`, tone: "idle" };
-    return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
+    return verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
   }
-  if (change.verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };
+  if (verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };
   if (step?.nextAttemptAtEpochMs != null) return { text: `Looks again ${until(step.nextAttemptAtEpochMs, now)}`, tone: "idle" };
-  return { text: change.verdict === "pending" ? "Not checked yet" : change.verdict === "passed" ? "Answered yes" : "Waiting", tone: "idle" };
+  return { text: verdict === "pending" ? "Not checked yet" : verdict === "passed" ? "Answered yes" : "Waiting", tone: "idle" };
+}
+
+/** What people call a change: its ticket where each has its own, or its pull
+    request's number. */
+export function changeLabel({ pullRequest: pr, title }: ChangeView, path: Pick<ChangePath, "kind">): string {
+  const ticket = path.kind === "pullRequestPerChange" && pr ? ticketKey(pr.headBranch, pr.title) : null;
+  return ticket ?? (pr ? `#${pr.number}` : title);
 }
 
 export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now: number): FlowChanges | null {
   if (!project.runtime) return null;
   const steps = project.playbook?.milestones ?? [];
   const changes = [...projectChanges(project)].sort(byUrgency);
-  const labelOf = (change: ChangeView) => {
-    const pr = change.pullRequest;
-    const ticket = path.kind === "pullRequestPerChange" && pr ? ticketKey(pr.headBranch, pr.title) : null;
-    return ticket ?? (pr ? `#${pr.number}` : change.title);
-  };
+  const labelOf = (change: ChangeView) => changeLabel(change, path);
   const at = new Map<string, FlowChange[]>();
   let astray = 0;
-  for (const change of changes) {
-    const { position } = change;
-    if (position.kind !== "step" && position.kind !== "stopped") continue;
-    if (position.index < 0) { astray += 1; continue; }
-    const list = at.get(position.milestoneId) ?? [];
-    const later = laterBranch(steps[position.index]!, path);
+  const needing = new Set<string>();
+  for (const change of changes) for (const stands of change.standings) {
+    if (stands.index < 0) { astray += 1; needing.add(change.taskId); continue; }
+    const list = at.get(stands.milestoneId) ?? [];
+    const later = laterBranch(steps[stands.index]!, path);
     const pr = change.pullRequest;
+    // A pull request that was closed needs a person wherever it stands.
+    const told = standing(change, change.closedUnmerged && change.attention ? { ...stands, attention: change.attention } : stands, project, later, now);
+    if (told.tone === "needs") needing.add(change.taskId);
     list.push({
-      taskId: change.taskId, label: labelOf(change), title: change.title, ...standing(change, project, position.milestoneId, later, now),
+      taskId: change.taskId, label: labelOf(change), title: change.title, ...told,
       // Work a later pull request misses is for a person to look at.
-      no: change.verdict === "blocked" && later === null,
+      no: stands.verdict === "blocked" && later === null,
       pull: pr?.url ? { number: pr.number, url: pr.url } : null,
-      reason: change.steps[position.index]?.evidence ?? "",
+      reason: change.steps[stands.index]?.evidence ?? "",
     });
-    at.set(position.milestoneId, list.sort((left, right) => Number(right.tone === "needs") - Number(left.tone === "needs")));
+    at.set(stands.milestoneId, list.sort((left, right) => Number(right.tone === "needs") - Number(left.tone === "needs")));
   }
   const releases = new Map<string, FlowRelease[]>();
   for (const release of path.releases) {
@@ -137,7 +140,8 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
     const carries = release.taskIds.flatMap((taskId) => {
       const change = changes.find((value) => value.taskId === taskId);
       if (!change) return [];
-      const ready = change.position.kind === "done" || (change.position.kind === "step" && merge >= 0 && change.position.index >= merge);
+      const ready = change.independent ? change.lines.filter(({ line }) => line.end <= merge).every(({ state }) => state === "done" || state === "notFollowed")
+        : change.position.kind === "done" || (change.position.kind === "step" && merge >= 0 && change.position.index >= merge);
       return [{ taskId, label: labelOf(change), title: change.title, ready }];
     });
     releases.set(branch, [...releases.get(branch) ?? [], { number, title, url, draft, complete, carries, unlisted: release.taskIds.length - carries.length }]);
@@ -148,10 +152,8 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
     const possible = taskIds.flatMap((taskId) => { const change = moving.get(taskId); return change ? [{ taskId, label: labelOf(change), title: change.title }] : []; });
     return possible.length && (ownTaskId === null || moving.get(ownTaskId)?.closedUnmerged === false) ? [{ number, url, ownTaskId, changes: possible }] : [];
   });
-  const standingNow = [...at.values()].flat();
   return {
-    at, releases, astray, unmatched, moving: standingNow.length + astray,
-    needs: standingNow.filter((change) => change.tone === "needs").length + astray,
+    at, releases, astray, unmatched, moving: changes.filter((change) => change.standings.length).length, needs: needing.size,
     done: changes.filter((change) => change.position.kind === "done").length,
   };
 }

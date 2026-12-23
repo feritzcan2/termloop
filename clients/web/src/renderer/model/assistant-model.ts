@@ -16,6 +16,7 @@ export const FIRST_WORKFLOW_REQUESTS: readonly string[] = [
   "Review each pull request, wait for green CI, then follow it until it is merged.",
 ];
 export const NEW_AGENT_REQUEST = "Add an agent that ";
+/** Asked for by a button, and answered with a proposal like anything else. */
 export const REDO_REQUEST = "The workflow changed since your last proposal. Make the same proposal again for the workflow as it is now.";
 
 /** A turn that still runs keeps the next message back. */

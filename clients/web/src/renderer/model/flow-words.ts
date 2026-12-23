@@ -1,10 +1,10 @@
 import type { PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepAnswer } from "@termloop/contract/current";
 import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
-import type { FlowLane, FlowStop } from "./flow-path.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
+import { startsLine } from "./workflow-lines.js";
 import { toolsLabel } from "./outside-tools.js";
 import { agentDecides, agentName, capitalized, duration, type NamedAgents } from "./workflow-facts.js";
 
@@ -17,17 +17,17 @@ export function fixerOf(step: PlaybookMilestoneDto, agents: NamedAgents): string
 }
 
 /** Whether a yes simply goes on along the line. */
-export function yesGoesOn(steps: Steps, index: number): boolean {
-  const target = yesTarget(steps, index);
-  return target.kind === "done" ? index === steps.length - 1 : target.kind === "step" && target.index === index + 1;
+export function yesGoesOn(steps: Steps, index: number, independent = false): boolean {
+  const target = yesTarget(steps, index, independent);
+  return target.kind === "done" ? index === steps.length - 1 : target.kind === "lineDone" ? !steps[index + 1] || startsLine(steps[index + 1]!) : target.kind === "step" && target.index === index + 1;
 }
 
 /** Who answers a step and where both answers lead, for a screen reader. */
-export function saidOf(steps: Steps, index: number, agents: NamedAgents): string {
+export function saidOf(steps: Steps, index: number, agents: NamedAgents, independent = false): string {
   const step = steps[index]!;
   const fixer = fixerOf(step, agents);
   const comment = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "posts a comment on the pull request, then ";
-  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index))}.${outside(step, "yes", agents)} If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, "no", agents)}`;
+  return `${answeredBy(step, agents)} If yes: ${comment("yes")}${targetLabel(steps, yesTarget(steps, index, independent))}.${outside(step, "yes", agents)} If no: ${fixer ? `${fixer} pushes a commit and the question is asked again. If it is still no: ` : ""}${comment("no")}${targetLabel(steps, noTarget(steps, index))}.${outside(step, "no", agents)}`;
 }
 
 /** What an agent does beside the way after one answer, as a sentence. */
@@ -56,7 +56,7 @@ function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
 export type StepStory = Readonly<{ who: string; yes: string; no: string; /** What follows where it cannot be told. */ unclear: string | null }>;
 
 /** `attempts` is how often its fixer may try, where that is known. */
-export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath): StepStory {
+export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath, independent = false): StepStory {
   const step = steps[index]!;
   const every = duration(step.retryDelaySeconds);
   const branch = awaitedBranch(step);
@@ -68,9 +68,9 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
     : step.gate === "human" ? `${cleanLine(step.approver, 80) || "A person"} has to approve. ${agent} reads whether that happened.`
     : `${agent} answers.${readsOutside(step, agents)} While it cannot tell yet, it looks again after ${every}.`;
 
-  const yes = yesTarget(steps, index);
+  const yes = yesTarget(steps, index, independent);
   const says = (answer: "yes" | "no") => stepComment(step, answer) === null ? "" : "a comment is posted on the pull request, then ";
-  const onYes = `${says("yes")}${yes.kind === "done" ? "the change is done" : `it ${yesGoesOn(steps, index) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.${outside(step, "yes", agents)}`;
+  const onYes = `${says("yes")}${yes.kind === "done" ? "the change is done" : yes.kind === "lineDone" ? "this line is finished" : `it ${yesGoesOn(steps, index, independent) ? "goes on" : "goes"} to ${targetLabel(steps, yes)}`}.${outside(step, "yes", agents)}`;
 
   const target = noTarget(steps, index);
   const ends = `${says("no")}${target.kind === "stopped" ? "it stops and waits for you" : target.kind === "stay" ? `it waits and is asked again${branch === null ? ` after ${every}` : ""}` : `it goes to ${targetLabel(steps, target)}`}`;
@@ -104,12 +104,12 @@ export function noRequest(step: PlaybookMilestoneDto): string {
 /** The Jobs that make sense behind a step: no question that is already asked,
     nothing about a branch the change has reached, and nothing about an open
     pull request once it is merged. */
-export function jobsAfter(jobs: readonly PlaybookJobDto[], steps: Steps, index: number, lanes: readonly FlowLane[], stops: readonly FlowStop[]): AddOffer[] {
+export function jobsAfter(jobs: readonly PlaybookJobDto[], steps: Steps, index: number): AddOffer[] {
   const step = steps[index]!;
   const name = stepName(step);
-  const open = lanes[stops[index]!.lane]?.kind !== "branch";
   const taken = new Set(steps.flatMap((other) => [other.checkId, other.fixerJob?.jobId]));
-  const reached = new Set([...stops.slice(0, index + 1).map((stop) => stop.branch)]);
+  const reached = new Set(steps.slice(0, index + 1).flatMap((other) => awaitedBranch(other) ?? []));
+  const open = !reached.size;
   return jobs.flatMap((job): AddOffer[] => {
     const title = cleanLine(job.name, 120) || "Untitled Job";
     const offer = (hint: string, request: string) => [{ id: job.id, name: title, hint, request }];

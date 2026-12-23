@@ -75,20 +75,9 @@
   --status-passed: #62a66f;
   --status-blocked: #dd7269;
   --status-done: #62a66f;
-  /* A change's own line on the flow, and the branches it reaches by turns. */
-  --branch-pull: #7b9ddd;
-  --branch-first: #4fae9f;
-  --branch-next: #b592e0;
-  /* The flow's canvas, its nodes, and what an edge or a line means there. */
-  --flow-canvas: #111112;
-  --flow-dot: #2a2a2e;
-  --flow-card: #1b1b1d;
-  --flow-firm: #66666e;
-  --flow-halo: #2a2a2d;
-  --flow-good: #62a66f;
-  --flow-good-text: #62a66f;
-  --flow-needs: #c9a052;
-  --flow-no: #e07b72;
+  /* The way from step to step, taken and not taken. */
+  --flow-taken: #a2a2a8;
+  --flow-open: #4a4a51;
   --danger-text: #e88d85;
   --warning-text: #d3ae66;
   /* Notices are neutral; their dot carries the colour. */
@@ -129,18 +118,8 @@
   --status-passed: #2f8049;
   --status-blocked: #c2443b;
   --status-done: #2f8049;
-  --branch-pull: #3d69c4;
-  --branch-first: #1f8273;
-  --branch-next: #7d53b8;
-  --flow-canvas: #fbfbfc;
-  --flow-dot: #dcdce1;
-  --flow-card: #ffffff;
-  --flow-firm: #b4b4bc;
-  --flow-halo: #e2e2e6;
-  --flow-good: #2f8a4e;
-  --flow-good-text: #26713f;
-  --flow-needs: #d39a2a;
-  --flow-no: #c2443b;
+  --flow-taken: #5c5c64;
+  --flow-open: #cdcdd3;
   --danger-text: #ab332b;
   --warning-text: #825c0c;
 }

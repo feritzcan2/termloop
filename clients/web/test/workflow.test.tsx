@@ -34,7 +34,7 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
-type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk }>;
+type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk; taskId?: string }>;
 
 /** The page over the fixture, with an assistant that stands as `port` says. */
 async function show(options: Shown = {}) {
@@ -45,20 +45,26 @@ async function show(options: Shown = {}) {
     ...fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 }),
     ...options.port,
   };
-  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, now: NOW })));
+  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, taskId: options.taskId, now: NOW })));
 }
 
-const cards = () => [...host.querySelectorAll<HTMLElement>(".flow-steps > li")];
-const zones = () => [...host.querySelectorAll(".flow-zone > strong")].map((zone) => zone.textContent);
-const start = () => host.querySelector<HTMLElement>(".flow-node.start")!;
-/** What stands beside the flow, if anything. */
+const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
+const cards = () => [...host.querySelectorAll<HTMLElement>("article.line-card")];
+const names = () => lines().map((line) => line.querySelector("h3")!.textContent);
+const said = (value: Element | null | undefined) => value?.textContent ?? "";
+/** A line's event, and with it what a change has to do to get there. */
+const event = (at: number) => lines()[at]!.querySelector<HTMLElement>(".line-event")!;
+const start = () => event(0).querySelector("button")!;
+/** Everything told beside a step: where a no leads and what happens then. */
+const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-beside > *")].map(said);
+const answers = () => cards().map((card) => said(card.querySelector(".line-answer")));
+/** What stands beside the lines, if anything. */
 const side = () => host.querySelector<HTMLElement>(".workflow-side");
 const notices = () => host.querySelector(".flow-notices")?.textContent ?? "";
-/** The words of everything drawn at a step. */
-const texts = (at: number) => [...cards()[at]!.querySelectorAll(".flow-text")].map((text) => [...text.querySelectorAll("strong, small")].map((line) => line.textContent));
 const button = (text: string) => [...host.querySelectorAll("button")].find((value) => value.textContent === text)!;
 const press = (value: HTMLElement) => act(async () => value.click());
-const open = (step: number) => press(cards()[step]!.querySelector("button")!);
+const open = (step: number) => press(cards()[step]!.querySelector("h4 button")!);
+const openEvent = (line: number) => press(event(line).querySelector("button")!);
 const box = () => host.querySelector<HTMLTextAreaElement>(".chat textarea")!;
 const chat = () => host.querySelector(".chat")!;
 const write = (text: string) => act(async () => {
@@ -68,49 +74,55 @@ const write = (text: string) => act(async () => {
 /** Every control that could change something by hand. */
 const forms = () => host.querySelectorAll("input, select, .workflow-side textarea").length;
 
-describe("the flow", () => {
-  it("draws the branches as zones, each step as a node, and says where every answer leads", async () => {
+describe("the lines", () => {
+  it("draws a row for what starts by itself, each step as a card, and says where every answer leads", async () => {
     await show({ project: MOBILE, admin: false });
-    expect(zones()).toEqual(["Pull request", "main"]);
-    expect(start().getAttribute("aria-label")).toBe("PR opened, to main. How changes travel");
-    expect(texts(1)[0]).toEqual(["Merged", "to main"]);
-    const said = cards().map((card) => document.getElementById(card.querySelector("button")!.getAttribute("aria-describedby")!)!.textContent!);
-    expect(said[0]).toContain("If yes: Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
-    expect(said[0]).toContain("Uses: Reads the repository, the pull request and its CI results.");
-    expect(said[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
-    expect(said[2]).toContain("If yes: Done. If no: PR review.");
-    // A no: a fixer and a stop, nothing for a merge, a way back.
-    expect(texts(0)).toContainEqual(["Fix the problem", "Code Fixer", "then it is asked again"]);
-    expect(cards()[0]!.querySelector(".flow-stop")).not.toBeNull();
-    expect(cards()[1]!.querySelector(".flow-word.no")).toBeNull();
-    expect([...host.querySelectorAll(".flow-world > div > .flow-word.no")].map((word) => word.textContent)).toEqual(["back to PR review"]);
+    expect(names()).toEqual(["PR opened"]);
+    expect(said(event(0))).toContain("to main");
+    const told = cards().map((card) => card.querySelector("button")!.getAttribute("aria-describedby")!.split(" ").map((id) => document.getElementById(id)!.textContent).join(" "));
+    expect(told[0]).toContain("If yes: Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
+    expect(told[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
+    expect(told[2]).toContain("If yes: Done. If no: PR review.");
+    expect(beside(0)).toEqual(["no: Code Fixer tries a fix, else it stops", "on no: comment on the pull request"]);
+    // A merge that is only waited for has no other way.
+    expect(beside(1)).toEqual(["then comment on the pull request", "then Tell Dana in Chat"]);
+    expect(beside(2)).toEqual(["no: back to PR review"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
 
-  it("tells who answers a step by more than colour", async () => {
-    await show();
-    expect(cards().map((_, at) => texts(at)[0])).toEqual([["PR review", "PR Reviewer"], ["Merged", "to development"], ["Verified on dev", "Environment Verifier"], ["Reached master"], ["Verified in production", "Approval: release captain"]]);
-    expect(cards().map((card) => card.querySelector("button")!.getAttribute("aria-label")!.endsWith("at work now"))).toEqual([true, false, false, false, false]);
-    // What an agent can use hangs at its own node only.
-    expect(cards().map((card) => [...card.querySelectorAll(".flow-tool-name")].map((name) => name.textContent))).toEqual([["Code and CI"], [], ["Code and CI", "Logs"], [], []]);
+  it("points at the step a no goes to, and goes there on a click", async () => {
+    await show({ project: MOBILE });
+    const way = cards()[2]!.parentElement!.querySelector<HTMLElement>(".line-exit button")!;
+    await act(async () => way.focus());
+    expect(cards().map((card) => card.classList.contains("pointed"))).toEqual([true, false, false]);
+    await press(way);
+    expect(document.activeElement).toBe(cards()[0]!.querySelector("h4 button"));
+    expect(cards().some((card) => card.classList.contains("pointed"))).toBe(false);
+    expect(side()).toBeNull();
   });
 
-  it("keeps a step that waits for no named branch on the branch it is on", async () => {
+  it("tells who answers a step in words, and names a tool only where it sets the step apart", async () => {
+    await show();
+    expect(cards().map((card) => said(card.querySelector(".line-who")))).toEqual(["PR Reviewer", "Read by TermLoop", "Environment Verifier, uses Logs", "Approval: release captain"]);
+    // Which program answers is said on the Agents page.
+    expect(host.querySelector(".lines svg")).toBeNull();
+    expect(host.textContent).not.toContain("Code and CI");
+  });
+
+  it("keeps a step that waits for no named branch on the line it is on", async () => {
     const long = "release/2026-12-very-long-name";
     const [first, second, ...rest] = PAYMENTS.playbook!.milestones;
     const checked = (id: string, kind: PlaybookDeterministicCheckDto["kind"], baseBranch: string | null) => ({ ...second!, id, title: id, deterministicCheck: { kind, baseBranch } });
     await show({ playbook: { ...PAYMENTS.playbook!, milestones: [first!, checked("ci", "pullRequestChecksPassing", null), checked("merged", "pullRequestMerged", null), checked("released", "changeReachedBranch", long), ...rest] } });
-    expect([1, 2, 3].map((at) => texts(at)[0])).toEqual([["ci", "read by TermLoop"], ["merged", "read by TermLoop"], ["released", `to ${long}`]]);
-    expect(zones()).toEqual(["Pull request", long, "master"]);
+    expect(lines()).toHaveLength(3);
+    expect(lines().map((line) => line.querySelectorAll("article").length)).toEqual([3, 1, 1]);
+    expect(names()[1]).toContain(long);
   });
 
-  const badges = () => cards().map((card) => { const node = card.querySelector(".flow-node")!; return [node.querySelector(".flow-badge")?.textContent ?? null, /tone-(\w+)/.exec(node.className)![1]]; });
-
-  it("counts the changes at their node, and beside it links each to its own page", async () => {
+  it("counts the changes at their step, and beside it links each to its own page", async () => {
     await show();
-    expect(badges()).toEqual([["4", "no"], ["1", "needs"], ["1", "good"], [null, "good"], ["1", "needs"]]);
-    expect(cards()[1]!.querySelector(".flow-word.waiting")!.textContent).toBe("2 waiting");
-    expect(host.querySelector(".flow-counts")!.textContent).toBe("8 changes in the flow, 3 need you");
+    expect(answers()).toEqual(["5 passed, 1 no, 1 checking, 2 waiting", "3 passed, 2 waiting", "2 passed, 1 waiting", "1 passed, 1 needs you"]);
+    expect(said(host.querySelector(".flow-counts"))).toBe("8 changes under way, 3 need you");
     await open(0);
     expect([...side()!.querySelectorAll(".step-changes h4 a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["4 here", "#/projects/proj-payments?list&step=pr-review"], ["1 needs you", "#/projects/proj-payments?attention&list&step=pr-review"]]);
     const first = side()!.querySelector(".step-changes li")!;
@@ -120,7 +132,7 @@ describe("the flow", () => {
     expect(first.querySelector(".step-change-reason")!.textContent).toContain("The retry ceiling changed from 5 to 12 attempts");
     expect(first.querySelector(".step-change-pull")!.getAttribute("href")).toMatch(/^https:\/\/github\.com\/.*\/409$/);
     await show({ project: project("proj-checkout") });
-    expect(badges()[0]).toEqual(["30", "no"]);
+    expect(answers()[0]).toContain("29 no");
     await open(0);
     expect(side()!.querySelectorAll(".step-changes li")).toHaveLength(20);
     expect(side()!.textContent).toContain("All 30");
@@ -136,41 +148,37 @@ describe("the flow", () => {
     store.stop();
   });
 
-  it("draws what an agent does after an answer as an agent, with its own tools, that opens its step", async () => {
+  it("tells what an agent does after an answer in a line, never as a step", async () => {
     await show({ project: project("proj-checkout") });
-    const merge = cards()[1]!;
-    const action = merge.querySelector<HTMLElement>(".flow-node.item")!;
-    expect([...action.querySelectorAll("strong, small")].map((line) => line.textContent)).toEqual(["Tell Dana in Chat", "Acts, no answer"]);
-    expect(action.getAttribute("aria-label")).toBe("Tell Dana in Chat, Acts, no answer. After a yes at Merged");
-    expect([...merge.querySelectorAll(".flow-tool-name")].map((name) => name.textContent)).toEqual(["Chat"]);
-    // Read after the merge as well.
-    expect(merge.querySelector(".flow-node.small")!.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await press(action);
+    expect(cards()).toHaveLength(1);
+    expect(said(event(1).querySelector(".line-act"))).toBe("then Tell Dana in Chat");
+    await openEvent(1);
     // Everything the drawing does not say.
     for (const text of ["TermLoop looks every 10 minutes", "Find Dana Kaya in Chat", "Chat: find_person, send_message", "It waits and is asked again"]) expect(side()!.textContent).toContain(text);
-    expect(texts(2)[0]).toEqual(["Merged", "in a second PR", "must match the first", "if it differs: waits for you"]);
-    await open(2);
+    expect(said(event(2))).toContain("in a second PR");
+    expect(said(event(2).querySelector(".line-exit"))).toBe("no: if it differs from the first pull request, waits for you");
+    await openEvent(2);
     for (const text of ["otherwise an agent compares the two. This check is built in.", "Work is missingIt waits for you.", "The agent cannot tellIt waits for you."]) expect(side()!.textContent).toContain(text);
   });
 
-  it("shows a release pull request at its merge, and beside the flow what it carries", async () => {
+  it("shows a release pull request at its line, and beside the lines what it carries", async () => {
     await show({ project: project("proj-storefront") });
-    expect(texts(3)[0]!.slice(1)).toEqual(["in release PR #1215", "at least 2 changes, 1 ready"]);
-    await open(3);
+    expect(said(event(1))).toContain("in a release PR");
+    expect(said(event(1))).toContain("Release PR #1215: at least 2 changes, 1 ready");
+    await openEvent(1);
     expect([...host.querySelectorAll(".step-release li")].map((line) => line.textContent)).toEqual([
       "#1151 Show promo banner countdown in the shopper's time zoneReady", "#1167 Move checkout to the new cart serviceNot tested yet", "Some changes could not be checked yet, so it may carry more.",
     ]);
   });
 
-  it("draws a second pull request for each change, named by its ticket", async () => {
+  it("tells of a second pull request for each change, named by its ticket", async () => {
     await show({ project: project("proj-billing") });
-    expect(zones()).toEqual(["Pull request", "development", "master"]);
-    expect(badges()[3]).toEqual(["3", "needs"]);
-    expect(cards()[3]!.querySelector(".flow-word.waiting")!.textContent).toBe("4 waiting");
+    expect(names()).toEqual(["PR opened", "Merged to development", "On master"]);
+    expect(said(event(2))).toContain("in a second PR1 change4 wait for it, 3 need you");
     expect(notices()).toBe("#340 matches several changes: PAY-86, PAY-85. Decide which one it belongs to. Once it is merged, pass the step of that change by hand. TermLoop follows it as a change of its own.");
-    await open(4);
+    await open(2);
     expect(side()!.querySelector(".step-change-title")!.textContent).toContain("PAY-70");
-    // How changes travel is told at the start, not above the flow.
+    // How changes travel is told at the start, not above the lines.
     await press(start());
     expect(side()!.textContent).toContain("Every change goes to master in a second pull request of its own. TermLoop matches the two by commits, code or ticket.");
   });
@@ -182,7 +190,7 @@ describe("the flow", () => {
     const port: Partial<WorkflowPort> = { findChangePath: async () => { asked += 1; return { ok: true, value: counting }; } };
     await show({ port });
     expect(notices()).toContain("How changes reach master is not chosen yet.");
-    expect(texts(3)[0]).toEqual(["Reached master"]);
+    expect(said(event(1))).toContain("merged or picked");
     // Looking at the page starts nothing.
     expect(asked).toBe(0);
     await press(button(LABEL));
@@ -226,14 +234,14 @@ describe("the flow", () => {
     expect(asked).toBe(1);
   });
 
-  it("opens a step beside the flow, tells what it does, and asks the assistant about it", async () => {
+  it("opens a step beside the lines, tells what it does, and asks the assistant about it", async () => {
     const sent: unknown[] = [];
     const talk: WorkflowAssistantDto = { projectId: "proj-mobile", messages: [] };
     const port = { send: async (...message: unknown[]) => { sent.push(message); return { ok: true as const, value: talk }; } };
     await show({ project: MOBILE, port });
     expect(side()).toBeNull();
     await open(0);
-    expect(cards().map((card) => card.querySelector("button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
+    expect(cards().map((card) => card.querySelector("h4 button")!.getAttribute("aria-pressed"))).toEqual(["true", "false", "false"]);
     expect(side()!.querySelector("h3")!.textContent).toBe("PR review");
     expect(side()!.querySelector(".step-story")!.textContent).toBe("PR Reviewer answers. While it cannot tell yet, it looks again after 10 minutes.");
     expect([...side()!.querySelectorAll(".step-exits dd")].map((exit) => exit.textContent)).toEqual(["It goes on to Merged to main.", "Code Fixer fixes the problem and pushes a commit, then the question is asked again. If that does not help, a comment is posted on the pull request, then it stops and waits for you."]);
@@ -262,8 +270,8 @@ describe("the flow", () => {
     await show({ project: MOBILE, admin: false });
     await open(0);
     expect(side()!.textContent).toContain("What PR Reviewer is asked");
-    for (const text of ["Ask to change this", "Ask", "Apply", "Discard", "Clear", "Add after this"]) expect(button(text)).toBeUndefined();
-    expect(host.querySelector("textarea, .flow-plus")).toBeNull();
+    for (const text of ["Ask to change this", "Ask", "Apply", "Discard", "Clear", "Add a step"]) expect(button(text)).toBeUndefined();
+    expect(host.querySelector("textarea, .line-empty button")).toBeNull();
     expect(chat().textContent).toContain("Only an admin can ask for changes.");
     expect(host.querySelector(".chat-start")).toBeNull();
   });
@@ -281,53 +289,23 @@ describe("the flow", () => {
     expect(told().get("What Code Fixer is told")).toBe("Resolve what the answering agent reported, and nothing else");
   });
 
-  it("starts the fitting sentence behind a no and behind a step, and sends nothing", async () => {
+  it("starts the fitting sentence in a step, and sends nothing", async () => {
     const sent: string[] = [];
     await show({ port: { send: async (_project, text) => { sent.push(text); return { ok: false, message: "" }; } } });
-    const plus = cards()[0]!.querySelector<HTMLButtonElement>(".flow-plus")!;
-    expect(plus.getAttribute("aria-label")).toBe("Say what happens after a no at PR review");
-    await press(plus);
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
-    expect(box().value).toBe('When "PR review" says no, ');
-    expect(document.activeElement).toBe(box());
-    await write("");
     await open(0);
     const offers = [...side()!.querySelectorAll<HTMLElement>(".step-add li button")];
-    expect(offers.map((offer) => offer.querySelector("strong")?.textContent ?? offer.textContent)).toEqual(["Tests cover the change?", "Write missing tests", "CI is green", "Comment on the pull request", "Release note written", "Something else"]);
+    const named = offers.map((offer) => offer.querySelector("strong")?.textContent ?? offer.textContent);
+    expect(named).toEqual(["Tests cover the change?", "Write missing tests", "CI is green", "Comment on the pull request", "Release note written", "Something else", "Something else, after a no"]);
     await press(offers[2]!);
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
+    expect(document.activeElement).toBe(box());
     expect(box().value).toBe('After "PR review", wait for "CI is green".');
-    await press(offers.at(-1)!);
+    await press(offers.at(-2)!);
     expect(box().value).toBe('After "PR review", wait for "CI is green".\nAfter "PR review", ');
+    await write("");
+    await press(offers.at(-1)!);
+    expect(box().value).toBe('When "PR review" says no, ');
     expect(sent).toEqual([]);
-  });
-
-  it("zooms by steps and back to what fits", async () => {
-    await show();
-    const zoom = () => host.querySelector<HTMLElement>(".flow-world")!.style.getPropertyValue("zoom") || (host.querySelector<HTMLElement>(".flow-world")!.style as unknown as { zoom: string }).zoom;
-    const by = (label: string) => press(host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!);
-    const fitted = zoom();
-    await by("Zoom in");
-    const larger = zoom();
-    expect(Number(larger)).toBeGreaterThan(Number(fitted));
-    for (let count = 0; count < 12; count += 1) await by("Zoom out");
-    expect(zoom()).toBe("0.5");
-    await press(button("Fit"));
-    expect(zoom()).toBe(fitted);
-  });
-
-  it("is a list with a box for each branch on a phone", async () => {
-    vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("700px"), addEventListener: () => {}, removeEventListener: () => {} }));
-    try {
-      await show({ project: project("proj-billing") });
-      expect(host.querySelector(".flow-world")).toBeNull();
-      expect(zones()).toEqual(["Pull request", "development", "master"]);
-      expect(cards()).toHaveLength(5);
-      expect(texts(3)[0]).toEqual(["Merged", "in a second PR", "must match the first", "if it differs: waits for you"]);
-      expect(texts(0)).toContainEqual(["Fix the problem", "Code Fixer", "then it is asked again"]);
-      expect(cards()[2]!.querySelector(".flow-exit")!.textContent).toBe("no it stops and waits for you");
-    } finally {
-      vi.unstubAllGlobals();
-    }
   });
 
   it("says so when a proposal's Jobs cannot be compared", async () => {
@@ -342,27 +320,26 @@ describe("a proposal", () => {
   const PROPOSAL = fixtureProposal(PAYMENTS.playbook);
   const talk = (proposal: WorkflowProposalDto): Partial<WorkflowPort> => ({ assistant: async () => ({ ok: true, value: { projectId: "proj-payments", messages: [], proposal } }) });
 
-  it("is drawn on the flow, marked in words, beside the workflow as it is", async () => {
+  it("is drawn in the same rows, marked in words, beside the workflow as it is", async () => {
     await show({ port: talk(PROPOSAL) });
-    expect(cards()).toHaveLength(6);
-    expect(cards()[1]!.textContent).toContain("Added");
-    expect(cards().filter((card) => /Added|Changed|Removed/.test(card.textContent!))).toHaveLength(1);
-    expect(host.querySelectorAll(".flow-line.fresh").length).toBeGreaterThan(0);
-    expect(cards()[1]!.querySelector(".flow-node.item")!.className).toContain("is-added");
-    expect(host.querySelector(".flow-plus")).toBeNull();
+    expect(cards()).toHaveLength(5);
+    expect(cards().map((card) => said(card.querySelector(".mark-word")))).toEqual(["", "+Added", "", "", ""]);
+    expect(cards()[1]!.className).toContain("is-added");
+    // What is new as a whole is not called changed in part.
+    expect(beside(1)[0]).toBe('no: Test Writer tries "Write missing tests", then it is asked again');
+    expect(button("Add a step")).toBeUndefined();
     // Everything it would change is open without a click.
     expect(side()!.getAttribute("aria-label")).toBe("All changes");
     await press(button("Current"));
-    expect(cards()).toHaveLength(5);
-    expect(host.querySelector(".flow-line.fresh")).toBeNull();
+    expect(cards()).toHaveLength(4);
+    expect(host.querySelector(".lines .mark-word")).toBeNull();
   });
 
   it("marks an action it adds or removes on the action, not on its step", async () => {
     const proposal = fixtureActProposal(PAYMENTS.playbook!);
     await show({ port: talk(proposal) });
-    const marked = () => [...host.querySelectorAll(".flow-steps .mark-word")].map((mark) => [mark.closest("button")?.querySelector(".flow-text strong")?.textContent, mark.textContent]);
+    const marked = () => [...host.querySelectorAll(".lines .mark-word")].map((mark) => [said(mark.closest(".line-act")?.querySelector(".line-act-name")), mark.textContent]);
     expect(marked()).toEqual([["Tell Lee in Chat", "+Added"]]);
-    expect(host.querySelector(".flow-node.item.is-added")).not.toBeNull();
     const acting = { ...PAYMENTS.playbook!, milestones: PAYMENTS.playbook!.milestones.map((step, index) => index ? step : { ...step, onYesActions: proposal.content.workflow!.steps[0]!.onYesActions! }) };
     const without: WorkflowProposalDto = { ...proposal, attention: [], content: { workflow: { ...proposal.content.workflow!, steps: proposal.content.workflow!.steps.map(({ onYesActions: _gone, ...step }) => step) } } };
     await act(async () => root.render(null));
@@ -385,10 +362,10 @@ describe("a proposal", () => {
     await show({ port: talk(fixturePathProposal(PAYMENTS.playbook!)) });
     expect(notices()).toContain("Before: Not chosen.");
     expect(notices()).toContain("Every change goes to master in a second pull request of its own.");
-    expect(texts(3)[0]).toContain("must match the first");
+    expect(said(event(1))).toContain("in a second PR");
     expect(host.querySelector(".proposal-changes")!.textContent).toContain("How changes reach the next branch");
     await press(button("Current"));
-    expect(texts(3)[0]).not.toContain("must match the first");
+    expect(said(event(1))).toContain("merged or picked");
   });
 
   it("is applied or discarded only on a click", async () => {
@@ -548,8 +525,11 @@ describe("in the dashboard", () => {
     const note = host.querySelector(".stopped-note")!;
     expect(note.textContent).toContain("Stopped: needs a person");
     expect(note.textContent).toContain("PR review was answered no, and the workflow ends there.");
-    expect(note.textContent).toContain("<b>tr-TR</b>");
-    expect(note.querySelector("b")).toBeNull();
+    // Why is said once, at its step, and as text.
+    expect(note.textContent).not.toContain("tr-TR");
+    const why = host.querySelector(".path-step.current .evidence")!;
+    expect(why.textContent).toContain("<b>tr-TR</b>");
+    expect(why.querySelector("b")).toBeNull();
     expect(host.querySelector(".route-note")!.textContent).toContain("Its path: PR review");
     expect(host.querySelector(".path-step.current")!.textContent).toContain("Stopped here");
     expect([...host.querySelectorAll(".path-step .kind-badge")].map((badge) => badge.textContent)).toEqual(["Agent", "Branch", "Agent"]);

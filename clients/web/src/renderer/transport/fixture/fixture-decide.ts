@@ -1,5 +1,6 @@
 import type { PlaybookDecisionActorDto, PlaybookStepProgressDto } from "@termloop/contract/current";
 import { normalizeReason, passedMilestoneCount, type DecisionOutcome, type PositionDecision } from "../../state/decision.js";
+import { projectLines } from "../../model/workflow-lines.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 
 /** Applies a hand-given decision to an in-memory Project the way the daemon
@@ -23,8 +24,11 @@ export function applyFixtureDecision(
     return { outcome: { kind: "conflict", message: "The change moved since you looked. Nothing was changed. Review it again." }, project };
   }
   const to = decision.toPassedMilestoneCount;
+  // On independent lines a decision is about one of them; the others stay.
+  const line = runtime.taskLines ? projectLines(project).find((value) => from! < value.end) : undefined;
   const steps = runtime.steps.map((step) => {
     const index = ids.indexOf(step.milestoneId);
+    if (line && (index < line.first || index >= line.end)) return step;
     const kept = step.progress.filter((row) => row.taskId !== decision.taskId);
     const previous = step.progress.find((row) => row.taskId === decision.taskId);
     let progress = kept;
@@ -37,7 +41,7 @@ export function applyFixtureDecision(
     return {
       ...step,
       progress,
-      waitingTaskIds: [...step.waitingTaskIds.filter((id) => id !== decision.taskId), ...(index === to ? [decision.taskId] : [])],
+      waitingTaskIds: [...step.waitingTaskIds.filter((id) => id !== decision.taskId), ...(index === to && index < (line?.end ?? ids.length) ? [decision.taskId] : [])],
     };
   });
   const move = {
@@ -58,6 +62,12 @@ export function applyFixtureDecision(
         steps,
         ...(runtime.stoppedTasks ? { stoppedTasks: runtime.stoppedTasks.filter((stopped) => stopped.taskId !== decision.taskId) } : {}),
         ...(runtime.taskRoutes ? { taskRoutes: runtime.taskRoutes.map((route) => route.taskId === decision.taskId ? { taskId: route.taskId, path: ids.slice(0, to + 1), stepEntries: [] } : route) } : {}),
+        ...(runtime.taskLines ? { taskLines: runtime.taskLines.map((task) => task.taskId !== decision.taskId ? task : {
+          ...task, lines: task.lines.map((value) => value.startMilestoneId !== line?.start ? value : {
+            startMilestoneId: value.startMilestoneId, ...(value.startedAtEpochMs === undefined ? {} : { startedAtEpochMs: value.startedAtEpochMs }),
+            ...(to < line.end ? { state: "at" as const, milestoneId: ids[to]! } : { state: "done" as const }),
+          }),
+        }) } : {}),
         doneTaskIds: [...runtime.doneTaskIds.filter((id) => id !== decision.taskId), ...(to >= ids.length ? [decision.taskId] : [])],
         lastManualMoves: [...(runtime.lastManualMoves ?? []).filter((value) => value.taskId !== decision.taskId), move],
         stateRevision: runtime.stateRevision + 1,

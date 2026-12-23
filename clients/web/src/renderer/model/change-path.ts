@@ -50,11 +50,6 @@ export function laterBranch(step: Pick<PlaybookMilestoneDto, "deterministicCheck
   return branch !== null && path.tracked.indexOf(branch) > 0 ? branch : null;
 }
 
-/** "Second pull request", by the branch it leads to. */
-export function laterName(branch: string, tracked: readonly string[]): string {
-  return `${{ 1: "Second", 2: "Third" }[tracked.indexOf(branch)] ?? "Later"} pull request`;
-}
-
 function listed(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }

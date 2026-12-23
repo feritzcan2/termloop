@@ -104,7 +104,8 @@ export function playbookDocumentFrom(text: string): PlaybookDocument {
   if ("watches" in root) document.watches = root.watches as NonNullable<PlaybookDocument["watches"]>;
   if ("maxStepEntries" in root) document.maxStepEntries = root.maxStepEntries as number | null;
   if ("changePath" in root) document.changePath = root.changePath as NonNullable<PlaybookDocument["changePath"]> | null;
-  if ("independentLines" in root) document.independentLines = root.independentLines as boolean;
+  // On a Teams server no line waits for another, unless the file says so.
+  document.independentLines = "independentLines" in root ? root.independentLines as boolean : true;
   return document;
 }
 

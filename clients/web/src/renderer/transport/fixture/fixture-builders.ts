@@ -14,6 +14,7 @@ import type {
   PlaybookRuntimeResult,
   PlaybookStepProgressDto,
   PlaybookStoppedTaskDto,
+  PlaybookTaskLineDto,
   PlaybookTaskRouteDto,
   SessionDto,
   TaskDto,
@@ -69,6 +70,8 @@ export type ChangeSpec = Readonly<{
   stopped?: Readonly<Omit<PlaybookStoppedTaskDto, "taskId">>;
   /** Its own path, when the workflow has exits. */
   route?: Readonly<Omit<PlaybookTaskRouteDto, "taskId">>;
+  /** Where it is on each line, in a workflow with independent lines. */
+  lines?: readonly PlaybookTaskLineDto[];
   closed?: boolean;
   evaluating?: boolean;
   evaluationReason?: PlaybookEvaluationDto["reason"];
@@ -111,6 +114,7 @@ export type ProjectSpec = Readonly<{
   sourceState?: TaskSourcePullRequestDto["runtimeState"];
   sourceFailure?: TaskSourcePullRequestDto["failureReason"];
   changePath?: PlaybookChangePath;
+  independentLines?: boolean;
   releasePullRequests?: readonly ReleasePullRequestDto[];
   unmatchedPullRequests?: readonly UnmatchedPullRequestDto[];
   /** Its results are written to its pull requests. */
@@ -277,6 +281,7 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     activePipelineName: project.pipelineName,
     milestones,
     ...(project.changePath ? { changePath: project.changePath } : {}),
+    ...(project.independentLines ? { independentLines: true } : {}),
     savedPipelines: [],
     watches: [],
     updatedAtEpochMs: now - 14 * 86_400_000,
@@ -321,6 +326,9 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
     } : {}),
     ...(open.some((change) => change.route) ? {
       taskRoutes: open.flatMap((change) => change.route ? [{ taskId: change.taskId, ...change.route }] : []),
+    } : {}),
+    ...(project.independentLines ? {
+      taskLines: open.flatMap((change) => change.lines ? [{ taskId: change.taskId, lines: [...change.lines] }] : []),
     } : {}),
     ...(project.changes.some((change) => change.manualMove) ? {
       lastManualMoves: project.changes.flatMap((change) => change.manualMove

@@ -1,0 +1,157 @@
+import type { PlaybookTaskLineDto } from "@termloop/contract/current";
+import type { AnswerSpec, ChangeSpec, MilestoneSpec, ProjectSpec } from "./fixture-builders.js";
+import { FIXTURE_FIND, FIXTURE_SEND } from "./fixture-team.js";
+
+/** Projects whose workflow is several lines that start by themselves, and
+    every state a change can have on one. */
+
+const M = 60_000;
+const H = 60 * M;
+const D = 24 * H;
+
+type LineSpec = readonly [state: PlaybookTaskLineDto["state"], startedAgo?: number, milestoneId?: string];
+const on = (starts: readonly (string | null)[], now: number, states: readonly LineSpec[]): PlaybookTaskLineDto[] => states.map(([state, ago, milestoneId], at) => ({
+  startMilestoneId: starts[at]!, state, ...(milestoneId ? { milestoneId } : {}), ...(ago === undefined ? {} : { startedAtEpochMs: now - ago }),
+}));
+
+const answered = (verdict: AnswerSpec["verdict"], evidence: string, atEpochMs: number, more: Partial<AnswerSpec> = {}): AnswerSpec => ({ verdict, evidence, decidedAtEpochMs: atEpochMs, nextAttemptAtEpochMs: null, ...more });
+
+const oid = (seed: number) => seed.toString(16).padStart(2, "0").repeat(20);
+
+function orders(now: number): ProjectSpec {
+  const starts = [null, "merged-dev", "on-master"];
+  const milestones: readonly MilestoneSpec[] = [
+    { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", completeWhen: "The diff was reviewed and has no blocking problems.", onNo: { kind: "stop" } },
+    {
+      id: "release-note", title: "Release note written?", teamAgentId: "pr-reviewer", completeWhen: "A user-visible change has a release note under docs/releases.",
+      fixerTeamAgentId: "agent-code-fixer", fixerJob: { jobId: "job-release-note", name: "Write the release note", instructions: "Add the missing release note." }, onNo: { kind: "goTo", milestoneId: "pr-review" },
+    },
+    {
+      id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" },
+      onYesActions: [{ kind: "agent", jobId: "tell-team", name: "Message the team", instructions: "Tell the team channel that the change reached development.", tools: [FIXTURE_FIND, FIXTURE_SEND] }],
+    },
+    {
+      id: "works-dev", title: "Works on development?", teamAgentId: "environment-verifier", completeWhen: "The change is live on the development environment and does what its pull request says.",
+      onNoActions: [{ kind: "pullRequest", jobId: "repair", name: "Repair it", teamAgentId: "agent-code-fixer", instructions: "Repair what this change broke on development.", waits: true }],
+    },
+    { id: "on-master", title: "On master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
+  ];
+  const pull = (number: number, headBranch: string, author: string) => ({ owner: "acme", repository: "orders-api", number, headBranch, baseBranch: "development", author });
+  const told = (at: number): NonNullable<ChangeSpec["actionRuns"]> => [{
+    id: `tell-${at}`, milestoneId: "merged-dev", milestoneTitle: "Merged to development", kind: "agent", answer: "yes", name: "Message the team", headCommit: oid(17), state: "done", message: "Sent one message to the team.", createdAtEpochMs: at, finishedAtEpochMs: at + M,
+  }];
+  const reached = (branch: string, seed: number, ago: number, number: number) => ({ branch, commit_oid: oid(seed), pull_request_number: number, landed_at_epoch_ms: now - ago });
+  const changes: ChangeSpec[] = [
+    {
+      taskId: "task-orders-limit", title: "Limit order size per customer", createdAtEpochMs: now - 3 * D, at: "works-dev", evaluating: true,
+      pullRequest: pull(312, "feat/ORD-88-order-limit", "mira-k"), landings: [reached("development", 21, 14 * M, 312)],
+      answers: { "pr-review": answered("blocked", "The limit is read once at start, so a changed limit needs a restart. Nothing tests a customer without a limit.", now - 5 * H, { pullRequestNumber: 312 }) },
+      actionRuns: told(now - 13 * M),
+      lines: on(starts, now, [["stopped", 3 * D, "pr-review"], ["at", 14 * M, "works-dev"], ["notStarted"]]),
+      stopped: { milestoneId: "pr-review", milestoneTitle: "PR review", reason: "stepAnsweredNo", evidence: "The limit is read once at start, so a changed limit needs a restart.", stoppedAtEpochMs: now - 5 * H },
+    },
+    {
+      taskId: "task-orders-refund", title: "Return the refund id with every order", createdAtEpochMs: now - 9 * D, at: "works-dev",
+      pullRequest: pull(301, "feat/ORD-71-refund-id", "devon"), landings: [reached("development", 22, 6 * D, 301), reached("master", 23, 2 * D, 305)],
+      answers: {
+        "pr-review": answered("passed", "Small and safe. The new field is optional and covered by tests.", now - 7 * D, { pullRequestNumber: 301 }),
+        "release-note": answered("passed", "docs/releases/next.md names the new field.", now - 7 * D + H),
+        "works-dev": answered("blocked", "GET /orders/{id} answers without the refund id for orders older than May, because the backfill did not run there.", now - 5 * D, { evaluator: "routine" }),
+      },
+      actionRuns: [
+        { id: "repair-301", milestoneId: "works-dev", milestoneTitle: "Works on development?", kind: "pullRequest", answer: "no", name: "Repair it", headCommit: oid(22), state: "done", waits: true, holds: true, createdAtEpochMs: now - 5 * D, finishedAtEpochMs: now - 5 * D + H, pullRequest: { number: 308, url: "https://github.com/acme/orders-api/pull/308", baseBranch: "development", state: "closedUnmerged", shared: false } },
+        ...told(now - 6 * D),
+      ],
+      lines: on(starts, now, [["done", 9 * D], ["at", 6 * D, "works-dev"], ["done", 2 * D]]),
+    },
+    {
+      taskId: "task-orders-export", title: "Export orders as CSV", createdAtEpochMs: now - 40 * M, at: "pr-review", evaluating: true,
+      pullRequest: pull(315, "feat/ORD-93-csv", "lea"), answers: {}, lines: on(starts, now, [["at", 40 * M, "pr-review"], ["notStarted"], ["notStarted"]]),
+    },
+    {
+      taskId: "task-orders-index", title: "Add an index for open orders", createdAtEpochMs: now - 6 * D, at: "done",
+      pullRequest: pull(309, "fix/ORD-80-index", "devon"), landings: [reached("development", 24, 4 * D, 309), reached("master", 25, D, 311)],
+      answers: {
+        "pr-review": answered("passed", "The index matches the query and is built without a lock.", now - 5 * D),
+        "release-note": answered("passed", "Not visible to users, so no note is needed.", now - 5 * D + H),
+        "works-dev": answered("passed", "The list of open orders answers in 40 ms instead of 900 ms.", now - 4 * D + 2 * H),
+      },
+      actionRuns: told(now - 4 * D), lines: on(starts, now, [["done", 6 * D], ["done", 4 * D], ["done", D]]),
+    },
+    {
+      taskId: "task-orders-currency", title: "Store the currency with each line", createdAtEpochMs: now - 30 * D, at: "done",
+      pullRequest: pull(266, "feat/ORD-40-currency", "mira-k"), landings: [reached("development", 26, 20 * D, 266)],
+      answers: { "pr-review": answered("passed", "Reads well. Old rows keep the shop's currency.", now - 21 * D), "release-note": answered("passed", "Named in docs/releases/may.md.", now - 21 * D + H) },
+      lines: on(starts, now, [["done", 30 * D], ["notFollowed", 20 * D], ["notStarted"]]),
+    },
+    {
+      taskId: "task-orders-note", title: "Let a buyer add a note", createdAtEpochMs: now - 2 * D, at: "release-note",
+      pullRequest: pull(313, "feat/ORD-90-note", "lea"),
+      answers: { "pr-review": answered("passed", "Input is cleaned and its length is limited.", now - D), "release-note": answered("blocked", "Buyers see the new field, but docs/releases has no note about it.", now - 30 * M) },
+      fixerRuns: [{ milestoneId: "release-note", milestoneTitle: "Release note written?", teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer", attempt: 1, headCommit: oid(18), outcome: "inProgress", startedAtEpochMs: now - 5 * M }],
+      lines: on(starts, now, [["at", 2 * D, "release-note"], ["notStarted"], ["notStarted"]]),
+    },
+  ];
+  return { id: "proj-orders", name: "Orders API", folder: "/srv/termloop/repos/orders-api", pipelineName: "Pull request to production", trackedBranches: ["development", "master"], changePath: "releasePullRequest", independentLines: true, milestones, changes };
+}
+
+/** One branch, and nothing after it. */
+function search(now: number): ProjectSpec {
+  const starts = [null, "merged-main"];
+  return {
+    id: "proj-search", name: "Search Service", folder: "/srv/termloop/repos/search", pipelineName: "Main only", trackedBranches: ["main"], changePath: "singleBranch", independentLines: true,
+    milestones: [
+      { id: "ci", title: "CI is green", check: { kind: "pullRequestChecksPassing", baseBranch: null } },
+      { id: "approved", title: "Release approved", gate: "human", approver: "Dana", teamAgentId: "pr-reviewer" },
+      { id: "merged-main", title: "Merged to main", check: { kind: "changeReachedBranch", baseBranch: "main" } },
+      { id: "no-errors", title: "No new errors in the logs?", teamAgentId: "environment-verifier", completeWhen: "The logs show no new error since the change was deployed.", onNo: { kind: "stop" } },
+    ],
+    changes: [
+      {
+        taskId: "task-search-synonyms", title: "Find words with the same meaning", createdAtEpochMs: now - D, at: "approved",
+        pullRequest: { owner: "octo", repository: "search", number: 58, headBranch: "synonyms", baseBranch: "main", author: "devon" },
+        answers: { ci: answered("passed", "All 14 checks passed.", now - 20 * H) }, lines: on(starts, now, [["at", D, "approved"], ["notStarted"]]),
+      },
+      {
+        taskId: "task-search-paging", title: "Page through long results", createdAtEpochMs: now - 4 * D, at: "no-errors",
+        pullRequest: { owner: "octo", repository: "search", number: 55, headBranch: "paging", baseBranch: "main", author: "lea" }, landings: [{ branch: "main", commit_oid: oid(31), pull_request_number: 55, landed_at_epoch_ms: now - 3 * H }],
+        answers: {
+          ci: answered("passed", "All 14 checks passed.", now - 3 * D), approved: answered("passed", "Dana approved it on the pull request.", now - 4 * H, { evaluator: "routine" }),
+          "no-errors": answered("waiting", "The change is live since 40 minutes and nobody has paged through results yet.", now - 20 * M, { nextAttemptAtEpochMs: now + 40 * M }),
+        },
+        lines: on(starts, now, [["done", 4 * D], ["at", 3 * H, "no-errors"]]),
+      },
+    ],
+  };
+}
+
+/** Eight steps with every kind of way out. */
+function notify(now: number): ProjectSpec {
+  const starts = [null, "merged-dev"];
+  const title = "Send a digest instead of single mails";
+  return {
+    id: "proj-notify", name: "Notifications", folder: "/srv/termloop/repos/notify", pipelineName: "Careful", trackedBranches: ["development"], independentLines: true,
+    milestones: [
+      { id: "ci", title: "CI is green", check: { kind: "pullRequestChecksPassing", baseBranch: null } },
+      { id: "small", title: "Only text or settings?", teamAgentId: "pr-reviewer", onYes: { kind: "goTo", milestoneId: "approved" }, onNo: { kind: "goTo", milestoneId: "review" } },
+      { id: "review", title: "Code review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", fixerJob: { jobId: "fix", name: "Fix what the review found", instructions: "Fix it." }, onNo: { kind: "stop" } },
+      { id: "tests", title: "Do tests cover what this change adds, including its error paths?", teamAgentId: "pr-reviewer", onNo: { kind: "goTo", milestoneId: "review" }, onNoActions: [{ kind: "comment", text: "Tests are missing." }] },
+      { id: "approved", title: "Approved by the team", gate: "human", approver: "Dana", teamAgentId: "pr-reviewer", onYesActions: [{ kind: "comment", text: "Approved." }] },
+      { id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" } },
+      { id: "delivered", title: "Mails are delivered?", teamAgentId: "environment-verifier", onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "complaints" }, onNoActions: [{ kind: "pullRequest", jobId: "repair", name: "Take it back", teamAgentId: "agent-code-fixer", instructions: "Revert it.", waits: false }] },
+      { id: "complaints", title: "Complaints looked at?", teamAgentId: "environment-verifier", onNo: { kind: "goTo", milestoneId: "delivered" } },
+    ],
+    changes: [{
+      taskId: "task-notify-digest", title, createdAtEpochMs: now - 2 * D, at: "tests", pullRequest: { owner: "octo", repository: "notify", number: 77, headBranch: "digest", baseBranch: "development", author: "mira-k" },
+      answers: {
+        ci: answered("passed", "All checks passed.", now - 2 * D), small: answered("blocked", "It changes how mails are sent.", now - 2 * D + H),
+        review: answered("passed", "The queue is emptied once per hour and survives a restart.", now - D), tests: answered("waiting", "The pull request has new commits that are not read yet.", now - H, { nextAttemptAtEpochMs: now + 9 * M }),
+      },
+      lines: on(starts, now, [["at", 2 * D, "tests"], ["notStarted"]]),
+    }],
+  };
+}
+
+export function lineProjects(now: number): readonly ProjectSpec[] {
+  return [orders(now), search(now), notify(now)];
+}

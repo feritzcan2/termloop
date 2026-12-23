@@ -516,7 +516,8 @@ test("playbook show, apply and runtime know independent lines", async () => {
   const [review, merged, verified] = EXAMPLE_PLAYBOOK.milestones;
   const independent = { ...EXAMPLE_PLAYBOOK, independentLines: true };
   assert.equal(playbookDocumentFrom(JSON.stringify(independent)).independentLines, true);
-  assert.equal("independentLines" in playbookDocumentFrom(JSON.stringify(EXAMPLE_PLAYBOOK)), false);
+  assert.equal(playbookDocumentFrom(JSON.stringify(EXAMPLE_PLAYBOOK)).independentLines, true);
+  assert.equal(playbookDocumentFrom(JSON.stringify({ ...EXAMPLE_PLAYBOOK, independentLines: false })).independentLines, false);
   assert.match(playbookProblems({ ...independent, independentLines: "yes" }).join("\n"), /independentLines must be true or false/);
   const playbook = { ...independent, revision: 1 };
   const shown = await runTeams(fakeClient({ "playbook.get": { playbook, stateRevision: 1 } }), parseTeamsArgs("playbook-show", ["--project", PROJECT]), noFile);

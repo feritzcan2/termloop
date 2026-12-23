@@ -1,5 +1,6 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { cleanLine } from "./untrusted.js";
+import { startsLine } from "./workflow-lines.js";
 
 /** Where one answer of a step leads. `missing` is a step the workflow does
     not have (any more). */
@@ -7,6 +8,8 @@ export type ExitTarget =
   | Readonly<{ kind: "step"; index: number }>
   | Readonly<{ kind: "missing" }>
   | Readonly<{ kind: "done" }>
+  /** Its line ends; the others are not its business. */
+  | Readonly<{ kind: "lineDone" }>
   | Readonly<{ kind: "stopped" }>
   /** A no that only waits: the step is asked again. */
   | Readonly<{ kind: "stay" }>;
@@ -18,11 +21,15 @@ function namedStep(steps: Steps, id: string | undefined): ExitTarget {
   return index >= 0 ? { kind: "step", index } : { kind: "missing" };
 }
 
-export function yesTarget(steps: Steps, index: number): ExitTarget {
+/** `independent`: the workflow's lines start by themselves, so what follows
+    the last step of one is its end. */
+export function yesTarget(steps: Steps, index: number, independent = false): ExitTarget {
   const exit = steps[index]!.onYes;
-  if (exit?.kind === "done") return { kind: "done" };
+  const end: ExitTarget = { kind: independent ? "lineDone" : "done" };
+  if (exit?.kind === "done") return end;
   if (exit?.kind === "goTo") return namedStep(steps, exit.milestoneId);
-  return index + 1 < steps.length ? { kind: "step", index: index + 1 } : { kind: "done" };
+  const next = steps[index + 1];
+  return next && !(independent && startsLine(next)) ? { kind: "step", index: index + 1 } : end;
 }
 
 export function noTarget(steps: Steps, index: number): ExitTarget {
@@ -48,6 +55,7 @@ export function targetLabel(steps: Steps, target: ExitTarget): string {
     case "step": return stepLabel(steps, target.index);
     case "missing": return "a step that was removed";
     case "done": return "Done";
+    case "lineDone": return "Finished";
     case "stopped": return "Stopped, needs a person";
     case "stay": return "wait, ask again";
   }

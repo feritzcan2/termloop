@@ -14,6 +14,8 @@ import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
     - `#/projects/<projectId>/workflow`      its steps and where each answer leads
     - `#/projects/<projectId>/workflow?ask=<kind>:<id>`  the same, about to ask
       the assistant about a step or an agent, or for a `new-agent`
+    - `#/projects/<projectId>/workflow?change=<taskId>`  the same, following
+      one change on every line
     - `#/add-project`                        add a Project (admins only)
     - `#/add-project?repository=<owner/name>`  the same, for this repository
     - `#/agents`                             the server's Team agents
@@ -42,7 +44,7 @@ export type Route =
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list"; step?: string }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
   | Readonly<{ view: "projectSettings"; projectId: string }>
-  | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk }>;
+  | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk; taskId?: string }>;
 
 /** What the assistant is asked about. The server also knows a Job as a
     subject, but no page shows one to ask about. */
@@ -103,9 +105,10 @@ function decode(segment: string): string | null {
   }
 }
 
-function parseAsk(query: string): WorkflowAsk | null {
-  if (query === "ask=new-agent") return "new-agent";
-  const [, kind, raw] = /^ask=(step|teamAgent):([^&]+)$/.exec(query) ?? [];
+function parseAsk(flags: readonly string[]): WorkflowAsk | null {
+  const flag = flags.find((value) => value.startsWith("ask="));
+  if (flag === "ask=new-agent") return "new-agent";
+  const [, kind, raw] = /^ask=(step|teamAgent):(.+)$/.exec(flag ?? "") ?? [];
   const id = raw ? decode(raw) : null;
   return id ? { kind: kind as WorkflowSubject["kind"], id } : null;
 }
@@ -142,8 +145,10 @@ export function parseRoute(hash: string): Route {
   }
   if (segments[2] === "settings" && segments.length === 3) return { view: "projectSettings", projectId };
   if (segments[2] === "workflow" && segments.length === 3) {
-    const ask = parseAsk(query);
-    return { view: "workflow", projectId, ...(ask ? { ask } : {}) };
+    const flags = query.split("&");
+    const ask = parseAsk(flags);
+    const taskId = decode(flags.find((flag) => flag.startsWith("change="))?.slice(7) ?? "");
+    return { view: "workflow", projectId, ...(ask ? { ask } : {}), ...(taskId ? { taskId } : {}) };
   }
   if (segments[2] === "changes" && segments[3] && segments.length === 4) {
     const taskId = decode(segments[3]);
@@ -184,7 +189,12 @@ export function routeHref(route: Route): string {
       return `#/projects/${encodeURIComponent(route.projectId)}/changes/${encodeURIComponent(route.taskId)}`;
     case "projectSettings":
       return `#/projects/${encodeURIComponent(route.projectId)}/settings`;
-    case "workflow":
-      return `#/projects/${encodeURIComponent(route.projectId)}/workflow${route.ask ? `?ask=${route.ask === "new-agent" ? route.ask : `${route.ask.kind}:${encodeURIComponent(route.ask.id)}`}` : ""}`;
+    case "workflow": {
+      const flags = [
+        ...route.ask ? [`ask=${route.ask === "new-agent" ? route.ask : `${route.ask.kind}:${encodeURIComponent(route.ask.id)}`}`] : [],
+        ...route.taskId ? [`change=${encodeURIComponent(route.taskId)}`] : [],
+      ];
+      return `#/projects/${encodeURIComponent(route.projectId)}/workflow${flags.length ? `?${flags.join("&")}` : ""}`;
+    }
   }
 }
