@@ -470,10 +470,11 @@ fn a_proven_second_pull_request_joins_the_task_and_lands_it_once_both_merged() {
     );
 }
 
-#[test]
-fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
-    const SEND: &str = "mcp__claude_ai_Chat__send_message";
-    let mut walk = Walk::new(PER_CHANGE);
+const SEND: &str = "mcp__claude_ai_Chat__send_message";
+
+/// The first step tells somebody through an agent once the change is on
+/// `branch`.
+fn tell_on(walk: &mut Walk, branch: &str) {
     walk.runtime
         .handle(
             "outsideTool.update",
@@ -487,6 +488,11 @@ fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
         .unwrap()
         .clone();
     playbook.revision += 1;
+    playbook.milestones[0]
+        .deterministic_check
+        .as_mut()
+        .unwrap()
+        .base_branch = Some(branch.into());
     playbook.milestones[0].on_yes_actions = vec![termloop_domain::PlaybookStepAction::Agent(
         termloop_domain::PlaybookAgentAction {
             job_id: None,
@@ -501,6 +507,12 @@ fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
         .store
         .set_playbook_configuration(&walk.runtime.write_authority, playbook, revision)
         .unwrap();
+}
+
+#[test]
+fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
+    let mut walk = Walk::new(PER_CHANGE);
+    tell_on(&mut walk, "master");
     walk.found(merged(second(ChangePullRequestMatch::Trailer, true)));
     walk.merge_first();
     walk.refresh(HEAD_A, None, Some(Default::default()));
@@ -514,6 +526,53 @@ fn a_change_that_reached_its_branch_starts_the_steps_agent_action() {
     assert!(prompt.contains(r#""answer":"yes""#), "{prompt}");
     assert!(prompt.contains(r#""pullRequestNumber":7"#));
     assert_eq!(walk.position(), PlaybookPosition::At(1));
+}
+
+#[test]
+fn a_pull_request_straight_to_a_later_branch_passes_the_earlier_one_and_tells_nobody() {
+    let mut walk = Walk::new(PER_CHANGE);
+    tell_on(&mut walk, "main");
+    // The change itself has to reach the branch it goes to.
+    assert_eq!(walk.answered().verdict, PlaybookStepVerdict::Waiting);
+    let past =
+        |walk: &Walk, task: &str, branch: &str| walk.runtime.pull_request_past_branch(task, branch);
+    assert_eq!(past(&walk, "pr-task", "main"), None);
+
+    // Its first pull request merged before anybody followed it here.
+    walk.runtime
+        .store
+        .set_task_status(
+            &walk.runtime.write_authority,
+            "pr-task",
+            TaskStatus::Closed,
+            40,
+        )
+        .unwrap();
+    walk.import("8", "late-task").unwrap();
+    assert_eq!(past(&walk, "late-task", "main"), Some("master".to_owned()));
+    assert_eq!(past(&walk, "late-task", "master"), None);
+    walk.runtime
+        .nudge_playbook_steps_after(&["late-task".into()], now(), 0);
+    let (_, outcome) = walk.check();
+    assert!(matches!(outcome, DeterministicStepOutcome::Recorded { .. }));
+    let answer = walk
+        .runtime
+        .store
+        .playbook_step_progress()
+        .iter()
+        .find(|answer| answer.task_id == "late-task")
+        .unwrap();
+    assert_eq!(answer.verdict, PlaybookStepVerdict::Passed);
+    assert_eq!(
+        answer.evidence,
+        "PR #8 goes straight to master, so there is no merge into main to wait for."
+    );
+    assert_eq!(
+        walk.runtime.task_playbook_position("late-task").unwrap().0,
+        PlaybookPosition::At(1)
+    );
+    // Nothing merged just now, so there is nothing to tell.
+    assert!(walk.runtime.store.playbook_action_runs().is_empty());
 }
 
 #[test]

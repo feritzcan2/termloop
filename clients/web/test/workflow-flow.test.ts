@@ -293,6 +293,13 @@ describe("the words on it", () => {
     });
     // Beside the label there is room for little.
     expect(flowChanges(billing, path, NOW)!.at.get("in-master")!.map((change) => change.short).sort()).toEqual(["#314 was taken back", "#316 open", "#318 differs", "compare #317"]);
+    // Its own pull request may be the one to that branch.
+    const direct = flowChanges({
+      ...billing,
+      tasks: billing.tasks.map((task) => ({ ...task, change_pull_requests: [] })),
+      pullRequestCandidates: billing.pullRequestCandidates.map((candidate) => ({ ...candidate, baseBranch: "master" })),
+    }, path, NOW)!.at.get("in-master")!.find((change) => change.label === "PAY-74")!;
+    expect([direct.text, direct.short]).toEqual(["#305 is not merged yet", "#305 open"]);
     // One that matches several changes, until those are through.
     expect(flowChanges(billing, path, NOW)!.unmatched).toMatchObject([{ number: 340, ownTaskId: "task-both", changes: [{ label: "PAY-86" }, { label: "PAY-85" }] }]);
     const settled = { ...billing, tasks: billing.tasks.filter((task) => task.id !== "task-discount" && task.id !== "task-retry") };

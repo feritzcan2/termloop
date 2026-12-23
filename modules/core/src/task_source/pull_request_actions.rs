@@ -20,8 +20,8 @@
 
 use termloop_domain::{
     IssueLink, IssueLinkProvider, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
-    PlaybookMilestone, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
-    PlaybookStepProgress, TaskSourceProvider, github_pull_request_repository,
+    PlaybookDeterministicCheckKind, PlaybookMilestone, PlaybookStepAction, PlaybookStepActionKind,
+    PlaybookStepAnswer, PlaybookStepProgress, TaskSourceProvider, github_pull_request_repository,
     playbook_action_comment, valid_commit_oid,
 };
 use termloop_providers::{
@@ -302,6 +302,20 @@ impl CoreRuntime {
         else {
             return Vec::new();
         };
+        // Passed over, not reached: nothing happened that it could tell about.
+        let passed_over = answer.hand_decision.is_none()
+            && step
+                .deterministic_check
+                .as_ref()
+                .filter(|check| check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch)
+                .and_then(|check| check.base_branch.as_deref())
+                .is_some_and(|branch| {
+                    self.pull_request_past_branch(&answer.task_id, branch)
+                        .is_some()
+                });
+        if passed_over {
+            return Vec::new();
+        }
         let actions = match given {
             PlaybookStepAnswer::Yes => &step.on_yes_actions,
             PlaybookStepAnswer::No => &step.on_no_actions,

@@ -56,6 +56,11 @@ impl CoreRuntime {
                 })
             }
             (DeterministicDecision::Waiting(evidence), _) => {
+                if let Some(target) = self.pull_request_past_branch(task_id, branch) {
+                    return DeterministicDecision::Passed(super::bounded_evidence(format!(
+                        "PR #{own} goes straight to {target}, so there is no merge into {branch} to wait for."
+                    )));
+                }
                 decide_later_pull_request(own, branch, &self.later_pull_request(task_id, branch))
                     .unwrap_or(DeterministicDecision::Waiting(evidence))
             }

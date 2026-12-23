@@ -89,6 +89,8 @@ function standing(change: ChangeView, project: TeamsProjectSnapshot, stepId: str
   }
   if (later !== null) {
     const closed = change.later.find((pull) => pull.branch === later);
+    const own = change.pullRequest;
+    if (!deciding && own?.baseBranch === later) return { text: `#${own.number} is not merged yet`, short: `#${own.number} open`, tone: "idle" };
     if (!deciding) return closed ? { text: `#${closed.number} was closed, no other yet`, short: `#${closed.number} closed`, tone: "idle" } : { text: `No pull request to ${later} found yet`, short: "no PR yet", tone: "idle" };
     if (deciding.proven) return deciding.state === "merged" ? { text: "Its first pull request is not merged", short: "first PR open", tone: "idle" } : { text: `#${deciding.number} is not merged yet`, short: `#${deciding.number} open`, tone: "idle" };
     return change.verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, short: `checking #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, short: `#${deciding.number} unchecked`, tone: "idle" };

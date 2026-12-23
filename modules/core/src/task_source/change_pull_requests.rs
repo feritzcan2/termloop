@@ -341,6 +341,55 @@ impl CoreRuntime {
             .and_then(|link| link.external_id.as_deref()?.parse().ok())
     }
 
+    /// The branch the Task's own pull request leads to, when that is a later
+    /// one than `branch` and the change is not on `branch` as far as
+    /// anybody saw. It was brought there before it was followed here, or never
+    /// goes there: no merge into `branch` is left to wait for.
+    pub(crate) fn pull_request_past_branch(&self, task_id: &str, branch: &str) -> Option<String> {
+        let link = self.store.issue_links().iter().find(|link| {
+            link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
+        })?;
+        let source = self
+            .store
+            .task_source_configurations()
+            .iter()
+            .find(|source| link.source_id.as_deref() == Some(source.id.as_str()))?;
+        if self.change_path_of(&source.project_id) != Some(PlaybookChangePath::PullRequestPerChange)
+            || self
+                .store
+                .task_landings()
+                .iter()
+                .any(|landing| landing.task_id == task_id && landing.branch == branch)
+        {
+            return None;
+        }
+        let external_id = link.external_id.as_deref()?;
+        let number = external_id.parse().ok()?;
+        // Once merged it is no longer among the open ones.
+        let target = match self.own_landing(task_id, number) {
+            Some(landing) => landing.branch.as_str(),
+            None => self
+                .task_source_runtime
+                .entries
+                .get(&source.id)?
+                .candidates
+                .iter()
+                .find(|observed| observed.candidate.external_id == external_id)?
+                .candidate
+                .pull_request
+                .as_ref()?
+                .base_branch
+                .as_str(),
+        };
+        let place = |name: &str| {
+            source
+                .tracked_branches
+                .iter()
+                .position(|known| known == name)
+        };
+        (place(branch)? < place(target)?).then(|| target.to_owned())
+    }
+
     /// The later pull request that decides whether the change of `task_id`
     /// reaches `branch`. One that is proven wins, then one nobody compared
     /// yet; a merged one comes before an open one, and a newer before an
