@@ -20,6 +20,12 @@ use crate::companion_integrations::repository_pull_requests::observe_project_git
 use crate::project::{GitHubRepositoryName, valid_owner};
 use crate::{CoreError, CoreRuntime, required_string};
 
+mod discovery;
+
+pub use discovery::{
+    GitHubTokenChoice, GitHubTokenChoiceCancellation, GitHubTokenDiscovery, PendingTokenChoices,
+};
+
 /// Under the state directory; its directory and file are private to the
 /// daemon's OS user.
 pub const GITHUB_TOKENS_DIRECTORY: &str = "github-tokens";
@@ -51,6 +57,16 @@ pub enum GitHubTokenRefusal {
         "this access token cannot see that repository. Check the name, the token's resource owner, and that the repository is selected under Repository access"
     )]
     RepositoryNotVisible,
+    #[error(
+        "GitHub shows this access token no repository. On GitHub, choose the owner of the repositories as resource owner and select them under Repository access; an organization may first have to approve the token"
+    )]
+    NoRepositoryVisible,
+    #[error(
+        "this access token cannot see any repository of this owner, so the stored one was kept. On GitHub, choose this owner as resource owner and select its repositories; an organization may first have to approve the token"
+    )]
+    OwnerNotVisible,
+    #[error("the time to choose is over, or this token was already used")]
+    ChoiceGone,
     #[error("this repository has another name or owner on GitHub now; enter that one")]
     RepositoryMoved,
     #[error("GitHub is limiting requests right now; try again in a few minutes")]
@@ -162,10 +178,11 @@ struct TokenParts {
 }
 
 impl TokenParts {
-    /// Stores `token` for its owner and lets it act, in that order.
+    /// Stores each of `added` for its owner and lets them act, in that order:
+    /// all or none.
     fn keep(
         &self,
-        token: GitHubStoredToken,
+        added: Vec<GitHubStoredToken>,
         still_wanted: impl FnOnce(&[GitHubStoredToken]) -> bool,
     ) -> Result<(), GitHubTokenRefusal> {
         let _one = self
@@ -180,12 +197,18 @@ impl TokenParts {
         if !still_wanted(&tokens) {
             return Err(GitHubTokenRefusal::Changed);
         }
-        tokens.retain(|known| !same_owner(known, &token.account().owner));
-        tokens.push(token.clone());
+        tokens.retain(|known| {
+            !added
+                .iter()
+                .any(|token| same_owner(known, &token.account().owner))
+        });
+        tokens.extend(added.iter().cloned());
         self.store
             .save(&tokens)
             .map_err(|_| GitHubTokenRefusal::StorageFailed)?;
-        self.app.use_stored_token(token);
+        for token in added {
+            self.app.use_stored_token(token);
+        }
         Ok(())
     }
 
@@ -229,7 +252,7 @@ pub struct GitHubTokenAddition {
     parts: TokenParts,
     owner: String,
     repository: Option<GitHubRepository>,
-    project_folders: Vec<PathBuf>,
+    projects: TokenProjects,
     token: zeroize::Zeroizing<Vec<u8>>,
 }
 
@@ -242,6 +265,31 @@ pub struct GitHubTokenRecheck {
 pub struct GitHubTokenRemoval {
     parts: TokenParts,
     owner: String,
+}
+
+/// Every Project's id and folder, to be read once outside the core lock.
+struct TokenProjects(Vec<(String, PathBuf)>);
+
+impl TokenProjects {
+    /// Blocking: reads each Project's Git configuration.
+    fn repositories(&self) -> Vec<(&str, GitHubRepository)> {
+        self.0
+            .iter()
+            .filter_map(|(id, folder)| {
+                Some((id.as_str(), observe_project_github_repository(folder).ok()?))
+            })
+            .collect()
+    }
+}
+
+/// Takes the token out of `params`, so that no copy outlives its plan.
+fn token_param(params: &mut Value) -> Result<zeroize::Zeroizing<Vec<u8>>, CoreError> {
+    let token = match params.get_mut("token").map(Value::take) {
+        Some(Value::String(token)) => zeroize::Zeroizing::new(token.into_bytes()),
+        _ => return Err(CoreError::InvalidParams("token".into())),
+    };
+    // Copied with a stray line end or space around it more often than not.
+    Ok(zeroize::Zeroizing::new(token.trim_ascii().to_vec()))
 }
 
 fn owner_param(params: &Value) -> Result<String, CoreError> {
@@ -310,28 +358,28 @@ impl CoreRuntime {
             .ok_or(refuse(GitHubTokenRefusal::Unavailable))
     }
 
+    fn token_projects(&self) -> TokenProjects {
+        TokenProjects(
+            self.store
+                .projects()
+                .iter()
+                .map(|project| (project.id.clone(), PathBuf::from(&project.folder_path)))
+                .collect(),
+        )
+    }
+
     /// `params` is consumed: the token in it is wiped with the plan.
     pub fn plan_github_token_addition(
         &self,
         mut params: Value,
     ) -> Result<GitHubTokenAddition, CoreError> {
-        let token = match params.get_mut("token").map(Value::take) {
-            Some(Value::String(token)) => zeroize::Zeroizing::new(token.into_bytes()),
-            _ => return Err(CoreError::InvalidParams("token".into())),
-        };
-        // Copied with a stray line end or space around it more often than not.
-        let token = zeroize::Zeroizing::new(token.trim_ascii().to_vec());
+        let token = token_param(&mut params)?;
         let (owner, repository) = owner_or_repository(&required_string(&params, "repository")?)?;
         Ok(GitHubTokenAddition {
             parts: self.github_token_parts()?,
             owner,
             repository,
-            project_folders: self
-                .store
-                .projects()
-                .iter()
-                .map(|project| PathBuf::from(&project.folder_path))
-                .collect(),
+            projects: self.token_projects(),
             token,
         })
     }
@@ -373,9 +421,10 @@ impl GitHubTokenAddition {
         // Without a repository named, one of the owner's own Projects says
         // what the token can do there.
         let repository = self.repository.take().or_else(|| {
-            self.project_folders
-                .iter()
-                .filter_map(|folder| observe_project_github_repository(folder).ok())
+            self.projects
+                .repositories()
+                .into_iter()
+                .map(|(_, repository)| repository)
                 .find(|repository| repository.owner.eq_ignore_ascii_case(&self.owner))
         });
         let token = self
@@ -388,7 +437,7 @@ impl GitHubTokenAddition {
                 CHECK_DEADLINE,
             )
             .map_err(|failure| refuse(failure.into()))?;
-        self.parts.keep(token, |_| true).map_err(refuse)?;
+        self.parts.keep(vec![token], |_| true).map_err(refuse)?;
         Ok(json!({ "token": self.parts.token_json(&self.owner) }))
     }
 }
@@ -406,8 +455,11 @@ impl GitHubTokenRecheck {
             .ok_or(refuse(GitHubTokenRefusal::NotStored))?;
         let checked = token.clone();
         self.parts
-            .keep(token, |known| {
-                known.iter().any(|known| known.same_token(&checked))
+            .keep(vec![token], |known| {
+                // Another owner may have the very same token.
+                known.iter().any(|known| {
+                    same_owner(known, &checked.account().owner) && known.same_token(&checked)
+                })
             })
             .map_err(refuse)?;
         Ok(json!({ "token": self.parts.token_json(&self.owner) }))

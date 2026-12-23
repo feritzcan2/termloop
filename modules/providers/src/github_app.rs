@@ -33,6 +33,7 @@ mod stored_token;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 mod token_check;
+mod token_discovery;
 
 pub use api::{
     GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
@@ -48,6 +49,7 @@ pub use stored_token::{
     GitHubTokenStatus, stored_tokens_from_private_document, stored_tokens_to_private_document,
 };
 pub use token_check::GitHubTokenCheckFailure;
+pub use token_discovery::{GitHubDiscoveredRepository, GitHubDiscoveredToken};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

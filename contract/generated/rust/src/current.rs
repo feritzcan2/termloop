@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:160f00301561f0271eee7f028a30a9938b6493de27f355a7d3487ea48b980e1d";
+    "sha256:5c2a28a6e90315fabc7ef2c4b34789b7cffa2e091df37963ab33d109ba11f6f7";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -468,6 +468,9 @@ pub const METHODS: &[&str] = &[
     "githubApp.complete",
     "githubApp.remove",
     "githubToken.set",
+    "githubToken.discover",
+    "githubToken.choose",
+    "githubToken.choiceCancel",
     "githubToken.check",
     "githubToken.remove",
     "integration.statusList",
@@ -11039,6 +11042,77 @@ impl std::fmt::Debug for GitHubTokenSetParams {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenDiscoverParams {
+    pub token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+}
+
+impl std::fmt::Debug for GitHubTokenDiscoverParams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GitHubTokenDiscoverParams")
+            .field("token", &"<redacted>")
+            .field("owner", &self.owner)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenChooseParams {
+    pub id: String,
+    pub owners: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenChoiceCancelParams {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenChoiceDto {
+    pub id: String,
+    #[serde(rename = "expiresInSeconds")]
+    pub expires_in_seconds: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubVisibleRepositoryDto {
+    pub repository: String,
+    pub private: bool,
+    pub write: GitHubPermissionState,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubVisibleOwnerDto {
+    pub owner: String,
+    pub repositories: Vec<GitHubVisibleRepositoryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct GitHubTokenListing {
+    #[serde(rename = "accountLogin")]
+    pub account_login: String,
+    pub kind: GitHubTokenKind,
+    pub owners: Vec<GitHubVisibleOwnerDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub more: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub choice: Option<GitHubTokenChoiceDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<GitHubTokenDto>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubTokenCheckParams {
@@ -12526,6 +12600,12 @@ pub type GithubAppRemoveParams = EmptyParams;
 pub type GithubAppRemoveResult = GitHubAppRemoveResult;
 pub type GithubTokenSetParams = GitHubTokenSetParams;
 pub type GithubTokenSetResult = GitHubTokenResult;
+pub type GithubTokenDiscoverParams = GitHubTokenDiscoverParams;
+pub type GithubTokenDiscoverResult = GitHubTokenListing;
+pub type GithubTokenChooseParams = GitHubTokenChooseParams;
+pub type GithubTokenChooseResult = GitHubTokenListing;
+pub type GithubTokenChoiceCancelParams = GitHubTokenChoiceCancelParams;
+pub type GithubTokenChoiceCancelResult = GitHubTokenRemoveResult;
 pub type GithubTokenCheckParams = GitHubTokenCheckParams;
 pub type GithubTokenCheckResult = GitHubTokenResult;
 pub type GithubTokenRemoveParams = GitHubTokenRemoveParams;
@@ -13361,6 +13441,9 @@ fn validate_method(value: &Value) -> bool {
             "githubApp.complete",
             "githubApp.remove",
             "githubToken.set",
+            "githubToken.discover",
+            "githubToken.choose",
+            "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
             "integration.statusList",
@@ -40953,6 +41036,208 @@ fn validate_github_token_set_params(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_github_token_discover_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("token").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object.get("owner").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 39)
+        }) && object
+            .keys()
+            .all(|key| ["token", "owner"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_choose_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("owners").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() >= 1
+                    && items.len() <= 100
+                    && json_array_unique(items)
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 39
+                        })
+                    })
+            })
+        }) && object
+            .keys()
+            .all(|key| ["id", "owners"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_choice_cancel_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.keys().all(|key| ["id"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_choice_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("expiresInSeconds").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["id", "expiresInSeconds"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_visible_repository_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("repository").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 201)
+        }) && object
+            .get("private")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("write")
+                .is_some_and(|field| validate_github_permission_state(field))
+            && object
+                .get("projectId")
+                .is_none_or(|field| field.as_str().is_some_and(|text| true))
+            && object
+                .keys()
+                .all(|key| ["repository", "private", "write", "projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_visible_owner_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("owner").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("repositories").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 500
+                    && items
+                        .iter()
+                        .all(|item| validate_github_visible_repository_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["owner", "repositories"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_github_token_listing(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("accountLogin").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object
+            .get("kind")
+            .is_some_and(|field| validate_github_token_kind(field))
+            && object.get("owners").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 500
+                        && items
+                            .iter()
+                            .all(|item| validate_github_visible_owner_dto(item))
+                })
+            })
+            && object.get("more").is_none_or(|field| field.is_boolean())
+            && object
+                .get("choice")
+                .is_none_or(|field| validate_github_token_choice_dto(field))
+            && object.get("tokens").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 100 && items.iter().all(|item| validate_github_token_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                ["accountLogin", "kind", "owners", "more", "choice", "tokens"]
+                    .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_github_token_check_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("owner").is_some_and(|field| {
@@ -45851,6 +46136,18 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GithubTokenSetParams>(params.clone()).is_ok()
                 && validate_github_token_set_params(params)
         }
+        "githubToken.discover" => {
+            serde_json::from_value::<GithubTokenDiscoverParams>(params.clone()).is_ok()
+                && validate_github_token_discover_params(params)
+        }
+        "githubToken.choose" => {
+            serde_json::from_value::<GithubTokenChooseParams>(params.clone()).is_ok()
+                && validate_github_token_choose_params(params)
+        }
+        "githubToken.choiceCancel" => {
+            serde_json::from_value::<GithubTokenChoiceCancelParams>(params.clone()).is_ok()
+                && validate_github_token_choice_cancel_params(params)
+        }
         "githubToken.check" => {
             serde_json::from_value::<GithubTokenCheckParams>(params.clone()).is_ok()
                 && validate_github_token_check_params(params)
@@ -46940,6 +47237,18 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "githubToken.set" => {
             serde_json::from_value::<GithubTokenSetResult>(result.clone()).is_ok()
                 && validate_github_token_result(result)
+        }
+        "githubToken.discover" => {
+            serde_json::from_value::<GithubTokenDiscoverResult>(result.clone()).is_ok()
+                && validate_github_token_listing(result)
+        }
+        "githubToken.choose" => {
+            serde_json::from_value::<GithubTokenChooseResult>(result.clone()).is_ok()
+                && validate_github_token_listing(result)
+        }
+        "githubToken.choiceCancel" => {
+            serde_json::from_value::<GithubTokenChoiceCancelResult>(result.clone()).is_ok()
+                && validate_github_token_remove_result(result)
         }
         "githubToken.check" => {
             serde_json::from_value::<GithubTokenCheckResult>(result.clone()).is_ok()

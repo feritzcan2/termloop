@@ -1223,6 +1223,9 @@ mod tests {
             "githubApp.complete",
             "githubApp.remove",
             "githubToken.set",
+            "githubToken.discover",
+            "githubToken.choose",
+            "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
         ] {

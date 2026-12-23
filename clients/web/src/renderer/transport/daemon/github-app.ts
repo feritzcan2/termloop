@@ -10,7 +10,7 @@ export const GITHUB_APP_READ_METHODS = ["githubApp.status"] as const;
 /** The GitHub page's writes, kept apart from the dashboard's other lists so
     none widens another. Only a full-scope connection sends any of them, and
     the daemon refuses every one for a read-only device. */
-export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove", "githubToken.set", "githubToken.check", "githubToken.remove"] as const;
+export const GITHUB_APP_ADMIN_METHODS = ["githubApp.begin", "githubApp.complete", "githubApp.remove", "githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.choiceCancel", "githubToken.check", "githubToken.remove"] as const;
 
 export type GitHubAppMethod = (typeof GITHUB_APP_READ_METHODS)[number] | (typeof GITHUB_APP_ADMIN_METHODS)[number];
 
@@ -53,6 +53,9 @@ export function daemonGitHubApp(current: () => Live | null): GitHubAppPort {
     complete: async ({ code, state }) => done(await send("Finishing the GitHub App", "githubApp.complete", { code, state })),
     remove: async () => done(await send("Removing the GitHub App", "githubApp.remove", {})),
     setToken: async (repository, secret) => token(await send("Adding the access token", "githubToken.set", { repository: repository.trim(), token: secret.trim() })),
+    discoverToken: (secret, owner) => send("Adding the access token", "githubToken.discover", { token: secret.trim(), ...(owner === undefined ? {} : { owner }) }),
+    chooseTokenOwners: (id, owners) => send("Adding the access token", "githubToken.choose", { id, owners: [...owners] }),
+    cancelTokenChoice: async (id) => done(await send("Forgetting the access token", "githubToken.choiceCancel", { id })),
     checkToken: async (owner) => token(await send("Checking the access token", "githubToken.check", { owner })),
     removeToken: async (owner) => done(await send("Removing the access token", "githubToken.remove", { owner })),
   };

@@ -6,6 +6,7 @@ import type { GitHubAppPort } from "../src/renderer/state/github-app.js";
 import { fixtureGitHubApp, fixtureToken } from "../src/renderer/transport/fixture/fixture-github.js";
 import { fixtureProjectSetup } from "../src/renderer/transport/fixture/fixture-setup.js";
 import { AddProjectView } from "../src/renderer/ui/AddProject.js";
+import { GitHubAppView } from "../src/renderer/ui/GitHubApp.js";
 import { TokenForm } from "../src/renderer/ui/GitHubToken.js";
 
 const SECRET = "github_pat_invented-missing";
@@ -35,12 +36,12 @@ describe("giving the server an access token", () => {
 
   it("empties the field as soon as it is sent, before any answer and after a refusal", async () => {
     let answer: (value: Awaited<ReturnType<GitHubAppPort["setToken"]>>) => void = () => {};
-    const setToken = vi.fn(() => new Promise<Awaited<ReturnType<GitHubAppPort["setToken"]>>>((resolve) => { answer = resolve; }));
+    const send = vi.fn((_token: string) => new Promise<Awaited<ReturnType<GitHubAppPort["setToken"]>>>((resolve) => { answer = resolve; }));
     const onStored = vi.fn();
-    await show(createElement(TokenForm, { port: { ...fixtureGitHubApp(true), setToken }, connected: true, repository: "acme/payments", onStored }));
+    await show(createElement(TokenForm, { connected: true, send, onSent: onStored }));
     await type(password(), SECRET);
     await submit(password());
-    expect(setToken).toHaveBeenCalledExactlyOnceWith("acme/payments", SECRET);
+    expect(send).toHaveBeenCalledExactlyOnceWith(SECRET);
     expect(password().value).toBe("");
     await act(async () => answer({ ok: false, message: "GitHub does not accept this access token." }));
     expect(host.textContent).toContain("GitHub does not accept this access token.");
@@ -55,28 +56,125 @@ describe("giving the server an access token", () => {
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
 
-  it("is offered in Add project once a repository cannot be read, and then it can", async () => {
+  const repository = () => host.querySelector<HTMLInputElement>("input[placeholder='owner/name']")!;
+  const button = (text: string) => [...host.querySelectorAll("button")].find((entry) => entry.textContent === text)!;
+  const press = (text: string) => act(async () => button(text).click());
+  const addProject = async (github: GitHubAppPort, setup = fixtureProjectSetup(() => {}, () => 0, github), initialRepository = "") => {
     vi.useFakeTimers();
-    const github = fixtureGitHubApp(true);
-    await show(createElement(AddProjectView, { setup: fixtureProjectSetup(() => {}, () => 0, github), github: { port: github, admin: true, connected: true }, connected: true }));
+    await show(createElement(AddProjectView, { setup, github: { port: github, admin: true, connected: true }, connected: true, initialRepository }));
     await settle();
-    expect(host.textContent).not.toContain("Connect GitHub");
-    const repository = () => host.querySelector<HTMLInputElement>("input[placeholder='owner/name']")!;
+  };
+  const refusedPrivate = async () => {
     await type(repository(), "octo/private");
     await submit(repository());
     await settle();
-    expect(host.textContent).toContain("Connect GitHub");
-    expect(password()).toBeNull();
+    await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!.click());
+  };
+
+  it("is offered in Add project once a repository cannot be read, and then goes on cloning it", async () => {
+    await addProject(fixtureGitHubApp(true));
+    expect(host.textContent).not.toContain("Connect GitHub");
+    await refusedPrivate();
+    expect(host.textContent).not.toContain("Repository or owner");
+    await type(password(), SECRET);
+    await submit(password());
+    expect(repository().disabled).toBe(true);
+    await settle();
+    await settle();
+    expect(host.textContent).toContain("Added private.");
+    expect(host.innerHTML).not.toContain(SECRET);
+  });
+
+  it("says at the repository field that it needs one, and keeps the token unsent", async () => {
+    const github = fixtureGitHubApp(true);
+    const setToken = vi.fn(github.setToken);
+    await addProject({ ...github, setToken });
+    await refusedPrivate();
+    await type(repository(), "");
+    await type(password(), SECRET);
+    await submit(password());
+    expect(setToken).not.toHaveBeenCalled();
+    expect(repository().getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(repository());
+    expect(host.textContent).toContain("Enter a GitHub repository.");
+  });
+
+  it("leaves the clone to the button while no agent can run", async () => {
+    const github = fixtureGitHubApp(true);
+    const setup = fixtureProjectSetup(() => {}, () => 0, github);
+    const cloneRepository = vi.fn(setup.cloneRepository);
+    const readiness: typeof setup.readiness = async () => ({ ok: true, value: { github: { ok: false, title: "GitHub", detail: "Not signed in." }, agents: [] } });
+    await addProject(github, { ...setup, cloneRepository, readiness }, "octo/private");
+    expect(repository().value).toBe("octo/private");
     await act(async () => host.querySelectorAll<HTMLInputElement>("input[type=radio]")[1]!.click());
     await type(password(), SECRET);
     await submit(password());
     await settle();
-    expect(host.textContent).toContain("Missing: Commit statuses: Read and write");
-    expect(host.textContent).toContain("Access token stored for octo (as ayse-demir)");
-    expect(host.innerHTML).not.toContain(SECRET);
-    expect(host.textContent).not.toContain("Adding the repository failed");
-    await submit(repository());
+    expect(cloneRepository).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Press Clone and add to go on.");
+  });
+
+  const settings = async (github: GitHubAppPort) => {
+    vi.useFakeTimers();
+    await show(createElement(GitHubAppView, { access: { port: github, admin: true, connected: true }, returned: null }));
     await settle();
-    expect(host.textContent).toContain("Added private.");
+  };
+
+  it("in Settings is stored at once for one owner, with a way to add what it sees", async () => {
+    await settings(fixtureGitHubApp(true));
+    await type(password(), SECRET);
+    await submit(password());
+    await settle();
+    expect(host.textContent).toContain("Token stored");
+    expect(host.textContent).toContain("Private, write access unknown until first used");
+    expect(host.textContent).toContain("Public, visible to any token, no write access");
+    expect(host.querySelector("a[aria-label='Add project acme/ledger']")!.getAttribute("href")).toBe("#/add-project?repository=acme%2Fledger");
+    expect(host.querySelector("a[aria-label='Add project acme/payments']")).toBeNull();
+    expect(host.textContent).toContain("Already a Project");
+    expect(host.innerHTML).not.toContain(SECRET);
+  });
+
+  it("lets the admin choose among several owners, with none ticked, and names no token again", async () => {
+    const github = fixtureGitHubApp(true);
+    const chooseTokenOwners = vi.fn(github.chooseTokenOwners);
+    const cancelTokenChoice = vi.fn(github.cancelTokenChoice);
+    await settings({ ...github, chooseTokenOwners, cancelTokenChoice });
+    await type(password(), "ghp_invented");
+    await submit(password());
+    await settle();
+    const boxes = [...host.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    expect(boxes.map((box) => box.checked)).toEqual([false, false, false]);
+    expect(button("Store for the ticked owners").disabled).toBe(true);
+    expect(host.textContent).toContain("There are more repositories than are listed here.");
+    expect(host.textContent).toContain("Show all 14");
+    await act(async () => boxes[1]!.click());
+    await press("Store for the ticked owners");
+    await settle();
+    expect(chooseTokenOwners).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("choice-"), ["acme"]);
+    expect(JSON.stringify(chooseTokenOwners.mock.calls)).not.toContain("invented");
+    expect(host.textContent).toContain("Token stored");
+    expect(host.textContent).not.toContain("octo/service-1");
+    expect(cancelTokenChoice).not.toHaveBeenCalled();
+  });
+
+  it("has the server forget a token nobody chose an owner for", async () => {
+    const github = fixtureGitHubApp(true);
+    const cancelTokenChoice = vi.fn(github.cancelTokenChoice);
+    await settings({ ...github, cancelTokenChoice });
+    const sendClassic = async () => {
+      await type(password(), "ghp_invented");
+      await submit(password());
+    };
+    await sendClassic();
+    await settle();
+    await press("Cancel");
+    await settle();
+    expect(cancelTokenChoice).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain("Choose the owners");
+    // Left before the server answered.
+    await sendClassic();
+    await show(createElement("p"));
+    await settle();
+    expect(cancelTokenChoice).toHaveBeenCalledTimes(2);
   });
 });

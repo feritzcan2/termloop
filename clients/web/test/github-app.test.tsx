@@ -25,7 +25,7 @@ const CREATION: GitHubAppCreation = {
 };
 
 function render(status: GitHubAppStatus, admin: boolean): string {
-  return renderToStaticMarkup(createElement(GitHubAppState, { status: { kind: "ready", value: status }, admin, connected: true, port: fixtureGitHubApp(admin), onRemove: async () => {}, onChanged: () => {} }));
+  return renderToStaticMarkup(createElement(GitHubAppState, { status: { kind: "ready", value: status }, admin, connected: true, port: fixtureGitHubApp(admin), onRemove: async () => {}, onChanged: () => {}, onListing: () => {} }));
 }
 
 function port(identity: ConnectionIdentity, answer: (method: string) => unknown) {
@@ -63,6 +63,9 @@ describe("the GitHub methods", () => {
     expect(await github.complete({ code: "c", state: "s" })).toEqual(refused);
     expect(await github.remove()).toEqual(refused);
     expect(await github.setToken("acme/payments", "invented-token")).toEqual(refused);
+    expect(await github.discoverToken("invented-token")).toEqual(refused);
+    expect(await github.chooseTokenOwners("id", ["acme"])).toEqual(refused);
+    expect(await github.cancelTokenChoice("id")).toEqual(refused);
     expect(await github.checkToken("acme")).toEqual(refused);
     expect(await github.removeToken("acme")).toEqual(refused);
     expect(sent).toEqual([]);
@@ -192,19 +195,19 @@ describe("access tokens", () => {
   it("is checked before it is sent, without repeating it", () => {
     for (const value of ["acme", "acme/payments", "https://github.com/acme/payments/"]) expect(ownerOf(value)).toBe("acme");
     for (const value of ["", "acme/a/b", "-acme/x", "https://evil.example/acme/x", "acme/a b"]) expect(ownerOf(value)).toBeNull();
-    expect(tokenProblem("acme/payments", SECRET)).toBeNull();
-    for (const [repository, token] of [["", SECRET], ["acme", " "], ["acme", `${SECRET} ${SECRET}`], ["acme", "x".repeat(1025)]] as const) {
-      expect(tokenProblem(repository, token)).not.toBeNull();
-      expect(tokenProblem(repository, token)).not.toContain("invented");
+    expect(tokenProblem(SECRET)).toBeNull();
+    for (const token of [" ", `${SECRET} ${SECRET}`, "x".repeat(1025)]) {
+      expect(tokenProblem(token)).not.toBeNull();
+      expect(tokenProblem(token)).not.toContain("invented");
     }
   });
 
   it("has a password field that nothing fills in or submits by name", () => {
-    const html = renderToStaticMarkup(createElement(TokenForm, { port: fixtureGitHubApp(true), connected: true, repository: "acme/payments", onStored: () => {} }));
+    const html = renderToStaticMarkup(createElement(TokenForm, { connected: true, send: () => null, onSent: () => {} }));
     const field = /<input[^>]*type="password"[^>]*>/.exec(html)?.[0] ?? "";
     expect(field).toContain("autoComplete=\"off\"");
     expect(field).not.toMatch(/ (value|name)=/);
-    expect(html).toContain("value=\"acme/payments\"");
+    expect(html.match(/<input/g)).toHaveLength(1);
   });
 
   it("says which permissions to tick and what using a token means", () => {

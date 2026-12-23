@@ -17,7 +17,7 @@ use termloop_providers::{
     GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
 };
 
-use super::{GitHubAppStore, GitHubTokenStore, stored_tokens::token_json};
+use super::{GitHubAppStore, GitHubTokenStore, PendingTokenChoices, stored_tokens::token_json};
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
 use crate::{CoreError, CoreRuntime, required_string};
 
@@ -68,6 +68,7 @@ struct PendingState {
 pub(crate) struct GitHubAppSetup {
     pub(super) store: Option<GitHubAppStore>,
     pub(super) tokens: Option<GitHubTokenStore>,
+    pub(super) token_choices: PendingTokenChoices,
     pending: Option<PendingState>,
     /// Alive while a completion runs outside the core lock.
     completing: Weak<()>,
@@ -273,6 +274,34 @@ fn unknown_reason(failure: GitHubAppFailure) -> &'static str {
 }
 
 impl GitHubAppStatusPlan {
+    /// [`Self::observe`] for a connection that only reads: of what a token
+    /// was used on, it learns only the repositories that are Projects.
+    pub fn observe_for_viewer(self) -> Value {
+        let mut status = self.observe();
+        let projects = status["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|project| project["repository"].as_str())
+            .map(str::to_ascii_lowercase)
+            .collect::<Vec<_>>();
+        for token in status
+            .get_mut("tokens")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(repositories) = token["repositories"].as_array_mut() {
+                repositories.retain(|row| {
+                    row["repository"]
+                        .as_str()
+                        .is_some_and(|name| projects.contains(&name.to_ascii_lowercase()))
+                });
+            }
+        }
+        status
+    }
+
     /// Blocking: reads local Git configuration and asks GitHub, within
     /// [`STATUS_DEADLINE`]. Never call under the core lock.
     pub fn observe(self) -> Value {

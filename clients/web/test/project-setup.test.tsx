@@ -195,6 +195,9 @@ describe("the wizard's inputs", () => {
   it("routes #/add-project", () => {
     expect(parseRoute("#/add-project")).toEqual({ view: "addProject" });
     expect(routeHref({ view: "addProject" })).toBe("#/add-project");
+    const named = { view: "addProject", repository: "acme/widgets" } as const;
+    expect(parseRoute(routeHref(named))).toEqual(named);
+    expect(parseRoute("#/add-project?repository=https%3A%2F%2Fevil.example%2Fa%2Fb")).toEqual({ view: "addProject" });
     expect(parseRoute("#/add-project/x")).toEqual({ view: "overview" });
   });
 });

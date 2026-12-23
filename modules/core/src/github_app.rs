@@ -17,8 +17,9 @@ pub use setup::{
 };
 
 pub use stored_tokens::{
-    GITHUB_TOKENS_DIRECTORY, GitHubTokenAddition, GitHubTokenRecheck, GitHubTokenRefusal,
-    GitHubTokenRemoval, GitHubTokenStore, GitHubTokenStoreError,
+    GITHUB_TOKENS_DIRECTORY, GitHubTokenAddition, GitHubTokenChoice, GitHubTokenChoiceCancellation,
+    GitHubTokenDiscovery, GitHubTokenRecheck, GitHubTokenRefusal, GitHubTokenRemoval,
+    GitHubTokenStore, GitHubTokenStoreError, PendingTokenChoices,
 };
 
 use std::path::{Path, PathBuf};

@@ -1975,9 +1975,15 @@ async fn dispatch_inner(
                 agent_attention_acknowledge(request.params, state).await
             }
             "githubApp.status" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
-                super::handlers::github_app(&request.method, request.params, state).await
+                let full = scope == Some(ClientScope::Full);
+                super::handlers::github_app(&request.method, request.params, full, state).await
             }
-            "githubToken.set" | "githubToken.check" | "githubToken.remove" => {
+            "githubToken.set"
+            | "githubToken.discover"
+            | "githubToken.choose"
+            | "githubToken.choiceCancel"
+            | "githubToken.check"
+            | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
             }
             "integration.statusList" => {

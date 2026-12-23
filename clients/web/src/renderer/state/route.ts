@@ -1,4 +1,5 @@
 import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
+import { repositoryInputProblem } from "./project-setup.js";
 
 /** Hash routes, so the daemon can serve the bundle as static files without
     rewrite rules and every view stays deep-linkable:
@@ -13,6 +14,7 @@ import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
     - `#/projects/<projectId>/workflow?ask=<kind>:<id>`  the same, about to ask
       the assistant about a step or an agent, or for a `new-agent`
     - `#/add-project`                        add a Project (admins only)
+    - `#/add-project?repository=<owner/name>`  the same, for this repository
     - `#/work`                               work people asked agents for
     - `#/team/agents`                        the server's Team agents
     - `#/team/agents/<agentId>`              one agent
@@ -21,7 +23,7 @@ import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
     - `#/github`                             the server's GitHub connection */
 export type Route =
   | Readonly<{ view: "overview" }>
-  | Readonly<{ view: "addProject" }>
+  | Readonly<{ view: "addProject"; repository?: string }>
   | Readonly<{ view: "github" }>
   | Readonly<{ view: "work" }>
   | TeamRoute
@@ -76,7 +78,10 @@ export function parseRoute(hash: string): Route {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   const [path = "", query = ""] = raw.split("?", 2);
   const segments = path.split("/").filter(Boolean);
-  if (segments[0] === "add-project" && segments.length === 1) return { view: "addProject" };
+  if (segments[0] === "add-project" && segments.length === 1) {
+    const repository = query.startsWith("repository=") ? decode(query.slice("repository=".length)) : null;
+    return { view: "addProject", ...(repository && repositoryInputProblem(repository) === null ? { repository } : {}) };
+  }
   if (segments[0] === "github" && segments.length === 1) return { view: "github" };
   if (segments[0] === "work" && segments.length === 1) return { view: "work" };
   if (segments[0] === "team") return parseTeamRoute(segments);
@@ -111,7 +116,7 @@ export function routeHref(route: Route): string {
     case "overview":
       return "#/";
     case "addProject":
-      return "#/add-project";
+      return `#/add-project${route.repository ? `?repository=${encodeURIComponent(route.repository)}` : ""}`;
     case "github":
       return "#/github";
     case "work":
