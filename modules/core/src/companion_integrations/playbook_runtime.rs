@@ -352,6 +352,7 @@ impl CoreRuntime {
                             backoff_delay_ms: None,
                             waiting_on: None,
                             waiting_since_epoch_ms: None,
+                            answered_for: None,
                         }
                     })
             })
@@ -1023,6 +1024,9 @@ impl CoreRuntime {
                 hand_decision: None,
                 reading_only: evaluator == PlaybookStepEvaluator::Routine
                     && self.check_only_reads(&capability.check_id),
+                answered_for: self
+                    .answered_for(&capability.check_id)
+                    .filter(|_| answered && unpassed),
             });
             previous_waits.push(previous_wait.cloned());
         }

@@ -560,6 +560,29 @@ pub struct PlaybookStepProgress {
     /// answer; it never decides whether the answer still counts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading_only: bool,
+    /// What an agent's unpassed answer was given for, so it can stand for as
+    /// long as none of that changes, also across a daemon restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_for: Option<PlaybookAnsweredFor>,
+}
+
+/// Hashes of what one answer depended on. They only ever say "the same" or
+/// "not known to be the same"; core decides what goes into each.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookAnsweredFor {
+    /// The commit, the step, and the agent.
+    pub question: u64,
+    /// `None` for each that could not be read.
+    pub pull_request: Option<u64>,
+    pub ci_results: Option<u64>,
+    pub review_feedback: Option<u64>,
+    /// The pull request's state and review decision.
+    pub standing: Option<u64>,
+    /// The run judges a branch as it is now rather than one fixed commit.
+    pub follows_branch: bool,
+    /// The agent could also look outside.
+    pub asks_outside: bool,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -987,6 +1010,7 @@ mod tests {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
+            answered_for: None,
         }
     }
 

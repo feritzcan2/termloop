@@ -15,15 +15,17 @@
 //! An agent with outside tools answers from something GitHub never reports. Its
 //! "not yet" and its "could not look" stand only until the step's next look.
 //!
-//! What an answer was given for is remembered in memory only, as hashes.
-//! After a restart each such step is asked once more.
+//! What an answer was given for is stored with it, as hashes, so it stands
+//! across a daemon restart too. Which noes wait for a fixer is not stored:
+//! after a restart those are asked once more.
 
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict, PlaybookWaitingOn,
-    PlaybookWaitingOnKind,
+    PlaybookAnsweredFor, PlaybookStepEvaluator, PlaybookStepProgress, PlaybookStepVerdict,
+    PlaybookWaitingOn, PlaybookWaitingOnKind,
 };
 use termloop_invocation::{
     PlaybookEvaluatorCheckoutReason, PlaybookEvaluatorCiResults, PlaybookEvaluatorCiState,
@@ -39,25 +41,29 @@ use crate::{CoreError, CoreRuntime};
 
 /// What one run is given to answer from.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AnswerFacts {
-    /// The commit, the step, and the agent.
-    question: u64,
-    /// `None` for each that could not be read.
-    pull_request: Option<u64>,
-    ci_results: Option<u64>,
-    review_feedback: Option<u64>,
-    /// The pull request's state and review decision.
-    standing: Option<u64>,
-    /// The run judges a branch as it is now rather than one fixed commit.
-    follows_branch: bool,
-    /// The agent could also look outside.
-    asks_outside: bool,
-}
+pub(crate) struct AnswerFacts(PlaybookAnsweredFor);
 
 /// What a step's stored answer was given for.
 pub(crate) struct AnsweredStep {
     decided_at_epoch_ms: u64,
     facts: AnswerFacts,
+}
+
+/// By Task and step.
+pub(super) type AnsweredSteps = HashMap<(String, String), AnsweredStep>;
+
+fn answered_step(answer: &PlaybookStepProgress) -> Option<((String, String), AnsweredStep)> {
+    let facts = answer
+        .answered_for
+        .clone()
+        .filter(|_| answer.verdict != PlaybookStepVerdict::Passed)?;
+    Some((
+        (answer.task_id.clone(), answer.milestone_id.clone()),
+        AnsweredStep {
+            decided_at_epoch_ms: answer.decided_at_epoch_ms,
+            facts: AnswerFacts(facts),
+        },
+    ))
 }
 
 fn hashed(value: &impl std::fmt::Debug) -> u64 {
@@ -125,7 +131,7 @@ impl AnswerFacts {
                 Some(hashed(&checks))
             }
         };
-        Self {
+        Self(PlaybookAnsweredFor {
             question,
             pull_request: match &context.pull_request {
                 PlaybookPullRequest::Unavailable => None,
@@ -143,7 +149,7 @@ impl AnswerFacts {
                 .team_agent
                 .as_ref()
                 .is_some_and(|agent| !agent.outside_tools.is_empty()),
-        }
+        })
     }
 
     /// Whether only another look outside can change this answer: nothing
@@ -153,7 +159,7 @@ impl AnswerFacts {
         verdict: PlaybookStepVerdict,
         waiting_on: Option<&PlaybookWaitingOn>,
     ) -> bool {
-        self.asks_outside
+        self.0.asks_outside
             && match verdict {
                 PlaybookStepVerdict::Passed => false,
                 PlaybookStepVerdict::Waiting => true,
@@ -165,13 +171,13 @@ impl AnswerFacts {
     /// Whether `now` holds nothing that this did not.
     fn still_hold(&self, now: &Self) -> bool {
         let same = |then: Option<u64>, now: Option<u64>| now.is_none() || now == then;
-        self.question == now.question
-            && same(self.pull_request, now.pull_request)
-            && same(self.ci_results, now.ci_results)
-            && same(self.review_feedback, now.review_feedback)
+        self.0.question == now.0.question
+            && same(self.0.pull_request, now.0.pull_request)
+            && same(self.0.ci_results, now.0.ci_results)
+            && same(self.0.review_feedback, now.0.review_feedback)
             // Read at another time than the rest, so one that was not known
             // when the answer was given is no news.
-            && (self.standing.is_none() || same(self.standing, now.standing))
+            && (self.0.standing.is_none() || same(self.0.standing, now.0.standing))
     }
 }
 
@@ -182,7 +188,7 @@ fn stands_until(answer: &PlaybookStepProgress, facts: &AnswerFacts) -> Option<u6
     }
     // Only a no about the change itself waits for nothing but the change.
     let about_the_change = answer.verdict == PlaybookStepVerdict::Blocked
-        && !facts.follows_branch
+        && !facts.0.follows_branch
         && answer
             .waiting_on
             .as_ref()
@@ -242,45 +248,67 @@ impl CoreRuntime {
             .capability
             .as_ref()
             .and_then(|capability| self.claimed_step_milestone(capability));
-        facts.question = hashed(&(facts.question, step));
-        facts.standing = self
+        facts.0.question = hashed(&(facts.0.question, step));
+        facts.0.standing = self
             .pull_request_standing(task_id)
             .map(|standing| hashed(&standing));
         facts
     }
 
-    /// Keeps what the answer this evaluation just gave was about.
-    pub(super) fn remember_answered_step(&mut self, evaluation: &PlaybookEvaluation) {
-        let Some(facts) = evaluation.facts.clone() else {
-            return;
-        };
-        let answers = self.store.playbook_step_progress();
+    /// What the answer of this check is given for, to be stored with it.
+    pub(crate) fn answered_for(&self, check_id: &str) -> Option<PlaybookAnsweredFor> {
+        let evaluation = self.playbook_evaluation.evaluations.get(check_id)?;
+        evaluation.facts.as_ref().map(|facts| facts.0.clone())
+    }
+
+    /// What each stored answer was given for; read from the stored answers
+    /// once, when the daemon starts.
+    fn answered_steps(&mut self) -> &mut AnsweredSteps {
+        let store = &self.store;
         self.playbook_evaluation
             .answered_steps
-            .retain(|(task_id, milestone_id), _| {
-                answers.iter().any(|answer| {
-                    answer.task_id == *task_id && answer.milestone_id == *milestone_id
-                })
-            });
-        if let Some(answer) = answers.iter().find(|answer| {
-            answer.task_id == evaluation.task_id
-                && answer.routine_id == evaluation.capability.tracker_id
-                && answer.verdict != PlaybookStepVerdict::Passed
-        }) {
-            self.playbook_evaluation.answered_steps.insert(
-                (answer.task_id.clone(), answer.milestone_id.clone()),
-                AnsweredStep {
-                    decided_at_epoch_ms: answer.decided_at_epoch_ms,
-                    facts,
-                },
-            );
-        }
+            .get_or_insert_with(|| {
+                store
+                    .playbook_step_progress()
+                    .iter()
+                    // Its fixer is started by the answer, and that it still
+                    // had to be is not known any more.
+                    .filter(|answer| {
+                        answer.verdict != PlaybookStepVerdict::Blocked
+                            || !store.playbook_configurations().iter().any(|playbook| {
+                                playbook.milestones.iter().any(|milestone| {
+                                    milestone.routine_id == answer.routine_id
+                                        && milestone.fixer_team_agent_id.is_some()
+                                })
+                            })
+                    })
+                    .filter_map(answered_step)
+                    .collect()
+            })
+    }
+
+    /// Keeps what the answer this evaluation just gave was about.
+    pub(super) fn remember_answered_step(&mut self, evaluation: &PlaybookEvaluation) {
+        let answers = self.store.playbook_step_progress();
+        let stored = answers
+            .iter()
+            .map(|answer| (answer.task_id.clone(), answer.milestone_id.clone()))
+            .collect::<HashSet<_>>();
+        let answered = answers
+            .iter()
+            .find(|answer| {
+                answer.task_id == evaluation.task_id
+                    && answer.routine_id == evaluation.capability.tracker_id
+            })
+            .and_then(answered_step);
+        let steps = self.answered_steps();
+        steps.retain(|step, _| stored.contains(step));
+        steps.extend(answered);
     }
 
     /// Something these Tasks wait for changed where the facts do not show it.
     pub(crate) fn forget_answered_steps(&mut self, task_ids: &[String]) {
-        self.playbook_evaluation
-            .answered_steps
+        self.answered_steps()
             .retain(|(task_id, _), _| !task_ids.contains(task_id));
     }
 
@@ -302,7 +330,7 @@ impl CoreRuntime {
             return Ok(None);
         };
         let key = (task_id.to_owned(), milestone.id.clone());
-        let Some(mut kept) = self.playbook_evaluation.answered_steps.remove(&key) else {
+        let Some(mut kept) = self.answered_steps().remove(&key) else {
             return Ok(None);
         };
         let Some(mut answer) = self
@@ -341,6 +369,8 @@ impl CoreRuntime {
             answer.backoff_delay_ms = Some(delay);
             answer.next_attempt_at_epoch_ms = Some(until.map_or(next, |until| next.min(until)));
         }
+        kept.facts.0.standing = kept.facts.0.standing.or(facts.0.standing);
+        answer.answered_for = Some(kept.facts.0.clone());
         self.store
             .record_playbook_step_progress(
                 &self.write_authority,
@@ -349,8 +379,7 @@ impl CoreRuntime {
                 self.store.revision(),
             )
             .map_err(crate::store_error)?;
-        kept.facts.standing = kept.facts.standing.or(facts.standing);
-        self.playbook_evaluation.answered_steps.insert(key, kept);
+        self.answered_steps().insert(key, kept);
         self.finish_steward_step_check(capability, now_epoch_ms, &configuration);
         Ok(Some(json!({"status": "idle"})))
     }

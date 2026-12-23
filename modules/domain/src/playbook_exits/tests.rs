@@ -79,6 +79,7 @@ pub(crate) fn answer(
         reviewed_head_oid: None,
         hand_decision: None,
         reading_only: false,
+        answered_for: None,
     }
 }
 

@@ -119,7 +119,7 @@ fn a_moving_base_branch_is_no_news_and_the_change_is() {
 fn a_review_decision_is_news_only_when_an_earlier_one_was_known() {
     let known = |standing| {
         let mut facts = AnswerFacts::of(&context(), &"agent", &Value::Null);
-        facts.standing = standing;
+        facts.0.standing = standing;
         facts
     };
     assert!(!known(Some(1)).still_hold(&known(Some(2))));
@@ -168,7 +168,7 @@ fn only_a_no_about_the_change_stands_until_something_changes() {
         Some(5_000)
     );
     // A branch as it is now can change without any of the facts.
-    facts.follows_branch = true;
+    facts.0.follows_branch = true;
     assert_eq!(stands_until(&answer(blocked, None, None), &facts), slow);
 }
 
@@ -242,7 +242,62 @@ pub(crate) fn backdate_answers(runtime: &mut CoreRuntime, project_id: &str, by_m
         .store
         .record_playbook_step_progress(&runtime.write_authority, project_id, answers, revision)
         .unwrap();
-    for kept in runtime.playbook_evaluation.answered_steps.values_mut() {
+    for kept in runtime.answered_steps().values_mut() {
         kept.decided_at_epoch_ms -= by_ms;
     }
+}
+
+#[test]
+fn a_no_that_may_still_need_its_fixer_is_asked_again_after_a_restart() {
+    use crate::companion_integrations::playbook_runtime::tests::{
+        pipeline_runtime, report_wait_on,
+    };
+    let (mut runtime, root, project_id) = pipeline_runtime();
+    report_wait_on(
+        &mut runtime,
+        &project_id,
+        "check",
+        "No.",
+        None,
+        None,
+        1_000_000,
+    );
+    let mut answer = runtime.store.playbook_step_progress()[0].clone();
+    answer.verdict = PlaybookStepVerdict::Blocked;
+    answer.answered_for = Some(PlaybookAnsweredFor {
+        question: 1,
+        pull_request: None,
+        ci_results: None,
+        review_feedback: None,
+        standing: None,
+        follows_branch: false,
+        asks_outside: false,
+    });
+    let revision = runtime.store.revision();
+    runtime
+        .store
+        .record_playbook_step_progress(
+            &runtime.write_authority,
+            &project_id,
+            vec![answer],
+            revision,
+        )
+        .unwrap();
+    runtime.playbook_evaluation = Default::default();
+    assert_eq!(runtime.answered_steps().len(), 1);
+    let mut playbook = runtime
+        .store
+        .playbook_for_project(&project_id)
+        .unwrap()
+        .clone();
+    playbook.revision += 1;
+    playbook.milestones[0].fixer_team_agent_id = Some("code-fixer".into());
+    let revision = runtime.store.revision();
+    runtime
+        .store
+        .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+        .unwrap();
+    runtime.playbook_evaluation = Default::default();
+    assert!(runtime.answered_steps().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
 }

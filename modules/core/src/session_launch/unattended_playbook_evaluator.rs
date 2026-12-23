@@ -1298,7 +1298,7 @@ mod tests {
     fn each_change_an_answer_depends_on_costs_exactly_one_more_run() {
         use crate::runtime::playbook_evaluation::commit_ci::tests::{FakeCi, install_ci};
         type Change = fn(&mut Answered);
-        let changes: [(&str, Change); 6] = [
+        let changes: [(&str, Change); 5] = [
             ("description", |answered| {
                 *answered.facts.facts.lock().unwrap() = Ok(facts("Something else"));
             }),
@@ -1324,11 +1324,6 @@ mod tests {
             ("watched thing", |answered| {
                 answered.runtime.forget_answered_steps(&["pr-task".into()]);
             }),
-            // Also what lets answers from before an update be given again.
-            ("restart", |answered| {
-                answered.runtime.playbook_evaluation = Default::default();
-                install_facts(&mut answered.runtime, true);
-            }),
         ];
         for (name, change) in changes {
             let mut answered = Answered::no();
@@ -1349,6 +1344,20 @@ mod tests {
                 .unwrap();
             assert!(!answered.asks_again("after"), "{name}");
         }
+    }
+
+    #[test]
+    fn an_answer_stands_across_restarts_until_something_changes() {
+        let mut answered = Answered::no();
+        for restart in ["first", "second"] {
+            answered.runtime.playbook_evaluation = Default::default();
+            install_facts(&mut answered.runtime, true);
+            assert!(!answered.asks_again(restart), "{restart}");
+        }
+        answered.runtime.playbook_evaluation = Default::default();
+        let changed = install_facts(&mut answered.runtime, true);
+        *changed.facts.lock().unwrap() = Ok(facts("Something else"));
+        assert!(answered.asks_again("changed meanwhile"));
     }
 
     #[test]
@@ -1431,6 +1440,38 @@ mod tests {
             );
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn the_first_look_at_the_tasks_own_pull_request_costs_no_second_run() {
+        let (mut runtime, root, project) = pull_request_runtime();
+        install_facts(&mut runtime, true);
+        let now = termloop_platform::current_epoch_ms();
+        let (session, first) = reported_run(
+            &mut runtime,
+            &project,
+            now,
+            "first",
+            (
+                PlaybookStepVerdict::Waiting,
+                "Tests are missing.",
+                json!({"kind": "pullRequest", "reference": "7"}),
+            ),
+        );
+        first.unwrap();
+        runtime
+            .store
+            .mark_session_exited(&runtime.write_authority, &session)
+            .unwrap();
+        for (check, fingerprint, asks) in [("first", "a", false), ("moved", "b", true)] {
+            runtime.observe_own_pull_request_for_test("pr-task", fingerprint, now + 1_000);
+            assert_eq!(
+                asks_an_agent_again(&mut runtime, &project, check),
+                asks,
+                "{check}"
+            );
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

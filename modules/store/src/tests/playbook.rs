@@ -571,6 +571,7 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         backoff_delay_ms: None,
         waiting_on: None,
         waiting_since_epoch_ms: None,
+        answered_for: None,
     };
     let mut routine = store.tracker_configurations()[0].clone();
     routine.action_handling = RoutineActionHandling::Ask;
@@ -764,6 +765,7 @@ fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
         backoff_delay_ms: None,
         waiting_on: None,
         waiting_since_epoch_ms: None,
+        answered_for: None,
     }
 }
 

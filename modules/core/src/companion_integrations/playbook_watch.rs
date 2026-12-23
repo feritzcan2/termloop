@@ -256,9 +256,10 @@ impl CoreRuntime {
         let current = self
             .watched_waits()
             .into_iter()
-            .map(|wait| (wait.task_id, wait.key))
-            .collect::<HashSet<_>>();
+            .map(|wait| ((wait.task_id, wait.key), wait.pull_request))
+            .collect::<HashMap<_, _>>();
         let mut changed = Vec::new();
+        let mut unseen = Vec::new();
         for observation in observations {
             self.record_watch_readability(&observation);
             // A failed read says nothing about the wait; the evaluator's slow
@@ -273,17 +274,51 @@ impl CoreRuntime {
             // A first read has nothing to compare with: the wait may already
             // have moved between the evaluator's answer (or a daemon restart)
             // and this read, so it brings the check forward once.
-            if previous.is_none_or(|previous| previous != fingerprint) {
-                changed.extend(observation.task_ids.into_iter().filter(|task_id| {
-                    current.contains(&(task_id.clone(), observation.key.clone()))
-                }));
+            if previous.as_ref() == Some(&fingerprint) {
+                continue;
+            }
+            for task_id in observation.task_ids {
+                let step = (task_id, observation.key.clone());
+                let Some(pull_request) = current.get(&step) else {
+                    continue;
+                };
+                changed.push(step.0.clone());
+                // What an answer was given for shows whether the Task's own
+                // pull request moved; nothing shows it for any other wait.
+                if previous.is_some()
+                    || pull_request.is_none()
+                    || *pull_request != self.own_pull_request_number(&step.0)
+                {
+                    unseen.push(step.0);
+                }
             }
         }
         if self.playbook_watches.fingerprints.len() > WATCH_FINGERPRINTS_MAX {
             self.playbook_watches.fingerprints.clear();
         }
-        self.forget_answered_steps(&changed);
+        self.forget_answered_steps(&unseen);
         !changed.is_empty() && self.nudge_playbook_steps(&changed, now_epoch_ms)
+    }
+
+    /// Applies a read of what this Task waits for, as if it was just made.
+    #[cfg(test)]
+    pub(crate) fn observe_own_pull_request_for_test(
+        &mut self,
+        task_id: &str,
+        fingerprint: &str,
+        now_epoch_ms: u64,
+    ) {
+        let wait = self
+            .watched_waits()
+            .into_iter()
+            .find(|wait| wait.task_id == task_id)
+            .expect("the Task waits for its pull request");
+        let observation = PlaybookWatchObservation {
+            key: wait.key,
+            task_ids: vec![wait.task_id],
+            fingerprint: Some(fingerprint.into()),
+        };
+        assert!(self.apply_playbook_watch_observations(vec![observation], now_epoch_ms));
     }
 
     fn record_watch_readability(&mut self, observation: &PlaybookWatchObservation) {

@@ -45,8 +45,8 @@ pub(crate) struct PlaybookEvaluationRuntime {
     /// their Project, until the server delivers their Steward wakes.
     unattended_verdicts: Vec<(String, Value)>,
     workspaces: workspace::EvaluationWorkspacePool,
-    /// By Task and step: what its stored answer was given for.
-    answered_steps: HashMap<(String, String), unchanged::AnsweredStep>,
+    /// `None` until first asked for after a start.
+    answered_steps: Option<unchanged::AnsweredSteps>,
     /// The (Task, step) pairs whose stored block is a no that waits for the
     /// step's fixer. Lost with the daemon: the step is then asked again.
     pub(crate) noes_for_fixer: std::collections::HashSet<(String, String)>,

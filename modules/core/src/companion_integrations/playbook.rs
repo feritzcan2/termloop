@@ -673,6 +673,7 @@ impl CoreRuntime {
                         backoff_delay_ms: None,
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
+                        answered_for: None,
                     });
                 }
             }
@@ -2118,6 +2119,7 @@ mod tests {
                         backoff_delay_ms: None,
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
+                        answered_for: None,
                     },
                     PlaybookStepProgress {
                         reviewed_head_oid: None,
@@ -2141,6 +2143,7 @@ mod tests {
                         backoff_delay_ms: None,
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
+                        answered_for: None,
                     },
                 ],
                 revision,
@@ -2289,6 +2292,7 @@ mod tests {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
+            answered_for: None,
         };
         let revision = runtime.state_revision();
         runtime

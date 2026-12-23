@@ -705,6 +705,7 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
+            answered_for: None,
         });
     store.state.companion_messages = vec![
         message("project-a", 1, "reset me"),

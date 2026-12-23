@@ -137,6 +137,7 @@ impl CoreRuntime {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
+            answered_for: None,
         };
         let task_title = assignment.waiting[0].title.clone();
         let message = format!(
