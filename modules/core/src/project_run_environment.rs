@@ -103,9 +103,8 @@ impl CoreRuntime {
                 expected_revision,
             )
             .map_err(store_error)?;
-        if configuration.enabled {
-            self.retry_steps_waiting_for_run_environment(&configuration.project_id);
-        }
+        // Turned off, too: their agents then decide by reading only.
+        self.retry_steps_waiting_for_run_environment(&configuration.project_id);
         self.retry_waiting_fixers(|request| request.project_id == configuration.project_id);
         Ok(json!({
             "configuration": with_effective_settings(configuration),

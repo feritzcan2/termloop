@@ -302,6 +302,7 @@ impl CoreRuntime {
                         PlaybookStepProgress {
                             reviewed_head_oid: reviewed_head_oid.clone(),
                             hand_decision: Some(decision.clone()),
+                            reading_only: false,
                             task_id: task_id.to_owned(),
                             milestone_id: milestone.id.clone(),
                             routine_id: milestone.routine_id.clone(),
@@ -930,6 +931,8 @@ impl CoreRuntime {
                 waiting_since_epoch_ms,
                 reviewed_head_oid: reviewed_head_oid.clone(),
                 hand_decision: None,
+                reading_only: evaluator == PlaybookStepEvaluator::Routine
+                    && self.check_only_reads(&capability.check_id),
             });
             previous_waits.push(previous_wait.cloned());
         }
@@ -1329,11 +1332,14 @@ impl CoreRuntime {
                         if let Some(oid) = &entry.reviewed_head_oid {
                             row["reviewedHeadOid"] = json!(oid);
                         }
+                        if entry.reading_only {
+                            row["readingOnly"] = json!(true);
+                        }
                         hand_decision::project(entry, &mut row);
                         row
                     })
                     .collect::<Vec<_>>();
-                json!({
+                let mut step = json!({
                     "milestoneId": milestone.id,
                     "routineId": milestone.routine_id,
                     "agentReports": self.agent_step_report_projections(milestone, &waiting_at[index]),
@@ -1341,7 +1347,15 @@ impl CoreRuntime {
                     "progress": progress,
                     "nextAttemptAtEpochMs": self
                         .tracker_runtime_next_due_epoch_ms(&milestone.routine_id),
-                })
+                });
+                if milestone
+                    .team_agent_id
+                    .as_deref()
+                    .is_some_and(|agent| self.only_reads_here(&project_id, agent))
+                {
+                    step["readingOnly"] = json!(true);
+                }
+                step
             })
             .collect::<Vec<_>>();
         // Every Task with its own running check is processing at once.

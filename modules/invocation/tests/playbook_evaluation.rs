@@ -152,6 +152,7 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
         review_feedback: None,
         team_agent: None,
         run_environment: None,
+        reading_only: false,
     }
 }
 
@@ -837,6 +838,20 @@ fn run_launch(
     agent_id: &str,
     run_environment: Option<termloop_invocation::PlaybookEvaluatorRunEnvironment>,
 ) -> LaunchPayload {
+    launch_in_context(
+        agent_id,
+        &termloop_invocation::PlaybookEvaluatorTaskContext {
+            run_environment,
+            ..task_context()
+        },
+    )
+    .unwrap()
+}
+
+fn launch_in_context(
+    agent_id: &str,
+    context: &termloop_invocation::PlaybookEvaluatorTaskContext,
+) -> Result<LaunchPayload, termloop_invocation::InvocationError> {
     termloop_invocation::playbook_evaluator_headless(
         agent_id,
         "/tmp/project",
@@ -853,12 +868,8 @@ fn run_launch(
             profile: AgentMcpProfile::PlaybookEvaluator,
         },
         false,
-        &termloop_invocation::PlaybookEvaluatorTaskContext {
-            run_environment,
-            ..task_context()
-        },
+        context,
     )
-    .unwrap()
 }
 
 fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
@@ -955,6 +966,49 @@ fn a_run_with_a_container_gains_exactly_one_tool_and_a_longer_wait() {
                 .unwrap()
                 .contains("playbook_run_command")
         );
+    }
+}
+
+#[test]
+fn a_run_that_only_reads_here_is_the_read_launch_with_one_more_section() {
+    for agent_id in ["claude", "codex"] {
+        let reads = run_launch(agent_id, None);
+        let context = termloop_invocation::PlaybookEvaluatorTaskContext {
+            reading_only: true,
+            ..task_context()
+        };
+        let here = launch_in_context(agent_id, &context).unwrap();
+        // Everything but the prompt, the last argument, is the same launch.
+        let policy = |launch: &LaunchPayload| launch.args()[..launch.args().len() - 1].to_vec();
+        assert_eq!(policy(&here), policy(&reads));
+        let environment = |launch: &LaunchPayload| {
+            launch
+                .environment()
+                .entries()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(environment(&here), environment(&reads));
+        let prompt = here.delivered_prompt().unwrap();
+        let section = prompt
+            .strip_prefix(reads.delivered_prompt().unwrap())
+            .unwrap();
+        for expected in [
+            "## You cannot run commands here",
+            "Never write that you built, ran, or tested something",
+            "report `pending`, never `satisfied`",
+            "no run\n  environment turned on",
+        ] {
+            assert!(section.contains(expected), "{expected}");
+        }
+        assert!(!prompt.contains("playbook_run_command"));
+
+        // It never comes with a container.
+        let both = termloop_invocation::PlaybookEvaluatorTaskContext {
+            run_environment: Some(run_environment()),
+            ..context
+        };
+        assert!(launch_in_context(agent_id, &both).is_err());
     }
 }
 

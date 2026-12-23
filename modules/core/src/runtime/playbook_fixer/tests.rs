@@ -6,7 +6,7 @@ use super::*;
 use crate::companion_integrations::playbook_runtime::tests::{
     HEAD_A, HEAD_B, refresh_pull_request_seven,
 };
-use crate::runtime::playbook_evaluation::run_commands::tests::Run;
+use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
 mod commands;
@@ -352,6 +352,15 @@ fn a_fixer_that_lacks_something_waits_with_a_typed_reason_and_spends_nothing() {
     fixing.run.runtime.playbook_fixer.host = None;
     assert_eq!(fixing.waits_after_a_try(), GITHUB_APP_MISSING);
     fixing.run.runtime.playbook_fixer.host = Some(fixing.host.clone());
+
+    // An agent that changes code never falls back to reading.
+    let project = fixing.run.project.clone();
+    fixing.run.save(termloop_domain::ProjectRunEnvironment {
+        enabled: false,
+        ..configuration(&project)
+    });
+    assert_eq!(fixing.waits_after_a_try(), "runEnvironmentMissing");
+    fixing.run.enable();
 
     let reviewer = Some("pr-reviewer".to_owned());
     let mut playbook = fixing

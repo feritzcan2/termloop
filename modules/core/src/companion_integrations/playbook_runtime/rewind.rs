@@ -114,6 +114,7 @@ impl CoreRuntime {
         let waiting = PlaybookStepProgress {
             reviewed_head_oid: None,
             hand_decision: None,
+            reading_only: self.check_only_reads(&capability.check_id),
             task_id: task_id.clone(),
             milestone_id: milestone_id.clone(),
             routine_id: assignment.milestone.routine_id.clone(),

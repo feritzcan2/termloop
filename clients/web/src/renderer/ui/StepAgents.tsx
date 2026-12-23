@@ -66,7 +66,7 @@ function RunEnvironmentLink() {
   }}>run environment</a>;
 }
 
-/** What keeps the steps' agents waiting. */
+/** What keeps the steps' agents waiting, or from running anything. */
 export function StepAgentWarnings(props: { projectId: string; fixed: readonly string[]; running: readonly string[]; readiness: AgentsReadiness }) {
   const { environment, github } = props.readiness;
   const environmentReasons = environmentWaits(environment);
@@ -74,8 +74,10 @@ export function StepAgentWarnings(props: { projectId: string; fixed: readonly st
   const off = environment?.configuration.enabled && environment.configuration.fixerAttemptsMax === 0
     ? ["Fix attempts is 0 in the run environment, which turns fixing off."] : [];
   const fixer = [...environmentReasons, ...off];
+  const readsOnly = environment !== null && !environment.configuration.enabled;
   return <>
-    {props.running.length && environmentReasons.length ? <div className="access-notice step-agents-warning" role="status">
+    {props.running.length && readsOnly ? <p className="field-hint">The answering agent only reads at {props.running.join(", ")}, because this Project has no <RunEnvironmentLink /> turned on. It runs no tests there.</p> : null}
+    {props.running.length && !readsOnly && environmentReasons.length ? <div className="access-notice step-agents-warning" role="status">
       <p>The answering agent runs commands, so these steps would wait: {props.running.join(", ")}.</p>
       <ul>{environmentReasons.map((reason) => <li key={reason}>{reason} <RunEnvironmentLink /></li>)}</ul>
     </div> : null}

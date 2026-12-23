@@ -224,6 +224,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; work
       {step.decidedBy && step.state !== "notReached"
         ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
         : null}
+      {step.readingOnly ? <p className="field-hint">{step.readingOnly}</p> : null}
       {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
       {step.evidence
         ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div>

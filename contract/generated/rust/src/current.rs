@@ -263,7 +263,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:41d13c259d24e7f388945b1c0e62248a92cbe016c9d2c6aeafaab560535ba05b";
+    "sha256:a305861037f7d6b683fc7b4007d7366283001178728826d15ffce9c446e095ac";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -9497,6 +9497,8 @@ pub struct PlaybookStepProgressDto {
     pub decision_reason: Option<String>,
     #[serde(rename = "reviewedHeadOid", skip_serializing_if = "Option::is_none")]
     pub reviewed_head_oid: Option<String>,
+    #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
+    pub reading_only: Option<bool>,
     #[serde(rename = "taskId")]
     pub task_id: String,
     pub verdict: PlaybookStepVerdict,
@@ -9565,6 +9567,8 @@ pub struct PlaybookEvaluationRecordDto {
     pub exit_taken: Option<PlaybookExitTakenDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commands: Option<PlaybookRunCommandsDto>,
+    #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
+    pub reading_only: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9816,6 +9820,8 @@ pub struct PlaybookEvaluationHistoryResult {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaybookRuntimeStepDto {
+    #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
+    pub reading_only: Option<bool>,
     #[serde(rename = "milestoneId")]
     pub milestone_id: String,
     #[serde(rename = "routineId")]
@@ -36806,6 +36812,9 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                         && contract_pattern_matches("^[0-9a-f]{40}([0-9a-f]{24})?$", text)
                 })
             })
+            && object
+                .get("readingOnly")
+                .is_none_or(|field| field.is_boolean())
             && object.get("taskId").is_some_and(|field| {
                 field
                     .as_str()
@@ -36842,6 +36851,7 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                     "decidedBy",
                     "decisionReason",
                     "reviewedHeadOid",
+                    "readingOnly",
                     "taskId",
                     "verdict",
                     "evidence",
@@ -36978,6 +36988,9 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
             && object
                 .get("commands")
                 .is_none_or(|field| validate_playbook_run_commands_dto(field))
+            && object
+                .get("readingOnly")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "id",
@@ -37004,6 +37017,7 @@ fn validate_playbook_evaluation_record_dto(value: &Value) -> bool {
                     "stewardWake",
                     "exitTaken",
                     "commands",
+                    "readingOnly",
                 ]
                 .contains(&key.as_str())
             })
@@ -37616,53 +37630,63 @@ fn validate_playbook_evaluation_history_result(value: &Value) -> bool {
 )]
 fn validate_playbook_runtime_step_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
-        object.get("milestoneId").is_some_and(|field| {
-            field
-                .as_str()
-                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
-        }) && object.get("routineId").is_some_and(|field| {
-            field
-                .as_str()
-                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
-        }) && object.get("waitingTaskIds").is_some_and(|field| {
-            field.as_array().is_some_and(|items| {
-                items.len() <= 512
-                    && items.iter().all(|item| {
-                        item.as_str().is_some_and(|text| {
-                            text.chars().count() >= 1 && text.chars().count() <= 256
+        object
+            .get("readingOnly")
+            .is_none_or(|field| field.is_boolean())
+            && object.get("milestoneId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("routineId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("waitingTaskIds").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 256
+                            })
                         })
-                    })
+                })
             })
-        }) && object.get("progress").is_some_and(|field| {
-            field.as_array().is_some_and(|items| {
-                items.len() <= 512
-                    && items
-                        .iter()
-                        .all(|item| validate_playbook_step_progress_dto(item))
+            && object.get("progress").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_step_progress_dto(item))
+                })
             })
-        }) && object.get("agentReports").is_some_and(|field| {
-            field.as_array().is_some_and(|items| {
-                items.len() <= 512
-                    && items
-                        .iter()
-                        .all(|item| validate_playbook_agent_report_dto(item))
+            && object.get("agentReports").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 512
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_agent_report_dto(item))
+                })
             })
-        }) && object.get("nextAttemptAtEpochMs").is_some_and(|field| {
-            (field.as_number().is_some_and(|number| {
-                (number.as_i64().is_some() || number.as_u64().is_some())
-                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
-            }) || field.is_null())
-        }) && object.keys().all(|key| {
-            [
-                "milestoneId",
-                "routineId",
-                "waitingTaskIds",
-                "progress",
-                "agentReports",
-                "nextAttemptAtEpochMs",
-            ]
-            .contains(&key.as_str())
-        })
+            && object.get("nextAttemptAtEpochMs").is_some_and(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                }) || field.is_null())
+            })
+            && object.keys().all(|key| {
+                [
+                    "readingOnly",
+                    "milestoneId",
+                    "routineId",
+                    "waitingTaskIds",
+                    "progress",
+                    "agentReports",
+                    "nextAttemptAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
     })
 }
 

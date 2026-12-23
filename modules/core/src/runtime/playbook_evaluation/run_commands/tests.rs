@@ -125,6 +125,51 @@ impl Run {
         self.save(configuration(&self.project.clone()));
     }
 
+    fn turn_off(&mut self) {
+        self.save(ProjectRunEnvironment {
+            enabled: false,
+            ..configuration(&self.project.clone())
+        });
+    }
+
+    fn record(&self, check_id: &str) -> termloop_domain::PlaybookEvaluationRecord {
+        self.runtime
+            .store
+            .playbook_evaluations()
+            .iter()
+            .find(|record| record.id == check_id)
+            .cloned()
+            .unwrap()
+    }
+
+    /// Answers the check planned as `session_id`, as its agent does.
+    fn answer(&mut self, session_id: &str, check_id: &str, verdict: PlaybookStepVerdict) {
+        let token = format!("{check_id}-token");
+        self.register(session_id, check_id, &token);
+        self.runtime.read_playbook_evaluation(&token).unwrap();
+        self.runtime
+            .complete_playbook_evaluation(
+                &token,
+                check_id,
+                verdict,
+                "Read the change.".into(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+    }
+
+    /// The first step, as every client reads it.
+    fn step(&self) -> serde_json::Value {
+        self.runtime
+            .playbook_runtime(json!({"projectId": self.project}))
+            .unwrap()["steps"][0]
+            .clone()
+    }
+
     pub(crate) fn claim(&mut self, check_id: &str) -> StewardRoutineClaim {
         let claim = claim(&mut self.runtime, &self.project, check_id);
         install_fake(&mut self.runtime, &claim);
@@ -284,33 +329,23 @@ fn a_read_agent_is_untouched_by_a_run_environment() {
 
 #[test]
 fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
-    // No environment, and one that is switched off.
-    let mut run = Run::new("run");
-    let first = run.claim("first");
-    assert_eq!(run.wait_reason(&first), RUN_ENVIRONMENT_MISSING);
-    assert!(
-        claim(&mut run.runtime, &run.project, "spin")
-            .capability
-            .is_none()
-    );
-    // Saving an enabled one asks the step again at once.
-    run.enable();
-    let next = run.claim("next");
-    assert!(next.capability.is_some());
-
-    let mut run = Run::new("run");
-    let mut disabled = configuration(&run.project);
-    disabled.enabled = false;
-    run.save(disabled);
-    let first = run.claim("first");
-    assert_eq!(run.wait_reason(&first), RUN_ENVIRONMENT_MISSING);
-
     // No engine composed at all.
     let mut run = Run::new("run");
     run.enable();
     run.runtime.playbook_evaluation.workspaces.containers = None;
     let first = run.claim("first");
     assert_eq!(run.wait_reason(&first), CONTAINER_RUNTIME_UNAVAILABLE);
+    assert!(
+        claim(&mut run.runtime, &run.project, "spin")
+            .capability
+            .is_none()
+    );
+    // Turning the environment off asks the step again at once: its agent then
+    // decides by reading.
+    run.turn_off();
+    let next = run.claim("next");
+    run.plan(&next);
+    assert!(run.record("next").reading_only);
 
     for (failure, reason) in [
         (
@@ -351,6 +386,110 @@ fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
         assert!(run.runtime.store.playbook_step_progress().is_empty());
         run.enable();
         assert!(run.claim("next").capability.is_some(), "{reason}");
+    }
+}
+
+#[test]
+fn without_a_run_environment_the_same_agent_reads_only_and_says_so() {
+    type Prepare = fn(&mut Run);
+    let cases: [Prepare; 2] = [|_| {}, Run::turn_off];
+    for prepare in cases {
+        let mut run = Run::new("run");
+        prepare(&mut run);
+        assert_eq!(run.step()["readingOnly"], true);
+        let first = run.claim("first");
+        let plan = run.plan(&first);
+        assert_eq!(run.containers_created(), 0);
+        assert!(!run.runtime.run_has_container("first"));
+        // It keeps the ordinary deadline: nothing is set up for it.
+        let capability = first.capability.as_ref().unwrap();
+        assert_eq!(
+            run.runtime.check_deadline_epoch_ms(capability),
+            Some(capability.deadline_epoch_ms)
+        );
+
+        // The very launch of an agent whose permission is `read`.
+        let mut reader = Run::new("read");
+        let claim = reader.claim("first");
+        let read = reader.plan(&claim);
+        assert!(reader.step().get("readingOnly").is_none());
+        assert!(!reader.record("first").reading_only);
+        assert_eq!(
+            (plan.permission.as_str(), plan.headless),
+            (read.permission.as_str(), read.headless)
+        );
+        let tools = |plan: &PlannedEvaluator| {
+            let args = plan.launch.args();
+            ["--tools", "--allowedTools", "--disallowedTools"].map(|flag| {
+                let at = args.iter().position(|argument| argument == flag).unwrap();
+                args[at + 1].clone()
+            })
+        };
+        assert_eq!(tools(&plan), tools(&read));
+        assert_eq!(plan.launch.args().len(), read.launch.args().len());
+        let told = "You cannot run commands here";
+        assert!(plan.launch.delivered_prompt().unwrap().contains(told));
+        assert!(!read.launch.delivered_prompt().unwrap().contains(told));
+
+        run.answer(&plan.session_id, "first", PlaybookStepVerdict::Waiting);
+        // Nor can the run reach a container of anyone's.
+        assert!(run.refused("first-token"));
+        let record = run.record("first");
+        assert!(record.reading_only);
+        assert_eq!(record.commands, None);
+        assert_eq!(run.step()["progress"][0]["readingOnly"], true);
+    }
+}
+
+#[test]
+fn an_environment_turned_on_later_keeps_the_answer_and_counts_from_the_next_check() {
+    let mut run = Run::new("run");
+    let first = run.claim("first");
+    let plan = run.plan(&first);
+    // The run under way stays what it was planned as.
+    run.enable();
+    assert!(run.record("first").reading_only);
+    assert!(!run.runtime.run_has_container("first"));
+    run.answer(&plan.session_id, "first", PlaybookStepVerdict::Passed);
+    let answered = run.runtime.store.playbook_step_progress().to_vec();
+    assert_eq!(answered.len(), 1);
+    assert!(answered[0].reading_only);
+    assert_eq!(answered[0].verdict, PlaybookStepVerdict::Passed);
+    run.turn_off();
+    run.enable();
+    assert_eq!(run.runtime.store.playbook_step_progress(), answered);
+    // The step itself no longer reads only, its old answer still says it did.
+    let step = run.step();
+    assert!(step.get("readingOnly").is_none());
+    assert_eq!(step["progress"][0]["readingOnly"], true);
+}
+
+#[test]
+fn an_environment_changed_while_preparing_is_decided_by_the_next_check() {
+    type Change = fn(&mut Run);
+    let changes: [(bool, Change); 2] = [(false, Run::enable), (true, Run::turn_off)];
+    for (enabled, change) in changes {
+        let mut run = Run::new("run");
+        if enabled {
+            run.enable();
+        }
+        let first = run.claim("first");
+        let prepared = prepare(&mut run.runtime, &first);
+        change(&mut run);
+        let settled = run
+            .runtime
+            .settle_evaluation_workspace(&first, prepared)
+            .unwrap();
+        assert_eq!(settled.unwrap()["status"], "idle");
+        let ended = run.runtime.take_ended_run_containers();
+        assert_eq!(ended.len(), usize::from(enabled));
+        for container in ended {
+            run.runtime.settle_ended_run_container(container, true);
+        }
+        let next = run.claim("next");
+        run.plan(&next);
+        assert_eq!(run.record("next").reading_only, enabled);
+        assert_eq!(run.runtime.run_has_container("next"), !enabled);
     }
 }
 

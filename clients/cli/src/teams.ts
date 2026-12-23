@@ -496,6 +496,10 @@ const EVALUATION_REASONS: Record<string, string> = {
   forkUnavailable: "the Task Agent fork is unavailable",
 };
 
+/// The step's agent may run commands, but this Project gives it nothing to run
+/// them in. A fact, not a problem to solve.
+const READS_ONLY = "the Project has no run environment turned on, so the agent only reads and runs no tests or other commands";
+
 function commandsLine(commands: PlaybookRunCommandsDto): string {
   if (commands.ran === 0) return "none ran";
   return `${commands.ran} ran, ${commands.failed} failed, ${commands.lastExitCode === undefined ? "the last timed out" : `last exit ${commands.lastExitCode}`}`;
@@ -524,6 +528,7 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
     const step = runtime.steps.find((entry) => entry.milestoneId === milestone.id);
     const waiting = step?.waitingTaskIds ?? [];
     lines.push(`Step ${index + 1} ${plain(milestone.title)}: ${waiting.length === 0 ? "no Tasks" : `${waiting.length} Task${waiting.length === 1 ? "" : "s"}`}`);
+    if (step?.readingOnly && !milestone.deterministicCheck) lines.push(`  Reading only: ${READS_ONLY}.`);
     for (const taskId of waiting) {
       const progress = step?.progress.find((entry) => entry.taskId === taskId);
       const evaluation = runtime.evaluations.find((entry) => entry.taskId === taskId);
@@ -541,6 +546,7 @@ function runtimeLines(projectId: string, playbook: PlaybookGetResult, runtime: P
         const fallback = progress.deterministicFallback ? `, check fell back: ${plain(progress.deterministicFallback)}` : "";
         const answer = `${plain(progress.verdict)} by ${plain(progress.evaluator)}${on}${fallback}; next check ${when(progress.nextAttemptAtEpochMs)}`;
         lines.push(evaluation ? `    Last result: ${answer}` : `  - ${task(taskId)}: ${answer}`);
+        if (progress.readingOnly) lines.push("    Answered by reading only: the Project had no run environment turned on, so no tests or other commands ran.");
         if (progress.evidence) lines.push(`    Evidence: ${plain(progress.evidence)}`);
       }
       const here = (entry: { taskId: string; milestoneId: string }) => entry.taskId === taskId && entry.milestoneId === milestone.id;
@@ -814,6 +820,8 @@ function playbookStatusLines(projectId: string, playbook: Settled<PlaybookGetRes
     return lines;
   }
   const value = runtime.value;
+  const readingOnly = document.milestones.filter((milestone) => !milestone.deterministicCheck && value.steps.some((step) => step.milestoneId === milestone.id && step.readingOnly));
+  if (readingOnly.length > 0) lines.push({ check: "Reading only", ok: true, detail: `${readingOnly.map((milestone) => plain(milestone.title)).join(", ")}: ${READS_ONLY}.` });
   const walking = value.steps.reduce((count, step) => count + step.waitingTaskIds.length, 0);
   const blocked = value.evaluations.filter((evaluation) => evaluation.reason);
   if (blocked.length > 0) {

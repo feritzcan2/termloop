@@ -202,6 +202,15 @@ impl CoreRuntime {
         }))
     }
 
+    /// Whether this running check's agent only reads because its Project had
+    /// no run environment when the check was planned.
+    pub(crate) fn check_only_reads(&self, check_id: &str) -> bool {
+        self.store
+            .playbook_evaluations()
+            .iter()
+            .any(|r| r.id == check_id && r.outcome == Outcome::InProgress && r.reading_only)
+    }
+
     pub(crate) fn completed_evaluation_record(
         &self,
         check_id: &str,

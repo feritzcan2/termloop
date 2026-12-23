@@ -1,4 +1,5 @@
 import type { PlaybookMilestoneDto } from "@termloop/contract/current";
+import { READS_ONLY_HERE } from "../model/change-model.js";
 import { stepStory } from "../model/flow-words.js";
 import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
@@ -17,6 +18,8 @@ export function StepPanel(props: Readonly<{
   /** How often a fixer may try; null while that is not known. */
   attempts: number | null;
   path: ChangePath;
+  /** Its agent may run commands, but only reads in this Project. */
+  readingOnly: boolean;
   /** How often a change may come to one step. */
   entries: number;
   /** Absent for someone who may only look. */
@@ -32,6 +35,7 @@ export function StepPanel(props: Readonly<{
       {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
     </header>
     <p className="step-story">{stepStory(steps, index, agents, props.attempts, props.path)}</p>
+    {props.readingOnly ? <p className="step-note">{READS_ONLY_HERE}</p> : null}
     {facts.filter(quoted).map((fact) => <section key={fact.label} className="step-told">
       <h4>{heading(step, fact, agents)}</h4>
       <p>{fact.text}</p>

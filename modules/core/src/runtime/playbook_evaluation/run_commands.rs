@@ -1,7 +1,8 @@
 //! Which runs may execute commands, and the life of their containers in the
-//! workspace pool. A step whose agent runs commands waits until it can have a
-//! container; it is never checked without one, and nothing ever runs on the
-//! server itself instead.
+//! workspace pool. Where the Project has a run environment turned on, a step
+//! whose agent runs commands waits until it can have a container; it is never
+//! checked without one. Where it has none, the same agent decides by reading
+//! only. Nothing ever runs on the server itself instead.
 
 use std::sync::Arc;
 
@@ -25,8 +26,8 @@ pub const RUN_CONTAINERS_MAX: usize = 4;
 /// checkout, CI, the container, and the copy, each with its own limit.
 pub(super) const RUN_PREPARATION_ALLOWANCE_MS: u64 = 10 * 60 * 1_000;
 
-/// The typed wait reason of a step whose agent runs commands in a Project
-/// without an enabled run environment.
+/// Why an agent that changes code waits in a Project without an enabled run
+/// environment. An agent that answers a step reads only there instead.
 pub(crate) const RUN_ENVIRONMENT_MISSING: &str = "runEnvironmentMissing";
 pub(crate) const RUN_IMAGE_MISSING: &str = "runImageMissing";
 pub(crate) const RUN_CONTAINER_FAILED: &str = "runContainerFailed";
@@ -41,8 +42,7 @@ pub(crate) const RUN_PROXY_FAILED: &str = "runProxyFailed";
 const RUN_ENDED_OVER_DISK_LIMIT: &str =
     "The run used more disk than the Project's run environment allows and was stopped.";
 /// What an admin fixes with the Project's run environment.
-const RUN_ENVIRONMENT_REASONS: [&str; 9] = [
-    RUN_ENVIRONMENT_MISSING,
+const RUN_ENVIRONMENT_REASONS: [&str; 8] = [
     CONTAINER_RUNTIME_UNAVAILABLE,
     RUN_IMAGE_MISSING,
     RUN_CONTAINER_FAILED,
@@ -89,19 +89,29 @@ impl CoreRuntime {
     }
 
     /// The run environment the claimed step's agent needs. `None` when that
-    /// agent runs no commands; a typed wait reason when it does and the
-    /// Project has no enabled one.
+    /// agent only reads: it runs no commands, or the Project has no enabled
+    /// one. An enabled one that then fails is a typed wait, never `None`.
     pub(crate) fn run_requirement(
         &self,
         project_id: &str,
         assignment: &Value,
-    ) -> Option<Result<ProjectRunEnvironment, &'static str>> {
+    ) -> Option<ProjectRunEnvironment> {
         let agent_id = self.assigned_team_agent_id(project_id, assignment)?;
+        self.may_run_commands(agent_id)
+            .then(|| self.enabled_run_environment(project_id).ok())
+            .flatten()
+    }
+
+    fn may_run_commands(&self, team_agent_id: &str) -> bool {
         self.effective_team_agents()
-            .into_iter()
-            .find(|agent| agent.id == agent_id)
-            .filter(|agent| agent.permission == TeamAgentPermission::Run)?;
-        Some(self.enabled_run_environment(project_id))
+            .iter()
+            .any(|agent| agent.id == team_agent_id && agent.permission == TeamAgentPermission::Run)
+    }
+
+    /// Whether this Team agent may run commands but decides by reading alone in
+    /// this Project, which has no run environment or has it turned off.
+    pub(crate) fn only_reads_here(&self, project_id: &str, team_agent_id: &str) -> bool {
+        self.enabled_run_environment(project_id).is_err() && self.may_run_commands(team_agent_id)
     }
 
     /// The Project's run environment, as far as it decides how commands run.
@@ -142,7 +152,7 @@ impl CoreRuntime {
         // An admin who takes the permission or the environment away stops the
         // commands of runs already under way.
         match self.run_requirement(&evaluation.capability.project_id, &evaluation.assignment) {
-            Some(Ok(environment)) if environment == *container.environment() => Ok(container),
+            Some(environment) if environment == *container.environment() => Ok(container),
             _ => Err(refused()),
         }
     }

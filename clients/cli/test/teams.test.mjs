@@ -371,6 +371,27 @@ test("playbook runtime says where each Task stands and why it waits", async () =
   assert.deepEqual(client.calls.map((call) => call.method).sort(), ["playbook.get", "playbook.runtime", "task.list"]);
 });
 
+test("a step whose agent only reads here is told as a fact, and so is its answer", async () => {
+  const responses = {
+    "playbook.get": { playbook: { revision: 1, activePipelineName: "PR", milestones: [{ id: "a", title: "PR review", deterministicCheck: null, teamAgentId: "pr-reviewer" }, { id: "b", title: "Merged", deterministicCheck: { kind: "pullRequestMerged", baseBranch: "main" } }], savedPipelines: [] }, stateRevision: 1 },
+    "playbook.runtime": {
+      processingTaskIds: [], activePipelineName: "PR", evaluation: null, processingTaskId: null, doneTaskIds: [], stateRevision: 1, evaluations: [],
+      steps: [
+        { milestoneId: "a", routineId: "r", readingOnly: true, waitingTaskIds: ["t1"], agentReports: [], nextAttemptAtEpochMs: null, progress: [{ taskId: "t1", verdict: "waiting", evaluator: "routine", deterministicFallback: null, readingOnly: true, evidence: "Reads well.", decidedAtEpochMs: 0, nextAttemptAtEpochMs: 0 }] },
+        { milestoneId: "b", routineId: "r2", readingOnly: true, waitingTaskIds: [], agentReports: [], nextAttemptAtEpochMs: null, progress: [] },
+      ],
+    },
+    "task.list": { items: [{ id: "t1", title: "Fix login" }] },
+  };
+  const runtime = await runTeams(fakeClient(responses), parseTeamsArgs("playbook-runtime", ["--project", PROJECT]), noFile);
+  assert.match(runtime.human, /Step 1 PR review: 1 Task\n  Reading only: the Project has no run environment turned on, so the agent only reads and runs no tests or other commands\./);
+  assert.match(runtime.human, /Answered by reading only: the Project had no run environment turned on, so no tests or other commands ran\./);
+  assert.equal(runtime.human.match(/Reading only:/g).length, 1);
+  const status = await runTeams(fakeClient(statusResponses(responses)), parseTeamsArgs("teams-status", ["--project", PROJECT]), noFile);
+  assert.match(status.human, /\[ok\] Reading only: PR review: the Project has no run environment turned on, so the agent only reads/);
+  assert.match(status.human, /\[ok\] Playbook runtime: 1 Task walking/);
+});
+
 test("playbook show and apply carry a step's actions", async () => {
   const [review, merged] = EXAMPLE_PLAYBOOK.milestones;
   const acting = {

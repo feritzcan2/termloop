@@ -26,6 +26,7 @@ pub(super) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
         steward_wake: None,
         exit_taken: None,
         commands: None,
+        reading_only: false,
         team_agent_id: None,
     }
 }
