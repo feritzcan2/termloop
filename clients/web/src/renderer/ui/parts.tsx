@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import type { Attention, CurrentVerdict, GateKind, PullRequestView, StepState } from "../model/change-model.js";
 import type { ChangeFixView } from "../model/fixer-model.js";
 import { formatElapsed, formatTimestamp, isAging } from "../model/duration.js";
-import { GateIcon, Glyph, StatusIcon } from "./icons.js";
+import type { NextActor } from "../model/next-actor.js";
+import { GateIcon, Glyph, StatusIcon, type GlyphName } from "./icons.js";
+import { PanelToggle } from "./Shell.js";
 
 const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   passed: "Passed",
@@ -33,7 +35,7 @@ export function verdictLabel(verdict: CurrentVerdict): string {
   return VERDICT_LABELS[verdict];
 }
 
-/** A status chip: a ring glyph that carries the colour, and a text label. */
+/** A status: a ring glyph that carries the colour, and a word. */
 export function VerdictBadge(props: { verdict: CurrentVerdict; bare?: boolean }) {
   return <span className={`status-chip status-${props.verdict}${props.bare ? " bare" : ""}`} title={props.bare ? VERDICT_LABELS[props.verdict] : undefined}>
     <StatusIcon tone={props.verdict} />
@@ -67,11 +69,14 @@ export function Elapsed(props: { since: number; now: number; prefix?: string }) 
 }
 
 /** A pull request reference: a link only when the URL passed the https check,
-    plain text otherwise. Opens in a new tab without an opener. */
-export function PullRequestRef(props: { pullRequest: PullRequestView }) {
+    plain text otherwise. Opens in a new tab without an opener. `short` shows
+    only the number; its repository stays in the name and on hover. */
+export function PullRequestRef(props: { pullRequest: PullRequestView; short?: boolean }) {
   const { ref, url } = props.pullRequest;
-  if (!url) return <span className="pr-ref" title="Link withheld: not an https URL">{ref}</span>;
-  return <a className="pr-ref" href={url} target="_blank" rel="noopener noreferrer nofollow">{ref}</a>;
+  const number = props.short ? /#\d+$/.exec(ref) : null;
+  const shown = number ? <><span className="visually-hidden">{ref.slice(0, number.index)}</span>{number[0]}</> : ref;
+  if (!url) return <span className="pr-ref" title={`${number ? `${ref}. ` : ""}Link withheld: not an https URL`}>{shown}</span>;
+  return <a className="pr-ref" href={url} title={number ? ref : undefined} target="_blank" rel="noopener noreferrer nofollow">{shown}</a>;
 }
 
 export function AttentionNote(props: { attention: Attention }) {
@@ -79,6 +84,17 @@ export function AttentionNote(props: { attention: Attention }) {
     <span className="attention-mark" aria-hidden="true"><Glyph name="attention" /></span>
     <span><span className="visually-hidden">Needs a person: </span>{props.attention.label}</span>
   </p>;
+}
+
+const ACTOR_GLYPHS: Record<NextActor["kind"], GlyphName> = { person: "person", agent: "agent", branch: "branch", server: "tick" };
+
+/** Who a change waits for, in one cell of a list. */
+export function NextActorCell(props: { actor: NextActor | null }) {
+  const { actor } = props;
+  if (!actor) return <span className="next-actor" />;
+  return <span className={`next-actor ${actor.kind}`} title={actor.label}>
+    <Glyph name={ACTOR_GLYPHS[actor.kind]} /><span>{actor.kind === "person" ? <span className="visually-hidden">Needs a person: </span> : null}{actor.label}</span>
+  </span>;
 }
 
 /** Says in a list that an agent fixed, or is fixing, the pull request. */
@@ -107,6 +123,7 @@ export type Crumb = Readonly<{ label: string; href?: string }>;
 export function PageHead(props: { crumbs: readonly Crumb[]; children?: ReactNode }) {
   const last = props.crumbs.length - 1;
   return <header className="page-head">
+    <PanelToggle />
     <nav className="crumbs" aria-label="Breadcrumb">
       <ol>
         {props.crumbs.map((crumb, index) => <li key={`${index}:${crumb.label}`}>

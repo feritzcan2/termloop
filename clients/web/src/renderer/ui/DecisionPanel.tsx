@@ -81,7 +81,7 @@ export function DecisionPanel(props: { change: ChangeView; controls: DecisionCon
 
   return <section className="detail-section decide" aria-labelledby={headingId}>
     <h3 id={headingId} className="section-title">Decide by hand</h3>
-    <p className="quiet decide-intro">Your decision is recorded with your name and reason, and everyone who can see this change sees it.{controls.connected ? "" : " Not connected to the server right now."}</p>
+    <p className="quiet decide-intro">Recorded with your name and reason, for everyone who can see this change.{controls.connected ? "" : " Not connected to the server right now."}</p>
     <div className="decide-actions">
       {choices.pass ? <button type="button" className="button" disabled={disabled} onClick={(event) => open("pass", event.currentTarget)}>
         Pass this step…
@@ -188,7 +188,7 @@ export function DecisionDialog(props: {
       aria-describedby={`${countId}${error ? ` ${errorId}` : ""}`}
       onChange={(event) => setReason(event.target.value)}
     />
-    <p id={countId} className={`field-hint${bytes > DECISION_REASON_MAX_BYTES ? " over" : ""}`}>{bytes} / {DECISION_REASON_MAX_BYTES} bytes. Enter adds a line; only the button below sends.</p>
+    <p id={countId} className={`field-hint${bytes > DECISION_REASON_MAX_BYTES ? " over" : ""}`}>{bytes} / {DECISION_REASON_MAX_BYTES} bytes. Enter adds a line.</p>
     {error ? <p id={errorId} className="access-error" role="alert">{error}</p> : null}
     <div className="decide-buttons">
       <button type="button" className={`button ${plan.tone}`} disabled={busy || stale || !props.connected} aria-busy={busy || undefined} onClick={confirm}>

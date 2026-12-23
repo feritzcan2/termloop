@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { AgentWorkPort } from "../state/agent-work.js";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
@@ -49,6 +49,16 @@ function currentHash(): string {
 export function useRoute(): Route {
   const hash = useSyncExternalStore(subscribeHash, currentHash, () => "");
   return parseRoute(hash);
+}
+
+/** Whether a media query matches now. */
+export function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback((listener: () => void) => {
+    const list = window.matchMedia?.(query);
+    list?.addEventListener("change", listener);
+    return () => list?.removeEventListener("change", listener);
+  }, [query]);
+  return useSyncExternalStore(subscribe, () => window.matchMedia?.(query).matches ?? false, () => false);
 }
 
 /** The dashboard clock, ticking often enough for minute-resolution ages. */

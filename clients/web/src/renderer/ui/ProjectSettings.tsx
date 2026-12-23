@@ -36,8 +36,8 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
       { label: name, href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
       { label: "Settings" },
     ]} />
-    <div className="page-body project-settings">
-      <div className="view-title team-title"><h2>Settings</h2></div>
+    <div className="settings-page">
+      <h2 className="visually-hidden">Settings</h2>
       <section className="detail-section">
         <h3 className="section-title">Pull requests</h3>
         {sources.length === 0

@@ -1,10 +1,11 @@
 import type { TaskSourceFailureReason } from "@termloop/contract/current";
-import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, UNPLACED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
+import { DONE_COLUMN_ID, STOPPED_COLUMN_ID, type BoardColumn, type ProjectBoard, type SourceView } from "../model/board-model.js";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
+import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
-import { AttentionNote, Elapsed, FixChip, GateBadge, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
+import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
 export type BoardLayout = "board" | "list";
 
@@ -24,35 +25,29 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
   return <div className="board-view">
     <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
       <SourceStatus sources={board.sources} now={now} />
-      <a className="button" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
-      <a className="button" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
+      <a className="button quiet" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
+      <a className="button quiet" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
     </PageHead>
-    <div className="view-bar">
-      <div className="view-title">
-        <h2>{board.name}</h2>
-        <p className="pipeline-name">
-          {board.pipelineName ?? "No Playbook"} · {board.changeCount} open {board.changeCount === 1 ? "change" : "changes"}
-        </p>
-      </div>
-      {hasChanges ? <div className="view-tools">
-        <a className={`filter-chip${attentionOnly ? " on" : ""}`} href={href({ attentionOnly: !attentionOnly })}>
-          <Glyph name="attention" />
-          {attentionOnly ? "Showing only changes that need a person · show all" : "Show only changes that need a person"}
-          <span className={`chip-count${board.attentionCount ? " hot" : ""}`}>{board.attentionCount}</span>
+    <h2 className="visually-hidden">{board.name}</h2>
+    {hasChanges ? <div className="view-bar">
+      <nav className="segmented" aria-label="Layout">
+        <a href={href({ layout: "board" })} aria-current={layout === "board" ? "true" : undefined}><Glyph name="board" />Board</a>
+        <a href={href({ layout: "list" })} aria-current={layout === "list" ? "true" : undefined}><Glyph name="list" />List</a>
+      </nav>
+      <div className="view-tools">
+        <span className="view-count">{board.changeCount} open</span>
+        <a className={`filter-chip${attentionOnly ? " on" : ""}`} href={href({ attentionOnly: !attentionOnly })} aria-label={attentionOnly ? "Showing only changes that need a person. Show all" : `Show only the ${board.attentionCount} changes that need a person`}>
+          <Glyph name="person" />Needs a person <span className="chip-count">{board.attentionCount}</span>
         </a>
-        <nav className="segmented" aria-label="Layout">
-          <a href={href({ layout: "board" })} aria-current={layout === "board" ? "true" : undefined}><Glyph name="board" />Board</a>
-          <a href={href({ layout: "list" })} aria-current={layout === "list" ? "true" : undefined}><Glyph name="list" />List</a>
-        </nav>
-      </div> : null}
-    </div>
+      </div>
+    </div> : null}
     {board.pipelineName === null
       ? <div className="page-body"><StatePanel title="This Project has no Playbook">
-        <p>Changes appear in columns once the Project has a Playbook with steps.</p>
+        <p>Its changes appear here once it has one.</p>
       </StatePanel></div>
       : board.changeCount === 0
         ? <div className="page-body"><StatePanel title="No open changes">
-          <p>Pull requests opened against {board.sources.flatMap((source) => source.trackedBranches).join(", ") || "a tracked branch"} become changes here automatically.</p>
+          <p>Pull requests opened against {board.sources.flatMap((source) => source.trackedBranches).join(", ") || "a tracked branch"} appear here.</p>
         </StatePanel></div>
         : layout === "list"
           ? <ChangeList board={board} attentionOnly={attentionOnly} now={now} />
@@ -73,22 +68,23 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
 function ColumnHead(props: { column: BoardColumn }) {
   const { column } = props;
   return <header className="column-head">
-    <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === STOPPED_COLUMN_ID ? "stopped" : column.id === UNPLACED_COLUMN_ID ? "pending" : "waiting"} />
+    {column.gate
+      ? <GateBadge gate={column.gate} compact />
+      : <StatusIcon tone={column.id === DONE_COLUMN_ID ? "done" : column.id === STOPPED_COLUMN_ID ? "stopped" : "pending"} />}
     <h3 id={`col-${column.id}`} title={column.title}>{column.title}</h3>
     <span className="column-count">{column.changes.length}</span>
-    {column.attentionCount ? <span className="hot-count" title={`${column.attentionCount} need a person`}>{column.attentionCount}<span className="visually-hidden"> need a person</span></span> : null}
-    {column.gate ? <GateBadge gate={column.gate} compact /> : null}
+    {column.attentionCount ? <span className="status-dot" title={`${column.attentionCount} need a person`}><span className="visually-hidden">{column.attentionCount} need a person</span></span> : null}
   </header>;
 }
 
 export function ChangeCard(props: { change: ChangeView; now: number }) {
   const { change, now } = props;
   const pr = change.pullRequest;
-  return <article className={`card${change.attention ? " needs-person" : ""}`} aria-label={change.title}>
+  return <article className="card" aria-label={change.title}>
     <div className="card-top">
-      <span className="card-id">{pr ? <PullRequestRef pullRequest={pr} /> : "No pull request"}</span>
+      <span className="card-id">{pr ? <PullRequestRef pullRequest={pr} short /> : "No pull request"}</span>
       {pr?.draft ? <span className="draft-tag">Draft</span> : null}
-      <Elapsed since={change.sinceEpochMs} now={now} prefix={change.verdict === "done" ? "done " : "for "} />
+      <Elapsed since={change.sinceEpochMs} now={now} />
     </div>
     <h4 className="card-title">
       <a className="stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>
@@ -97,11 +93,10 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
     <div className="card-chips">
       <VerdictBadge verdict={change.verdict} />
       {change.fix ? <FixChip fix={change.fix} /> : null}
-      {pr ? <span className="chip mono" title={pr.headBranch}><Glyph name="branch" /><span className="chip-text"><span className="visually-hidden">Head branch </span>{pr.headBranch}</span></span> : null}
     </div>
     <div className="card-foot">
-      <span className="author"><Glyph name="person" /><span className="visually-hidden">Author </span>{pr?.authorLogin ? `@${pr.authorLogin}` : "unknown author"}</span>
-      {change.headCommit ? <span className="mono commit"><Glyph name="commit" /><span className="visually-hidden">{change.headCommitReported ? "Head commit " : "Last reviewed commit "}</span>{change.headCommit}</span> : null}
+      {pr ? <span className="mono" title={pr.headBranch}><span className="visually-hidden">Head branch </span>{pr.headBranch}</span> : null}
+      <span className="author"><span className="visually-hidden">Author </span>{pr?.authorLogin ? `@${pr.authorLogin}` : "unknown author"}</span>
     </div>
     {change.verdictOnOlderCommit ? <p className="stale-note">Verdict was given for an older commit</p> : null}
   </article>;
@@ -125,22 +120,29 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
   </div>;
 }
 
-/** One change as a dense list row; the title link covers the whole row. */
+/** One change as a row of an aligned list; the title link covers the whole
+    row. With `showProject` the list mixes Projects, so the row names its
+    Project and step instead of its branch and author. */
 export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean }) {
   const { change, now } = props;
   const pr = change.pullRequest;
-  return <div className={`row${change.attention ? " needs-person" : ""}`}>
+  return <div className={`row change-row${props.showProject ? " with-project" : ""}`}>
     <VerdictBadge verdict={change.verdict} bare />
-    <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} /> : "—"}</span>
-    <a className="row-title stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>
-    {change.attention ? <span className={`attention-chip attention-${change.attention.kind}`}><Glyph name="attention" /><span className="visually-hidden">Needs a person: </span>{change.attention.label}</span> : null}
-    {change.fix ? <FixChip fix={change.fix} /> : null}
-    <span className="row-meta">
-      {props.showProject ? <span className="chip"><Glyph name="project" />{change.projectName}</span> : null}
-      {pr && !props.showProject ? <span className="chip mono row-branch" title={pr.headBranch}><Glyph name="branch" /><span className="chip-text">{pr.headBranch}</span></span> : null}
-      <span className="row-author">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
-      <Elapsed since={change.sinceEpochMs} now={now} />
+    <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} short /> : <span title="No pull request">—</span>}</span>
+    <span className="row-main">
+      <a className="row-title stretched" href={routeHref({ view: "change", projectId: change.projectId, taskId: change.taskId })}>{change.title}</a>
+      {pr?.draft ? <span className="draft-tag">Draft</span> : null}
+      {change.fix ? <FixChip fix={change.fix} /> : null}
     </span>
+    {props.showProject
+      ? <span className="row-fact row-minor row-step" title={change.positionTitle}>{change.positionTitle}</span>
+      : <>
+        <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>
+        <span className="row-fact row-minor">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
+      </>}
+    <NextActorCell actor={nextActor(change)} />
+    {props.showProject ? <span className="row-fact row-project">{change.projectName}</span> : null}
+    <Elapsed since={change.sinceEpochMs} now={now} />
   </div>;
 }
 
@@ -160,7 +162,7 @@ function SourceStatus(props: { sources: readonly SourceView[]; now: number }) {
   if (props.sources.length === 0) return <span className="source-status warn"><Glyph name="pullRequest" />No pull-request source</span>;
   if (troubled.length === 0) {
     const latest = Math.max(...props.sources.map((source) => source.lastSuccessfulAtEpochMs ?? 0));
-    return <span className="source-status"><Glyph name="pullRequest" />Pull requests synced{latest ? ` ${formatAgo(latest, props.now)}` : ""}</span>;
+    return <span className="source-status">Synced{latest ? ` ${formatAgo(latest, props.now)}` : ""}</span>;
   }
   const first = troubled[0];
   return <span className="source-status warn" role="note">

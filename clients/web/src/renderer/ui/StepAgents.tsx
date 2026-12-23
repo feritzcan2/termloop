@@ -35,9 +35,7 @@ export function StepAgentsSection(props: {
   return <section className="detail-section">
     <h3 className="section-title">Steps and agents</h3>
     {!playbook?.milestones.length ? <p className="quiet">This Project has no Playbook steps yet.</p> : <>
-      <p className="field-hint">The deciding agent checks a change at its step and says whether it passes.</p>
-      <p className="field-hint">The fixer runs when the deciding agent blocks a change: it pushes a commit as the server's GitHub App, and that fix is judged again.</p>
-      <p className="field-hint">A fixer needs the server's <a href={routeHref({ view: "github" })}>GitHub App</a> with write access to contents, and a <RunEnvironmentLink /> that is turned on.</p>
+      <p className="field-hint">When the deciding agent blocks a change, the fixer pushes a commit as the server's GitHub App, and that fix is judged again. It needs the <a href={routeHref({ view: "github" })}>GitHub App</a> with write access to contents, and the <RunEnvironmentLink /> turned on.</p>
       {edit && agents
         ? <StepAgentsForm projectId={projectId} playbook={playbook} agents={agents} port={edit.port} connected={edit.connected} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={props.environmentSaves} />
         : <>

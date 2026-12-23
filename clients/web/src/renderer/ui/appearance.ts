@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 
 export type AppearancePreference = "system" | "light" | "dark";
 
+export const APPEARANCES: readonly Readonly<{ id: AppearancePreference; label: string }>[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+];
+
 const STORAGE_KEY = "termloop-teams.appearance";
 
 function readPreference(): AppearancePreference {
@@ -23,7 +29,7 @@ function apply(preference: AppearancePreference): void {
 
 /** Light/dark follows the system unless the viewer picks one; the choice
     stays in this browser only. */
-export function useAppearance(): [AppearancePreference, () => void] {
+export function useAppearance(): [AppearancePreference, (next: AppearancePreference) => void] {
   const [preference, setPreference] = useState<AppearancePreference>(readPreference);
   useEffect(() => {
     apply(preference);
@@ -33,17 +39,14 @@ export function useAppearance(): [AppearancePreference, () => void] {
     query.addEventListener("change", listener);
     return () => query.removeEventListener("change", listener);
   }, [preference]);
-  const cycle = useCallback(() => {
-    setPreference((current) => {
-      const next: AppearancePreference = current === "system" ? "light" : current === "light" ? "dark" : "system";
-      try {
-        if (next === "system") window.localStorage.removeItem(STORAGE_KEY);
-        else window.localStorage.setItem(STORAGE_KEY, next);
-      } catch {
-        // Storage can be unavailable (private mode); the choice then lasts the visit.
-      }
-      return next;
-    });
+  const choose = useCallback((next: AppearancePreference) => {
+    setPreference(next);
+    try {
+      if (next === "system") window.localStorage.removeItem(STORAGE_KEY);
+      else window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Storage can be unavailable (private mode); the choice then lasts the visit.
+    }
   }, []);
-  return [preference, cycle];
+  return [preference, choose];
 }

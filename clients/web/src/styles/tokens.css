@@ -1,102 +1,120 @@
-/* Dashboard design tokens. A calm, neutral workspace look: a recessed app
-   shell around one raised page, cool-gray neutrals, hairline borders, a
-   compact type scale and colour used only for status. Dark is the default;
-   `[data-appearance="light"]` overrides. Text pairs are chosen for WCAG AA
-   contrast on the surfaces they sit on. */
+/* Dashboard design tokens. One neutral scale carries the whole interface:
+   surfaces step in lightness and are separated by hairlines, never by
+   shadows or tints. Colour means something: the accent marks the one primary
+   action and focus, the status colours an answer. Dark leads;
+   `[data-appearance="light"]` overrides. Text pairs meet WCAG AA on every
+   surface they sit on, the selected row included. 1rem is 14px. */
 :root {
   color-scheme: dark;
   --font-ui: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
 
-  /* Type scale (1rem = body). */
-  --text-micro: .786rem;   /* counters, badges */
-  --text-caption: .857rem; /* chips, identifiers, timestamps */
-  --text-label: .929rem;   /* property rows, metadata, nav */
-  --text-body: 1rem;
-  --text-title: 1.5rem;
+  /* Type: 11, 12, 13, 13, 14 and 18px, in two weights. */
+  --text-micro: .7857rem;
+  --text-caption: .8571rem;
+  --text-label: .9286rem;
+  --text-body: .9286rem;
+  --text-heading: 1rem;
+  --text-title: 1.2857rem;
+  --weight-medium: 500;
+  --weight-strong: 600;
 
-  /* Radius ladder. */
-  --radius: .5rem;
-  --radius-xs: .1875rem;
-  --radius-sm: .25rem;
-  --radius-md: .375rem;
-  --radius-lg: .5rem;
-  --radius-xl: .75rem;
+  /* Rhythm: every row is 34px, every control 28px (24px inside a row). */
+  --row-height: 2.4286rem;
+  --control-height: 2rem;
+  --control-height-small: 1.7143rem;
+  --bar-height: 3.1429rem;
+  --rail-width: 4.4286rem;
+  --panel-width: 17.5rem;
+  --space-1: .2857rem;
+  --space-2: .5714rem;
+  --space-3: .8571rem;
+  --space-4: 1.1429rem;
+  --space-5: 1.7143rem;
+  --space-6: 2.2857rem;
+  /* Left and right edge of everything on a page. */
+  --page-gutter: 1.4286rem;
+
+  /* Radius. */
+  --radius: .4286rem;
+  --radius-xs: .1429rem;
+  --radius-sm: .2143rem;
+  --radius-md: .3571rem;
+  --radius-lg: .4286rem;
+  --radius-xl: .5714rem;
   --radius-full: 999px;
 
-  /* Surfaces. */
-  --app-shell: #101012;
-  --page-canvas: #161619;
-  --surface: #1d1d21;
-  --surface-hover: #26262b;
-  --surface-selected: #2c2c32;
-  --muted: #232328;
-  --surface-border: rgba(255, 255, 255, .09);
-  --border: rgba(255, 255, 255, .065);
-  --border-strong: rgba(255, 255, 255, .14);
-  --surface-shadow: 0 1px 2px rgba(0, 0, 0, .28);
-  --page-shadow: 0 1px 3px rgba(0, 0, 0, .3);
-  --menu-shadow: 0 10px 30px rgba(0, 0, 0, .5);
+  /* Surfaces, from the rail up. */
+  --app-shell: #0b0b0c;
+  --panel: #111112;
+  --page-canvas: #111112;
+  --surface: #161617;
+  --surface-hover: #1b1b1d;
+  --surface-selected: #28282a;
+  --muted: #1d1d1f;
+  --border: #222224;
+  --surface-border: #28282b;
+  --border-strong: #3a3a3e;
+  --surface-shadow: none;
+  --page-shadow: none;
+  --menu-shadow: 0 .6rem 1.8rem rgba(0, 0, 0, .55);
 
   /* Text. */
-  --foreground: #f4f4f5;
-  --muted-foreground: #a3a3ad;
-  --faint-foreground: #9696a0;
-  --link: #8fb8ff;
+  --foreground: #ededee;
+  --muted-foreground: #a2a2a8;
+  --faint-foreground: #8d8d94;
+  --link: #9db9ee;
 
   /* Roles. */
-  --brand: #5b8def;
+  --brand: #3f6fd8;
   --brand-foreground: #ffffff;
-  --status-pending: #8c8c96;
-  --status-waiting: #e3b341;
-  --status-evaluating: #6e9bf5;
-  --status-passed: #4fb874;
-  --status-blocked: #f0716b;
-  --status-done: #8b8ff0;
-  /* An agent's own quiet accent: violet, so never read as selected or as an
-     answer. */
-  --agent-wash: color-mix(in srgb, var(--status-done) 9%, var(--surface));
-  --agent-wash-strong: color-mix(in srgb, var(--status-done) 15%, var(--surface));
-  --agent-chip: color-mix(in srgb, var(--status-done) 26%, var(--surface));
-  --agent-border: color-mix(in srgb, var(--status-done) 42%, var(--surface));
-  --agent-text: color-mix(in srgb, var(--status-done) 55%, var(--foreground));
-  --danger-text: #ff8f88;
-  --danger-wash: rgba(240, 113, 107, .13);
-  --warning-text: #e8c06a;
-  --warning-wash: rgba(227, 179, 65, .12);
-  --focus: #8fb8ff;
+  --focus: #7ea4f0;
+  --status-pending: #7c7c83;
+  --status-waiting: #c9a052;
+  --status-evaluating: #7b9ddd;
+  --status-passed: #62a66f;
+  --status-blocked: #dd7269;
+  --status-done: #62a66f;
+  --danger-text: #e88d85;
+  --warning-text: #d3ae66;
+  /* Notices are neutral; their dot carries the colour. */
+  --danger-wash: var(--surface);
+  --warning-wash: var(--surface);
+  /* An agent is told apart by its mark, not by a tint. */
+  --agent-wash: var(--surface);
+  --agent-wash-strong: var(--surface-hover);
+  --agent-chip: var(--surface-selected);
+  --agent-border: var(--border-strong);
+  --agent-text: var(--foreground);
 }
 
 :root[data-appearance="light"] {
   color-scheme: light;
-  --app-shell: #f3f3f5;
-  --page-canvas: #fcfcfd;
-  --surface: #ffffff;
-  --surface-hover: #f4f4f6;
-  --surface-selected: #ececef;
-  --muted: #f1f1f3;
-  --surface-border: #e4e4e8;
-  --border: #ececef;
-  --border-strong: #d6d6dc;
-  --surface-shadow: 0 1px 2px rgba(15, 23, 42, .045), 0 1px 1px rgba(15, 23, 42, .03);
-  --page-shadow: 0 1px 2px rgba(15, 23, 42, .05);
-  --menu-shadow: 0 10px 30px rgba(15, 23, 42, .14);
+  --app-shell: #efeff1;
+  --panel: #f8f8f9;
+  --page-canvas: #ffffff;
+  --surface: #fafafa;
+  --surface-hover: #f4f4f5;
+  --surface-selected: #e7e7ea;
+  --muted: #f0f0f2;
+  --border: #e9e9ec;
+  --surface-border: #e2e2e6;
+  --border-strong: #cdcdd3;
+  --menu-shadow: 0 .6rem 1.8rem rgba(20, 20, 30, .14);
 
-  --foreground: #18181b;
-  --muted-foreground: #63636e;
-  --faint-foreground: #676772;
-  --link: #2459c4;
+  --foreground: #1a1a1c;
+  --muted-foreground: #5c5c64;
+  --faint-foreground: #66666e;
+  --link: #2f58ac;
 
-  --brand: #2f6be0;
-  --status-pending: #8a8a95;
-  --status-waiting: #d29a12;
-  --status-evaluating: #2f6be0;
-  --status-passed: #22914d;
-  --status-blocked: #dc3b34;
-  --status-done: #5e5ce6;
-  --danger-text: #b42620;
-  --danger-wash: rgba(220, 59, 52, .08);
-  --warning-text: #8a5b00;
-  --warning-wash: rgba(210, 154, 18, .1);
-  --focus: #2f6be0;
+  --brand: #2f5fc9;
+  --focus: #2f5fc9;
+  --status-pending: #8b8b93;
+  --status-waiting: #a8791a;
+  --status-evaluating: #3d69c4;
+  --status-passed: #2f8049;
+  --status-blocked: #c2443b;
+  --status-done: #2f8049;
+  --danger-text: #ab332b;
+  --warning-text: #825c0c;
 }

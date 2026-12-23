@@ -1,0 +1,70 @@
+/* One change: its path and record on the left, its facts on the right. */
+.detail { display: flex; flex-direction: column; min-height: 100%; }
+.detail-layout { flex: 1; display: grid; grid-template: "head properties" auto "main properties" 1fr / minmax(0, 1fr) 20rem; min-height: 0; }
+.detail-head, .detail-main { min-width: 0; max-width: 58rem; width: 100%; }
+.detail-main { grid-area: main; padding: 0 var(--page-gutter) 3rem; }
+.detail-head { grid-area: head; display: grid; gap: .8571rem; padding: var(--space-5) var(--page-gutter); }
+.detail-head h2 { font-size: var(--text-title); font-weight: var(--weight-strong); line-height: 1.35; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.detail-sub { color: var(--muted-foreground); overflow-wrap: anywhere; }
+
+.properties { grid-area: properties; border-left: 1px solid var(--border); padding: var(--space-5) 1.4286rem; min-width: 0; }
+.properties-title { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--faint-foreground); margin-bottom: .4286rem; }
+.properties dl { margin: 0; display: grid; }
+.properties dl > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); align-items: start; gap: .5714rem; min-height: var(--row-height); padding: .4643rem 0; }
+.properties dt { color: var(--muted-foreground); }
+.properties dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.properties dd :is(a, .pr-ref) { color: var(--foreground); }
+.properties dd a { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; }
+.properties dd a:hover { text-decoration-color: currentColor; }
+.properties dd .status-chip { white-space: normal; align-items: flex-start; }
+.properties dd .status-icon { margin-top: .2143rem; }
+
+.path { list-style: none; margin: 0; padding: 0; display: grid; }
+.path-step { position: relative; display: grid; grid-template-columns: 1.4286rem minmax(0, 1fr); gap: .8571rem; padding-bottom: 1.4286rem; }
+.path-step:last-child { padding-bottom: 0; }
+.path-step:not(:last-child)::before { content: ""; position: absolute; left: calc(.7143rem - .5px); top: 1.5714rem; bottom: .1429rem; width: 1px; background: var(--border-strong); }
+.path-marker { display: grid; place-items: center; width: 1.4286rem; height: 1.4286rem; }
+.path-marker .status-icon { width: 1.1429rem; height: 1.1429rem; }
+.path-body { display: grid; gap: .5rem; min-width: 0; }
+.path-head { display: flex; flex-wrap: wrap; align-items: center; gap: .1429rem .8571rem; min-height: 1.4286rem; }
+.path-head h4 { font-size: var(--text-label); font-weight: var(--weight-strong); overflow-wrap: anywhere; }
+.path-index { color: var(--faint-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
+.state-notReached :is(h4, .kind-badge) { color: var(--muted-foreground); }
+.state-notReached h4 { font-weight: 400; }
+/* The rail's marker already shows the icon beside the word. */
+.path-head > .status-chip { font-size: var(--text-caption); color: var(--muted-foreground); }
+.path-head > .status-chip svg { display: none; }
+.path-head > .kind-badge { font-weight: 400; font-size: var(--text-caption); }
+.detail .path-head .kind-mark { width: 1rem; height: 1rem; background: none; border-radius: 0; color: inherit; }
+.current-tag { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--foreground); }
+.state-blocked > .path-body .current-tag { color: var(--danger-text); }
+.path-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .2143rem 1.1429rem; }
+.path-facts div { display: contents; }
+.path-facts dt { color: var(--muted-foreground); }
+.path-facts dd { margin: 0; overflow-wrap: anywhere; }
+.evidence { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; padding: .5714rem .8571rem; background: var(--surface); border-radius: var(--radius-lg); }
+.step-fix { display: grid; gap: .4286rem; padding: .7143rem .8571rem; overflow-wrap: anywhere; border: 1px solid var(--surface-border); border-radius: var(--radius-lg); }
+.step-fix-title { display: flex; align-items: center; gap: .4286rem; }
+.removed-step-fixes { display: grid; gap: .5714rem; margin-top: 1rem; }
+.detail .route-note { gap: .1429rem; margin-bottom: 1.1429rem; }
+
+.detail .stopped-note { display: grid; gap: .2857rem; padding: .7143rem .8571rem; }
+.detail .stopped-note .evidence { padding: 0; background: none; color: var(--muted-foreground); }
+.manual-move { display: grid; gap: .2143rem; margin-bottom: 1.1429rem; }
+.attribution { overflow-wrap: anywhere; }
+.attribution-reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* "Where this change is": the same rail, one stop per branch. */
+.trail .path-step { padding-bottom: 1rem; }
+.trail .path-marker svg { width: 1.0714rem; height: 1.0714rem; color: var(--muted-foreground); }
+.trail .path-step.furthest .path-marker svg { color: var(--status-passed); }
+.trail .path-head h4 { font-family: var(--font-mono); font-size: .92em; }
+.carrier { color: var(--muted-foreground); }
+.trail-note { margin-top: .5rem; }
+
+@media (max-width: 1100px) {
+  .detail-layout { grid-template: "head" auto "properties" auto "main" 1fr / minmax(0, 1fr); }
+  .properties { border-left: 0; border-top: 1px solid var(--border); padding: .8571rem var(--page-gutter); }
+  .properties dl { grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); column-gap: 2rem; }
+  .properties dl > div { padding: .2857rem 0; min-height: 0; }
+}
