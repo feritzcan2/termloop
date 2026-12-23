@@ -5,7 +5,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
-use termloop_domain::{ChangePullRequestMatch, ChangePullRequestState, TaskChangePullRequest};
+use termloop_domain::{
+    ChangeProof, ChangePullRequestMatch, ChangePullRequestState, TaskChangePullRequest,
+};
 use termloop_gitio::{GitRunner, test_support};
 use termloop_providers::{
     ChangeCommit, ChangeDiffOf, ChangePullRequestFacts, CommitComparison, FollowedPullRequestState,
@@ -43,6 +45,8 @@ struct Hosted {
     failure: Cell<Option<ProviderFailure>>,
     facts_requests: Cell<usize>,
     diffs: Cell<usize>,
+    no_diffs: Cell<bool>,
+    no_whole_diffs: Cell<bool>,
     compares: Cell<usize>,
 }
 
@@ -62,6 +66,8 @@ impl Hosted {
             failure: Cell::new(None),
             facts_requests: Cell::new(0),
             diffs: Cell::new(0),
+            no_diffs: Cell::new(false),
+            no_whole_diffs: Cell::new(false),
             compares: Cell::new(0),
         };
         hosted.write("pay.txt", &lines(&[]));
@@ -385,6 +391,11 @@ impl ChangePullRequestHost for Hosted {
         if let Some(failure) = self.failure.get() {
             return Err(failure);
         }
+        if self.no_diffs.get()
+            || (self.no_whole_diffs.get() && matches!(of, ChangeDiffOf::PullRequest(_)))
+        {
+            return Ok(None);
+        }
         let diff = match of {
             ChangeDiffOf::PullRequest(number) => {
                 let start = self.pull_requests.borrow()[number].start.clone();
@@ -454,8 +465,8 @@ fn a_cherry_pick_trailer_is_followed_through_every_kind_of_merge() {
         );
         assert_eq!(record.state, ChangePullRequestState::Open);
         assert_eq!(record.matched_first_head_oid, hosted.head(1));
-        // A trailer needs no diff.
-        assert_eq!(hosted.diffs.get(), 0, "{how}");
+        // Identical code, which costs diffs but no agent.
+        assert!(hosted.diffs.get() > 0, "{how}");
     }
 }
 
@@ -497,7 +508,7 @@ fn the_same_code_is_recognised_without_a_trailer_or_a_ticket() {
 }
 
 #[test]
-fn a_cherry_pick_with_a_conflict_is_only_a_candidate_unless_a_trailer_names_the_change() {
+fn a_cherry_pick_with_a_resolved_conflict_is_never_proven_by_its_trailer() {
     for trailer in [false, true] {
         let hosted = Hosted::new();
         hosted.open(1, "development", "feature/pay-79", "Round amounts", |git| {
@@ -510,11 +521,16 @@ fn a_cherry_pick_with_a_conflict_is_only_a_candidate_unless_a_trailer_names_the_
             git.pick_resolving(&commit, trailer, &[(4, "older"), (5, "other rounded")]);
         });
         let expected = if trailer {
-            (ChangePullRequestMatch::Trailer, true)
+            ChangePullRequestMatch::Trailer
         } else {
-            (ChangePullRequestMatch::Ticket, false)
+            ChangePullRequestMatch::Ticket
         };
-        assert_eq!(proves(&hosted.only_match(1)), expected);
+        let record = hosted.only_match(1);
+        assert_eq!(proves(&record), (expected, false));
+        assert_eq!(
+            record.proof(Some(&hosted.head(1))),
+            ChangeProof::NeedsComparison
+        );
     }
 }
 
@@ -562,6 +578,108 @@ fn one_pull_request_may_bring_the_changes_of_several_tasks() {
     assert_eq!(
         joined,
         BTreeSet::from([("one", 3, whole), ("two", 3, whole)])
+    );
+}
+
+#[test]
+fn one_changed_pick_among_several_changes_leaves_them_all_to_the_comparison() {
+    let hosted = Hosted::new();
+    hosted.open(1, "development", "pay-79", "Amounts", |git| {
+        git.commit("pay.txt", &[(5, "rounded")], "Round amounts");
+    });
+    hosted.open(2, "development", "tax-3", "Taxes", |git| {
+        git.commit("tax.txt", &[(7, "taxed")], "Round taxes");
+    });
+    let (one, two) = (hosted.head(1), hosted.head(2));
+    hosted.git(&["checkout", "master"]);
+    hosted.commit("pay.txt", &[(5, "other")], "Only on master");
+    hosted.open(3, "master", "both", "Both", |git| {
+        git.pick(&[&two], true);
+        git.pick_resolving(&one, true, &[(5, "other rounded")]);
+    });
+    let observation = hosted.observe(&hosted.plan(&[("one", 1), ("two", 2)]));
+    assert_eq!(observation.pull_requests.len(), 2);
+    for record in &observation.pull_requests {
+        assert_eq!(proves(record), (ChangePullRequestMatch::Trailer, false));
+    }
+}
+
+#[test]
+fn several_commits_picked_into_one_are_the_same_code() {
+    for resolved in [false, true] {
+        let hosted = Hosted::new();
+        two_commit_change(&hosted);
+        let commits = hosted.commits(1);
+        let message = format!(
+            "Both at once\n\n(cherry picked from commit {})\n(cherry picked from commit {})",
+            commits[0], commits[1]
+        );
+        hosted.open(2, "master", "to-master", "Bring it over", |git| {
+            git.git(&["cherry-pick", "-n", &commits[0], &commits[1]]);
+            if resolved {
+                git.write("tax.txt", &lines(&[]));
+                git.git(&["add", "."]);
+            }
+            git.git(&["commit", "-m", &message]);
+        });
+        // Its trailers name both, whether or not both are in it.
+        assert_eq!(
+            proves(&hosted.only_match(1)),
+            (ChangePullRequestMatch::Trailer, !resolved)
+        );
+    }
+}
+
+#[test]
+fn a_trailer_written_by_hand_on_other_code_proves_nothing() {
+    let hosted = Hosted::new();
+    hosted.open(1, "development", "feature/pay-79", "Round amounts", |git| {
+        git.commit("pay.txt", &[(5, "rounded")], "Round amounts");
+    });
+    let named = hosted.head(1);
+    hosted.open(2, "master", "to-master", "Bring it over", |git| {
+        // As large as the change, under its name, and something else.
+        let message = format!("Round amounts\n\n(cherry picked from commit {named})");
+        git.commit("pay.txt", &[(5, "stolen")], &message);
+    });
+    let record = hosted.only_match(1);
+    assert_eq!(proves(&record), (ChangePullRequestMatch::Trailer, false));
+    assert_eq!(record.proof(Some(&named)), ChangeProof::NeedsComparison);
+}
+
+#[test]
+fn a_clean_pick_whose_code_cannot_be_read_is_not_taken_for_the_same() {
+    let hosted = Hosted::new();
+    hosted.open(1, "development", "feature/pay-79", "Round amounts", |git| {
+        git.commit("pay.txt", &[(5, "rounded")], "Round amounts");
+    });
+    let commit = hosted.head(1);
+    hosted.open(2, "master", "to-master", "Bring it over", |git| {
+        git.pick(&[&commit], true);
+    });
+    // The host has no diff to send, as for one over its limits.
+    hosted.no_diffs.set(true);
+    let record = hosted.only_match(1);
+    assert_eq!(proves(&record), (ChangePullRequestMatch::Trailer, false));
+    assert_eq!(record.proof(Some(&commit)), ChangeProof::NeedsComparison);
+}
+
+#[test]
+fn renamed_picks_of_one_ticket_are_still_the_same_code() {
+    let hosted = Hosted::new();
+    two_commit_change(&hosted);
+    let commits = hosted.commits(1);
+    hosted.open(2, "master", "PAY-79-master", "Bring it over", |git| {
+        for commit in &commits {
+            git.pick(&[commit], false);
+            git.git(&["commit", "--amend", "-m", "Another name"]);
+        }
+    });
+    // Only the commits one by one can tell.
+    hosted.no_whole_diffs.set(true);
+    assert_eq!(
+        proves(&hosted.only_match(1)),
+        (ChangePullRequestMatch::SameCode, true)
     );
 }
 

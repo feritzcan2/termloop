@@ -459,8 +459,10 @@ fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
 fn an_equal_but_open_second_pull_request_waits_for_its_merge_without_another_run() {
     let mut walk = Walk::new(PER_CHANGE);
     walk.merge_first();
-    let record = second(ChangePullRequestMatch::Ticket, false);
+    // A trailer without identical code is compared like a ticket.
+    let record = second(ChangePullRequestMatch::Trailer, false);
     walk.found(record.clone());
+    assert_eq!(walk.projected()["change_pull_requests"][0]["proven"], false);
     walk.compare();
     walk.report(PlaybookStepVerdict::Passed, "The same work.")
         .unwrap();

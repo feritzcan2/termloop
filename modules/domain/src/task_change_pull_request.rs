@@ -33,7 +33,8 @@ pub enum ChangePullRequestState {
 )]
 #[serde(rename_all = "camelCase")]
 pub enum ChangePullRequestMatch {
-    /// `(cherry picked from commit …)` names a commit of the change.
+    /// `(cherry picked from commit …)` names a commit of the change. That says
+    /// whose change it is; only identical patch ids prove that it is whole.
     Trailer,
     /// Its commits or its whole diff have the change's stable patch ids.
     SameCode,
@@ -76,7 +77,7 @@ pub struct TaskChangePullRequest {
     /// and the head it was computed for here.
     pub matched_first_head_oid: String,
     pub matched_head_oid: String,
-    /// Whether that match proves the whole change, not only a part of it.
+    /// Whether identical patch ids prove that it is the whole change.
     pub whole_change: bool,
     /// Whether the change's own merge commit was known to the match. A trailer
     /// may name that commit only once it exists.
@@ -96,11 +97,11 @@ pub struct TaskChangePullRequest {
 /// Whether a later pull request is proven to be its Task's change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeProof<'a> {
-    /// The match alone proves it.
+    /// Its code is identical.
     Matched,
-    /// The match does not; an agent compared exactly these commits.
+    /// It is not, or that is not known; an agent compared exactly these commits.
     Compared(&'a ChangeComparison),
-    /// The match does not, and nobody compared these commits yet.
+    /// It is not, or that is not known, and nobody compared these commits yet.
     NeedsComparison,
     /// A new commit arrived and the match was not computed again yet.
     Stale,

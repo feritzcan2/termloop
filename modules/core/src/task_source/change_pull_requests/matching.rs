@@ -1,10 +1,11 @@
 //! Which later pull requests are which change. Asks the host, so it never
 //! runs under the core lock; what it finds is applied by the parent module.
 //!
-//! The evidence, strongest first: a cherry-pick trailer that names one of the
-//! change's commits, the same stable patch ids, and only then the same
-//! ticket. Every pull request is tried on the first two before any is tried
-//! on the third, so a ticket never takes a change another one proves.
+//! Whose change it is, strongest first: a cherry-pick trailer that names one
+//! of the change's commits, the same stable patch ids, and only then the same
+//! ticket. That it is the whole change only the patch ids prove. Every pull
+//! request is tried on the first two before any is tried on the third, so a
+//! ticket never takes a change another one proves.
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,7 +17,9 @@ use termloop_providers::{
     ChangePullRequestFacts, FollowedPullRequestState, GitHubRepository, MAX_FOLLOWED_PULL_REQUESTS,
 };
 
-use super::evidence::{Trailers, is_revert, same_code, ticket_keys, trailers};
+use super::evidence::{
+    Code, CommitsCompared, Trailers, clean_picks, is_revert, same_code, ticket_keys, trailers,
+};
 use super::reads::{ChangePullRequestHost, ChangeReadCache, NotRead, PatchId, Reads};
 use crate::task_source::TaskSourceFailure;
 
@@ -358,12 +361,22 @@ impl Matching<'_> {
                 .collect::<Vec<_>>();
             match same_ticket.as_slice() {
                 [] => {}
-                [first] => join(
-                    second,
-                    &[(*first, (ChangePullRequestMatch::Ticket, false))],
-                    records,
-                    observation,
-                ),
+                // Now that there is one, its commits are compared whatever
+                // they are called: the same code needs no agent.
+                [first] => match proven(first.1, &facts, reads) {
+                    Ok(evidence) => join(
+                        second,
+                        &[(
+                            *first,
+                            evidence.unwrap_or((ChangePullRequestMatch::Ticket, false)),
+                        )],
+                        records,
+                        observation,
+                    ),
+                    Err(NotRead) => {
+                        observation.undecided.insert(second.number);
+                    }
+                },
                 several_firsts => several(second, several_firsts, observation),
             }
         }
@@ -386,15 +399,16 @@ fn proven(
     second: &ChangePullRequestFacts,
     reads: &mut Reads<'_>,
 ) -> Result<Option<Evidence>, NotRead> {
-    Ok(match trailers(first, second) {
-        Trailers::Whole => Some((ChangePullRequestMatch::Trailer, true)),
-        Trailers::Part => Some((
-            ChangePullRequestMatch::Trailer,
-            same_code(first, second, reads)?,
-        )),
-        Trailers::None => {
-            same_code(first, second, reads)?.then_some((ChangePullRequestMatch::SameCode, true))
-        }
+    let named = trailers(first, second);
+    let mut code = same_code(first, second, CommitsCompared::All, reads)?;
+    if code != Code::Same && named == Trailers::Whole {
+        code = clean_picks(second, reads)?;
+    }
+    Ok(match (named, code) {
+        (Trailers::None, Code::Same) => Some((ChangePullRequestMatch::SameCode, true)),
+        (Trailers::None, Code::Differs | Code::Unknown) => None,
+        (_, Code::Same) => Some((ChangePullRequestMatch::Trailer, true)),
+        (_, Code::Differs | Code::Unknown) => Some((ChangePullRequestMatch::Trailer, false)),
     })
 }
 
@@ -418,7 +432,7 @@ fn by_code<'a>(
     }
     let mut same = Vec::new();
     for (first, facts) in possible {
-        if same_code(facts, second, reads)? {
+        if same_code(facts, second, CommitsCompared::Alike, reads)? == Code::Same {
             same.push((*first, *facts));
         }
     }

@@ -22699,7 +22699,7 @@
     "changePullRequestMatch": {
       "x-codegen": true,
       "x-codegen-name": "ChangePullRequestMatch",
-      "description": "Why it belongs to the Task. trailer: it names a commit of the change it was cherry-picked from. sameCode: its code is identical. ticket: only the ticket is the same, which proves nothing by itself.",
+      "description": "Why it belongs to the Task. trailer: it names a commit of the change it was cherry-picked from, which alone does not prove that it is the same. sameCode: its code is identical. ticket: only the ticket is the same, which proves nothing by itself.",
       "type": "string",
       "enum": [
         "trailer",
@@ -22800,7 +22800,7 @@
           "$ref": "#/$defs/changePullRequestMatch"
         },
         "proven": {
-          "description": "Its present commits are proven to be the whole change: by the match itself or by a comparison that found the same work.",
+          "description": "Its present commits are proven to be the whole change: by identical code, or by a comparison that found the same work.",
           "type": "boolean"
         },
         "reverted_by_number": {

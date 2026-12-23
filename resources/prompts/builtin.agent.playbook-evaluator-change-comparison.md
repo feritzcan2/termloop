@@ -5,9 +5,10 @@
 
 This question replaces the step's own completion rule for this run. The change
 of this Task goes to the branch `{{target_branch}}` in a second pull request.
-The two belong to the same ticket or share some commits, but their code is not
-the same. Decide whether the second pull request brings the whole change of the
-first one to that branch.
+The two belong to the same ticket, or the second says that it was cherry-picked
+from the first, but TermLoop could not establish that their code is identical.
+Decide whether the second pull request brings the whole change of the first one
+to that branch.
 
 - First pull request: number {{first_number}}, head commit {{first_head}},
   commit before the change {{first_base}}

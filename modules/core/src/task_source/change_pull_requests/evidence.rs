@@ -15,7 +15,9 @@ const MAX_COMPARED_COMMITS: usize = 10;
 /// Standards and formats people write like a ticket.
 const NOT_TICKETS: [&str; 8] = ["UTF", "SHA", "ISO", "RFC", "CVE", "MD", "HTTP", "TLS"];
 
-/// What the trailers of `second` say about `first`.
+/// What the trailers of `second` say about `first`. Anybody can write one,
+/// and a pick may have been changed: they say whose change it is, never that
+/// it is the same code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trailers {
     None,
@@ -104,59 +106,138 @@ pub(super) fn named_commits(facts: &ChangePullRequestFacts) -> HashSet<&str> {
         .collect()
 }
 
+/// Whether two changes are the same code, by their stable patch ids.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Code {
+    Same,
+    Differs,
+    /// A patch id could not be computed: too large, too many commits, or a
+    /// diff that does not show the whole change. Never taken for the same.
+    Unknown,
+}
+
+/// Which commits are compared one by one when the whole diffs differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CommitsCompared {
+    /// Only when their first lines are the same: cheap enough to ask about
+    /// every change there is.
+    Alike,
+    /// Always: for two pull requests something else already connects.
+    All,
+}
+
 /// Whether the whole diff, or every commit on its own, has the same stable
 /// patch id in both.
 pub(super) fn same_code(
     first: &ChangePullRequestFacts,
     second: &ChangePullRequestFacts,
+    compared: CommitsCompared,
     reads: &mut Reads<'_>,
-) -> Result<bool, NotRead> {
-    if same_size(first, second)
-        && let Some(one) = whole_patch(first, reads)?
-        && whole_patch(second, reads)? == Some(one)
-        // The diffs were read after the facts. A commit pushed in between
-        // would have been compared under the older head.
-        && reads.still_at_head(first)?
-        && reads.still_at_head(second)?
-    {
-        return Ok(true);
+) -> Result<Code, NotRead> {
+    let whole = same_whole(first, second, reads)?;
+    if whole == Code::Same {
+        return Ok(Code::Same);
     }
     let (one, other) = (own_commits(first), own_commits(second));
-    if !first.all_commits_read
-        || !second.all_commits_read
-        || one.is_empty()
+    if !first.all_commits_read || !second.all_commits_read {
+        return Ok(Code::Unknown);
+    }
+    if one.is_empty()
         || one.len() != other.len()
-        || one.len() > MAX_COMPARED_COMMITS
-        || sorted(one.iter().map(|commit| commit.headline.clone()))
-            != sorted(other.iter().map(|commit| commit.headline.clone()))
+        || (compared == CommitsCompared::Alike
+            && sorted(one.iter().map(|commit| commit.headline.clone()))
+                != sorted(other.iter().map(|commit| commit.headline.clone())))
     {
-        return Ok(false);
+        return Ok(whole);
+    }
+    if one.len() > MAX_COMPARED_COMMITS {
+        return Ok(Code::Unknown);
     }
     let mut patches = |commits: &[&ChangeCommit]| {
         commits
             .iter()
-            .map(|commit| reads.patch_id(&ChangeDiffOf::Commit(commit.oid.clone()), &commit.oid))
+            .map(|commit| commit_patch(&commit.oid, reads))
             .collect::<Result<Option<Vec<_>>, _>>()
             .map(|patches| patches.map(|patches| sorted(patches.into_iter())))
     };
     let Some(one) = patches(&one)? else {
-        return Ok(false);
+        return Ok(Code::Unknown);
     };
-    Ok(patches(&other)? == Some(one))
+    Ok(match patches(&other)? {
+        None => Code::Unknown,
+        Some(other) if other == one => Code::Same,
+        Some(_) => whole,
+    })
+}
+
+/// Whether every commit of `second` is a clean pick: the same patch as the
+/// one commit its trailer names. Then it holds exactly what its trailers say,
+/// also when it brings several changes at once.
+pub(super) fn clean_picks(
+    second: &ChangePullRequestFacts,
+    reads: &mut Reads<'_>,
+) -> Result<Code, NotRead> {
+    if !second.all_commits_read || second.commits.len() > MAX_COMPARED_COMMITS {
+        return Ok(Code::Unknown);
+    }
+    let mut picks = Vec::new();
+    for commit in &second.commits {
+        // A merge, a commit of its own, or several picked into one.
+        let [named] = commit.picked_from.as_slice() else {
+            return Ok(Code::Differs);
+        };
+        if commit.parent_count > 1 {
+            return Ok(Code::Differs);
+        }
+        picks.push((named, &commit.oid));
+    }
+    for (named, pick) in picks {
+        match (commit_patch(named, reads)?, commit_patch(pick, reads)?) {
+            (Some(named), Some(pick)) if named == pick => {}
+            (Some(_), Some(_)) => return Ok(Code::Differs),
+            _ => return Ok(Code::Unknown),
+        }
+    }
+    Ok(Code::Same)
+}
+
+fn same_whole(
+    first: &ChangePullRequestFacts,
+    second: &ChangePullRequestFacts,
+    reads: &mut Reads<'_>,
+) -> Result<Code, NotRead> {
+    if first.additions != second.additions
+        || first.deletions != second.deletions
+        || first.changed_files != second.changed_files
+    {
+        return Ok(Code::Differs);
+    }
+    if first.changed_files > MAX_CHANGE_DIFF_FILES
+        || first.additions.saturating_add(first.deletions) > MAX_CHANGE_DIFF_LINES
+    {
+        return Ok(Code::Unknown);
+    }
+    let Some(one) = whole_patch(first, reads)? else {
+        return Ok(Code::Unknown);
+    };
+    match whole_patch(second, reads)? {
+        None => Ok(Code::Unknown),
+        Some(other) if other != one => Ok(Code::Differs),
+        // The diffs were read after the facts. A commit pushed in between
+        // would have been compared under the older head.
+        Some(_) if reads.still_at_head(first)? && reads.still_at_head(second)? => Ok(Code::Same),
+        Some(_) => Ok(Code::Unknown),
+    }
+}
+
+fn commit_patch(oid: &str, reads: &mut Reads<'_>) -> Result<Option<String>, NotRead> {
+    reads.patch_id(&ChangeDiffOf::Commit(oid.to_owned()), oid)
 }
 
 fn sorted(values: impl Iterator<Item = String>) -> Vec<String> {
     let mut values = values.collect::<Vec<_>>();
     values.sort_unstable();
     values
-}
-
-fn same_size(first: &ChangePullRequestFacts, second: &ChangePullRequestFacts) -> bool {
-    first.additions == second.additions
-        && first.deletions == second.deletions
-        && first.changed_files == second.changed_files
-        && first.changed_files <= MAX_CHANGE_DIFF_FILES
-        && first.additions.saturating_add(first.deletions) <= MAX_CHANGE_DIFF_LINES
 }
 
 fn whole_patch(

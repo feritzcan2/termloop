@@ -47,7 +47,7 @@ The workflow also says how a change gets from one tracked branch to the next
   carries many changes at once.
 - `pullRequestPerChange`: every change gets a pull request of its own to the next
   branch, usually cherry-picked. TermLoop then joins it to the change, and an agent
-  compares the two when their code differs.
+  compares the two unless their code is identical.
 
 The last two need at least two tracked branches. Propose one only when the admin
 says how their changes travel; never guess it.
