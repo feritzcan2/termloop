@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:8ec87569e97081be43b5fcbf16f8e8a3dd5ab8284db680a0e01547b9a0bfaa7d";
+    "sha256:2b4b4b6917d3c77c4bb6b0a9b772713b41703e7c72d5072c89003b361bb4b896";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2507,6 +2507,11 @@ pub struct ContainerRunDto {
     pub disk_limit_mb: Option<u32>,
     #[serde(rename = "engineMemoryMb", skip_serializing_if = "Option::is_none")]
     pub engine_memory_mb: Option<u32>,
+    #[serde(
+        rename = "waitingSinceEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub waiting_since_epoch_ms: Option<u64>,
     #[serde(rename = "waitedMs", skip_serializing_if = "Option::is_none")]
     pub waited_ms: Option<u64>,
     #[serde(rename = "waitReason", skip_serializing_if = "Option::is_none")]
@@ -20021,6 +20026,12 @@ fn validate_container_run_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object.get("waitingSinceEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
             && object.get("waitedMs").is_none_or(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -20065,6 +20076,7 @@ fn validate_container_run_dto(value: &Value) -> bool {
                     "diskPeakMb",
                     "diskLimitMb",
                     "engineMemoryMb",
+                    "waitingSinceEpochMs",
                     "waitedMs",
                     "waitReason",
                     "commandCount",

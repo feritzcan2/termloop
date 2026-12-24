@@ -4804,7 +4804,7 @@
           "$ref": "#/$defs/containerSizingBasis"
         },
         "perRunMb": {
-          "description": "What one run needs, with a margin and its proxy.",
+          "description": "What one run needs while its heaviest command works, with a margin and its proxy.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
@@ -4842,7 +4842,7 @@
           "x-rust-type": "u32"
         },
         "allRunsMb": {
-          "description": "What it should have for runsAtOnce runs. It may be more than the computer can give.",
+          "description": "What it should have for the heaviest commands of runsAtOnce runs together. With less, commands wait. It may be more than the computer can give.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
@@ -4887,7 +4887,7 @@
     "containerCapacityReasonCode": {
       "x-codegen": true,
       "x-codegen-name": "ContainerCapacityReasonCode",
-      "description": "killedForMemory: count runs lost something to the engine's memory running out, while they had room below their own limit. limitTooLow: count runs reached their Project's own limit limitMb, killedCount of them were killed there; it should be about neededMb, and the engine need not be larger for that. runDoesNotFit: one run, which needs neededMb, does not fit the engine. waitedForMemory: count runs waited, waitedMs together. diskLow: the engine has freeDiskMb left. More values may follow.",
+      "description": "killedForMemory: count runs lost something to the engine's memory running out, while they had room below their own limit. limitTooLow: count runs reached their Project's own limit limitMb, killedCount of them were killed there; it should be about neededMb, and the engine need not be larger for that. runDoesNotFit: one run, which needs neededMb, does not fit the engine. waitedForMemory: commands of count runs waited, waitedMs together. diskLow: the engine has freeDiskMb left. More values may follow.",
       "type": "string",
       "enum": [
         "killedForMemory",
@@ -4942,7 +4942,7 @@
           "x-rust-type": "u32"
         },
         "waitingNow": {
-          "description": "How many wait at this moment.",
+          "description": "Of how many runs a command waits at this moment.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
@@ -5087,7 +5087,7 @@
           "x-rust-type": "u32"
         },
         "expectedMb": {
-          "description": "What the server keeps free for the next run, its proxy included.",
+          "description": "What the server expects a heavy command of the Project to need. One it knows is expected to need what it used before.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
@@ -5184,7 +5184,7 @@
           "x-rust-type": "u32"
         },
         "expectedMb": {
-          "description": "What was kept free for it.",
+          "description": "The most any of its commands was expected to need. Memory is kept free for a command that runs, never for a run.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
@@ -5230,14 +5230,20 @@
           "minimum": 0,
           "x-rust-type": "u32"
         },
+        "waitingSinceEpochMs": {
+          "description": "Since when a command of it waits for the engine's memory. Absent when none does.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
         "waitedMs": {
-          "description": "How long it waited for its place.",
+          "description": "How long its commands waited for the engine's memory, together. A run itself never waits for it.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
         },
         "waitReason": {
-          "description": "evaluationCapacity, engineMemory or engineRestarting, the last one it waited for.",
+          "description": "What its commands waited for: engineMemory. More values may follow.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
