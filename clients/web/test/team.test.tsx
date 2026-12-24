@@ -108,6 +108,33 @@ describe("what the agent and server pages send", () => {
     viewer.unsubscribe();
   });
 
+  it("sets an agent program up through the server's own operations, and never signs one out", async () => {
+    const { server, team, unsubscribe } = await signedIn(ADMIN);
+    const sent: unknown[] = [];
+    const operation = { agentId: "claude", accountId: "default", operationId: "op-1", action: "signIn", phase: "awaitingCode", verificationUrl: "https://claude.example/authorize", userCode: null, acceptsCode: true, message: "Preparing…", expiresAtEpochMs: 1 };
+    for (const method of ["agent.install", "agent.authStart", "agent.authGet", "agent.authCancel"]) server.handle(method, (params) => { sent.push([method, params]); return operation; });
+    server.handle("agent.authSubmitCode", (params) => { sent.push(["agent.authSubmitCode", params]); return new ControlFailure("internal", "terminal failed: This sign-in attempt is not waiting for a code."); });
+    const program = { agentId: "claude", accountId: "default" } as const;
+    const ref = { ...program, operationId: "op-1" };
+    expect(await team.agentSetup.start(program, "install")).toEqual({ ok: true, value: operation });
+    await team.agentSetup.start(program, "signIn");
+    await team.agentSetup.read(ref);
+    await team.agentSetup.cancel(ref);
+    expect(await team.agentSetup.submitCode(ref, "CODE")).toEqual({ ok: false, message: "This sign-in attempt is not waiting for a code." });
+    expect(sent).toEqual([
+      ["agent.install", program], ["agent.authStart", program], ["agent.authGet", ref], ["agent.authCancel", ref], ["agent.authSubmitCode", { ...ref, code: "CODE" }],
+    ]);
+    expect(teamAllowed("agent.authLogout", "full", ADMIN)).toBe(false);
+    unsubscribe();
+
+    const viewer = await signedIn(VIEWER);
+    const refused = { ok: false, message: "This device can only view." };
+    expect(await viewer.team.agentSetup.start(program, "signIn")).toEqual(refused);
+    expect(await viewer.team.agentSetup.submitCode(ref, "CODE")).toEqual(refused);
+    expect(viewer.server.calls.filter((method) => method.startsWith("agent.auth") || method === "agent.install")).toEqual([]);
+    viewer.unsubscribe();
+  });
+
   it("refuses a viewer's read of the tools without sending it", async () => {
     const { team, server, events, unsubscribe } = await signedIn(VIEWER);
     expect(await team.outsideTools(false)).toEqual({ ok: false, message: "This device can only view." });
@@ -190,7 +217,7 @@ describe("members and runtimes", () => {
   });
 
   it("says what to run for a program that is not ready, and what a viewer cannot see", () => {
-    const list = (signInKnown: boolean) => renderToStaticMarkup(createElement(RuntimesList, { runtimes: { kind: "ready", value: { agents: fixtureAgents(signInKnown), signInKnown } } }));
+    const list = (signInKnown: boolean) => renderToStaticMarkup(createElement(RuntimesList, { runtimes: { kind: "ready", value: { agents: signInKnown ? fixtureAgents() : fixtureAgents(null), signInKnown } }, controls: null }));
     expect(list(true)).toContain("Installed and signed in.");
     expect(list(true)).toContain("termloopctl agent install --agent codex");
     expect(list(false)).toContain("Only an admin device can see whether a program is signed in");
@@ -251,11 +278,11 @@ describe("the dashboard around it", () => {
   it("shows which agents a new Project's template uses and whether they can run", () => {
     const agents = SNAPSHOT.teamAgents!.agents;
     const render = (runtimes: Parameters<typeof TemplateAgents>[0]["runtimes"]) => renderToStaticMarkup(createElement(TemplateAgents, { template: "reviewMergesAndEnvironmentChecks", teamAgents: agents, runtimes }));
-    expect(render(fixtureAgents(true))).toContain("Environment Verifier");
-    expect(render(fixtureAgents(true))).not.toContain("is not ready");
+    expect(render(fixtureAgents())).toContain("Environment Verifier");
+    expect(render(fixtureAgents())).not.toContain("is not ready");
     expect(render(agentChoices([], null))).toContain("Claude is not ready on this server");
     // The reviewer may run commands; without a run environment it reads.
-    expect(render(fixtureAgents(true)).match(/It only reads until this Project has a run environment\./g)).toHaveLength(1);
+    expect(render(fixtureAgents()).match(/It only reads until this Project has a run environment\./g)).toHaveLength(1);
   });
 
   it("never says evaluator on the new pages", () => {

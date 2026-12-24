@@ -36,8 +36,15 @@
 .setup-checks > li { padding: .5rem 0; }
 .setup-checks > li + li { border-top: 1px solid var(--border); }
 .setup-check { display: flex; gap: .7143rem; align-items: flex-start; }
+.setup-check > div { flex: 1; min-width: 0; }
+.setup-check > .button { flex: none; }
 .setup-check p { overflow-wrap: anywhere; }
 .setup-check .setup-dot { margin-top: .5rem; }
+
+/* Installing an agent program and signing it in. */
+.agent-setup { max-width: 32rem; }
+.agent-setup:focus { outline: none; }
+.agent-setup > * + *, .agent-setup > :first-child:not(:empty) { margin-top: .4286rem; }
 
 .setup-branches { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.7143rem; align-items: start; }
 .setup-order { margin: 0; padding: 0; list-style-position: inside; }

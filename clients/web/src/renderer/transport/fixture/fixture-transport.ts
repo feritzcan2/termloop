@@ -2,6 +2,7 @@ import type { PlaybookDto } from "@termloop/contract/current";
 import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
+import { fixtureAgentSetup, type FixturePrograms } from "./fixture-agent-setup.js";
 import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { setDeveloperContact, switchDeveloper } from "./fixture-developers.js";
@@ -44,6 +45,7 @@ export type FixtureTransportOptions = Readonly<{
   scenario?: FixtureScenario;
   health?: FixtureHealth;
   docker?: FixtureDocker;
+  programs?: FixturePrograms;
   /** Injected clock and timers so tests run instantly and deterministically. */
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
@@ -89,7 +91,8 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   };
   const github = fixtureGitHubApp(scenario === "admin");
-  const setup = fixtureProjectSetup(putProject, now, github);
+  const agentSetup = fixtureAgentSetup({ admin: scenario === "admin", now, programs: options.programs });
+  const setup = fixtureProjectSetup(putProject, now, github, agentSetup.agents);
   const playbookOf = (projectId: string) => current?.projects.find((value) => value.project.id === projectId)?.playbook ?? null;
   /** The Playbook as saved: the next revision, listed at once. */
   const putPlaybook = (edited: PlaybookDto) => {
@@ -139,6 +142,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const team = fixtureTeam({
     admin: scenario === "admin",
     now,
+    agentSetup,
     checkAgain: (projectId, taskId, milestoneId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);
       const routineId = project?.playbook?.milestones.find((step) => step.id === milestoneId)?.routineId;

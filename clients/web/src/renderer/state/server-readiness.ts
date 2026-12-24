@@ -1,5 +1,6 @@
 import type { AgentAuthStatusDto, AgentCapabilityDto, AgentModelReasoningDto, IntegrationStatusDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
+import { programSetup, type ProgramSetup } from "./agent-setup.js";
 import type { GitHubAppStatus } from "./github-app.js";
 
 /** Whether the programs this server needs are installed and signed in, and
@@ -21,6 +22,9 @@ export type SetupAgent = Readonly<{
   /** Installed and signed in (or sign-in state unknown). */
   usable: boolean;
   check: SetupCheck;
+  /** How to set it up from here; null when this device may not, or the
+      server cannot for this program. */
+  setup: ProgramSetup | null;
 }>;
 
 export type SetupReadiness = Readonly<{ github: SetupCheck; agents: readonly SetupAgent[] }>;
@@ -55,32 +59,32 @@ export function githubCheck(integrations: readonly IntegrationStatusDto[] | null
     the sign-in states could not be read. */
 export function agentChoices(capabilities: readonly AgentCapabilityDto[], auth: readonly AgentAuthStatusDto[] | null): readonly SetupAgent[] {
   return capabilities.filter((capability) => capability.models.length > 0).map((capability) => {
+    const status = auth?.find((entry) => entry.agentId === capability.agent_id);
     const label = cleanLine(capability.label, 60) || cleanLine(capability.agent_id, 60);
-    const known = capability.agent_id === "claude" || capability.agent_id === "codex";
-    if (!capability.available) {
-      return {
-        agentId: capability.agent_id, label, models: capability.models, reasoning: capability.reasoning, modelReasoning: capability.model_reasoning ?? [], usable: false,
-        check: {
-          ok: false, title: label, detail: "Not installed on the server.",
-          next: known ? `termloopctl agent install --agent ${capability.agent_id}, then termloopctl agent status` : `Install the ${label} CLI on the daemon's PATH and restart the daemon.`,
-        },
-      };
-    }
-    const state = auth?.find((entry) => entry.agentId === capability.agent_id)?.authState;
-    if (state === "signedOut") {
-      return {
-        agentId: capability.agent_id, label, models: capability.models, reasoning: capability.reasoning, modelReasoning: capability.model_reasoning ?? [], usable: false,
-        check: {
-          ok: false, title: label, detail: "Installed, not signed in.",
-          next: known ? `termloopctl agent login --agent ${capability.agent_id}` : `Sign in ${label} as the OS user the daemon runs as.`,
-        },
-      };
-    }
     return {
-      agentId: capability.agent_id, label, models: capability.models, reasoning: capability.reasoning, modelReasoning: capability.model_reasoning ?? [], usable: true,
-      check: state === "signedIn"
-        ? { ok: true, title: label, detail: "Installed and signed in." }
-        : { ok: null, title: label, detail: auth === null ? "Installed; the dashboard could not read whether it is signed in." : "Installed; the server could not tell whether it is signed in." },
+      agentId: capability.agent_id, label, models: capability.models, reasoning: capability.reasoning, modelReasoning: capability.model_reasoning ?? [],
+      ...agentCheck(capability, label, status, auth !== null),
+      setup: status ? programSetup(status) : null,
     };
   });
+}
+
+function agentCheck(capability: AgentCapabilityDto, title: string, status: AgentAuthStatusDto | undefined, authRead: boolean): Pick<SetupAgent, "usable" | "check"> {
+  const known = capability.agent_id === "claude" || capability.agent_id === "codex";
+  // The status is read now; the capabilities follow a moment after an install.
+  if (!(status?.installed ?? capability.available)) {
+    const next = status && !status.installSupported ? `Install Node.js with npm, or the ${title} CLI, on the daemon's PATH.`
+      : known ? `termloopctl agent install --agent ${capability.agent_id}, then termloopctl agent status`
+      : `Install the ${title} CLI on the daemon's PATH and restart the daemon.`;
+    return { usable: false, check: { ok: false, title, detail: "Not installed on the server.", next } };
+  }
+  if (status?.authState === "signedOut") {
+    const next = known ? `termloopctl agent login --agent ${capability.agent_id}` : `Sign in ${title} as the OS user the daemon runs as.`;
+    return { usable: false, check: { ok: false, title, detail: "Installed, not signed in.", next } };
+  }
+  if (status?.authState === "signedIn") return { usable: true, check: { ok: true, title, detail: "Installed and signed in." } };
+  const detail = !authRead ? "Installed; the dashboard could not read whether it is signed in."
+    : status?.busy ? "Installed; being set up now."
+    : "Installed; the server could not tell whether it is signed in.";
+  return { usable: true, check: { ok: null, title, detail } };
 }

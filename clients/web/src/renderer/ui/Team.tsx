@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TeamAgentDto } from "@termloop/contract/current";
 import { roleOfScope } from "../access/access-protocol.js";
 import { askAboutAgents, engineLabel, permissionLabel } from "../model/team-model.js";
@@ -8,6 +8,7 @@ import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TeamRuntimes } from "../state/team.js";
 import { routeHref, type TeamRoute } from "../state/route.js";
 import { accountDisplay } from "./AccountPanel.js";
+import { ProgramRow, type AgentSetupControls } from "./AgentSetup.js";
 import { Face, ProgramMark } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
@@ -102,28 +103,42 @@ export function MembersView(props: { identity: IdentityState }) {
 }
 
 function RuntimesView(props: { access: TeamAccess }) {
-  const { port, connected } = props.access;
+  const { port, connected, admin } = props.access;
   const [runtimes, setRuntimes] = useState<Loaded<TeamRuntimes>>({ kind: "loading" });
+  const [checking, setChecking] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const latest = useRef(0);
   const check = useCallback(() => {
     if (!port || !connected) return;
-    setRuntimes({ kind: "loading" });
-    void port.runtimes().then((result) => setRuntimes(loadedFrom(result)));
+    const asked = ++latest.current;
+    setChecking(true);
+    void port.runtimes().then((result) => {
+      if (asked !== latest.current) return;
+      setChecking(false);
+      setProblem(result.ok ? null : result.message);
+      // A list that is already shown stays, with the setup under way in it.
+      setRuntimes((shown) => result.ok || shown.kind !== "ready" ? loadedFrom(result) : shown);
+    });
   }, [port, connected]);
   useEffect(check, [check]);
-  return <TeamPage crumbs={[AGENTS_CRUMB, { label: "Runtimes" }]} tools={port ? <button type="button" className="button" disabled={!connected || runtimes.kind === "loading"} onClick={check}>Check again</button> : null}>
+  return <TeamPage crumbs={[AGENTS_CRUMB, { label: "Runtimes" }]} tools={port ? <button type="button" className="button" disabled={!connected || checking} onClick={check}>{checking ? "Checking…" : "Check again"}</button> : null}>
     <h2 className="visually-hidden">Runtimes</h2>
-    {port ? <RuntimesList runtimes={runtimes} /> : <StatePanel title="Runtimes are not available"><p>This dashboard has no server to ask.</p></StatePanel>}
+    {runtimes.kind === "ready" && problem ? <p className="access-error" role="alert">{problem}</p> : null}
+    {port ? <RuntimesList runtimes={runtimes} controls={admin ? { port: port.agentSetup, connected, checking, onEnded: check } : null} /> : <StatePanel title="Runtimes are not available"><p>This dashboard has no server to ask.</p></StatePanel>}
   </TeamPage>;
 }
 
-export function RuntimesList(props: { runtimes: Loaded<TeamRuntimes> }) {
-  const { runtimes } = props;
+/** `controls` is null for a viewer, who sees the state and what to run. */
+export function RuntimesList(props: { runtimes: Loaded<TeamRuntimes>; controls: AgentSetupControls | null }) {
+  const { runtimes, controls } = props;
   if (runtimes.kind === "loading") return <p className="quiet" aria-busy="true">Checking the agent programs on this server…</p>;
   if (runtimes.kind === "failed") return <p className="access-error" role="alert">{runtimes.message}</p>;
   const { agents, signInKnown } = runtimes.value;
   return <>
     <ul className="setup-checks">
-      {agents.map((agent) => <CheckRow key={agent.agentId} check={agent.check} />)}
+      {agents.map((agent) => controls && agent.setup
+        ? <ProgramRow key={`${agent.agentId}:${agent.setup.program.accountId}`} agent={agent} setup={agent.setup} controls={controls} />
+        : <CheckRow key={agent.agentId} check={agent.check} />)}
       {agents.length === 0 ? <CheckRow check={{ ok: false, title: "Agent programs", detail: "This server offers none.", next: "termloopctl agent install --agent claude, then termloopctl agent login --agent claude" }} /> : null}
     </ul>
     {signInKnown ? null : <p className="field-hint team-note">Only an admin device can see whether a program is signed in.</p>}

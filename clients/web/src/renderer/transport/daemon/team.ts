@@ -2,6 +2,7 @@ import { TermLoopControlError, type AccessDeviceScope, type ParamsFor, type Resu
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
+import type { AgentSetupPort } from "../../state/agent-setup.js";
 import { agentChoices } from "../../state/server-readiness.js";
 import type { TeamPort, TeamResult } from "../../state/team.js";
 
@@ -14,6 +15,11 @@ export const TEAM_READ_METHODS = ["agent.capabilityList"] as const;
     one for a read-only device. */
 export const TEAM_ADMIN_METHODS = [
   "agent.authStatusList",
+  "agent.install",
+  "agent.authStart",
+  "agent.authGet",
+  "agent.authCancel",
+  "agent.authSubmitCode",
   "outsideTool.list",
   "outsideTool.update",
   "playbook.actionRunAgain",
@@ -61,6 +67,27 @@ function teamFailure(error: unknown, what: string): Readonly<{ ok: false; messag
   return { ok: false, message: `${what} could not be sent.` };
 }
 
+/** How the server marks what it says about a setup. The rest is a sentence
+    written for the person. */
+const SETUP_REFUSAL = "terminal failed: ";
+
+/** Setting up agent programs. The code is only passed on. */
+function daemonAgentSetup(attempt: <T>(what: string, run: (live: Live) => Promise<T>) => Promise<TeamResult<T>>): AgentSetupPort {
+  const step = async <T>(what: string, run: (live: Live) => Promise<T>): Promise<TeamResult<T>> => {
+    const result = await attempt(what, run);
+    const said = result.ok ? -1 : result.message.indexOf(SETUP_REFUSAL);
+    return result.ok || said < 0 ? result : { ok: false, message: result.message.slice(said + SETUP_REFUSAL.length) };
+  };
+  return {
+    start: ({ agentId, accountId }, action) => action === "install"
+      ? step("Installing it", (live) => send(live, "agent.install", { agentId, accountId }))
+      : step("Signing in", (live) => send(live, "agent.authStart", { agentId, accountId })),
+    read: ({ agentId, accountId, operationId }) => step("Following the setup", (live) => send(live, "agent.authGet", { agentId, accountId, operationId })),
+    cancel: ({ agentId, accountId, operationId }) => step("Cancelling", (live) => send(live, "agent.authCancel", { agentId, accountId, operationId })),
+    submitCode: ({ agentId, accountId, operationId }, code) => step("Sending the code", (live) => send(live, "agent.authSubmitCode", { agentId, accountId, operationId, code })),
+  };
+}
+
 /** The Team port on one live connection. */
 export function daemonTeam(current: () => Live | null): TeamPort {
   const attempt = async <T>(what: string, run: (live: Live) => Promise<T>): Promise<TeamResult<T>> => {
@@ -81,6 +108,7 @@ export function daemonTeam(current: () => Live | null): TeamPort {
       ]);
       return { agents: agentChoices(capabilities, auth), signInKnown };
     }),
+    agentSetup: daemonAgentSetup(attempt),
     outsideTools: (refresh) => attempt("Reading the tools", (live) => send(live, "outsideTool.list", refresh ? { refresh } : {})),
     allowOutsideTools: (allowed, expectedRevision, allowedServices) => attempt("Saving the tools", (live) => send(live, "outsideTool.update", { allowed: [...allowed], expectedRevision, ...(allowedServices ? { allowedServices: [...allowedServices] } : {}) })),
     checkAgain: (projectId, taskId, milestoneId) => attempt("Trying it again", async (live) => {

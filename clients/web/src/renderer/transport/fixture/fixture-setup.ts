@@ -1,4 +1,4 @@
-import type { ProjectDto } from "@termloop/contract/current";
+import type { AgentAuthStatusDto, ProjectDto } from "@termloop/contract/current";
 import type { GitHubAppPort } from "../../state/github-app.js";
 import { ownerOf, tokenFor } from "../../state/github-token.js";
 import type { ProjectSetupPort } from "../../state/project-setup.js";
@@ -13,7 +13,7 @@ import { pullRequestSource } from "./fixture-builders.js";
     an access token for its owner in `github`. A
     cloned repository appears as an empty Project, which finishing the setup
     gives its pull-request source, where every developer starts off. `putProject` adds or replaces one. */
-export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort): ProjectSetupPort {
+export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort, agents: () => readonly SetupAgent[] = () => fixtureAgents()): ProjectSetupPort {
   let next = 1;
   const added = new Map<string, TeamsProjectSnapshot>();
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 400));
@@ -26,7 +26,7 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
       ok: true,
       value: {
         github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
-        agents: fixtureAgents(true),
+        agents: agents(),
       },
     } as const),
     cloneRepository: async (repository) => {
@@ -49,13 +49,18 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
   };
 }
 
-/** The agent programs of the fixture server. Without `signInKnown` they read
-    as they do for a device that may not see sign-in states. */
-export function fixtureAgents(signInKnown: boolean): readonly SetupAgent[] {
+const FIXTURE_STATUSES: readonly AgentAuthStatusDto[] = [
+  { agentId: "claude", label: "Claude Code", installed: true, version: null, authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" },
+  { agentId: "codex", label: "Codex", installed: false, version: null, authState: "unknown", installSupported: true, busy: false, operation: null, accountId: "default" },
+];
+
+/** The agent programs of the fixture server. With null they read as they do
+    for a device that may not see sign-in states. */
+export function fixtureAgents(statuses: readonly AgentAuthStatusDto[] | null = FIXTURE_STATUSES): readonly SetupAgent[] {
   return agentChoices([
     fixtureAgent("claude", "Claude Code", true, ["default", "opus", "sonnet"]),
     fixtureAgent("codex", "Codex", false, ["default", "gpt-6-sol"]),
-  ], signInKnown ? [{ agentId: "claude", label: "Claude Code", installed: true, version: null, authState: "signedIn", installSupported: true, busy: false, operation: null, accountId: "default" }] : null);
+  ], statuses);
 }
 
 function fixtureAgent(agentId: string, label: string, available: boolean, models: string[]) {

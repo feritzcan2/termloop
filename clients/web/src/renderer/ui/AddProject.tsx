@@ -21,7 +21,7 @@ import { FindAfterSetup } from "./PathFacts.js";
 import { RepositoryChoicesState, RepositoryField, type RepositoryChoices } from "./RepositoryField.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
 import { PublishResultsOption } from "./ProjectSettings.js";
-import { CheckRow } from "./readiness.js";
+import { AgentCheckRow, CheckRow, RuntimesLink } from "./readiness.js";
 import type { WorkflowAccess } from "./Workflow.js";
 
 
@@ -155,7 +155,7 @@ function ReadinessPanel(props: { readiness: Loaded<SetupReadiness>; onRecheck: (
     {readiness.kind === "ready" ? <>
       <ul className="setup-checks">
         <CheckRow check={readiness.value.github} />
-        {readiness.value.agents.map((agent) => <CheckRow key={agent.agentId} check={agent.check} />)}
+        {readiness.value.agents.map((agent) => <AgentCheckRow key={agent.agentId} agent={agent} />)}
         {readiness.value.agents.length === 0 ? <CheckRow check={{ ok: false, title: "Agents", detail: "This server offers none.", next: "termloopctl agent install --agent claude, then termloopctl agent login --agent claude" }} /> : null}
       </ul>
       {readinessBlocks(readiness.value)
@@ -339,7 +339,7 @@ export function TemplateAgents(props: { template: SetupTemplate; teamAgents: rea
       const ready = props.runtimes === null ? null : props.runtimes.some((runtime) => runtime.agentId === agent.provider && runtime.usable);
       return <li key={agent.id}>
         <p><a href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a> <span className="quiet">{engineLabel(agent)}</span></p>
-        {ready === false ? <p className="access-notice" role="status">{providerLabel(agent.provider)} is not ready on this server, so the steps of {cleanLine(agent.name, 80)} will wait. Sign it in, or choose another engine for this agent.</p> : null}
+        {ready === false ? <p className="access-notice" role="status">{providerLabel(agent.provider)} is not ready on this server, so the steps of {cleanLine(agent.name, 80)} will wait. Set it up on the <RuntimesLink />, or choose another engine for this agent.</p> : null}
         {agent.permission === "run" ? <p className="field-hint">It only reads until this Project has a run environment.</p> : null}
       </li>;
     })}

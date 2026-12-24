@@ -1,7 +1,7 @@
 import type { OutsideToolListResult, TeamAgentDto, TeamAgentListResult } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamPort, TeamResult } from "../../state/team.js";
-import { fixtureAgents } from "./fixture-setup.js";
+import { fixtureAgentSetup, type FixtureAgentSetup } from "./fixture-agent-setup.js";
 
 export type StoredAgent = Omit<TeamAgentDto, "attachments">;
 
@@ -65,12 +65,14 @@ export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
 
 /** The agent and server pages against nothing; a viewer is refused as the server would
     refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; actAgain?: (projectId: string, runId: string) => void; checkAgain?: (projectId: string, taskId: string, milestoneId: string) => void }>): TeamPort {
+export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; agentSetup?: FixtureAgentSetup; actAgain?: (projectId: string, runId: string) => void; checkAgain?: (projectId: string, taskId: string, milestoneId: string) => void }>): TeamPort {
   let tools = FIXTURE_OUTSIDE_TOOLS;
+  const agentSetup = options.agentSetup ?? fixtureAgentSetup(options);
   const refused = { ok: false, message: "This device can only view." } as const;
   const settle = <T>(value: TeamResult<T>) => new Promise<TeamResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   return {
-    runtimes: () => settle({ ok: true, value: { agents: fixtureAgents(options.admin), signInKnown: options.admin } }),
+    runtimes: () => settle({ ok: true, value: { agents: agentSetup.agents(), signInKnown: options.admin } }),
+    agentSetup: agentSetup.port,
     outsideTools: (refresh) => {
       if (refresh) tools = { ...tools, checkedAtEpochMs: options.now() };
       return settle(options.admin ? { ok: true, value: tools } : refused);

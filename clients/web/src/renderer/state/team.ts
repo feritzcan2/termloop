@@ -1,4 +1,5 @@
 import type { OutsideToolListResult, OutsideToolUpdateResult } from "@termloop/contract/current";
+import type { AgentSetupPort } from "./agent-setup.js";
 import type { SetupAgent } from "./server-readiness.js";
 
 /** What the agent, member and runtime pages ask the server for beyond the snapshot. Everyone
@@ -16,6 +17,8 @@ export type TeamRuntimes = Readonly<{
 
 export interface TeamPort {
   runtimes(): Promise<TeamResult<TeamRuntimes>>;
+  /** Installs the agent programs and signs them in. */
+  agentSetup: AgentSetupPort;
   /** What the server's agent account can do outside TermLoop. The server
       answers from its last look unless `refresh` asks for a new one. */
   outsideTools(refresh: boolean): Promise<TeamResult<OutsideToolListResult>>;
