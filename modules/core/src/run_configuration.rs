@@ -223,7 +223,7 @@ impl CoreRuntime {
         if !self.project_exists(&project_id) {
             return Err(CoreError::NotFound);
         }
-        let input = parse_configuration_input(params)?;
+        let input = parse_configuration_input(params, None)?;
         let configuration = RunConfiguration {
             id: termloop_platform::generate_opaque_id(),
             project_id,
@@ -256,14 +256,17 @@ impl CoreRuntime {
 
     pub(crate) fn update_run_configuration(&mut self, params: Value) -> Result<Value, CoreError> {
         let configuration_id = required_string(&params, "configurationId")?;
-        let input = parse_configuration_input(params)?;
         let current = self
             .store
             .run_configurations()
             .iter()
             .find(|configuration| configuration.id == configuration_id)
-            .cloned()
-            .ok_or(CoreError::NotFound)?;
+            .cloned();
+        let input = parse_configuration_input(
+            params,
+            current.as_ref().map(|current| current.name.as_str()),
+        )?;
+        let current = current.ok_or(CoreError::NotFound)?;
         let mut configuration = RunConfiguration {
             id: current.id.clone(),
             project_id: current.project_id.clone(),
@@ -712,14 +715,17 @@ impl CoreRuntime {
     }
 }
 
-fn parse_configuration_input(mut params: Value) -> Result<RunConfigurationInput, CoreError> {
+fn parse_configuration_input(
+    mut params: Value,
+    stored_name: Option<&str>,
+) -> Result<RunConfigurationInput, CoreError> {
     if let Some(object) = params.as_object_mut() {
         object.remove("projectId");
         object.remove("configurationId");
     }
     let mut input: RunConfigurationInput = serde_json::from_value(params)
         .map_err(|_| CoreError::InvalidParams("runConfiguration".into()))?;
-    input.name = crate::display_name("name", &input.name)?;
+    input.name = crate::kept_or_display_name("name", &input.name, stored_name)?;
     Ok(input)
 }
 
@@ -847,15 +853,15 @@ mod tests {
     fn configuration_input_accepts_exact_create_or_update_identity() {
         let mut create = configuration_input();
         create["projectId"] = json!("project-1");
-        assert!(parse_configuration_input(create).is_ok());
+        assert!(parse_configuration_input(create, None).is_ok());
 
         let mut update = configuration_input();
         update["configurationId"] = json!("run-1");
-        assert!(parse_configuration_input(update).is_ok());
+        assert!(parse_configuration_input(update, None).is_ok());
 
         let mut unknown = configuration_input();
         unknown["surprise"] = json!(true);
-        assert!(parse_configuration_input(unknown).is_err());
+        assert!(parse_configuration_input(unknown, None).is_err());
     }
 
     #[test]

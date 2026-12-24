@@ -1,6 +1,7 @@
 //! Demand-driven Routine deadline supervision. With nothing scheduled this
-//! task waits for a runtime wake notification, which every write that may
-//! move the schedule sends, and rechecks on its own only rarely as a backstop.
+//! task performs no periodic work and waits for a runtime wake notification. On
+//! a Teams daemon every write that may move the schedule sends one, and the
+//! task rechecks on its own rarely as a backstop.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -202,9 +203,12 @@ pub(super) async fn run_tracker_deadlines(state: AppState) {
             dues.into_iter().flatten().min()
         };
         let Some(next_wake) = next_wake else {
-            let _ =
-                tokio::time::timeout(TRACKER_IDLE_RECHECK, state.tracker_runtime_wake.notified())
-                    .await;
+            let woken = state.tracker_runtime_wake.notified();
+            if state.product.is_teams() {
+                let _ = tokio::time::timeout(TRACKER_IDLE_RECHECK, woken).await;
+            } else {
+                woken.await;
+            }
             continue;
         };
         let now = termloop_platform::current_epoch_ms();

@@ -524,7 +524,7 @@ impl CoreRuntime {
             id: source_id,
             project_id: project_id.to_owned(),
             provider: TaskSourceProvider::GithubPullRequests,
-            name: normalized_name(name)?,
+            name: normalized_name(name, None)?,
             enabled: true,
             generation: 1,
             site_base_url: GITHUB_PULL_REQUEST_SITE_BASE_URL.to_owned(),
@@ -589,7 +589,7 @@ impl CoreRuntime {
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
         }
-        let next_name = normalized_name(name)?;
+        let next_name = normalized_name(name, Some(&source.name))?;
         let next_branches = tracked_branch_list(tracked_branches)?;
         let next_import_policy = source_import_policy(import_policy)?;
         // A client that does not know the setting leaves it as it is.

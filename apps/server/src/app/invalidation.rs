@@ -6,6 +6,7 @@ use termloop_contract::current::{
     ProjectionInvalidatedPayload, ProjectionTopic, TaskProjectionEntityScopeDto,
     TaskProjectionTopic,
 };
+use termloop_core::DaemonProduct;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Duration;
 
@@ -122,9 +123,20 @@ impl CommitImpact {
     }
 }
 
+/// The Routine loop's wake as commits signal it. A Desktop daemon has none:
+/// there only the handlers that name the wake themselves signal it.
+pub(super) fn commit_tracker_wake(
+    product: DaemonProduct,
+    wake: &tokio::sync::Notify,
+) -> Option<&tokio::sync::Notify> {
+    product.is_teams().then_some(wake)
+}
+
 /// Wakes the Routine loop after a committed write that may move its schedule.
-pub(super) fn wake_tracker_runtime_after(wake: &tokio::sync::Notify, impact: CommitImpact) {
-    if impact.moves_tracker_schedule() {
+pub(super) fn wake_tracker_runtime_after(wake: Option<&tokio::sync::Notify>, impact: CommitImpact) {
+    if let Some(wake) = wake
+        && impact.moves_tracker_schedule()
+    {
         wake.notify_one();
     }
 }
@@ -162,7 +174,10 @@ pub(super) async fn queue_commit_invalidation(
         commit_invalidation(impact, state_revision, observation_sequence),
     )
     .await;
-    wake_tracker_runtime_after(&state.tracker_runtime_wake, impact);
+    wake_tracker_runtime_after(
+        commit_tracker_wake(state.product, &state.tracker_runtime_wake),
+        impact,
+    );
 }
 
 /// Await backpressure so a full queue cannot silently lose a committed
@@ -203,7 +218,10 @@ pub(super) async fn queue_changed_commit_invalidation(
         state.observation_sequence.load(Ordering::Relaxed),
     ) {
         queue_invalidation(&state.invalidation_requests, invalidation).await;
-        wake_tracker_runtime_after(&state.tracker_runtime_wake, impact);
+        wake_tracker_runtime_after(
+            commit_tracker_wake(state.product, &state.tracker_runtime_wake),
+            impact,
+        );
     }
 }
 
@@ -531,7 +549,7 @@ mod tests {
             CommitImpact::Project,
         ] {
             let wake = tokio::sync::Notify::new();
-            wake_tracker_runtime_after(&wake, impact);
+            wake_tracker_runtime_after(Some(&wake), impact);
             assert!(signalled(&wake), "{impact:?} left the loop parked");
         }
         // Session and status chatter never touches the schedule.
@@ -543,9 +561,16 @@ mod tests {
             CommitImpact::Run,
         ] {
             let wake = tokio::sync::Notify::new();
-            wake_tracker_runtime_after(&wake, impact);
+            wake_tracker_runtime_after(Some(&wake), impact);
             assert!(!signalled(&wake), "{impact:?} woke the loop");
         }
+    }
+
+    #[test]
+    fn only_a_teams_daemon_wakes_its_routine_loop_after_every_commit() {
+        let wake = tokio::sync::Notify::new();
+        assert!(commit_tracker_wake(DaemonProduct::Teams, &wake).is_some());
+        assert!(commit_tracker_wake(DaemonProduct::Desktop, &wake).is_none());
     }
 
     #[test]

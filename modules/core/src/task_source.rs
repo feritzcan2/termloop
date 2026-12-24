@@ -270,7 +270,7 @@ impl CoreRuntime {
             id: source_id,
             project_id: project_id.to_owned(),
             provider: TaskSourceProvider::Jira,
-            name: normalized_name(name)?,
+            name: normalized_name(name, None)?,
             enabled: true,
             generation: 1,
             site_base_url: termloop_providers::normalize_jira_site_base_url(&site_base_url)
@@ -347,7 +347,7 @@ impl CoreRuntime {
         let next_scope = source_scope(scope_kind, jql)?;
         let next_boards = source_boards(boards)?;
         let next_statuses = source_statuses(statuses)?;
-        let next_name = normalized_name(name)?;
+        let next_name = normalized_name(name, Some(&source.name))?;
         let next_import_policy = source_import_policy(import_policy)?;
         let next_branch_naming = branch_naming
             .map(source_branch_naming)
@@ -1410,8 +1410,8 @@ fn refresh_request(source: &TaskSourceConfiguration) -> JiraSearchRequest {
     }
 }
 
-fn normalized_name(value: String) -> Result<String, CoreError> {
-    let value = crate::display_name("name", &value)?;
+fn normalized_name(value: String, stored: Option<&str>) -> Result<String, CoreError> {
+    let value = crate::kept_or_display_name("name", &value, stored)?;
     let value = value.trim();
     if value.is_empty() || value.len() > termloop_domain::TASK_SOURCE_NAME_MAX_BYTES {
         return Err(CoreError::InvalidParams("name".into()));
@@ -1942,6 +1942,15 @@ mod tests {
                 .name,
             "Çalışma 项目 👨\u{200d}👩\u{200d}👧"
         );
+    }
+
+    #[test]
+    fn a_source_name_from_before_the_rule_stays_as_it_is() {
+        let old = "Jira \u{202e}board";
+        let kept = normalized_name(old.into(), Some(old)).unwrap();
+        assert_eq!(kept, old);
+        assert!(normalized_name(old.into(), None).is_err());
+        assert!(normalized_name(old.into(), Some("Jira board")).is_err());
     }
 
     #[test]

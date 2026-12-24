@@ -192,8 +192,15 @@ const ROUTINE_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const PLAYBOOK_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.playbook",
-    version: 39,
+    version: 40,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook.md"),
+};
+
+/// The part of the Playbook Builder's prompt only a Teams daemon delivers.
+const PLAYBOOK_BUILDER_TEAMS_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.builder.playbook-teams",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook-teams.md"),
 };
 
 const STEWARD_EXECUTOR_TEMPLATE: PromptTemplate = PromptTemplate {
@@ -336,6 +343,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         AGENT_CREATOR_TEMPLATE,
         WORKFLOW_CREATOR_TEMPLATE,
         PLAYBOOK_BUILDER_TEMPLATE,
+        PLAYBOOK_BUILDER_TEAMS_TEMPLATE,
         TASK_EVIDENCE_POLICY_TEMPLATE,
         STEWARD_EXECUTOR_TEMPLATE,
         ROUTINE_TRACKER_TEMPLATE,
@@ -825,6 +833,8 @@ pub enum ImproverTarget<'a> {
     /// these legacy bindings remain validated for launch compatibility.
     Playbook {
         project_name: &'a str,
+        /// Whether the daemon runs what only TermLoop Teams has.
+        teams: bool,
     },
 }
 
@@ -997,13 +1007,22 @@ impl ImproverTarget<'_> {
                     ],
                 )
             }
-            Self::Playbook { project_name } => {
+            Self::Playbook {
+                project_name,
+                teams,
+            } => {
                 bounded_binding(project_name, 200)?;
+                let teams_settings = if teams {
+                    PLAYBOOK_BUILDER_TEAMS_TEMPLATE.body().trim()
+                } else {
+                    ""
+                };
                 bind_ordered(
                     template.body(),
                     &[
                         ("project_name", project_name),
                         ("task_evidence_policy", task_evidence_policy_body()),
+                        ("teams_settings", teams_settings),
                     ],
                 )
             }

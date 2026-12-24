@@ -88,6 +88,7 @@ pub struct AssistantPromptImproverBindings {
     project_name: String,
     built_in_instructions: String,
     routine_summary: String,
+    teams: bool,
     checkout_path: String,
 }
 
@@ -143,6 +144,7 @@ impl AssistantPromptImproverBindings {
             }
             AssistantPromptSurface::Playbook => termloop_invocation::ImproverTarget::Playbook {
                 project_name: &self.subject_name,
+                teams: self.teams,
             },
         }
     }
@@ -162,6 +164,7 @@ impl CoreRuntime {
             project_name: String::new(),
             built_in_instructions: String::new(),
             routine_summary: String::new(),
+            teams: self.is_teams(),
             checkout_path: self.project_checkout_path(project_id)?,
         };
         match target.surface {
