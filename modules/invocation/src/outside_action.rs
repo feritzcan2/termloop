@@ -176,6 +176,7 @@ fn account_services_launch<'a>(
             tools: &[TOOL_SEARCH],
             allowed_rules: &[TOOL_SEARCH],
             denied_rules: &[],
+            may_resume: false,
         }),
         claude_account_services: true,
         ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)

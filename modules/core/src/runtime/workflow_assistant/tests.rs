@@ -5,6 +5,7 @@ use super::*;
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
+mod continuation;
 mod grants;
 
 const TOKEN: &str = "assistant-token";

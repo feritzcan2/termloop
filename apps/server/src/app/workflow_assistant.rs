@@ -72,6 +72,12 @@ pub(super) async fn change(
 
 /// Ends the answers that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
+    // A process that was let go may still write the conversation the next
+    // message goes on with.
+    let waits = state.core.lock().await.waits_for_an_ending_assistant_run();
+    if waits {
+        super::playbook_evaluation::reap_obsolete_evaluators(state).await;
+    }
     let (changed, due, counts) = {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();

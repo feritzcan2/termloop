@@ -62,6 +62,9 @@ pub struct ClaudePrintPolicy<'a> {
     /// Permission rules that are always denied, even when an allowed rule
     /// matches.
     pub denied_rules: &'a [&'a str],
+    /// Whether the run may continue an earlier conversation. Every limit is
+    /// given anew then, as on a fresh run.
+    pub may_resume: bool,
 }
 
 impl<'a> LaunchRequest<'a> {

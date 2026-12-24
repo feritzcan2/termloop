@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ChangeHistoryFailure, PlaybookDecisionActor};
+use crate::{ChangeHistoryFailure, PlaybookDecisionActor, ResumeRef};
 
 /// Kept per Project, the newest.
 pub const WORKFLOW_ASSISTANT_MESSAGES_MAX: usize = 60;
@@ -154,6 +154,19 @@ pub struct WorkflowProposal {
     pub content: String,
 }
 
+/// The provider's own conversation the next message continues. The daemon's
+/// alone: no client is ever told of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowAssistantContinuation {
+    pub resume_ref: ResumeRef,
+    /// The account it is kept in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
+    /// Of the instructions it began with.
+    pub instructions_version: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowAssistantConversation {
@@ -164,6 +177,9 @@ pub struct WorkflowAssistantConversation {
     pub turn: Option<WorkflowAssistantTurn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposal: Option<WorkflowProposal>,
+    /// Absent until an agent began, and where its provider cannot continue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuation: Option<WorkflowAssistantContinuation>,
 }
 
 /// Plain text of several lines within `max` bytes.
@@ -227,6 +243,7 @@ impl WorkflowAssistantConversation {
             messages: Vec::new(),
             turn: None,
             proposal: None,
+            continuation: None,
         }
     }
 
@@ -270,6 +287,13 @@ impl WorkflowAssistantConversation {
                 .proposal
                 .as_ref()
                 .is_none_or(WorkflowProposal::is_valid)
+            && self.continuation.as_ref().is_none_or(|known| {
+                known.resume_ref.validate()
+                    && known
+                        .account_id
+                        .as_deref()
+                        .is_none_or(|id| one_line(id, 128))
+            })
     }
 }
 

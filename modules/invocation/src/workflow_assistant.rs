@@ -12,6 +12,19 @@ pub(super) const WORKFLOW_ASSISTANT_TEMPLATE: PromptTemplate = PromptTemplate {
     authored_body: include_str!("../../../resources/prompts/builtin.agent.workflow-assistant.md"),
 };
 
+/// All a continued conversation is told: its instructions are in it already.
+pub(super) const WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.workflow-assistant-next-message",
+    version: 1,
+    authored_body: include_str!(
+        "../../../resources/prompts/builtin.agent.workflow-assistant-next-message.md"
+    ),
+};
+
+/// Of the instructions a conversation begins with. One that began with others
+/// is not continued.
+pub const WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION: u32 = WORKFLOW_ASSISTANT_TEMPLATE.version;
+
 pub(super) const WRITE_MISSING_TESTS_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.job.write-missing-tests",
     version: 1,
@@ -72,7 +85,17 @@ pub fn workflow_assistant_headless(
     observation: Option<AgentObservationLaunch<'_>>,
     mcp: AgentMcpLaunch<'_>,
 ) -> Result<LaunchPayload, InvocationError> {
-    let template = &WORKFLOW_ASSISTANT_TEMPLATE;
+    let resumes = match conversation {
+        AgentConversationLaunch::WithAccount { conversation, .. } => {
+            matches!(conversation, AgentConversationLaunch::Resume { .. })
+        }
+        conversation => matches!(conversation, AgentConversationLaunch::Resume { .. }),
+    };
+    let template = if resumes {
+        &WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE
+    } else {
+        &WORKFLOW_ASSISTANT_TEMPLATE
+    };
     assistant::validate_template_asset(template)?;
     let delivered = template.body().trim_end().to_owned();
     let denied = playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED
@@ -84,6 +107,7 @@ pub fn workflow_assistant_headless(
             tools: &playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS,
             allowed_rules: &CLAUDE_ALLOWED,
             denied_rules: &denied,
+            may_resume: true,
         },
         agent_id,
         cwd,

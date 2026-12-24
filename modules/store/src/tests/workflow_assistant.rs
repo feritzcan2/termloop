@@ -127,3 +127,47 @@ fn a_transaction_is_written_whole_or_leaves_nothing() {
     assert_eq!(Store::open(&path).unwrap().projects().len(), 3);
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn the_providers_conversation_survives_a_restart_and_older_state_has_none() {
+    let (path, mut store, authority) = temp_store("continuation");
+    let mut conversation = working();
+    let older = serde_json::to_string(&conversation).unwrap();
+    assert!(!older.contains("continuation"));
+    assert_eq!(
+        serde_json::from_str::<WorkflowAssistantConversation>(&older).unwrap(),
+        conversation
+    );
+    conversation.continuation = Some(termloop_domain::WorkflowAssistantContinuation {
+        resume_ref: termloop_domain::ResumeRef {
+            provider: termloop_domain::ResumeProvider::Claude,
+            native_session_id: "123e4567-e89b-42d3-a456-426614174000".into(),
+        },
+        account_id: Some("default".into()),
+        instructions_version: 3,
+    });
+    store
+        .advance_workflow_assistant_conversation(&authority, conversation.clone())
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    store
+        .settle_workflow_assistant_on_restart(&authority)
+        .unwrap();
+    let kept = store.workflow_assistant_conversation("project-a").unwrap();
+    assert_eq!(kept.continuation, conversation.continuation);
+    // A reference no provider could have given is not kept.
+    let mut wrong = kept.clone();
+    wrong
+        .continuation
+        .as_mut()
+        .unwrap()
+        .resume_ref
+        .native_session_id = "--resume".into();
+    assert!(
+        store
+            .advance_workflow_assistant_conversation(&authority, wrong)
+            .is_err()
+    );
+    std::fs::remove_file(path).unwrap();
+}

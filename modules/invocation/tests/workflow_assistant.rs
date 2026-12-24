@@ -2,6 +2,18 @@ use termloop_domain::AgentLaunchSelection;
 use termloop_invocation::*;
 
 fn launch(agent: &str, permission: &str) -> Result<LaunchPayload, InvocationError> {
+    launch_in(
+        agent,
+        permission,
+        AgentConversationLaunch::Fresh { resume_ref: None },
+    )
+}
+
+fn launch_in(
+    agent: &str,
+    permission: &str,
+    conversation: AgentConversationLaunch<'_>,
+) -> Result<LaunchPayload, InvocationError> {
     workflow_assistant_headless(
         agent,
         "/tmp/project",
@@ -10,7 +22,7 @@ fn launch(agent: &str, permission: &str) -> Result<LaunchPayload, InvocationErro
             permission: permission.into(),
             ..Default::default()
         },
-        AgentConversationLaunch::Fresh { resume_ref: None },
+        conversation,
         None,
         AgentMcpLaunch {
             endpoint: "http://127.0.0.1:4567/mcp",
@@ -110,4 +122,54 @@ fn built_in_jobs_come_from_their_visible_assets() {
     for text in [jobs.write_missing_tests, jobs.fix_the_problem] {
         assert!(termloop_domain::valid_playbook_job_instructions(text));
     }
+}
+
+#[test]
+fn a_continued_conversation_has_the_same_limits_and_a_short_prompt() {
+    let known = termloop_domain::ResumeRef {
+        provider: termloop_domain::ResumeProvider::Claude,
+        native_session_id: "123e4567-e89b-42d3-a456-426614174000".into(),
+    };
+    let without_prompt = |launch: &LaunchPayload| {
+        let prompt = launch.delivered_prompt().unwrap().to_owned();
+        launch
+            .args()
+            .iter()
+            .filter(|argument| **argument != prompt)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let fresh = launch("claude", "plan").unwrap();
+    let resumed = launch_in(
+        "claude",
+        "plan",
+        AgentConversationLaunch::Resume { resume_ref: &known },
+    )
+    .unwrap();
+    let mut limits = without_prompt(&resumed);
+    let at = limits
+        .iter()
+        .position(|argument| argument == "--resume")
+        .unwrap();
+    assert_eq!(
+        limits.drain(at..at + 2).collect::<Vec<_>>(),
+        ["--resume", known.native_session_id.as_str()]
+    );
+    assert_eq!(limits, without_prompt(&fresh));
+    for flag in ["--strict-mcp-config", "--restricted"] {
+        assert!(limits.iter().any(|argument| argument == flag), "{flag}");
+    }
+    assert_eq!(resumed.provenance(), fresh.provenance());
+    let prompt = resumed.delivered_prompt().unwrap();
+    assert!(prompt.contains("Call `workflow_assistant_read` first"));
+    assert!(prompt.contains("wins\n   over what you remember"));
+    assert!(prompt.len() < 1_500 && !prompt.contains("{{"));
+    assert!(
+        launch_in(
+            "claude",
+            "acceptEdits",
+            AgentConversationLaunch::Resume { resume_ref: &known },
+        )
+        .is_err()
+    );
 }

@@ -107,7 +107,7 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
     if matches!(plan.mcp_role, super::AgentMcpRole::WorkflowAssistant { .. }) {
         return super::workflow_assistant::workflow_assistant_launch(
             plan,
-            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            super::launch_conversation(None, None, plan.resume_ref.as_ref()),
             observation,
             mcp.unwrap(),
         )

@@ -85,10 +85,10 @@ pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
     WORKFLOW_ASSISTANT_REPLY_MAX_BYTES, WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES,
     WORKFLOW_ASSISTANT_RUNNING_MAX, WORKFLOW_PROPOSAL_MAX_BYTES, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS,
-    WorkflowAssistantAuthor, WorkflowAssistantConversation, WorkflowAssistantFailure,
-    WorkflowAssistantMessage, WorkflowAssistantSubject, WorkflowAssistantSubjectKind,
-    WorkflowAssistantTurn, WorkflowAssistantTurnState, WorkflowProposal, WorkflowProposalBase,
-    WorkflowProposalState, valid_workflow_assistant_text,
+    WorkflowAssistantAuthor, WorkflowAssistantContinuation, WorkflowAssistantConversation,
+    WorkflowAssistantFailure, WorkflowAssistantMessage, WorkflowAssistantSubject,
+    WorkflowAssistantSubjectKind, WorkflowAssistantTurn, WorkflowAssistantTurnState,
+    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
 };
 
 mod agent_work;
