@@ -1,7 +1,7 @@
 use termloop_domain::{
     AgentWorkRecord, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PastAgentRun, PlaybookActionPullRequest,
     PlaybookActionPullRequestState, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
-    PlaybookStepActionKind,
+    PlaybookAgentPullRequest, PlaybookStepActionKind,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -146,6 +146,36 @@ impl Store {
             return Err(StoreError::ConstraintViolation);
         }
         *current = run;
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Records a pull request the agent of a run opened, whatever became of
+    /// the run meanwhile: it is there, and has to be recognised later.
+    pub fn note_agent_pull_request(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        run_id: &str,
+        opened: PlaybookAgentPullRequest,
+    ) -> Result<(), StoreError> {
+        let previous = self.state.clone();
+        let run = self
+            .state
+            .playbook_action_runs
+            .iter_mut()
+            .find(|run| run.id == run_id)
+            .ok_or(StoreError::NotFound)?;
+        if run
+            .opened
+            .iter()
+            .any(|known| known.is(&opened.repository, opened.number))
+        {
+            return Ok(());
+        }
+        run.opened.push(opened);
+        if !run.is_valid() {
+            self.state = previous;
+            return Err(StoreError::ConstraintViolation);
+        }
         self.commit_or_restore(previous).map(|_| ())
     }
 

@@ -20,6 +20,8 @@ pub const AGENT_WORK_DETAIL_MAX_BYTES: usize = 1_000;
 const BRANCH_FOLDER: &str = "termloop";
 /// What follows the folder for a branch no person asked for.
 const WORKFLOW_BRANCH: &str = "workflow-";
+/// The same for what an agent action pushed itself. No id is written like it.
+const AGENT_ACTION_BRANCH: &str = "workflow-action-";
 const BRANCH_ID_CHARS: usize = 8;
 const BRANCH_SLUG_MAX_CHARS: usize = 40;
 
@@ -211,6 +213,27 @@ pub fn valid_agent_work_instructions(instructions: &str) -> bool {
 /// The branch a piece of work is pushed to. The server names it; the title
 /// only makes it readable.
 pub fn agent_work_branch(id: &str, title: &str, source: AgentWorkSource) -> String {
+    let kind = match source {
+        AgentWorkSource::Workflow => WORKFLOW_BRANCH,
+        AgentWorkSource::Dashboard | AgentWorkSource::Cli => "",
+    };
+    named_branch(kind, id, title)
+}
+
+/// The branch an agent action that works with the repository pushes. It is
+/// a workflow's branch of its own kind, so it can be told apart later.
+pub fn agent_action_branch(id: &str, title: &str) -> String {
+    named_branch(AGENT_ACTION_BRANCH, id, title)
+}
+
+pub fn is_agent_action_branch(branch: &str) -> bool {
+    branch
+        .strip_prefix(BRANCH_FOLDER)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|rest| rest.starts_with(AGENT_ACTION_BRANCH))
+}
+
+fn named_branch(kind: &str, id: &str, title: &str) -> String {
     let id = id
         .chars()
         .filter(char::is_ascii_alphanumeric)
@@ -228,10 +251,6 @@ pub fn agent_work_branch(id: &str, title: &str, source: AgentWorkSource) -> Stri
             slug.push('-');
         }
     }
-    let kind = match source {
-        AgentWorkSource::Workflow => WORKFLOW_BRANCH,
-        AgentWorkSource::Dashboard | AgentWorkSource::Cli => "",
-    };
     match slug.trim_end_matches('-') {
         "" => format!("{BRANCH_FOLDER}/{kind}{id}"),
         slug => format!("{BRANCH_FOLDER}/{kind}{id}-{slug}"),
@@ -407,6 +426,10 @@ mod tests {
         assert_eq!(own, "termloop/workflow-0f8a12bc-fix-it");
         assert!(is_workflow_branch(&own));
         assert!(!is_workflow_branch("feature/termloop/workflow-1"));
+        assert!(!is_agent_action_branch(&own));
+        let picked = agent_action_branch("0f8a12bc-77", "Pick #7 to main");
+        assert_eq!(picked, "termloop/workflow-action-0f8a12bc-pick-7-to-main");
+        assert!(is_workflow_branch(&picked) && is_agent_action_branch(&picked));
     }
 
     #[test]

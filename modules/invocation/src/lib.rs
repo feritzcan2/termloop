@@ -21,7 +21,8 @@ pub use ci_results::{
     PlaybookEvaluatorCiState,
 };
 pub use outside_action::{
-    OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, outside_action_headless, outside_tool_reading,
+    LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, REPOSITORY_ACTION_TOOLS,
+    RepositoryActionFacts, outside_action_headless, outside_tool_reading,
 };
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
@@ -356,6 +357,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
         outside_action::OUTSIDE_ACTION_TEMPLATE,
+        outside_action::REPOSITORY_ACTION_TEMPLATE,
         outside_action::OUTSIDE_TOOL_READING_TEMPLATE,
         agent_work::AGENT_WORK_TEMPLATE,
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,

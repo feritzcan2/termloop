@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::session_launch::AgentLaunchPlan;
-use termloop_core::{CoreError, OutsideToolReading, OutsideToolReadingFailure};
+use termloop_core::{
+    CoreError, OutsideToolReading, OutsideToolReadingFailure, RepositoryActionPreparation,
+};
 use tokio::sync::Mutex;
 
 use super::AppState;
@@ -22,18 +24,40 @@ const SKILL_DESCRIPTION_MAX_CHARS: usize = 300;
 
 /// Ends the runs that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
-    let (changed, due) = {
+    let (changed, due, preparations) = {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();
         let ended = core.end_finished_outside_actions(now);
         let (due, changed) = core.plan_due_outside_actions(now);
-        (ended || changed, due)
+        let preparations = core.take_repository_action_preparations();
+        (ended || changed, due, preparations)
     };
     if changed {
         super::playbook_fixer::invalidate(state).await;
     }
     for (run_id, plan) in due {
         tokio::spawn(launch(state.clone(), run_id, plan));
+    }
+    for preparation in preparations {
+        tokio::spawn(launch_with_repository(state.clone(), preparation));
+    }
+}
+
+/// Prepares the checkout first: Git and GitHub, without the core lock.
+async fn launch_with_repository(state: AppState, preparation: RepositoryActionPreparation) {
+    let unprepared = preparation.unprepared();
+    let prepared = tokio::task::spawn_blocking(move || preparation.prepare())
+        .await
+        .unwrap_or(unprepared);
+    let settled = state
+        .core
+        .lock()
+        .await
+        .settle_repository_action(prepared, termloop_platform::current_epoch_ms());
+    super::playbook_fixer::invalidate(&state).await;
+    match settled {
+        Some((run_id, plan)) => launch(state, run_id, plan).await,
+        None => state.tracker_runtime_wake.notify_one(),
     }
 }
 

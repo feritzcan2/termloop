@@ -87,6 +87,9 @@ impl AppAccess {
             ],
             Self::JobLogRead => &[(Actions, Read)],
             Self::ContentsWrite => &[(Contents, Write)],
+            // An access token has a permission of its own for issues, which
+            // is not among those an admin is told about.
+            Self::IssueRead | Self::IssueWrite => &[],
         }
     }
 }

@@ -290,11 +290,23 @@ impl GitHubAppConnection {
         body: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<(RepositoryToken, GitHubAppApiResponse), GitHubAppFailure> {
-        let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
         let method = match body {
             None => GitHubAppApiMethod::Get,
             Some(_) => GitHubAppApiMethod::Post,
         };
+        self.send_as_installation(repository, access, method, path, body, timeout)
+    }
+
+    pub(super) fn send_as_installation(
+        &self,
+        repository: &GitHubRepository,
+        access: AppAccess,
+        method: GitHubAppApiMethod,
+        path: String,
+        body: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<(RepositoryToken, GitHubAppApiResponse), GitHubAppFailure> {
+        let deadline = MonotonicDeadline::after(timeout).map_err(|_| GitHubAppFailure::Timeout)?;
         let token = self
             .repository_token(repository, access, timeout)?
             .ok_or(GitHubAppFailure::Refused)?;

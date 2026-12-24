@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PlaybookActionPullRequest, PlaybookActionWork, PlaybookAgentAction, PlaybookPullRequestAction,
-    PlaybookStepAnswer,
+    PlaybookActionPullRequest, PlaybookActionWork, PlaybookAgentAction, PlaybookAgentPullRequest,
+    PlaybookPullRequestAction, PlaybookStepAnswer,
 };
 
 pub const PLAYBOOK_ACTION_COMMENT_MAX_BYTES: usize = 2 * 1024;
@@ -254,6 +254,11 @@ pub enum PlaybookActionReason {
     PullRequestNotOpened,
     /// A person cancelled its agent.
     Cancelled,
+    /// From here on only an agent that works with the repository.
+    /// The server could not prepare a checkout of it.
+    RepositoryUnavailable,
+    /// The server has nothing of its own to act with on GitHub.
+    GithubNotConnected,
 }
 
 /// One action of one answer: first the intent, stored with the answer itself,
@@ -302,6 +307,10 @@ pub struct PlaybookActionRun {
     pub work: Option<PlaybookActionWork>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<PlaybookActionPullRequest>,
+    /// What an agent that works with the repository opened. Kept when it is
+    /// asked to do its action once more.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<PlaybookAgentPullRequest>,
 }
 
 impl PlaybookActionRun {
@@ -362,6 +371,7 @@ impl PlaybookActionRun {
             message: next.message.clone(),
             work: next.work.clone(),
             pull_request: next.pull_request.clone(),
+            opened: next.opened.clone(),
             ..self.clone()
         } == *next
     }
@@ -423,6 +433,12 @@ impl PlaybookActionRun {
     }
 
     fn pull_requests_are_valid(&self) -> bool {
+        if self.opened.len() > crate::AGENT_PULL_REQUESTS_MAX
+            || (!self.opened.is_empty() && self.kind != PlaybookStepActionKind::Agent)
+            || !self.opened.iter().all(PlaybookAgentPullRequest::is_valid)
+        {
+            return false;
+        }
         if self.kind != PlaybookStepActionKind::PullRequest {
             return !self.waits && self.work.is_none() && self.pull_request.is_none();
         }
@@ -469,6 +485,7 @@ mod tests {
             waits: false,
             work: None,
             pull_request: None,
+            opened: Vec::new(),
         }
     }
 
@@ -568,6 +585,39 @@ mod tests {
             }),
             None
         );
+    }
+
+    #[test]
+    fn only_an_agent_keeps_the_pull_requests_it_opened_also_when_it_is_done_again() {
+        let opened = PlaybookAgentPullRequest {
+            repository: "acme/widgets".into(),
+            number: 9,
+            branch: "termloop/workflow-action-1-pick".into(),
+            base_branch: "main".into(),
+            commits: vec!["b".repeat(40)],
+        };
+        let with = |kind, state, count: usize| PlaybookActionRun {
+            opened: vec![opened.clone(); count],
+            ..run(kind, state)
+        };
+        let agent = PlaybookStepActionKind::Agent;
+        let running = with(agent, PlaybookActionState::Running, 1);
+        assert!(running.is_valid());
+        assert!(run(agent, PlaybookActionState::Running).may_become(&running));
+        assert!(!with(agent, PlaybookActionState::Running, 6).is_valid());
+        assert!(
+            !with(
+                PlaybookStepActionKind::Comment,
+                PlaybookActionState::Waiting,
+                1
+            )
+            .is_valid()
+        );
+        let again = with(agent, PlaybookActionState::Unclear, 1)
+            .run_again()
+            .unwrap();
+        assert!(again.is_valid());
+        assert_eq!(again.opened.len(), 1);
     }
 
     fn comment(text: &str) -> PlaybookStepAction {

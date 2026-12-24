@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod agent_repository;
 mod branch_commits;
 mod branch_landings;
 mod changes;
@@ -14,6 +15,7 @@ mod patch_id;
 mod path_history;
 mod pre_image;
 mod prepared_commit;
+mod private_git;
 mod remote;
 mod remote_credential;
 mod repair;
@@ -24,6 +26,10 @@ pub mod test_support;
 mod worktree;
 mod worktree_branches;
 
+pub use agent_repository::{
+    AgentBranch, AgentGitCommand, AgentGitOutput, AgentRepository, FetchSource, LandedCommits,
+    LandingMethod,
+};
 pub use branch_commits::{
     BRANCH_COMMIT_OBSERVATION_DEADLINE, BranchCommitState, BranchCommitSummaryBatchObservation,
     BranchCommitSummaryObservation, BranchCommitSummaryRequest, BranchCommitUnavailable,

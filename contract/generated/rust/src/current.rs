@@ -129,51 +129,54 @@ static CONTRACT_PATTERN_34: std::sync::LazyLock<regex::Regex> = std::sync::LazyL
     regex::Regex::new("^[a-z](?:[a-z0-9]|-[a-z0-9])*$").expect("generated contract pattern")
 });
 static CONTRACT_PATTERN_35: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new("^https://").expect("generated contract pattern")
+});
+static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://(?:github\\.com|dev\\.azure\\.com)/")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_36: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_37: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_38: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_39: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_40: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_41: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_42: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_43: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$")
         .expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_44: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^https?://").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_45: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_46: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_47: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/heads/").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_47: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_48: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^refs/remotes/[^/]+/.+").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_48: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_49: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sha256:[0-9a-f]{64}$").expect("generated contract pattern")
 });
-static CONTRACT_PATTERN_49: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+static CONTRACT_PATTERN_50: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new("^sk-\\S+$").expect("generated contract pattern")
 });
 
@@ -228,37 +231,38 @@ fn contract_pattern_matches(pattern: &str, text: &str) -> bool {
         "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$" => CONTRACT_PATTERN_32.is_match(text),
         "^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$" => CONTRACT_PATTERN_33.is_match(text),
         "^[a-z](?:[a-z0-9]|-[a-z0-9])*$" => CONTRACT_PATTERN_34.is_match(text),
-        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_35.is_match(text),
+        "^https://" => CONTRACT_PATTERN_35.is_match(text),
+        "^https://(?:github\\.com|dev\\.azure\\.com)/" => CONTRACT_PATTERN_36.is_match(text),
         "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z](?:[A-Z0-9]{0,63})-[1-9][0-9]{0,19}$" => {
-            CONTRACT_PATTERN_36.is_match(text)
-        }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_37.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,62}[A-Z0-9]?-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_38.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_39.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/browse/[A-Z][A-Z0-9]{0,63}-[1-9][0-9]{0,19}/?$" => {
             CONTRACT_PATTERN_40.is_match(text)
         }
-        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net$" => {
             CONTRACT_PATTERN_41.is_match(text)
         }
-        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
+        "^https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\\.atlassian\\.net/browse/[A-Za-z][A-Za-z0-9_]{0,63}-[1-9][0-9]{0,19}$" => {
             CONTRACT_PATTERN_42.is_match(text)
         }
-        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+        "^https://dev\\.azure\\.com/[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?/[^/?#]+/_git/[^/?#]+/pullrequest/[1-9][0-9]*$" => {
             CONTRACT_PATTERN_43.is_match(text)
         }
-        "^https?://" => CONTRACT_PATTERN_44.is_match(text),
-        "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" => CONTRACT_PATTERN_45.is_match(text),
-        "^refs/heads/" => CONTRACT_PATTERN_46.is_match(text),
-        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_47.is_match(text),
-        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_48.is_match(text),
-        "^sk-\\S+$" => CONTRACT_PATTERN_49.is_match(text),
+        "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$" => {
+            CONTRACT_PATTERN_44.is_match(text)
+        }
+        "^https?://" => CONTRACT_PATTERN_45.is_match(text),
+        "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" => CONTRACT_PATTERN_46.is_match(text),
+        "^refs/heads/" => CONTRACT_PATTERN_47.is_match(text),
+        "^refs/remotes/[^/]+/.+" => CONTRACT_PATTERN_48.is_match(text),
+        "^sha256:[0-9a-f]{64}$" => CONTRACT_PATTERN_49.is_match(text),
+        "^sk-\\S+$" => CONTRACT_PATTERN_50.is_match(text),
         _ => false,
     }
 }
@@ -267,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:b6bcd9171c4dd037a1157dadab6554f1a2f5992484d69dccb713c18fb29edbd4";
+    "sha256:024690fa1dc08f870564be5777acf127d149fd23260da75003258368581ce41f";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -9533,6 +9537,8 @@ pub struct PlaybookStepActionDto {
     pub waits: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9623,6 +9629,10 @@ pub enum PlaybookActionReason {
     PullRequestNotOpened,
     #[serde(rename = "cancelled")]
     Cancelled,
+    #[serde(rename = "repositoryUnavailable")]
+    RepositoryUnavailable,
+    #[serde(rename = "githubNotConnected")]
+    GithubNotConnected,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9636,6 +9646,13 @@ pub struct PlaybookActionPullRequestDto {
     pub shared: bool,
     #[serde(rename = "taskId", skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookOpenedPullRequestDto {
+    pub number: u64,
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9674,6 +9691,8 @@ pub struct PlaybookActionRunDto {
     pub wait_reason: Option<AgentWorkWaitReason>,
     #[serde(rename = "pullRequest", skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<PlaybookActionPullRequestDto>,
+    #[serde(rename = "pullRequests", skip_serializing_if = "Option::is_none")]
+    pub pull_requests: Option<Vec<PlaybookOpenedPullRequestDto>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -37422,8 +37441,7 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
             && object.get("waits").is_none_or(|field| field.is_boolean())
             && object.get("tools").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() >= 1
-                        && items.len() <= 12
+                    items.len() <= 12
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
@@ -37437,6 +37455,9 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
                         })
                 })
             })
+            && object
+                .get("repository")
+                .is_none_or(|field| field.is_boolean())
             && object.keys().all(|key| {
                 [
                     "kind",
@@ -37447,6 +37468,7 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
                     "instructions",
                     "waits",
                     "tools",
+                    "repository",
                 ]
                 .contains(&key.as_str())
             })
@@ -37516,6 +37538,8 @@ fn validate_playbook_action_reason(value: &Value) -> bool {
             "changeNotSubmitted",
             "pullRequestNotOpened",
             "cancelled",
+            "repositoryUnavailable",
+            "githubNotConnected",
         ]
         .contains(&text)
     })
@@ -37558,6 +37582,34 @@ fn validate_playbook_action_pull_request_dto(value: &Value) -> bool {
             && object.keys().all(|key| {
                 ["number", "url", "baseBranch", "state", "shared", "taskId"].contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_opened_pull_request_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("number").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+            })
+        }) && object.get("url").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1
+                    && text.chars().count() <= 2048
+                    && contract_pattern_matches("^https://", text)
+            })
+        }) && object
+            .keys()
+            .all(|key| ["number", "url"].contains(&key.as_str()))
     })
 }
 
@@ -37642,6 +37694,14 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
             && object
                 .get("pullRequest")
                 .is_none_or(|field| validate_playbook_action_pull_request_dto(field))
+            && object.get("pullRequests").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 5
+                        && items
+                            .iter()
+                            .all(|item| validate_playbook_opened_pull_request_dto(item))
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "taskId",
@@ -37662,6 +37722,7 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
                     "holds",
                     "waitReason",
                     "pullRequest",
+                    "pullRequests",
                 ]
                 .contains(&key.as_str())
             })

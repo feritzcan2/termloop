@@ -19406,7 +19406,8 @@
         "teamAgentId": { "description": "For agent: the Team agent whose provider and model it runs with; that agent's own instructions are not used. Absent runs Claude with its defaults. Required for pullRequest: the Team agent that writes, whose permission is write.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
         "instructions": { "description": "For agent and pullRequest, and required there when it is saved: what an admin told it to do, in plain text. A connection that only reads does not get it.", "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
         "waits": { "description": "Present exactly for pullRequest. true: the change stays at its step after a no, or does not reach the next step's check after a yes, until that pull request landed. After a no it also says that the pull request fixes the cause: the agent looks for the cause first and opens nothing when the change did not cause it. false: the change goes on without it.", "type": "boolean" },
-        "tools": { "description": "Present exactly for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update.", "type": "array", "minItems": 1, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } }
+        "tools": { "description": "Present exactly for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Empty only with repository.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
+        "repository": { "description": "Only for agent. true: it also works in a private checkout of the repository, with bounded Git and GitHub tools of TermLoop, and what it does on GitHub is visible to everyone there. It never merges and never writes to a tracked or protected branch. Absent: outside tools only.", "type": "boolean" }
       }
     },
     "playbookActionState": {
@@ -19419,7 +19420,7 @@
     "playbookActionReason": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionReason",
-      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has neither its GitHub App on the repository nor an access token stored for its owner, and nothing is posted with the server's own login. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. For an agent: toolNotAllowed: an admin no longer allows a tool it needs. agentUnavailable: its Team agent is gone or cannot run here. providerUnsupported: only Claude can do this for now. agentCouldNotStart: nothing was done. agentReportedFailure: the agent said so, message has its sentence. noReport, timedOut, serverStopped: it started and ended without an outcome. For a pullRequest: runEnvironmentOff: the Project has none turned on. branchNotTracked: the Project does not track the branch it would go to. agentCannotWrite: its Team agent's permission is not write. tooManyAtOnce, dailyLimit: a fixed limit is reached, and it waits. behindAnother: another change on the same branch waits for a pull request of its own first. openedByWorkflow: the change is itself a pull request a workflow opened. noLongerNeeded: the change moved on or a person decided. notStartedInTime: what it needs was missing for a day. notCausedByChange, causeUnsure, nothingToSubmit: with done, why there is no pull request; message has the agent's reason. changeNotSubmitted: nothing was pushed. pullRequestNotOpened: the branch was pushed without a pull request. cancelled: a person stopped it. The rest is what GitHub answered.",
+      "description": "Why an action is not done. publishingOff: no enabled source of this Project publishes verdicts to the pull request. githubAppNotInstalled: the server has neither its GitHub App on the repository nor an access token stored for its owner, and nothing is posted with the server's own login. outcomeUnknown: GitHub may or may not have taken the comment. headMoved: the pull request got another commit first. actionRemoved: the step no longer has the action. pullRequestUnavailable: the Task is archived or lost its pull request. For an agent: toolNotAllowed: an admin no longer allows a tool it needs. agentUnavailable: its Team agent is gone or cannot run here. providerUnsupported: only Claude can do this for now. agentCouldNotStart: nothing was done. agentReportedFailure: the agent said so, message has its sentence. noReport, timedOut, serverStopped: it started and ended without an outcome. For a pullRequest: runEnvironmentOff: the Project has none turned on. branchNotTracked: the Project does not track the branch it would go to. agentCannotWrite: its Team agent's permission is not write. tooManyAtOnce, dailyLimit: a fixed limit is reached, and it waits. behindAnother: another change on the same branch waits for a pull request of its own first. openedByWorkflow: the change is itself a pull request a workflow opened. noLongerNeeded: the change moved on or a person decided. notStartedInTime: what it needs was missing for a day. notCausedByChange, causeUnsure, nothingToSubmit: with done, why there is no pull request; message has the agent's reason. changeNotSubmitted: nothing was pushed. pullRequestNotOpened: the branch was pushed without a pull request. cancelled: a person stopped it. For an agent that works with the repository: repositoryUnavailable: the server could not prepare a checkout of it. githubNotConnected: the server has neither its GitHub App on the repository nor an access token stored for its owner. The rest is what GitHub answered.",
       "type": "string",
       "enum": [
         "publishingOff",
@@ -19457,7 +19458,9 @@
         "nothingToSubmit",
         "changeNotSubmitted",
         "pullRequestNotOpened",
-        "cancelled"
+        "cancelled",
+        "repositoryUnavailable",
+        "githubNotConnected"
       ]
     },
     "playbookActionPullRequestDto": {
@@ -19473,6 +19476,18 @@
         "state": { "type": "string", "enum": ["open", "merged", "closedUnmerged"] },
         "shared": { "description": "It was opened for another change that failed on the same branch, and this change waits for the same one.", "type": "boolean" },
         "taskId": { "description": "The Task of this Project it was imported as, once it was. In a workflow with a pull request per branch it is a change of its own with its own later pull requests.", "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "playbookOpenedPullRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookOpenedPullRequestDto",
+      "description": "A pull request an agent opened.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "url"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "url": { "type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^https://" }
       }
     },
     "playbookActionRunDto": {
@@ -19500,7 +19515,8 @@
         "waits": { "description": "For pullRequest: the change waits for it.", "type": "boolean" },
         "holds": { "description": "For pullRequest, present when true: the change is held at its step for it right now.", "type": "boolean" },
         "waitReason": { "description": "For pullRequest: why its agent has not started yet, when the reason lies with the server.", "$ref": "#/$defs/agentWorkWaitReason" },
-        "pullRequest": { "description": "For pullRequest, once there is one.", "$ref": "#/$defs/playbookActionPullRequestDto" }
+        "pullRequest": { "description": "For pullRequest, once there is one.", "$ref": "#/$defs/playbookActionPullRequestDto" },
+        "pullRequests": { "description": "For an agent that works with the repository: the pull requests it opened, once there are any.", "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/playbookOpenedPullRequestDto" } }
       }
     },
     "playbookActionRunAgainParams": {

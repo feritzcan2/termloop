@@ -14,6 +14,12 @@ pub(super) const OUTSIDE_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
     authored_body: include_str!("../../../resources/prompts/builtin.agent.outside-action.md"),
 };
 
+pub(super) const REPOSITORY_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.repository-action",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.repository-action.md"),
+};
+
 pub(super) const OUTSIDE_TOOL_READING_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.outside-tool-reading",
     version: 1,
@@ -22,6 +28,17 @@ pub(super) const OUTSIDE_TOOL_READING_TEMPLATE: PromptTemplate = PromptTemplate 
 
 /// The only TermLoop tool such an agent has.
 pub const OUTSIDE_ACTION_REPORT_TOOL: &str = "outside_action_report";
+
+/// What one that works with the repository has beside it. Core carries each of
+/// them out; the agent itself never has a shell, Git, or a credential.
+pub const REPOSITORY_ACTION_TOOLS: [&str; 6] = [
+    "file_read",
+    "file_write",
+    "file_edit",
+    "git",
+    "push_branch",
+    "github",
+];
 
 /// The only built-in tool: it loads the others.
 pub(super) const TOOL_SEARCH: &str = "ToolSearch";
@@ -45,6 +62,30 @@ pub struct OutsideActionContext {
     pub head_commit: String,
     pub author: Option<String>,
     pub tickets: Vec<String>,
+    /// For an agent that also works with the repository.
+    pub repository: Option<RepositoryActionFacts>,
+}
+
+/// The repository as such an agent finds it. Branch names are an admin's or
+/// GitHub's default one, and commits have a strict form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepositoryActionFacts {
+    /// `owner/name` on GitHub.
+    pub repository: String,
+    pub followed_branches: Vec<String>,
+    /// The branch the answered step stands on.
+    pub step_branch: Option<String>,
+    pub landed: Option<LandedChange>,
+}
+
+/// How the change came to a branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandedChange {
+    pub branch: String,
+    /// `merge`, `squash`, or `rebase`.
+    pub how: &'static str,
+    /// The oldest first.
+    pub commits: Vec<String>,
 }
 
 const EVERY_FRESH_RUN: AgentConversationLaunch<'static> =
@@ -60,7 +101,7 @@ pub fn outside_action_headless(
     context: &OutsideActionContext,
 ) -> Result<LaunchPayload, InvocationError> {
     if !termloop_domain::valid_outside_action_instructions(&context.instructions)
-        || context.tools.is_empty()
+        || (context.tools.is_empty() && context.repository.is_none())
         || context.tools.len() > termloop_domain::OUTSIDE_ACTION_TOOLS_MAX
         || !context
             .tools
@@ -70,10 +111,14 @@ pub fn outside_action_headless(
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
-    let template = &OUTSIDE_ACTION_TEMPLATE;
+    let template = if context.repository.is_some() {
+        &REPOSITORY_ACTION_TEMPLATE
+    } else {
+        &OUTSIDE_ACTION_TEMPLATE
+    };
     assistant::validate_template_asset(template)?;
     // One line of JSON: nothing in it can end the block it stands in.
-    let facts = serde_json::json!({
+    let mut facts = serde_json::json!({
         "project": context.project,
         "step": context.step,
         "answer": context.answer,
@@ -83,20 +128,38 @@ pub fn outside_action_headless(
         "headCommit": context.head_commit,
         "author": context.author,
         "tickets": context.tickets,
-    })
-    .to_string();
+    });
+    let mut own_tools = vec![OUTSIDE_ACTION_REPORT_TOOL];
+    if let Some(repository) = &context.repository {
+        facts["repository"] = repository.repository.as_str().into();
+        facts["followedBranches"] = repository.followed_branches.clone().into();
+        facts["stepBranch"] = repository.step_branch.clone().into();
+        facts["landed"] = repository
+            .landed
+            .as_ref()
+            .map_or_else(Default::default, |landed| {
+                serde_json::json!({
+                    "branch": landed.branch,
+                    "how": landed.how,
+                    "commits": landed.commits,
+                })
+            });
+        own_tools.extend(REPOSITORY_ACTION_TOOLS);
+    }
+    let facts = facts.to_string();
     let tools = context
         .tools
         .iter()
         .map(|tool| format!("`{tool}`"))
         .collect::<Vec<_>>()
         .join(", ");
+    let tools = if tools.is_empty() { "none" } else { &tools };
     let delivered = bind_ordered(
         template.body(),
         &[
             ("instructions", context.instructions.as_str()),
             ("facts", facts.as_str()),
-            ("tools", tools.as_str()),
+            ("tools", tools),
         ],
     )?
     .trim_end()
@@ -106,7 +169,7 @@ pub fn outside_action_headless(
     let base = termloop_launch::LaunchRequest {
         observation,
         mcp: Some(mcp.connection()),
-        approved_tools: &[OUTSIDE_ACTION_REPORT_TOOL],
+        approved_tools: &own_tools,
         approved_external_tools: &external,
         ..account_services_launch(
             agent_id,

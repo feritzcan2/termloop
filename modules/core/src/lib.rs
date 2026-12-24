@@ -65,6 +65,10 @@ pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryCancelCause, GeneratedInputDeliveryDiagnostics,
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
+pub use runtime::outside_action::{
+    PreparedRepositoryAction, RepositoryActionPreparation, RepositoryToolCall,
+    RepositoryToolOutcome,
+};
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
 pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
@@ -140,6 +144,7 @@ pub use termloop_domain::{KeepAwakeMode, KeepAwakePreference};
 pub use termloop_domain::{PlaybookCriterionCheck, PlaybookCriterionStatus};
 pub use termloop_domain::{PlaybookDecisionActor, PlaybookHandDecision};
 pub use termloop_domain::{PlaybookExitProblem, PlaybookExitProblemKind, PlaybookStepAnswer};
+pub use termloop_invocation::REPOSITORY_ACTION_TOOLS;
 pub use termloop_invocation::SettingsEntryKind;
 /// Integration status probes and the daemon-held Azure DevOps PAT handle.
 /// Probes are blocking CLI work and run outside the serialized core lock.

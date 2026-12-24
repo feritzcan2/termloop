@@ -180,6 +180,28 @@ impl CoreRuntime {
         })
     }
 
+    /// Whether the pull request this Task follows is one an agent action
+    /// opened itself. Such an action does nothing about its own.
+    pub(crate) fn is_pull_request_of_an_agent_action(&self, task_id: &str) -> bool {
+        let named = self
+            .store
+            .tasks()
+            .iter()
+            .find(|task| task.id == task_id)
+            .and_then(|task| task.branch.as_ref())
+            .is_some_and(|branch| termloop_domain::is_agent_action_branch(&branch.name));
+        named
+            || self.store.issue_links().iter().any(|link| {
+                link.task_id == task_id
+                    && link.provider == IssueLinkProvider::PullRequest
+                    && self.store.playbook_action_runs().iter().any(|run| {
+                        run.opened
+                            .iter()
+                            .any(|opened| link.url.as_deref() == Some(opened.url().as_str()))
+                    })
+            })
+    }
+
     /// Whether `action` may still happen for this answer: once for each step,
     /// answer, and commit, however often the Task comes back, and one fix for
     /// what one change broke on one branch.

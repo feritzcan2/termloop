@@ -204,7 +204,9 @@ pub(crate) fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
         return 0;
     };
     last.saturating_add(match run.reason {
-        Some(PlaybookActionReason::GithubAppNotInstalled) => APP_MISSING_RETRY_MS,
+        Some(
+            PlaybookActionReason::GithubAppNotInstalled | PlaybookActionReason::GithubNotConnected,
+        ) => APP_MISSING_RETRY_MS,
         Some(PlaybookActionReason::RateLimited) => {
             retry_delay_ms(VerdictPublicationFailure::RateLimited, run.attempts)
         }
@@ -287,6 +289,12 @@ pub(crate) fn outside_action_tickets(names: &[&str]) -> Vec<String> {
 pub(crate) enum Obstacle {
     Wait(PlaybookActionReason),
     Final(PlaybookActionReason),
+}
+
+fn step_agent_works_with_the_repository(actions: &[PlaybookStepAction]) -> bool {
+    actions
+        .iter()
+        .any(|action| matches!(action, PlaybookStepAction::Agent(action) if action.repository))
 }
 
 /// What a run is about, as it stands now.
@@ -380,10 +388,15 @@ impl CoreRuntime {
                 waits: action.pull_request().is_some_and(|action| action.waits),
                 work: None,
                 pull_request: None,
+                opened: Vec::new(),
             })
-            .filter(|run| {
-                run.kind != PlaybookStepActionKind::PullRequest
-                    || self.may_open_pull_request_for(run, step)
+            .filter(|run| match run.kind {
+                PlaybookStepActionKind::Comment => true,
+                PlaybookStepActionKind::Agent => {
+                    !step_agent_works_with_the_repository(actions)
+                        || !self.is_pull_request_of_an_agent_action(&answer.task_id)
+                }
+                PlaybookStepActionKind::PullRequest => self.may_open_pull_request_for(run, step),
             })
             .collect()
     }
@@ -689,6 +702,15 @@ impl CoreRuntime {
                 }
                 if run.kind == PlaybookStepActionKind::PullRequest {
                     self.project_pull_request_run(run, &mut row);
+                }
+                if !run.opened.is_empty() {
+                    row["pullRequests"] = run
+                        .opened
+                        .iter()
+                        .map(|opened| {
+                            serde_json::json!({ "number": opened.number, "url": opened.url() })
+                        })
+                        .collect();
                 }
                 row
             })

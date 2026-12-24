@@ -252,7 +252,7 @@ impl CoreRuntime {
     /// The branch the pull request goes to: the one the step stands on. That
     /// is the branch the change was last awaited on, the step's own one
     /// included once it was reached, else the change's own target.
-    fn pull_request_base(
+    pub(crate) fn pull_request_base(
         &self,
         subject: &ActionSubject<'_>,
         run: &PlaybookActionRun,

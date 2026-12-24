@@ -23,6 +23,7 @@
 //! only and are dropped with the App. Durable storage of the App and of
 //! stored tokens belongs to core.
 
+mod agent_request;
 mod api;
 mod change_push;
 mod jwt;
@@ -36,6 +37,7 @@ pub mod test_support;
 mod token_check;
 mod token_discovery;
 
+pub use agent_request::{AgentGitHubAction, AgentGitHubAnswer, AgentGitHubRequest};
 pub use api::{
     GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
     GitHubAppApiResponse,
@@ -179,6 +181,9 @@ pub(crate) enum AppAccess {
     ContentsWrite,
     /// Opening one pull request.
     PullRequestOpen,
+    /// Issues and the conversation of pull requests, for an agent.
+    IssueRead,
+    IssueWrite,
 }
 
 impl AppAccess {
@@ -187,7 +192,10 @@ impl AppAccess {
             Self::CommitStatusWrite => json!({ "statuses": "write" }),
             // A pull request's conversation comments fall under this
             // permission as well as under Issues, which the App never has.
-            Self::CommentWrite | Self::PullRequestOpen => json!({ "pull_requests": "write" }),
+            Self::CommentWrite | Self::PullRequestOpen | Self::IssueWrite => {
+                json!({ "pull_requests": "write" })
+            }
+            Self::IssueRead => json!({ "pull_requests": "read", "metadata": "read" }),
             // GitHub fails the whole answer when one field may not be read.
             Self::PullRequestList => json!({
                 "pull_requests": "read",

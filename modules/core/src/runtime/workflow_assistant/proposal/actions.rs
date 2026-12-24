@@ -22,6 +22,7 @@ pub(super) struct ActionDraft {
     team_agent_id: Option<String>,
     instructions: Option<String>,
     tools: Option<Vec<String>>,
+    repository: Option<bool>,
     waits: Option<bool>,
 }
 
@@ -45,6 +46,7 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
         || draft.team_agent_id.is_some()
         || draft.instructions.is_some()
         || draft.tools.is_some()
+        || draft.repository.is_some()
         || draft.waits.is_some()
     {
         return Err("a comment action has only a text".into());
@@ -55,11 +57,11 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
 }
 
 fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
-    const INCOMPLETE: &str =
-        "an agent action needs the jobId of an act Job, or a name, instructions, and tools";
+    const INCOMPLETE: &str = "an agent action needs the jobId of an act Job, or a name, instructions, and tools or repository true";
     if draft.text.is_some() || draft.waits.is_some() {
         return Err("an agent action has instructions and neither text nor waits".into());
     }
+    let repository = draft.repository == Some(true);
     let job = draft
         .job_id
         .as_ref()
@@ -84,7 +86,10 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
         tools: draft
             .tools
             .or_else(|| job.and_then(|job| job.tools.clone()))
+            // One that works with the repository may need no other tool.
+            .or_else(|| repository.then(Vec::new))
             .ok_or(INCOMPLETE)?,
+        repository,
         job_id: draft.job_id,
     }))
 }
@@ -92,8 +97,10 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
 fn pull_request_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
     const INCOMPLETE: &str =
         "a pullRequest action needs the jobId of a pullRequest Job, or a name and instructions";
-    if draft.text.is_some() || draft.tools.is_some() {
-        return Err("a pullRequest action has instructions and neither text nor tools".into());
+    if draft.text.is_some() || draft.tools.is_some() || draft.repository.is_some() {
+        return Err(
+            "a pullRequest action has instructions and neither text, tools, nor repository".into(),
+        );
     }
     let job = draft
         .job_id
@@ -199,7 +206,9 @@ impl CoreRuntime {
                             row["kind"] = json!("outsideAction");
                             row["actionName"] = json!(action.name);
                             row["instructions"] = json!(action.instructions);
-                            row["tools"] = json!(action.tools);
+                            if !action.tools.is_empty() {
+                                row["tools"] = json!(action.tools);
+                            }
                             if let Some(id) = &action.team_agent_id {
                                 name_agent(&mut row, id);
                             }

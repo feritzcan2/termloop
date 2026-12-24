@@ -44,6 +44,7 @@ mod playbook_evaluation;
 mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
+mod repository_action;
 mod runtime_health;
 mod shell_history;
 mod steward_change;

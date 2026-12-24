@@ -71,6 +71,51 @@ impl CoreRuntime {
         )
     }
 
+    /// A checkout at `head` without a container, for an agent action that works
+    /// with the repository and runs no commands. It takes the place of an
+    /// evaluation, not of a container.
+    pub(crate) fn lease_repository_workspace(
+        &mut self,
+        run_id: &str,
+        project_id: &str,
+        task_id: &str,
+        head: &str,
+    ) -> Result<EvaluationWorkspacePlan, &'static str> {
+        let pool = &self.playbook_evaluation.workspaces;
+        let provider = pool.provider.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
+        let slot = pool.free_slot(project_id).ok_or(NO_FREE_WORKSPACE)?;
+        let commit = EvaluationCommit::PullRequestHead {
+            head: Some(head.to_owned()),
+        };
+        let request = self
+            .evaluation_workspace_request(run_id, project_id, task_id, slot, commit)
+            .map_err(|_| FIXER_WORKSPACE_FAILED)?;
+        self.playbook_evaluation.workspaces.leases.insert(
+            run_id.to_owned(),
+            Lease {
+                project_id: project_id.to_owned(),
+                slot,
+                commit: request.commit.clone(),
+                prepared: None,
+                session_id: None,
+                run: None,
+                cache: None,
+                container: None,
+                ending: false,
+                commands: PlaybookRunCommands::default(),
+            },
+        );
+        // What CI and the pull request say, its agent asks GitHub itself.
+        Ok(EvaluationWorkspacePlan {
+            provider,
+            ci_source: None,
+            facts_source: None,
+            feedback: None,
+            request,
+            run: None,
+        })
+    }
+
     fn lease_change_workspace(
         &mut self,
         run_id: &str,

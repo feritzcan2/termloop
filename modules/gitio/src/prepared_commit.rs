@@ -14,45 +14,17 @@ use std::time::Duration;
 
 use termloop_platform::{CommandOutcome, CommandTermination, SecureSecret};
 
-use crate::error::{command_failure, contains, is_permission_denied};
-use crate::mutation::is_remote_unavailable;
+use crate::error::{command_failure, is_permission_denied};
+use crate::private_git::PrivateGit;
 use crate::remote_credential::github_location;
 use crate::repository::parse_oid;
 use crate::{GitError, GitFailureKind, GitOperation, GitRefName, GitRunner, ObjectId};
 
 /// Bound for the push of one small commit.
 pub const PREPARED_PUSH_DEADLINE: Duration = Duration::from_secs(2 * 60);
-const LOCAL_DEADLINE: Duration = Duration::from_secs(60);
+pub(crate) const LOCAL_DEADLINE: Duration = Duration::from_secs(60);
 /// Paths of one `check-ignore` call; its standard input is bounded.
 const IGNORE_INPUT_MAX_BYTES: usize = 100 * 1024;
-
-/// Variables of the daemon's own environment that would change where Git
-/// reads configuration or credentials from, or what it prints.
-const REMOVED_VARIABLES: [&str; 23] = [
-    "GIT_ASKPASS",
-    "SSH_ASKPASS",
-    "GIT_SSH",
-    "GIT_SSH_COMMAND",
-    "GIT_SSL_NO_VERIFY",
-    "GIT_CURL_VERBOSE",
-    "GIT_TRACE_REFSPEC",
-    "GIT_EXTERNAL_DIFF",
-    "GIT_ATTR_SOURCE",
-    "GIT_TEMPLATE_DIR",
-    "GIT_DEFAULT_HASH",
-    "GIT_DEFAULT_REF_FORMAT",
-    "GIT_QUARANTINE_PATH",
-    "GIT_GRAFT_FILE",
-    "GIT_PROTOCOL",
-    "GIT_PROTOCOL_FROM_USER",
-    "GIT_PROXY_COMMAND",
-    "GIT_EDITOR",
-    "GIT_AUTHOR_DATE",
-    "GIT_COMMITTER_DATE",
-    "GIT_LITERAL_PATHSPECS",
-    "GIT_GLOB_PATHSPECS",
-    "GIT_ICASE_PATHSPECS",
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreparedFileMode {
@@ -105,11 +77,11 @@ pub struct CommitIdentity {
 
 /// The one ref a push may update, and how it is reached.
 pub struct PushTarget {
-    location: OsString,
-    allowed_protocol: &'static str,
-    branch: GitRefName,
+    pub(crate) location: OsString,
+    pub(crate) allowed_protocol: &'static str,
+    pub(crate) branch: GitRefName,
     /// The whole `Authorization` header value.
-    authorization: Option<SecureSecret>,
+    pub(crate) authorization: Option<SecureSecret>,
 }
 
 impl std::fmt::Debug for PushTarget {
@@ -208,39 +180,9 @@ impl GitRunner {
             }
             termloop_platform::ensure_private_directory(folder).map_err(|_| IO)?;
         }
-        let format = if base.as_bytes().len() == 64 {
-            "--object-format=sha256"
-        } else {
-            "--object-format=sha1"
-        };
-        repository.run(
-            GitOperation::RepositoryIdentity,
-            ["init", "--quiet", "--bare", "--template=", format],
-            None,
-        )?;
-        let objects = source_common_dir.join("objects");
-        let objects = termloop_platform::subprocess_path_argument(&objects);
-        // One path per line, and a quoted or commented line means something
-        // else: a folder written like that is refused.
-        let line = objects
-            .to_str()
-            .filter(|path| {
-                objects.is_absolute()
-                    && !path.contains(['\n', '\r'])
-                    && !path.starts_with(['"', '#'])
-            })
-            .ok_or(GitError::PathConflict)?;
-        let info = repository.git_dir.join("objects").join("info");
-        std::fs::create_dir_all(&info).map_err(|_| IO)?;
-        std::fs::write(info.join("alternates"), format!("{line}\n")).map_err(|_| IO)?;
-        // History the source does not have must not look like damage.
-        match std::fs::read(source_common_dir.join("shallow")) {
-            Ok(shallow) => {
-                std::fs::write(repository.git_dir.join("shallow"), shallow).map_err(|_| IO)?;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(IO),
-        }
+        let private = repository.private();
+        private.create(base)?;
+        private.borrow_objects(source_common_dir)?;
         repository.run(GitOperation::ResolveRef, ["read-tree", base.as_hex()], None)?;
         Ok(repository)
     }
@@ -474,40 +416,7 @@ impl PreparedRepository<'_> {
                 crate::SourceControlRejection::PushRejected,
             ));
         }
-        let branch = String::from_utf8(target.branch.as_bytes().to_vec()).map_err(|_| PARSE)?;
-        let mut args = [
-            "push",
-            "--porcelain",
-            "--no-verify",
-            "--no-signed",
-            "--no-follow-tags",
-            "--no-progress",
-            "--recurse-submodules=no",
-        ]
-        .map(OsString::from)
-        .to_vec();
-        args.push(format!("--force-with-lease={branch}:{expected}").into());
-        args.push("--".into());
-        args.push(target.location.clone());
-        args.push(format!("{}:{branch}", commit.as_hex()).into());
-        let mut config = self.config();
-        if let Some(authorization) = &target.authorization {
-            let mut header = "AUTHORIZATION: ".to_owned();
-            header.push_str(std::str::from_utf8(authorization.expose()).map_err(|_| PARSE)?);
-            config.push(("http.https://github.com/.extraHeader".into(), header.into()));
-        }
-        let outcome = self.execute_with(
-            GitOperation::Push,
-            args,
-            config,
-            vec![("GIT_ALLOW_PROTOCOL".into(), target.allowed_protocol.into())],
-            None,
-            PREPARED_PUSH_DEADLINE,
-        )?;
-        if outcome.success() {
-            return Ok(PushOutcome::Pushed);
-        }
-        classify_push(&outcome)
+        self.private().push(commit, target, expected)
     }
 
     fn only_parent(&self, commit: &ObjectId) -> Result<Option<ObjectId>, GitError> {
@@ -597,36 +506,6 @@ impl PreparedRepository<'_> {
         parse_oid(outcome.stdout.trim_ascii_end(), GitOperation::Commit)
     }
 
-    /// The configuration of every command: only this and the private
-    /// repository's own file, never the user's or the system's.
-    fn config(&self) -> Vec<(OsString, OsString)> {
-        let null = termloop_platform::null_device_path().as_os_str().to_owned();
-        let mut config = crate::command::injected_git_config(
-            termloop_platform::host_requires_long_path_opt_in(),
-        )
-        .into_iter()
-        .map(|(key, value)| (OsString::from(key), OsString::from(value)))
-        .collect::<Vec<_>>();
-        config.extend([
-            ("core.hooksPath".into(), null.clone()),
-            ("core.excludesFile".into(), null.clone()),
-            ("core.attributesFile".into(), null),
-            ("core.protectHFS".into(), "true".into()),
-            ("core.protectNTFS".into(), "true".into()),
-            // An empty value clears every helper configured before it.
-            ("credential.helper".into(), "".into()),
-            ("credential.interactive".into(), "false".into()),
-            ("core.askPass".into(), "".into()),
-            ("http.followRedirects".into(), "false".into()),
-            ("http.sslVerify".into(), "true".into()),
-            ("push.gpgSign".into(), "false".into()),
-            ("commit.gpgSign".into(), "false".into()),
-            ("gc.auto".into(), "0".into()),
-            ("maintenance.auto".into(), "false".into()),
-        ]);
-        config
-    }
-
     fn work_tree_argument(&self) -> OsString {
         let mut argument = OsString::from("--work-tree=");
         argument.push(termloop_platform::subprocess_path_argument(&self.home));
@@ -660,8 +539,14 @@ impl PreparedRepository<'_> {
         environment: Vec<(OsString, OsString)>,
         timeout: Duration,
     ) -> Result<CommandOutcome, GitError> {
-        let outcome =
-            self.execute_with(operation, args, self.config(), environment, stdin, timeout)?;
+        let outcome = self.execute_with(
+            operation,
+            args,
+            PrivateGit::config(),
+            environment,
+            stdin,
+            timeout,
+        )?;
         if outcome.success() {
             return Ok(outcome);
         }
@@ -688,7 +573,7 @@ impl PreparedRepository<'_> {
         self.execute_with(
             operation,
             args.into_iter().map(Into::into).collect(),
-            self.config(),
+            PrivateGit::config(),
             Vec::new(),
             stdin,
             LOCAL_DEADLINE,
@@ -704,49 +589,25 @@ impl PreparedRepository<'_> {
         stdin: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<CommandOutcome, GitError> {
-        let null = termloop_platform::null_device_path().as_os_str().to_owned();
-        let home = termloop_platform::subprocess_path_argument(&self.home).into_os_string();
-        let mut environment: Vec<(OsString, OsString)> = vec![
-            ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
-            ("GIT_CONFIG_SYSTEM".into(), null.clone()),
-            ("GIT_CONFIG_GLOBAL".into(), null),
-            ("GIT_ATTR_NOSYSTEM".into(), "1".into()),
-            ("GIT_NO_REPLACE_OBJECTS".into(), "1".into()),
-            // Nothing is fetched to complete a partial clone.
-            ("GIT_NO_LAZY_FETCH".into(), "1".into()),
-            // Where Git, and its HTTP library's `.netrc`, look for a home.
-            ("HOME".into(), home.clone()),
-            ("USERPROFILE".into(), home.clone()),
-            ("XDG_CONFIG_HOME".into(), home),
-            // Local commands reach no remote at all.
-            ("GIT_ALLOW_PROTOCOL".into(), "none".into()),
-            ("GIT_CONFIG_COUNT".into(), config.len().to_string().into()),
-        ];
-        for (index, (key, value)) in config.into_iter().enumerate() {
-            environment.push((format!("GIT_CONFIG_KEY_{index}").into(), key));
-            environment.push((format!("GIT_CONFIG_VALUE_{index}").into(), value));
+        self.private()
+            .execute(operation, &self.home, args, config, extra, stdin, timeout)
+    }
+
+    fn private(&self) -> PrivateGit<'_> {
+        PrivateGit {
+            runner: self.runner,
+            git_dir: &self.git_dir,
+            home: &self.home,
         }
-        environment.extend(extra);
-        let mut git_dir = OsString::from("--git-dir=");
-        git_dir.push(termloop_platform::subprocess_path_argument(&self.git_dir));
-        self.runner.execute_prepared(
-            operation,
-            &self.home,
-            std::iter::once(git_dir).chain(args).collect(),
-            environment,
-            &REMOVED_VARIABLES,
-            stdin,
-            timeout,
-        )
     }
 }
 
-const IO: GitError = GitError::CommandFailed {
+pub(crate) const IO: GitError = GitError::CommandFailed {
     operation: GitOperation::RepositoryIdentity,
     kind: GitFailureKind::Io,
     termination: None,
 };
-const PARSE: GitError = GitError::ParseFailed {
+pub(crate) const PARSE: GitError = GitError::ParseFailed {
     operation: GitOperation::CommitChanges,
 };
 
@@ -764,58 +625,6 @@ fn null_separated<'a>(items: impl Iterator<Item = &'a [u8]>) -> Vec<Vec<u8>> {
     }
     inputs.retain(|input| !input.is_empty());
     inputs
-}
-
-/// Git says per ref on standard output how the remote answered. Its words
-/// are only matched, never passed on.
-fn classify_push(outcome: &CommandOutcome) -> Result<PushOutcome, GitError> {
-    let stdout = &outcome.stdout;
-    if [
-        &b"(stale info)"[..],
-        b"(fetch first)",
-        b"(non-fast-forward)",
-        b"cannot lock ref",
-        b"reference already exists",
-    ]
-    .iter()
-    .any(|needle| contains(stdout, needle))
-    {
-        return Ok(PushOutcome::Moved);
-    }
-    if contains(stdout, b"without `workflow` scope")
-        || contains(stdout, b"without `workflows` permission")
-    {
-        return Ok(PushOutcome::WorkflowsRefused);
-    }
-    if contains(stdout, b"[remote rejected]") || contains(stdout, b"[rejected]") {
-        return Ok(PushOutcome::Rejected);
-    }
-    let stderr = &outcome.stderr;
-    if [
-        &b"Authentication failed"[..],
-        b"could not read Username",
-        b"could not read Password",
-        b"terminal prompts disabled",
-        b"returned error: 401",
-        b"returned error: 403",
-        b"returned error: 404",
-        b"Repository not found",
-        b"repository not found",
-        b"Permission to ",
-    ]
-    .iter()
-    .any(|needle| contains(stderr, needle))
-    {
-        return Ok(PushOutcome::Unauthorized);
-    }
-    if is_remote_unavailable(stderr) {
-        return Err(GitError::RemoteUnavailable);
-    }
-    Err(command_failure(
-        GitOperation::Push,
-        outcome.termination,
-        stderr,
-    ))
 }
 
 #[cfg(test)]

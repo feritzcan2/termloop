@@ -776,6 +776,7 @@ fn a_project_gets_few_pull_requests_a_day_and_one_at_a_time() {
             waits: false,
             work: None,
             pull_request: None,
+            opened: Vec::new(),
         };
         (room, run)
     };

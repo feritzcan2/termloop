@@ -95,8 +95,9 @@ pub use agent_work::{
     AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_EVIDENCE_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX,
     AGENT_WORK_INSTRUCTIONS_MAX_BYTES, AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX,
     AGENT_WORK_TITLE_MAX_CHARS, AgentWorkFailure, AgentWorkFinding, AgentWorkOrigin,
-    AgentWorkRecord, AgentWorkSource, AgentWorkState, agent_work_branch, is_workflow_branch,
-    may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
+    AgentWorkRecord, AgentWorkSource, AgentWorkState, agent_action_branch, agent_work_branch,
+    is_agent_action_branch, is_workflow_branch, may_not_be_public, valid_agent_work_instructions,
+    valid_agent_work_title,
 };
 mod change_rules;
 pub use change_rules::{
@@ -116,6 +117,10 @@ pub use pull_request_action::{
     PULL_REQUEST_ACTIONS_PER_SERVER_AT_ONCE, PULL_REQUEST_ACTIONS_PERIOD_MS,
     PlaybookActionPullRequest, PlaybookActionPullRequestState, PlaybookActionWork,
     PlaybookPullRequestAction, playbook_no_waits_and_leaves,
+};
+mod repository_action;
+pub use repository_action::{
+    AGENT_BRANCH_COMMITS_MAX, AGENT_PULL_REQUESTS_MAX, PlaybookAgentPullRequest,
 };
 mod playbook_fixer;
 pub use playbook_fixer::{

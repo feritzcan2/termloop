@@ -1864,6 +1864,7 @@ fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
         waits: false,
         work: None,
         pull_request: None,
+        opened: Vec::new(),
     };
     for id in ["run-1", "run-2"] {
         let revision = store.revision();
@@ -1919,6 +1920,26 @@ fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
         .unwrap();
     assert!(store.playbook_action_runs().is_empty());
     let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn an_agent_action_from_before_the_repository_reads_and_writes_as_it_was() {
+    use termloop_domain::{PlaybookActionRun, PlaybookStepAction};
+    let old = serde_json::json!({
+        "kind": "agent", "name": "Tell", "instructions": "Do it.", "tools": ["mcp__a__b"],
+    });
+    let action: PlaybookStepAction = serde_json::from_value(old.clone()).unwrap();
+    assert!(matches!(&action, PlaybookStepAction::Agent(action) if !action.repository));
+    assert_eq!(serde_json::to_value(&action).unwrap(), old);
+    let old = serde_json::json!({
+        "id": "run-1", "projectId": "project-a", "taskId": "task-1", "milestoneId": "tell",
+        "milestoneTitle": "Tell", "entry": 0, "headCommit": "a".repeat(40), "answer": "yes",
+        "kind": "agent", "createdAtEpochMs": 1, "state": "running", "attempts": 1,
+        "lastAttemptAtEpochMs": 2, "unconfirmed": true, "name": "Tell",
+    });
+    let run: PlaybookActionRun = serde_json::from_value(old.clone()).unwrap();
+    assert!(run.is_valid() && run.opened.is_empty());
+    assert_eq!(serde_json::to_value(&run).unwrap(), old);
 }
 
 #[test]
