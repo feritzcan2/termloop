@@ -2,6 +2,7 @@ mod context_bank;
 mod git_host;
 mod github_app;
 mod integration;
+mod package_registry;
 mod project;
 mod project_clone;
 mod prompt_improvement;
@@ -40,6 +41,7 @@ pub(in crate::app) use integration::{
     IntegrationStatusCache, integration_azure_devops_token_set, integration_status_list,
     load_azure_devops_credential,
 };
+pub(super) use package_registry::package_registry;
 pub(super) use project::delete_project;
 pub(in crate::app) use project_clone::ProjectCloneGate;
 pub(super) use project_clone::clone_github_project;

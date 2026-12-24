@@ -2044,6 +2044,12 @@ async fn dispatch_inner(
             | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
             }
+            "packageRegistry.list"
+            | "packageRegistry.give"
+            | "packageRegistry.replace"
+            | "packageRegistry.remove" => {
+                super::handlers::package_registry(&request.method, request.params, state).await
+            }
             "slack.status"
             | "slack.connect"
             | "slack.disconnect"

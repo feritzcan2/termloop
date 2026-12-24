@@ -1309,6 +1309,23 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Which private registries there are is for admins, too.
+        for method in [
+            "packageRegistry.list",
+            "packageRegistry.give",
+            "packageRegistry.replace",
+            "packageRegistry.remove",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         // Everyone paired sees whether Slack is connected and which channels
         // are linked; only an admin device changes either or lists people.
         assert!(scope_allows_method(ClientScope::ReadOnly, "slack.status"));

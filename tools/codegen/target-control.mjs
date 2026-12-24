@@ -171,6 +171,8 @@ export function controlRequestTimeoutMs(method: Method): number {
   if (["githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.check"].includes(method)) return 40_000;
   // The daemon asks Slack for at most 30 seconds, plus the last answer under way.
   if (["slack.connect", "slack.channels", "slack.people", "slack.linkPut"].includes(method)) return 45_000;
+  // The daemon asks the registry whether it takes the password.
+  if (method === "packageRegistry.give" || method === "packageRegistry.replace") return 45_000;
   // The daemon starts the agent to read its tools and stops it within 45 seconds.
   if (method === "outsideTool.list") return 60_000;
   return method === "task.cleanupWorktree" || method === "task.discardStaleWorktree" || method === "session.relocateAgentToTask" || method === "session.relocateAgentToProject" || method === "session.jiraTaskProposalApprove" || method === "taskSource.boardList" || method === "taskSource.boardListStored" || method === "taskSource.statusList" || method === "taskSource.statusListStored" || method === "taskSource.refresh" || method === "playbook.update"

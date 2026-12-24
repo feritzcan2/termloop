@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:266b05e980d6b992d451bfe7689909e12606857a01991d34d79b5b5d629440a4";
+    "sha256:a2fa5fe1732bdee9058b4788f0f660472364116ac59b908b5ece2f23387633ce";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -486,6 +486,10 @@ pub const METHODS: &[&str] = &[
     "githubToken.choiceCancel",
     "githubToken.check",
     "githubToken.remove",
+    "packageRegistry.list",
+    "packageRegistry.give",
+    "packageRegistry.replace",
+    "packageRegistry.remove",
     "slack.status",
     "slack.connect",
     "slack.disconnect",
@@ -4057,6 +4061,37 @@ pub enum ProjectEnvironmentWait {
     Download,
     #[serde(rename = "server")]
     Server,
+    #[serde(rename = "registryPassword")]
+    RegistryPassword,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PackageRegistryKind {
+    #[serde(rename = "nuget")]
+    Nuget,
+    #[serde(rename = "npm")]
+    Npm,
+    #[serde(rename = "maven")]
+    Maven,
+    #[serde(rename = "pip")]
+    Pip,
+    #[serde(rename = "composer")]
+    Composer,
+    #[serde(rename = "rubygems")]
+    Rubygems,
+    #[serde(rename = "go")]
+    Go,
+    #[serde(rename = "cargo")]
+    Cargo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRegistryNeedDto {
+    pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PackageRegistryKind>,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4081,6 +4116,8 @@ pub struct ProjectEnvironmentAutomationDto {
     pub explanation: String,
     #[serde(rename = "waitingFor", skip_serializing_if = "Option::is_none")]
     pub waiting_for: Option<ProjectEnvironmentWait>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<ProjectRegistryNeedDto>,
     pub attempts: Vec<ProjectEnvironmentAttemptDto>,
     #[serde(rename = "canRetry")]
     pub can_retry: bool,
@@ -4335,6 +4372,10 @@ pub enum ProjectRunEnvironmentSetUpFailure {
     AgentGaveUp,
     #[serde(rename = "interrupted")]
     Interrupted,
+    #[serde(rename = "registryPasswordNeeded")]
+    RegistryPasswordNeeded,
+    #[serde(rename = "registryPasswordRejected")]
+    RegistryPasswordRejected,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13601,6 +13642,107 @@ pub struct SlackChangeResult {
     pub status: SlackStatusDto,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PackageRegistryState {
+    #[serde(rename = "unchecked")]
+    Unchecked,
+    #[serde(rename = "accepted")]
+    Accepted,
+    #[serde(rename = "rejected")]
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryDto {
+    pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PackageRegistryKind>,
+    pub state: PackageRegistryState,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+    #[serde(rename = "givenAtEpochMs")]
+    pub given_at_epoch_ms: u64,
+    #[serde(rename = "projectIds")]
+    pub project_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryNeedDto {
+    pub host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PackageRegistryKind>,
+    #[serde(rename = "projectIds")]
+    pub project_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryStatusDto {
+    pub registries: Vec<PackageRegistryDto>,
+    pub needed: Vec<PackageRegistryNeedDto>,
+    #[serde(rename = "storedUnreadable", skip_serializing_if = "Option::is_none")]
+    pub stored_unreadable: Option<bool>,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryPasswordParams {
+    pub host: String,
+    #[serde(rename = "userName", skip_serializing_if = "Option::is_none")]
+    pub user_name: Option<String>,
+    pub password: String,
+}
+
+impl std::fmt::Debug for PackageRegistryPasswordParams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("PackageRegistryPasswordParams")
+            .field("host", &self.host)
+            .field("user_name", &self.user_name)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryRemoveParams {
+    pub host: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PackageRegistryRefusal {
+    #[serde(rename = "hostMalformed")]
+    HostMalformed,
+    #[serde(rename = "userNameMalformed")]
+    UserNameMalformed,
+    #[serde(rename = "passwordMalformed")]
+    PasswordMalformed,
+    #[serde(rename = "alreadyGiven")]
+    AlreadyGiven,
+    #[serde(rename = "notGiven")]
+    NotGiven,
+    #[serde(rename = "tooMany")]
+    TooMany,
+    #[serde(rename = "rejected")]
+    Rejected,
+    #[serde(rename = "storageFailed")]
+    StorageFailed,
+    #[serde(rename = "unavailable")]
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageRegistryChangeResult {
+    pub accepted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<PackageRegistryRefusal>,
+    pub status: PackageRegistryStatusDto,
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SlackConnectParams {
@@ -15374,6 +15516,13 @@ pub type GithubTokenCheckParams = GitHubTokenCheckParams;
 pub type GithubTokenCheckResult = GitHubTokenResult;
 pub type GithubTokenRemoveParams = GitHubTokenRemoveParams;
 pub type GithubTokenRemoveResult = GitHubTokenRemoveResult;
+pub type PackageRegistryListParams = EmptyParams;
+pub type PackageRegistryListResult = PackageRegistryStatusDto;
+pub type PackageRegistryGiveParams = PackageRegistryPasswordParams;
+pub type PackageRegistryGiveResult = PackageRegistryChangeResult;
+pub type PackageRegistryReplaceParams = PackageRegistryPasswordParams;
+pub type PackageRegistryReplaceResult = PackageRegistryChangeResult;
+pub type PackageRegistryRemoveResult = PackageRegistryChangeResult;
 pub type SlackStatusParams = EmptyParams;
 pub type SlackStatusResult = SlackStatusDto;
 pub type SlackConnectResult = SlackChangeResult;
@@ -16244,6 +16393,10 @@ fn validate_method(value: &Value) -> bool {
             "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
+            "packageRegistry.list",
+            "packageRegistry.give",
+            "packageRegistry.replace",
+            "packageRegistry.remove",
             "slack.status",
             "slack.connect",
             "slack.disconnect",
@@ -24156,8 +24309,56 @@ fn validate_project_environment_wait(value: &Value) -> bool {
             "disk",
             "download",
             "server",
+            "registryPassword",
         ]
         .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_kind(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "nuget", "npm", "maven", "pip", "composer", "rubygems", "go", "cargo",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_registry_need_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("host").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 260)
+        }) && object
+            .get("kind")
+            .is_none_or(|field| validate_package_registry_kind(field))
+            && object.get("reason").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["missing", "rejected"].contains(&text))
+            })
+            && object
+                .keys()
+                .all(|key| ["host", "kind", "reason"].contains(&key.as_str()))
     })
 }
 
@@ -24222,6 +24423,9 @@ fn validate_project_environment_automation_dto(value: &Value) -> bool {
             && object
                 .get("waitingFor")
                 .is_none_or(|field| validate_project_environment_wait(field))
+            && object
+                .get("registry")
+                .is_none_or(|field| validate_project_registry_need_dto(field))
             && object.get("attempts").is_some_and(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 12
@@ -24239,6 +24443,7 @@ fn validate_project_environment_automation_dto(value: &Value) -> bool {
                     "level",
                     "explanation",
                     "waitingFor",
+                    "registry",
                     "attempts",
                     "canRetry",
                 ]
@@ -24737,6 +24942,8 @@ fn validate_project_run_environment_set_up_failure(value: &Value) -> bool {
             "agentUnavailable",
             "agentGaveUp",
             "interrupted",
+            "registryPasswordNeeded",
+            "registryPasswordRejected",
         ]
         .contains(&text)
     })
@@ -50109,6 +50316,236 @@ fn validate_slack_change_result(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_package_registry_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["unchecked", "accepted", "rejected"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("host").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 260)
+        }) && object
+            .get("kind")
+            .is_none_or(|field| validate_package_registry_kind(field))
+            && object
+                .get("state")
+                .is_some_and(|field| validate_package_registry_state(field))
+            && object.get("sinceEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("givenAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("projectIds").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| text.chars().count() >= 1))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "host",
+                    "kind",
+                    "state",
+                    "sinceEpochMs",
+                    "givenAtEpochMs",
+                    "projectIds",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_need_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("host").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 260)
+        }) && object
+            .get("kind")
+            .is_none_or(|field| validate_package_registry_kind(field))
+            && object.get("projectIds").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items
+                        .iter()
+                        .all(|item| item.as_str().is_some_and(|text| text.chars().count() >= 1))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["host", "kind", "projectIds"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_status_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("registries").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100 && items.iter().all(|item| validate_package_registry_dto(item))
+            })
+        }) && object.get("needed").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .all(|item| validate_package_registry_need_dto(item))
+            })
+        }) && object
+            .get("storedUnreadable")
+            .is_none_or(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["registries", "needed", "storedUnreadable"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_password_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("host").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 260)
+        }) && object.get("userName").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("password").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 8192)
+        }) && object
+            .keys()
+            .all(|key| ["host", "userName", "password"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_remove_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("host").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 260)
+        }) && object.keys().all(|key| ["host"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_refusal(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "hostMalformed",
+            "userNameMalformed",
+            "passwordMalformed",
+            "alreadyGiven",
+            "notGiven",
+            "tooMany",
+            "rejected",
+            "storageFailed",
+            "unavailable",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_package_registry_change_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("accepted")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("refusal")
+                .is_none_or(|field| validate_package_registry_refusal(field))
+            && object
+                .get("status")
+                .is_some_and(|field| validate_package_registry_status_dto(field))
+            && object
+                .keys()
+                .all(|key| ["accepted", "refusal", "status"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_slack_connect_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("botToken").is_some_and(|field| {
@@ -55970,6 +56407,22 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GithubTokenRemoveParams>(params.clone()).is_ok()
                 && validate_github_token_remove_params(params)
         }
+        "packageRegistry.list" => {
+            serde_json::from_value::<PackageRegistryListParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "packageRegistry.give" => {
+            serde_json::from_value::<PackageRegistryGiveParams>(params.clone()).is_ok()
+                && validate_package_registry_password_params(params)
+        }
+        "packageRegistry.replace" => {
+            serde_json::from_value::<PackageRegistryReplaceParams>(params.clone()).is_ok()
+                && validate_package_registry_password_params(params)
+        }
+        "packageRegistry.remove" => {
+            serde_json::from_value::<PackageRegistryRemoveParams>(params.clone()).is_ok()
+                && validate_package_registry_remove_params(params)
+        }
         "slack.status" => {
             serde_json::from_value::<SlackStatusParams>(params.clone()).is_ok()
                 && validate_empty_params(params)
@@ -57231,6 +57684,22 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "githubToken.remove" => {
             serde_json::from_value::<GithubTokenRemoveResult>(result.clone()).is_ok()
                 && validate_github_token_remove_result(result)
+        }
+        "packageRegistry.list" => {
+            serde_json::from_value::<PackageRegistryListResult>(result.clone()).is_ok()
+                && validate_package_registry_status_dto(result)
+        }
+        "packageRegistry.give" => {
+            serde_json::from_value::<PackageRegistryGiveResult>(result.clone()).is_ok()
+                && validate_package_registry_change_result(result)
+        }
+        "packageRegistry.replace" => {
+            serde_json::from_value::<PackageRegistryReplaceResult>(result.clone()).is_ok()
+                && validate_package_registry_change_result(result)
+        }
+        "packageRegistry.remove" => {
+            serde_json::from_value::<PackageRegistryRemoveResult>(result.clone()).is_ok()
+                && validate_package_registry_change_result(result)
         }
         "slack.status" => {
             serde_json::from_value::<SlackStatusResult>(result.clone()).is_ok()
