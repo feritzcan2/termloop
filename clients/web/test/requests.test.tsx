@@ -68,7 +68,7 @@ describe("where a request stands", () => {
   it("puts what waits for a person first and survives an unknown state", () => {
     const odd = { ...WAITING, state: "dreaming" } as unknown as Request;
     const groups = requestGroups([odd, ...ALL].map((value) => ({ value, standing: requestStanding(value, null) })));
-    expect(groups.map((group) => [group.id, group.requests.length])).toEqual([["person", 3], ["agent", 3], ["over", 2]]);
+    expect(groups.map((group) => [group.id, group.requests.length])).toEqual([["person", 4], ["agent", 5], ["over", 3]]);
     expect(requestFailure({ ...odd, failure: "solarFlare" } as unknown as Request)).toBe("The agent could not finish.");
   });
 
@@ -147,9 +147,9 @@ describe("the request pages", () => {
   it("approves exactly the definition on screen, after a second yes", async () => {
     const port = await showOne(WAITING.id);
     const decide = vi.spyOn(port, "decide");
-    await click("Approve");
+    await click("Approve and build");
     expect(decide).not.toHaveBeenCalled();
-    await click("Yes, approve it");
+    await click("Yes, approve and build");
     expect(decide).toHaveBeenCalledExactlyOnceWith(WAITING.id, "def-partial-2", "approve", undefined);
     expect(host.textContent).toContain("Approved by Ayşe Demir (admin)");
     expect(buttons().map((entry) => entry.textContent)).toEqual([]);
@@ -158,11 +158,11 @@ describe("the request pages", () => {
   it("takes the yes back when the agent replaced the definition meanwhile", async () => {
     const replaced: Request = { ...WAITING, definition: { ...WAITING.definition!, id: "def-partial-3", goal: "Something else" } };
     await showOne(WAITING.id, { port: { get: reads(WAITING, replaced) } });
-    await click("Approve");
-    expect(host.textContent).toContain("Yes, approve it");
+    await click("Approve and build");
+    expect(host.textContent).toContain("Yes, approve and build");
     await pass(15_000);
     expect(host.textContent).toContain("Something else");
-    expect(host.textContent).not.toContain("Yes, approve it");
+    expect(host.textContent).not.toContain("Yes, approve and build");
     expect(host.textContent).toContain("while you were deciding");
   });
 

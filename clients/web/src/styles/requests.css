@@ -1,5 +1,6 @@
 /* ---------- What people asked for in Slack ---------- */
 .request-row { display: grid; grid-template-columns: 1rem minmax(0, 1fr) 22rem 12rem 4.5rem; align-items: center; gap: 0 1rem; }
+.requests-only { margin: .8571rem var(--page-gutter); }
 .request-row .elapsed { justify-self: end; }
 .request-row .row-title a { color: var(--foreground); }
 

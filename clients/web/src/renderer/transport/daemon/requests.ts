@@ -5,7 +5,7 @@ import type { ConnectionIdentity } from "../../state/decision.js";
 import { REQUESTS_LISTED, requestRefusal, type RequestChangeResult, type RequestsPort, type RequestsResult } from "../../state/requests.js";
 
 /** Open to a viewer. */
-export const REQUEST_READ_METHODS = ["request.list", "request.get"] as const;
+export const REQUEST_READ_METHODS = ["request.list", "request.get", "requestFlow.get"] as const;
 
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends them, and the daemon refuses any other. */
@@ -56,6 +56,10 @@ export function daemonRequests(current: () => Live | null): RequestsPort {
     get: async (requestId) => {
       const result = await call("Reading the request", "request.get", { requestId });
       return result.ok ? { ok: true, value: result.value.request } : result;
+    },
+    flow: async (projectId) => {
+      const result = await call("Reading the way of requests", "requestFlow.get", { projectId });
+      return result.ok ? { ok: true, value: result.value.flow } : result;
     },
     decide: async (requestId, definitionId, decision, text) => acted(await call(decision === "approve" ? "Approving" : "Asking for a change", "request.decide", { requestId, definitionId, decision, ...(text === undefined ? {} : { text: text.trim() }) })),
     cancel: async (requestId) => acted(await call("Cancelling", "request.cancel", { requestId })),

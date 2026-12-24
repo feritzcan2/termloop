@@ -6,7 +6,7 @@ import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { setDeveloperContact, switchDeveloper } from "./fixture-developers.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
-import { fixtureRequestsPort } from "./fixture-requests.js";
+import { fixtureRequestFlows, fixtureRequestsPort } from "./fixture-requests.js";
 import { fixtureHealthPort, type FixtureHealth } from "./fixture-health.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
@@ -160,11 +160,12 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     },
   });
 
+  const flows = fixtureRequestFlows();
   const work = fixtureAgentWork(scenario === "admin", (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings, developers } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), work, slack: fixtureSlack(scenario === "admin", now), requests: fixtureRequestsPort(scenario === "admin", now), workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), work, slack: fixtureSlack(scenario === "admin", now), requests: fixtureRequestsPort(scenario === "admin", now, flows), workflow: fixtureWorkflow({ flows, admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

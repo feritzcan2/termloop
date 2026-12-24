@@ -5,6 +5,12 @@ import type { ParamsFor, ResultFor } from "@termloop/contract/current";
 
 export type RequestSummary = ResultFor<"request.list">["requests"][number];
 export type Request = ResultFor<"request.get">["request"];
+/** Only on a request that is built once it is approved; that was settled when
+    it was made. */
+export type RequestBuild = NonNullable<Request["build"]>;
+/** What a new request of a Project goes through. Without `build` it ends with
+    the approval. */
+export type RequestFlow = ResultFor<"requestFlow.get">["flow"];
 export type RequestMessage = Request["messages"][number];
 export type RequestDefinition = NonNullable<Request["definition"]>;
 export type RequestPerson = Request["requestedBy"];
@@ -23,11 +29,13 @@ export interface RequestsPort {
   /** Newest activity first. */
   list(projectId: string): Promise<RequestsResult<readonly RequestSummary[]>>;
   get(requestId: string): Promise<RequestsResult<Request>>;
+  flow(projectId: string): Promise<RequestsResult<RequestFlow>>;
   /** `definitionId` is the definition the person read; the server refuses any
       other. `text` is sent with "change" only. */
   decide(requestId: string, definitionId: string, decision: RequestDecision, text?: string): Promise<RequestChangeResult>;
   cancel(requestId: string): Promise<RequestChangeResult>;
-  /** Only after a failure. */
+  /** Only after a failure of the agent, or a build that failed or was
+      cancelled. */
   retry(requestId: string): Promise<RequestChangeResult>;
 }
 

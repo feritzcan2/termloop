@@ -4,6 +4,7 @@ import { recipientWords, toDeveloper } from "./developer-message.js";
 import { serviceName } from "./flow-tools.js";
 import { accessLabel, READING_TOOLS_ONLY, toolParts, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
+import type { ProposedBuild } from "./request-flow.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact, type NamedAgents } from "./workflow-facts.js";
 import { actionName, stepActions, stepAgentAction } from "./workflow-actions.js";
@@ -17,7 +18,7 @@ export const MARK_WORDS: Record<ChangeMark, string> = { added: "Added", changed:
 export type ProposalChange = Readonly<{
   key: string;
   mark: ChangeMark;
-  what: "Step" | "Job" | "Agent" | "Workflow";
+  what: "Step" | "Job" | "Agent" | "Workflow" | "Requests";
   title: string;
   /** `before` only where something else was there. */
   facts: readonly (Fact & Readonly<{ before?: string }>)[];
@@ -46,7 +47,7 @@ export type ChangedAction = Readonly<{
 }>;
 
 /** What the proposal is compared with. */
-export type ProposalBase = Readonly<{ projectId: string; playbook: PlaybookDto | null; agents: readonly TeamAgentDto[]; jobs: readonly PlaybookJobDto[] }>;
+export type ProposalBase = Readonly<{ projectId: string; playbook: PlaybookDto | null; agents: readonly TeamAgentDto[]; jobs: readonly PlaybookJobDto[]; /** What it does to Build. */ build?: ProposedBuild | null }>;
 
 function differing(before: readonly Fact[], after: readonly Fact[]): (Fact & { before?: string })[] {
   const old = new Map(before.map((fact) => [fact.label, fact]));
@@ -183,6 +184,11 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
     const old = base.jobs.find((value) => value.id === job.id);
     const facts = old ? differing([{ label: "Name", text: cleanLine(old.name, 80) }, ...jobFacts(old, base.agents)], [{ label: "Name", text: cleanLine(job.name, 80) }, ...jobFacts(job, names)]) : jobFacts(job, names);
     put("Job", job.id, cleanLine(job.name, 80), old ? "changed" : "added", facts);
+  }
+  if (base.build) {
+    const { mark, build, before } = base.build;
+    const facts = (value: NonNullable<typeof before>) => [{ label: "Agent", text: value.teamAgentName }, { label: "Starts from", text: value.baseBranch }];
+    put("Requests", "build", "Build after the approval", mark, mark === "removed" ? [] : differing(before ? facts(before) : [], facts(build)));
   }
   for (const id of removedJobIds) put("Job", id, cleanLine(base.jobs.find((job) => job.id === id)?.name ?? id, 80), "removed", []);
   return changes;

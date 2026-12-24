@@ -10,13 +10,18 @@
 .lines-head .button { align-self: center; }
 .lines-head > p { flex-basis: 100%; color: var(--muted-foreground); }
 
+/* Names a part of the page, once there are two. */
+.lines-section { padding: 1.1429rem var(--page-gutter) 0; font-size: var(--text-label); font-weight: var(--weight-medium); color: var(--muted-foreground); }
+.lines-section span { margin-left: .4286rem; font-weight: 400; color: var(--faint-foreground); }
+.line + .lines-section { border-top: 1px solid var(--border); }
+
 .line { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: 0 .5714rem; padding: 1.2857rem 0 1.4286rem var(--page-gutter); }
 .line + .line { border-top: 1px solid var(--border); }
 
 /* What starts it. Its first line is level with the title of a card. */
 .line-event { min-width: 0; padding-top: .7143rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .line-event h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); line-height: 1.4286rem; }
-.line-event h3 { display: flex; gap: .5rem; }
+.line-event h3 { display: flex; gap: .5rem; color: var(--foreground); }
 .line-event h3 > svg { flex: none; width: 1.1429rem; height: 1.1429rem; margin-top: .1429rem; color: var(--pull-merged); }
 .line.opens h3 > svg { color: var(--pull-open); }
 .line.off h3 > svg { color: var(--muted-foreground); }
@@ -25,8 +30,8 @@
 .line.off h3 button { color: var(--muted-foreground); font-weight: var(--weight-medium); }
 
 .line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--flow-card); box-shadow: var(--card-shadow); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; transition: border-color .12s, box-shadow .12s; }
-.line-card h4 { font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.4286rem; }
-.line-card:hover { border-color: var(--muted-foreground); box-shadow: 0 .2857rem .8571rem rgba(20, 20, 40, .1); }
+.line-card h4 { font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.4286rem; color: var(--foreground); }
+.line-card:not(.plain):hover { border-color: var(--muted-foreground); box-shadow: 0 .2857rem .8571rem rgba(20, 20, 40, .1); }
 .line-card:is(.selected, .pointed) { border-color: var(--foreground); }
 .line-card.pointed { outline: 1px solid var(--foreground); }
 .line-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -41,6 +46,9 @@
 .line-counts button strong { font-size: 1.2143rem; font-weight: var(--weight-strong); color: var(--foreground); font-variant-numeric: tabular-nums; }
 .line-counts button[class] strong { color: inherit; }
 .line-counts button:hover { text-decoration: underline; text-underline-offset: .2143rem; }
+.line-counts a:not([class]) { color: var(--muted-foreground); }
+.line-counts a strong { font-size: 1.2143rem; font-weight: var(--weight-strong); color: var(--foreground); font-variant-numeric: tabular-nums; }
+.line-counts a[class] strong, .line-error a { color: inherit; }
 .line-bar { display: flex; gap: 2px; height: .2857rem; margin-top: .4286rem; border-radius: var(--radius-full); overflow: hidden; }
 .line-bar > span { flex: 0 1 0; min-width: .2857rem; background: var(--status-pending); }
 .line-bar > .is-passed { background: var(--status-passed); }
@@ -81,6 +89,8 @@
 .face-3 { background: #b03a62; }
 .face-4 { background: #5558cf; }
 .face-5 { background: #7a4fb5; }
+/* Where the requests go on, further down the page. */
+.line-on { margin-top: .4286rem; padding: 0 calc(.8571rem + 1px); font-size: var(--text-label); color: var(--muted-foreground); }
 .line-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .says-ask, .says-error { color: var(--warning-text); }
 .says-yes { color: var(--pull-open); }
