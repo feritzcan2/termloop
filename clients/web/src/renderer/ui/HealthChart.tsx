@@ -11,7 +11,7 @@ const percent = (part: number) => `${(part * 100).toFixed(2)}%`;
 
 /** One measure over time. Pointing at it, or moving through it with the arrow
     keys, says the value and time of a point. */
-export function MeasureChart(props: { row: HealthRow; chart: HealthChart }) {
+export function MeasureChart(props: { row: Pick<HealthRow, "name" | "unit" | "leaking">; chart: HealthChart }) {
   const { row, chart } = props;
   const id = useId();
   const points = chart.lines.flat();
@@ -45,6 +45,7 @@ export function MeasureChart(props: { row: HealthRow; chart: HealthChart }) {
     >
       <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
         {[0, 1, 2].map((tick) => <line key={tick} className="health-grid" x1={0} x2={WIDTH} y1={tick * HEIGHT / 2} y2={tick * HEIGHT / 2} />)}
+        {chart.limit === null ? null : <line className="health-limit" x1={0} x2={WIDTH} y1={(1 - chart.limit) * HEIGHT} y2={(1 - chart.limit) * HEIGHT} />}
         {chart.restarts.map(({ at, x }) => <line key={at} className="health-restart" x1={x * WIDTH} x2={x * WIDTH} y1={0} y2={HEIGHT} />)}
         {chart.lines.map((line) => <path key={line[0]!.at} className="health-line" d={path(line)} />)}
         {point ? <line className="health-cursor" x1={point.x * WIDTH} x2={point.x * WIDTH} y1={0} y2={HEIGHT} /> : null}

@@ -61,6 +61,8 @@ export type HealthChart = Readonly<{
   lines: readonly (readonly ChartPoint[])[];
   /** From the bottom up, evenly spaced. */
   ticks: readonly string[];
+  /** How high the most there is stands, when that is known. */
+  limit: number | null;
   restarts: readonly Readonly<{ at: number; x: number }>[];
   /** When it starts: later than asked while there is less history. */
   start: string;
@@ -102,38 +104,48 @@ export function axis(values: readonly number[]): Readonly<{ from: number; step: 
 const SPAN_MS: Record<HealthSpan, number> = { day: DAY, week: 7 * DAY };
 const SPAN_WORDS: Record<HealthSpan, string> = { day: "24 hours", week: "7 days" };
 
-function chartOf(health: ServerHealthGetResult, measure: HealthMeasure, unit: "bytes" | "count", span: HealthSpan): HealthChart | null {
-  const until = health.nowEpochMs;
+export type ChartedValue = Readonly<{ at: number; value: number }>;
+
+/** Values over the span asked for, or since `first` when there is less
+    history. Null with too few of them for a line. */
+export function timeChart(options: Readonly<{ known: readonly ChartedValue[]; unit: "bytes" | "count"; span: HealthSpan; now: number; first?: number | undefined; restarts: readonly number[]; /** What there is to use, drawn as a line of its own. */ limit?: number | undefined }>): HealthChart | null {
+  const { known, unit, span, now: until, limit } = options;
+  if (known.length < 2) return null;
   const asked = until - SPAN_MS[span];
-  const first = health.points[0]?.atEpochMs ?? asked;
+  const first = options.first ?? asked;
   const short = first - asked > SPAN_MS[span] / 24;
   const from = short ? first : asked;
-  const known = health.points.flatMap((point: ServerHealthPointDto) => {
-    const value = point[measure];
-    return value === undefined ? [] : [{ at: point.atEpochMs, value }];
-  });
-  if (known.length < 2) return null;
   const across = (at: number) => Math.min(1, Math.max(0, (at - from) / (until - from)));
   const values = known.map(({ value }) => value);
-  const { from: bottom, step } = axis(values);
+  const { from: bottom, step } = axis(limit === undefined ? values : [0, ...values, limit]);
+  const up = (value: number) => (value - bottom) / (2 * step);
   const lines: ChartPoint[][] = [];
   // A few points may be missing before it counts as a gap.
   const gap = Math.max(SPAN_MS[span] / 288 * 3, 50 * MINUTE);
   let last = -Infinity;
   for (const { at, value } of known) {
-    if (at - last > gap || health.restartsAtEpochMs.some((restart) => restart > last && restart <= at)) lines.push([]);
-    lines.at(-1)!.push({ at, value, x: across(at), y: (value - bottom) / (2 * step) });
+    if (at - last > gap || options.restarts.some((restart) => restart > last && restart <= at)) lines.push([]);
+    lines.at(-1)!.push({ at, value, x: across(at), y: up(value) });
     last = at;
   }
-  const restarts = health.restartsAtEpochMs.map((at) => ({ at, x: across(at) }));
+  const restarts = options.restarts.map((at) => ({ at, x: across(at) }));
   const again = restarts.length === 0 ? "" : restarts.length === 1 ? " The server restarted once." : ` The server restarted ${restarts.length} times.`;
   return {
     lines,
     ticks: [0, 1, 2].map((index) => formatValue(unit, bottom + index * step)),
+    limit: limit === undefined ? null : up(limit),
     restarts,
     start: short ? formatAgo(from, until) : `${SPAN_WORDS[span]} ago`,
     words: `Between ${formatValue(unit, Math.min(...values))} and ${formatValue(unit, Math.max(...values))} ${short ? `in the last ${formatElapsed(from, until)}` : `in the last ${SPAN_WORDS[span]}`}.${again}`,
   };
+}
+
+function chartOf(health: ServerHealthGetResult, measure: HealthMeasure, unit: "bytes" | "count", span: HealthSpan): HealthChart | null {
+  const known = health.points.flatMap((point: ServerHealthPointDto) => {
+    const value = point[measure];
+    return value === undefined ? [] : [{ at: point.atEpochMs, value }];
+  });
+  return timeChart({ known, unit, span, now: health.nowEpochMs, first: health.points[0]?.atEpochMs, restarts: health.restartsAtEpochMs });
 }
 
 /** One row for each measure this client knows, whether or not the server could

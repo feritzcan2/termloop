@@ -54,7 +54,7 @@ export function turnNeedsGitHub(turn: WorkflowAssistantTurnDto): boolean {
   return turn.state === "failed" && turn.countFailure === "accessRefused";
 }
 
-export function messageAuthor(message: WorkflowAssistantMessageDto): string {
+export function messageAuthor(message: Pick<WorkflowAssistantMessageDto, "author" | "actor">): string {
   if (message.author === "assistant") return "Assistant";
   return message.actor ? capitalized(actorLabel(message.actor)) : "An admin";
 }
