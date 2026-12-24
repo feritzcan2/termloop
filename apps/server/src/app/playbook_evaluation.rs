@@ -109,6 +109,11 @@ async fn plan_in_workspace(
     state: &AppState,
     claim: &mut StewardRoutineClaim,
 ) -> Result<PlaybookEvaluationLaunch, CoreError> {
+    // Before anything is leased: looking at the account may take seconds.
+    let services = state.core.lock().await.outside_services_of_claim(claim);
+    if !services.is_empty() {
+        super::outside_action::note_services(state, &services, std::time::Instant::now()).await;
+    }
     let preparation = {
         let mut core = state.core.lock().await;
         if !core.ask_change_comparison(claim)? {

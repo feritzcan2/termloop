@@ -8,8 +8,7 @@
 use serde_json::Value;
 
 use crate::CoreRuntime;
-use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
-use termloop_domain::{PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind};
+use termloop_domain::PlaybookStepVerdict;
 
 pub(super) const EVALUATOR_DID_NOT_START: &str = "The Playbook evaluator could not start, so nobody checked this step. The server log says why. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_EXITED: &str = "The Playbook evaluator exited without reporting a verdict, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
@@ -175,20 +174,12 @@ impl CoreRuntime {
         let now = termloop_platform::current_epoch_ms();
         self.validate_playbook_evaluation(&evaluation, now).ok()?;
         let result = self
-            .block_unanswered_playbook_step(
+            .record_technical_error(
                 &evaluation.capability,
-                StewardStepVerdict {
-                    task_id: evaluation.task_id.clone(),
-                    verdict: PlaybookStepVerdict::Blocked,
-                    evidence: evidence.to_owned(),
-                    due_in_seconds: None,
-                    waiting_on: Some(PlaybookWaitingOn {
-                        kind: PlaybookWaitingOnKind::Other,
-                        reference: None,
-                        watch_id: None,
-                    }),
-                },
-                termloop_platform::generate_opaque_id(),
+                &evaluation.task_id,
+                PlaybookStepVerdict::Blocked,
+                evidence.to_owned(),
+                None,
                 now,
             )
             .ok()?;

@@ -13,8 +13,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, PlaybookAgentAction, PlaybookConfiguration,
-    PlaybookStepAction, PlaybookStepAnswer, valid_outside_tool,
+    OUTSIDE_SERVICES_MAX, OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, PlaybookAgentAction,
+    PlaybookConfiguration, PlaybookStepAction, PlaybookStepAnswer, outside_service_key,
+    valid_outside_service, valid_outside_tool,
 };
 use termloop_platform::{PrivateCommandExit, PrivateCommandRequest, run_private_command};
 
@@ -52,15 +53,22 @@ impl OutsideToolReadingFailure {
 /// What one start of the agent said its account has.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutsideToolReading {
-    services: Vec<Service>,
+    pub(crate) services: Vec<Service>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Service {
-    name: String,
+pub(crate) struct Service {
+    pub(crate) name: String,
     status: &'static str,
-    tools: Vec<String>,
+    /// Sorted. Empty until it is connected.
+    pub(crate) tools: Vec<String>,
     unusable: usize,
+}
+
+impl Service {
+    pub(crate) fn is_connected(&self) -> bool {
+        self.status == "connected"
+    }
 }
 
 /// One start of the agent, planned under the core lock.
@@ -133,7 +141,7 @@ fn read_first_line(
 impl OutsideToolReading {
     /// The services and tools of the agent's `system`/`init` line, `None` for
     /// any other line.
-    fn of_first_line(line: &[u8]) -> Option<Self> {
+    pub(crate) fn of_first_line(line: &[u8]) -> Option<Self> {
         #[derive(Deserialize)]
         struct Line {
             #[serde(rename = "type")]
@@ -246,6 +254,8 @@ fn plain_line(text: &str, max: usize) -> Option<String> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Update {
     allowed: Vec<String>,
+    /// Absent keeps the services as they are.
+    allowed_services: Option<Vec<String>>,
     expected_revision: u64,
 }
 
@@ -254,6 +264,11 @@ impl CoreRuntime {
     pub fn allowed_outside_tools(&self) -> Value {
         let settings = self.store.outside_tools();
         json!({ "revision": settings.revision, "allowed": settings.allowed })
+    }
+
+    /// The services an admin allowed as a whole.
+    pub fn allowed_outside_services(&self) -> Value {
+        json!(self.store.outside_tools().allowed_services)
     }
 
     /// Replaces what agent actions and deciding Team agents may use. Only an
@@ -280,17 +295,44 @@ impl CoreRuntime {
                 )));
             }
         }
+        let services = update
+            .allowed_services
+            .unwrap_or_else(|| self.store.outside_tools().allowed_services.clone());
+        if services.len() > OUTSIDE_SERVICES_MAX {
+            return Err(CoreError::InvalidParams(format!(
+                "allowedServices: at most {OUTSIDE_SERVICES_MAX} services can be allowed"
+            )));
+        }
+        for (index, service) in services.iter().enumerate() {
+            let key = outside_service_key(service);
+            if !valid_outside_service(service)
+                || services[..index]
+                    .iter()
+                    .any(|other| outside_service_key(other) == key)
+            {
+                return Err(CoreError::InvalidParams(format!(
+                    "allowedServices: \"{}\" is not the plain name of one service, or is named twice",
+                    plain_line(service, SERVICE_NAME_MAX_CHARS).unwrap_or_default()
+                )));
+            }
+        }
         self.store
             .allow_outside_tools(
                 &self.write_authority,
                 update.allowed,
+                services,
                 update.expected_revision,
             )
             .map_err(store_error)?;
+        self.retry_evaluations_without_outside_tools();
+        Ok(self.allowed_outside_tools())
+    }
+
+    /// Asks the steps again whose agent waited for an allowed tool.
+    pub(crate) fn retry_evaluations_without_outside_tools(&mut self) {
         self.retry_waiting_evaluations(|reason, _| {
             reason == crate::team_agents::OUTSIDE_TOOL_NOT_ALLOWED
         });
-        Ok(self.allowed_outside_tools())
     }
 
     pub fn plan_outside_tool_reading(
@@ -384,6 +426,7 @@ impl CoreRuntime {
             }
         }
         self.outside_tool_not_allowed(&action.tools)
+            .or_else(|| self.outside_service_not_allowed(&action.outside_services))
     }
 
     /// Names the first of `tools` this server does not allow.
@@ -406,13 +449,10 @@ pub fn without_outside_instructions(method: &str, mut result: Value) -> Value {
         match value {
             Value::Array(values) => values.iter_mut().for_each(strip),
             Value::Object(fields) => {
-                let acts = match fields.get("kind").and_then(Value::as_str) {
-                    Some("agent" | "act" | "outsideAction") => {
-                        fields.get("tools").is_some_and(Value::is_array)
-                    }
-                    Some("pullRequest" | "opensPullRequest") => true,
-                    _ => false,
-                };
+                let acts = matches!(
+                    fields.get("kind").and_then(Value::as_str),
+                    Some("agent" | "act" | "outsideAction" | "pullRequest" | "opensPullRequest")
+                );
                 if acts {
                     fields.remove("instructions");
                 }

@@ -26,7 +26,9 @@ use crate::configuration_version::naming_actions;
 use crate::{CoreError, CoreRuntime, store_error};
 
 mod actions;
+mod grants;
 use actions::{ActionDraft, completed_actions};
+use grants::{Grants, tools_and_services};
 
 const NEW_STEP_RETRY_DELAY_SECONDS: u64 = 600;
 const NEW_WORKFLOW_NAME: &str = "Pull requests";
@@ -121,11 +123,12 @@ struct TeamAgentDraft {
     #[serde(default, deserialize_with = "present_value")]
     reasoning: Option<Option<String>>,
     permission: Option<TeamAgentPermission>,
+    /// Exact names, and services that are not connected by their plain name.
     outside_tools: Option<Vec<String>>,
 }
 
 /// The complete change: stored with the proposal, shown, and applied.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ProposalContent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +139,20 @@ struct ProposalContent {
     removed_job_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     team_agents: Vec<TeamAgent>,
+    /// What Apply allows; see `grants.rs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outside_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outside_services: Vec<String>,
+}
+
+impl ProposalContent {
+    fn grants(&self) -> Grants {
+        Grants {
+            outside_tools: self.outside_tools.clone(),
+            outside_services: self.outside_services.clone(),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -194,7 +211,7 @@ impl CoreRuntime {
         if draft.title.trim().is_empty() {
             return Err("title: name the change in one short line".into());
         }
-        let content = self.completed(project_id, draft)?;
+        let mut content = self.completed(project_id, draft)?;
         if content.workflow.is_none()
             && content.jobs.is_empty()
             && content.removed_job_ids.is_empty()
@@ -205,6 +222,11 @@ impl CoreRuntime {
                     .into(),
             );
         }
+        let grants = self.grants_of(project_id, &content);
+        self.unusable_outside_grant(&grants.outside_tools, &grants.outside_services)
+            .map_err(|error| reason(&error))?;
+        content.outside_tools = grants.outside_tools;
+        content.outside_services = grants.outside_services;
         let transaction = self
             .store
             .begin_transaction(&self.write_authority)
@@ -278,6 +300,7 @@ impl CoreRuntime {
             jobs,
             removed_job_ids: draft.removed_job_ids,
             team_agents,
+            ..ProposalContent::default()
         })
     }
 
@@ -456,13 +479,14 @@ impl CoreRuntime {
             .map_err(store_error)
     }
 
-    /// Agents first, so that Jobs and steps can name new ones, then Jobs.
+    /// What it needs is allowed first. Agents next, so that Jobs and steps can name new ones, then Jobs.
     fn write_proposal_content(
         &mut self,
         project_id: &str,
         content: &ProposalContent,
         now: u64,
     ) -> Result<(), CoreError> {
+        self.allow_grants(&content.grants())?;
         for agent in &content.team_agents {
             let create = !self
                 .effective_team_agents()
@@ -474,6 +498,7 @@ impl CoreRuntime {
                 // An empty list is left out of a stored agent, but here it says
                 // that the agent has none.
                 params.insert("outsideTools".into(), json!(agent.outside_tools));
+                params.insert("outsideServices".into(), json!(agent.outside_services));
                 params.insert(
                     "expectedRevision".into(),
                     json!(self.store.team_agents().revision),
@@ -543,6 +568,7 @@ impl CoreRuntime {
                     .map_or(id.as_str(), |job| job.name.as_str());
                 format!("Job {name} removed")
             }))
+            .chain(content.grants().lines())
             .map(|line| super::one_line(&line, ALSO_CHANGED_MAX_BYTES))
             .take(CONFIGURATION_VERSION_ALSO_CHANGED_MAX)
             .collect()
@@ -566,12 +592,7 @@ impl CoreRuntime {
 
     pub(super) fn proposal_value(&self, project_id: &str, proposal: &WorkflowProposal) -> Value {
         let open = proposal.state == WorkflowProposalState::Open;
-        let content = content_of(proposal).unwrap_or(ProposalContent {
-            workflow: None,
-            jobs: Vec::new(),
-            removed_job_ids: Vec::new(),
-            team_agents: Vec::new(),
-        });
+        let content = content_of(proposal).unwrap_or_default();
         let mut value = json!({
             "id": proposal.id,
             "title": proposal.title,
@@ -579,6 +600,7 @@ impl CoreRuntime {
             "attention": if open { self.attention(project_id, &content) } else { Vec::new() },
             "content": content,
         });
+        self.show_grants(open, &mut value["content"]);
         value["state"] = json!(match &proposal.state {
             WorkflowProposalState::Open => "open",
             WorkflowProposalState::Applied { actor } => {
@@ -713,6 +735,8 @@ impl CoreRuntime {
             "jobs": jobs,
             "teamAgents": team_agents,
             "allowedOutsideTools": self.store.outside_tools().allowed,
+            "allowedOutsideServices": self.allowed_outside_services(),
+            "connectedServices": self.connected_services_reading(),
             "canRunCommands": self.enabled_run_environment(project_id).is_ok(),
             "pullRequestNeeds": self.pull_request_needs(project_id),
             "trackedBranches": self
@@ -786,6 +810,14 @@ fn completed_agent(agents: &[TeamAgent], draft: TeamAgentDraft) -> Result<TeamAg
         ));
     }
     let known = agents.iter().find(|agent| agent.id == id);
+    let (outside_tools, outside_services) = draft
+        .outside_tools
+        .map(tools_and_services)
+        .unwrap_or_else(|| {
+            known.map_or_else(Default::default, |known| {
+                (known.outside_tools.clone(), known.outside_services.clone())
+            })
+        });
     let given = |field: &str, value: Option<String>, current: Option<&String>| {
         value
             .or_else(|| current.cloned())
@@ -819,10 +851,8 @@ fn completed_agent(agents: &[TeamAgent], draft: TeamAgentDraft) -> Result<TeamAg
             .permission
             .or(known.map(|agent| agent.permission))
             .unwrap_or_default(),
-        outside_tools: draft
-            .outside_tools
-            .or_else(|| known.map(|agent| agent.outside_tools.clone()))
-            .unwrap_or_default(),
+        outside_tools,
+        outside_services,
         id,
     })
 }

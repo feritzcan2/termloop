@@ -273,6 +273,7 @@ impl CoreRuntime {
         self.store
             .commit_transaction(&self.write_authority, transaction)
             .map_err(store_error)?;
+        self.retry_evaluations_without_outside_tools();
         Ok((
             self.assistant_acceptance(&project_id),
             WorkflowAssistantEffects {

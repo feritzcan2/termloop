@@ -357,6 +357,7 @@ fn runs_of_a_deleted_task_and_checks_of_a_deleted_agent_keep_their_names() {
         reasoning: None,
         permission: Default::default(),
         outside_tools: vec![],
+        outside_services: vec![],
     };
     let revision = store.save_team_agent(&authority(), agent, 0).unwrap();
     let mut of_agent = finished(5);

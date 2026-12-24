@@ -12,6 +12,7 @@ fn agent(id: &str) -> TeamAgent {
         reasoning: None,
         permission: TeamAgentPermission::Read,
         outside_tools: vec![],
+        outside_services: vec![],
     }
 }
 

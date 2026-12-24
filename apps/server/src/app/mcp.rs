@@ -280,7 +280,7 @@ async fn tool_call_inner(
         (
             termloop_core::session_launch::AgentMcpRole::WorkflowAssistant { .. },
             workflow_assistant::READ_TOOL,
-        ) => text_result(state.core.lock().await.read_workflow_assistant(token)),
+        ) => text_result(workflow_assistant::read(token, state).await),
         (
             termloop_core::session_launch::AgentMcpRole::WorkflowAssistant { .. },
             workflow_assistant::REPLY_TOOL,

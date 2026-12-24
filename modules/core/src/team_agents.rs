@@ -40,6 +40,8 @@ struct TeamAgentDraft {
     /// Absent keeps what the agent has: a client that does not know the field
     /// must not take them away unnoticed. An empty list does.
     outside_tools: Option<Vec<String>>,
+    /// The same for whole services.
+    outside_services: Option<Vec<String>>,
     expected_revision: u64,
 }
 
@@ -176,6 +178,9 @@ impl CoreRuntime {
         });
         if !agent.outside_tools.is_empty() {
             projection["outsideTools"] = json!(agent.outside_tools);
+        }
+        if !agent.outside_services.is_empty() {
+            projection["outsideServices"] = json!(agent.outside_services);
         }
         projection
     }
@@ -386,13 +391,12 @@ impl CoreRuntime {
         assignment: &Value,
     ) -> Option<Result<(TeamAgent, AgentLaunchSelection), &'static str>> {
         let id = self.assigned_team_agent_id(project_id, assignment)?;
-        Some(self.launchable_team_agent(id).and_then(|found| {
-            let allowed = self.store.outside_tools();
-            match allowed.first_refused(&found.0.outside_tools) {
-                Some(_) => Err(OUTSIDE_TOOL_NOT_ALLOWED),
-                None => Ok(found),
-            }
-        }))
+        Some(
+            self.launchable_team_agent(id)
+                .and_then(|(agent, selection)| {
+                    Ok((self.with_resolved_services(agent)?, selection))
+                }),
+        )
     }
 
     /// Why this server does not give `agent` its outside tools. A list that
@@ -403,10 +407,11 @@ impl CoreRuntime {
         agent: &TeamAgent,
         current: Option<&TeamAgent>,
     ) -> Option<String> {
-        if current.is_some_and(|current| current.outside_tools == agent.outside_tools) {
+        if current.is_some_and(|current| has_same_outside_access(current, agent)) {
             return None;
         }
         self.outside_tool_not_allowed(&agent.outside_tools)
+            .or_else(|| self.outside_service_not_allowed(&agent.outside_services))
     }
 
     /// A Team agent with the selection it runs under, or why it cannot run.
@@ -438,6 +443,10 @@ impl CoreRuntime {
     }
 }
 
+pub(crate) fn has_same_outside_access(left: &TeamAgent, right: &TeamAgent) -> bool {
+    left.outside_tools == right.outside_tools && left.outside_services == right.outside_services
+}
+
 fn same_name(left: &str, right: &str) -> bool {
     left.to_lowercase() == right.to_lowercase()
 }
@@ -462,6 +471,10 @@ fn validated_team_agent(
         outside_tools: draft
             .outside_tools
             .or_else(|| current.map(|agent| agent.outside_tools.clone()))
+            .unwrap_or_default(),
+        outside_services: draft
+            .outside_services
+            .or_else(|| current.map(|agent| agent.outside_services.clone()))
             .unwrap_or_default(),
     };
     if agent.instructions.is_empty() || agent.instructions.len() > TEAM_AGENT_INSTRUCTIONS_MAX_BYTES

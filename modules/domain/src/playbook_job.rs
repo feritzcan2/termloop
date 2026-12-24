@@ -65,6 +65,7 @@ impl PlaybookJob {
                 team_agent_id: team_agent_id.clone(),
                 instructions: instructions.clone(),
                 tools: tools.clone(),
+                outside_services: Vec::new(),
             }),
             PlaybookJobContent::Do { .. }
             | PlaybookJobContent::Tell { .. }

@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use super::*;
+use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::playbook_runtime::tests::{
     HEAD_A, HEAD_B, import_pull_request_task, pipeline_runtime_with_steward,
     refresh_pull_request_seven,
@@ -69,6 +70,14 @@ pub(crate) fn install_fake_for(runtime: &mut CoreRuntime, project_id: &str) -> A
     });
     runtime.configure_evaluation_workspaces(fake.clone());
     fake
+}
+
+/// Ends the workspaces of earlier checks, whose agents never ran here.
+pub(crate) fn free_workspaces(runtime: &mut CoreRuntime) {
+    for lease in runtime.playbook_evaluation.workspaces.leases.values_mut() {
+        lease.session_id = None;
+    }
+    runtime.release_ended_evaluation_workspaces();
 }
 
 /// Leases a workspace for `claim` without Git, ready the moment the step was

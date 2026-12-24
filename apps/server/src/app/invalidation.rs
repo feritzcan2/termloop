@@ -602,6 +602,7 @@ mod tests {
             "teamAgent.update",
             "teamAgent.delete",
             "outsideTool.update",
+            "playbook.checkAgain",
             "playbook.actionRunAgain",
             "developer.setEnabled",
         ] {

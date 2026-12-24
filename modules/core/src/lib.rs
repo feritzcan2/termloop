@@ -8,6 +8,7 @@ mod error;
 pub mod github_app;
 mod keep_awake;
 pub mod mcp_settings;
+mod outside_services;
 mod outside_tools;
 pub mod project;
 mod project_run_environment;
@@ -244,6 +245,7 @@ pub struct CoreRuntime {
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
     pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
+    pub(crate) outside_services: outside_services::OutsideServices,
     pub(crate) outside_actions: runtime::outside_action::OutsideActionRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
@@ -794,6 +796,7 @@ impl CoreRuntime {
             playbook_fixer: Default::default(),
             agent_work: Default::default(),
             workflow_assistant: Default::default(),
+            outside_services: Default::default(),
             outside_actions: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),

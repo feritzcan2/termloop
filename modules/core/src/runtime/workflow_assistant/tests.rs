@@ -5,6 +5,8 @@ use super::*;
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
+mod grants;
+
 const TOKEN: &str = "assistant-token";
 
 struct Talk {
@@ -495,7 +497,7 @@ fn raised_permissions_and_new_public_comments_are_called_out() {
 }
 
 #[test]
-fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
+fn an_agent_action_is_proposed_in_full_with_the_tools_it_needs() {
     const SEND: &str = "mcp__claude_ai_Chat__send_message";
     let mut talk = Talk::asked("When it reached development, write Dana in Chat");
     assert_eq!(talk.read()["allowedOutsideTools"], json!([]));
@@ -509,23 +511,6 @@ fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
             "instructions": "Write Dana in Chat.", "tools": [SEND],
         }],
     });
-    let refused = talk.propose(proposal.clone());
-    assert_eq!(refused["status"], "refused");
-    assert!(
-        refused["reason"]
-            .as_str()
-            .unwrap()
-            .contains("Outside tools"),
-        "{refused}"
-    );
-    // Nothing it can send allows a tool; an admin's own request does.
-    talk.runtime()
-        .handle(
-            "outsideTool.update",
-            json!({"allowed": [SEND], "expectedRevision": 0}),
-        )
-        .unwrap();
-    assert_eq!(talk.read()["allowedOutsideTools"], json!([SEND]));
     let answer = talk.propose(proposal);
     assert_eq!(answer["status"], "delivered", "{answer}");
     let view = talk.view();
@@ -542,9 +527,8 @@ fn an_agent_action_is_proposed_in_full_and_only_with_allowed_tools() {
 }
 
 #[test]
-fn a_team_agent_with_outside_tools_is_proposed_only_with_allowed_ones_and_applied_by_an_admin() {
+fn a_team_agent_with_outside_tools_is_proposed_and_applied_by_an_admin() {
     const QUERY: &str = "mcp__claude_ai_Logs__query";
-    const LIST: &str = "mcp__claude_ai_Logs__list_entities";
     let mut talk = Talk::asked("After development, check in the logs that it is used");
     talk.read();
     let mut steps = talk.kept_steps();
@@ -561,22 +545,6 @@ fn a_team_agent_with_outside_tools_is_proposed_only_with_allowed_ones_and_applie
             "instructions": "Look at development.", "provider": "claude", "outsideTools": [QUERY],
         }],
     });
-    let refused = talk.propose(proposal.clone());
-    assert_eq!(refused["status"], "refused");
-    assert!(
-        refused["reason"]
-            .as_str()
-            .unwrap()
-            .contains("Outside tools"),
-        "{refused}"
-    );
-    talk.runtime()
-        .handle(
-            "outsideTool.update",
-            json!({"allowed": [LIST, QUERY], "expectedRevision": 0}),
-        )
-        .unwrap();
-    talk.read();
     let answer = talk.propose(proposal);
     assert_eq!(answer["status"], "delivered", "{answer}");
     let view = talk.view();

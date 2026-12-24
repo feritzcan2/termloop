@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:b6bcd9171c4dd037a1157dadab6554f1a2f5992484d69dccb713c18fb29edbd4";
+    "sha256:94b6a86299d9775ba72a9aeb81ddeee8cd75d720be0306e4fee7108d95f2a003";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -499,6 +499,7 @@ pub const METHODS: &[&str] = &[
     "teamAgent.delete",
     "outsideTool.list",
     "outsideTool.update",
+    "playbook.checkAgain",
     "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",
@@ -2024,6 +2025,8 @@ pub struct WorkflowProposalTeamAgentDto {
     pub permission: TeamAgentPermission,
     #[serde(rename = "outsideTools", skip_serializing_if = "Option::is_none")]
     pub outside_tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2037,6 +2040,10 @@ pub struct WorkflowProposalContentDto {
     pub removed_job_ids: Option<Vec<String>>,
     #[serde(rename = "teamAgents", skip_serializing_if = "Option::is_none")]
     pub team_agents: Option<Vec<WorkflowProposalTeamAgentDto>>,
+    #[serde(rename = "outsideTools", skip_serializing_if = "Option::is_none")]
+    pub outside_tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9533,6 +9540,8 @@ pub struct PlaybookStepActionDto {
     pub waits: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9678,6 +9687,26 @@ pub struct PlaybookActionRunDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct PlaybookCheckAgainParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "expectedRevision", skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookCheckAgainResult {
+    #[serde(rename = "stateRevision")]
+    pub state_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PlaybookActionRunAgainParams {
     #[serde(rename = "projectId")]
     pub project_id: String,
@@ -9747,6 +9776,8 @@ pub struct OutsideToolSkillDto {
 pub struct OutsideToolListResult {
     pub revision: u64,
     pub allowed: Vec<String>,
+    #[serde(rename = "allowedServices", skip_serializing_if = "Option::is_none")]
+    pub allowed_services: Option<Vec<String>>,
     #[serde(rename = "accountName", skip_serializing_if = "Option::is_none")]
     pub account_name: Option<String>,
     pub services: Vec<OutsideToolServiceDto>,
@@ -9761,6 +9792,8 @@ pub struct OutsideToolListResult {
 #[serde(deny_unknown_fields)]
 pub struct OutsideToolUpdateParams {
     pub allowed: Vec<String>,
+    #[serde(rename = "allowedServices", skip_serializing_if = "Option::is_none")]
+    pub allowed_services: Option<Vec<String>>,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
 }
@@ -10020,6 +10053,16 @@ pub enum PlaybookStepVerdict {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct PlaybookTechnicalErrorDto {
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PlaybookStepProgressDto {
     pub evaluator: PlaybookStepEvaluator,
     #[serde(
@@ -10044,6 +10087,8 @@ pub struct PlaybookStepProgressDto {
     pub decision_reason: Option<String>,
     #[serde(rename = "reviewedHeadOid", skip_serializing_if = "Option::is_none")]
     pub reviewed_head_oid: Option<String>,
+    #[serde(rename = "technicalError", skip_serializing_if = "Option::is_none")]
+    pub technical_error: Option<PlaybookTechnicalErrorDto>,
     #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
     pub reading_only: Option<bool>,
     #[serde(rename = "taskId")]
@@ -10873,6 +10918,8 @@ pub struct TeamAgentDto {
     pub permission: TeamAgentPermission,
     #[serde(rename = "outsideTools", skip_serializing_if = "Option::is_none")]
     pub outside_tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
     pub attachments: Vec<TeamAgentAttachmentDto>,
 }
 
@@ -10974,6 +11021,8 @@ pub struct TeamAgentCreateParams {
     pub permission: Option<TeamAgentPermission>,
     #[serde(rename = "outsideTools", skip_serializing_if = "Option::is_none")]
     pub outside_tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
 }
@@ -10994,6 +11043,8 @@ pub struct TeamAgentUpdateParams {
     pub permission: Option<TeamAgentPermission>,
     #[serde(rename = "outsideTools", skip_serializing_if = "Option::is_none")]
     pub outside_tools: Option<Vec<String>>,
+    #[serde(rename = "outsideServices", skip_serializing_if = "Option::is_none")]
+    pub outside_services: Option<Vec<String>>,
     #[serde(rename = "expectedRevision")]
     pub expected_revision: u64,
 }
@@ -14237,6 +14288,7 @@ fn validate_method(value: &Value) -> bool {
             "teamAgent.delete",
             "outsideTool.list",
             "outsideTool.update",
+            "playbook.checkAgain",
             "playbook.actionRunAgain",
             "developer.list",
             "developer.setEnabled",
@@ -17125,6 +17177,17 @@ fn validate_workflow_proposal_team_agent_dto(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "id",
@@ -17136,6 +17199,7 @@ fn validate_workflow_proposal_team_agent_dto(value: &Value) -> bool {
                     "reasoning",
                     "permission",
                     "outsideTools",
+                    "outsideServices",
                 ]
                 .contains(&key.as_str())
             })
@@ -17181,8 +17245,43 @@ fn validate_workflow_proposal_content_dto(value: &Value) -> bool {
                             .all(|item| validate_workflow_proposal_team_agent_dto(item))
                 })
             })
+            && object.get("outsideTools").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 200
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1
+                                    && text.chars().count() <= 200
+                                    && contract_pattern_matches(
+                                        "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$",
+                                        text,
+                                    )
+                            })
+                        })
+                })
+            })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 50
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.keys().all(|key| {
-                ["workflow", "jobs", "removedJobIds", "teamAgents"].contains(&key.as_str())
+                [
+                    "workflow",
+                    "jobs",
+                    "removedJobIds",
+                    "teamAgents",
+                    "outsideTools",
+                    "outsideServices",
+                ]
+                .contains(&key.as_str())
             })
     })
 }
@@ -37437,6 +37536,17 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "kind",
@@ -37447,6 +37557,7 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
                     "instructions",
                     "waits",
                     "tools",
+                    "outsideServices",
                 ]
                 .contains(&key.as_str())
             })
@@ -37677,6 +37788,62 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_check_again_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("expectedRevision").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            ["projectId", "taskId", "milestoneId", "expectedRevision"].contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_again_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("stateRevision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["stateRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_action_run_again_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("projectId").is_some_and(|field| {
@@ -37857,6 +38024,16 @@ fn validate_outside_tool_list_result(value: &Value) -> bool {
                         })
                     })
             })
+        }) && object.get("allowedServices").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 50
+                    && json_array_unique(items)
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 80
+                        })
+                    })
+            })
         }) && object.get("accountName").is_none_or(|field| {
             field
                 .as_str()
@@ -37888,6 +38065,7 @@ fn validate_outside_tool_list_result(value: &Value) -> bool {
                 [
                     "revision",
                     "allowed",
+                    "allowedServices",
                     "accountName",
                     "services",
                     "skills",
@@ -37925,6 +38103,16 @@ fn validate_outside_tool_update_params(value: &Value) -> bool {
                         })
                     })
             })
+        }) && object.get("allowedServices").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 50
+                    && json_array_unique(items)
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 80
+                        })
+                    })
+            })
         }) && object.get("expectedRevision").is_some_and(|field| {
             field.as_number().is_some_and(|number| {
                 (number.as_i64().is_some() || number.as_u64().is_some())
@@ -37932,7 +38120,7 @@ fn validate_outside_tool_update_params(value: &Value) -> bool {
             })
         }) && object
             .keys()
-            .all(|key| ["allowed", "expectedRevision"].contains(&key.as_str()))
+            .all(|key| ["allowed", "allowedServices", "expectedRevision"].contains(&key.as_str()))
     })
 }
 
@@ -38611,6 +38799,36 @@ fn validate_playbook_step_verdict(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_technical_error_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("message").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 600 && text.len() <= 600)
+        }) && object.get("needs").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+        }) && object.get("sinceEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["message", "needs", "sinceEpochMs"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_step_progress_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object
@@ -38657,6 +38875,9 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                 })
             })
             && object
+                .get("technicalError")
+                .is_none_or(|field| validate_playbook_technical_error_dto(field))
+            && object
                 .get("readingOnly")
                 .is_none_or(|field| field.is_boolean())
             && object.get("taskId").is_some_and(|field| {
@@ -38695,6 +38916,7 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                     "decidedBy",
                     "decisionReason",
                     "reviewedHeadOid",
+                    "technicalError",
                     "readingOnly",
                     "taskId",
                     "verdict",
@@ -40960,6 +41182,17 @@ fn validate_team_agent_dto(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.get("attachments").is_some_and(|field| {
                 field.as_array().is_some_and(|items| {
                     items
@@ -40979,6 +41212,7 @@ fn validate_team_agent_dto(value: &Value) -> bool {
                     "reasoning",
                     "permission",
                     "outsideTools",
+                    "outsideServices",
                     "attachments",
                 ]
                 .contains(&key.as_str())
@@ -41316,6 +41550,17 @@ fn validate_team_agent_create_params(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.get("expectedRevision").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -41332,6 +41577,7 @@ fn validate_team_agent_create_params(value: &Value) -> bool {
                     "reasoning",
                     "permission",
                     "outsideTools",
+                    "outsideServices",
                     "expectedRevision",
                 ]
                 .contains(&key.as_str())
@@ -41401,6 +41647,17 @@ fn validate_team_agent_update_params(value: &Value) -> bool {
                         })
                 })
             })
+            && object.get("outsideServices").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 4
+                        && json_array_unique(items)
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 80
+                            })
+                        })
+                })
+            })
             && object.get("expectedRevision").is_some_and(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -41418,6 +41675,7 @@ fn validate_team_agent_update_params(value: &Value) -> bool {
                     "reasoning",
                     "permission",
                     "outsideTools",
+                    "outsideServices",
                     "expectedRevision",
                 ]
                 .contains(&key.as_str())
@@ -48989,6 +49247,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<OutsideToolUpdateParams>(params.clone()).is_ok()
                 && validate_outside_tool_update_params(params)
         }
+        "playbook.checkAgain" => {
+            serde_json::from_value::<PlaybookCheckAgainParams>(params.clone()).is_ok()
+                && validate_playbook_check_again_params(params)
+        }
         "playbook.actionRunAgain" => {
             serde_json::from_value::<PlaybookActionRunAgainParams>(params.clone()).is_ok()
                 && validate_playbook_action_run_again_params(params)
@@ -50126,6 +50388,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "outsideTool.update" => {
             serde_json::from_value::<OutsideToolUpdateResult>(result.clone()).is_ok()
                 && validate_outside_tool_update_result(result)
+        }
+        "playbook.checkAgain" => {
+            serde_json::from_value::<PlaybookCheckAgainResult>(result.clone()).is_ok()
+                && validate_playbook_check_again_result(result)
         }
         "playbook.actionRunAgain" => {
             serde_json::from_value::<PlaybookActionRunAgainResult>(result.clone()).is_ok()

@@ -674,6 +674,7 @@ impl CoreRuntime {
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
                         answered_for: None,
+                        technical_error: None,
                     });
                 }
             }
@@ -2120,6 +2121,7 @@ mod tests {
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
                         answered_for: None,
+                        technical_error: None,
                     },
                     PlaybookStepProgress {
                         reviewed_head_oid: None,
@@ -2144,6 +2146,7 @@ mod tests {
                         waiting_on: None,
                         waiting_since_epoch_ms: None,
                         answered_for: None,
+                        technical_error: None,
                     },
                 ],
                 revision,
@@ -2293,6 +2296,7 @@ mod tests {
             waiting_on: None,
             waiting_since_epoch_ms: None,
             answered_for: None,
+            technical_error: None,
         };
         let revision = runtime.state_revision();
         runtime

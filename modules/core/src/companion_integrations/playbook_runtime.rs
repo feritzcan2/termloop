@@ -25,6 +25,7 @@ mod lines;
 pub(crate) use hand_decision::project as project_hand_decision;
 mod rewind;
 pub(crate) mod steward_request;
+mod technical_error;
 mod watching;
 pub(crate) use lines::LineProgress;
 pub(crate) use rewind::RestartWatch;
@@ -86,6 +87,16 @@ pub struct PlaybookStepAssignment {
     pub waiting: Vec<PlaybookWaitingTask>,
     /// The earliest moment this Task may be answered.
     pub due_at_epoch_ms: u64,
+}
+
+/// Where the verdict about to be recorded comes from.
+enum StepAnswerKind {
+    /// Somebody answered the step's question.
+    Given,
+    /// TermLoop stopped the step itself. It never takes the step's no exit.
+    Unanswered,
+    /// Nobody could answer; see `technical_error.rs`.
+    TechnicalError { needs: Option<String> },
 }
 
 /// One Steward-reported answer for one Task.
@@ -357,6 +368,7 @@ impl CoreRuntime {
                             waiting_on: None,
                             waiting_since_epoch_ms: None,
                             answered_for: None,
+                            technical_error: None,
                         }
                     })
             })
@@ -840,7 +852,13 @@ impl CoreRuntime {
         report_id: String,
         completed_at_epoch_ms: u64,
     ) -> Result<Value, CoreError> {
-        self.record_step_verdicts(capability, verdicts, report_id, completed_at_epoch_ms, true)
+        self.record_step_verdicts(
+            capability,
+            verdicts,
+            report_id,
+            completed_at_epoch_ms,
+            StepAnswerKind::Given,
+        )
     }
 
     /// Records a block that nobody gave as an answer, such as an evaluator
@@ -857,7 +875,7 @@ impl CoreRuntime {
             vec![verdict],
             report_id,
             completed_at_epoch_ms,
-            false,
+            StepAnswerKind::Unanswered,
         )
     }
 
@@ -867,8 +885,9 @@ impl CoreRuntime {
         verdicts: Vec<StewardStepVerdict>,
         report_id: String,
         completed_at_epoch_ms: u64,
-        answered: bool,
+        kind: StepAnswerKind,
     ) -> Result<Value, CoreError> {
+        let answered = matches!(kind, StepAnswerKind::Given);
         let mut configuration = self.validate_current_check(capability, completed_at_epoch_ms)?;
         if configuration.trigger_mode.is_scheduled() {
             return Err(CoreError::InvalidParams("verdicts".into()));
@@ -1041,6 +1060,13 @@ impl CoreRuntime {
                 answered_for: self
                     .answered_for(&capability.check_id)
                     .filter(|_| answered && unpassed),
+                technical_error: self.technical_error_of(
+                    &assignment.project_id,
+                    verdict,
+                    &kind,
+                    previous,
+                    completed_at_epoch_ms,
+                ),
             });
             previous_waits.push(previous_wait.cloned());
         }
@@ -1079,6 +1105,7 @@ impl CoreRuntime {
                     answered
                         && for_fixer
                         && exit_taken.is_none()
+                        && answer.technical_error.is_none()
                         && answer.verdict == PlaybookStepVerdict::Blocked,
                 )
             })
@@ -1457,6 +1484,7 @@ impl CoreRuntime {
                             row["readingOnly"] = json!(true);
                         }
                         hand_decision::project(entry, &mut row);
+                        technical_error::project(entry, &mut row);
                         row
                     })
                     .collect::<Vec<_>>();

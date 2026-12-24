@@ -26,6 +26,7 @@ fn action(instructions: &str) -> PlaybookAgentAction {
         team_agent_id: None,
         instructions: instructions.into(),
         tools: vec![SEND.into()],
+        outside_services: vec![],
     }
 }
 
@@ -598,4 +599,68 @@ fn an_agent_that_acts_already_finishes_after_its_developer_was_turned_off() {
         )
         .unwrap();
     assert_eq!(fixture.view()["state"], "done");
+}
+
+#[test]
+fn a_whole_service_becomes_exact_tools_when_the_agent_starts() {
+    use crate::outside_services::tests::{DELETE, QUERY, account};
+    let mut fixture = Fixture::new();
+    fixture
+        .runtime()
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [SEND], "allowedServices": ["New Logs"], "expectedRevision": 1}),
+        )
+        .unwrap();
+    fixture.change_action(|action| action.outside_services = vec!["New Logs".into()]);
+    fixture.answer(PlaybookStepVerdict::Passed, NOW);
+
+    // Nobody looked at the account yet: the server is asked to, once.
+    assert!(fixture.nothing_starts(NOW + 10));
+    assert!(fixture.runtime().take_wanted_outside_services());
+    assert!(!fixture.runtime().take_wanted_outside_services());
+    assert_eq!(fixture.view()["state"], "waiting");
+
+    // Not connected ends it and names the service.
+    fixture
+        .runtime()
+        .note_outside_services(Ok(account("needs-auth")), NOW + 11);
+    assert!(fixture.nothing_starts(NOW + 12));
+    let view = fixture.view();
+    assert_eq!(view["state"], "failed", "{view}");
+    assert!(view["message"].as_str().unwrap().contains("New Logs"));
+
+    // Started again it asks for a new look instead of using the old one.
+    let again = json!({"projectId": fixture.run.project, "actionRunId": view["id"]});
+    fixture
+        .runtime()
+        .handle("playbook.actionRunAgain", again)
+        .unwrap();
+    assert!(fixture.nothing_starts(NOW + 20));
+    assert!(fixture.runtime().take_wanted_outside_services());
+    fixture
+        .runtime()
+        .note_outside_services(Ok(account("connected")), NOW + 21);
+    let (run_id, plan) = fixture.plan(NOW + 22);
+    let planned = planned_evaluator(&plan);
+    let arguments = planned.launch.args().join(" ");
+    let tools = [SEND, DELETE, QUERY].map(str::to_owned);
+    assert!(tools.iter().all(|tool| arguments.contains(tool)));
+    assert!(!arguments.contains("New_Logs__*"));
+    let epoch = plan.session_identity().1;
+    let may_start = |fixture: &Fixture| {
+        fixture
+            .run
+            .runtime
+            .outside_action_may_start(&run_id, &planned.session_id, epoch, &tools)
+    };
+    assert!(may_start(&fixture));
+    fixture
+        .runtime()
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [SEND], "allowedServices": [], "expectedRevision": 2}),
+        )
+        .unwrap();
+    assert!(!may_start(&fixture));
 }

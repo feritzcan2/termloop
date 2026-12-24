@@ -75,9 +75,10 @@ pub use change_history::{
 mod outside_action;
 pub use outside_action::{
     OUTSIDE_ACTION_INSTRUCTIONS_MAX_BYTES, OUTSIDE_ACTION_MESSAGE_MAX_BYTES,
-    OUTSIDE_ACTION_TOOLS_MAX, OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, OutsideToolSettings,
-    PlaybookAgentAction, outside_action_message, valid_outside_action_instructions,
-    valid_outside_tool,
+    OUTSIDE_ACTION_SERVICES_MAX, OUTSIDE_ACTION_TOOLS_MAX, OUTSIDE_RUN_TOOLS_MAX,
+    OUTSIDE_SERVICES_MAX, OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, OutsideToolSettings,
+    PlaybookAgentAction, outside_action_message, outside_service_key,
+    valid_outside_action_instructions, valid_outside_service, valid_outside_tool,
 };
 mod workflow_assistant;
 pub use workflow_assistant::{
@@ -219,14 +220,14 @@ pub use playbook::{
     PLAYBOOK_EVIDENCE_MAX_BYTES, PLAYBOOK_MILESTONES_MAX, PLAYBOOK_PIPELINE_NAME_MAX_BYTES,
     PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS, PLAYBOOK_REWIND_MAX_TIMES,
     PLAYBOOK_REWIND_WHEN_MAX_BYTES, PLAYBOOK_ROUTINE_ID_MAX_BYTES, PLAYBOOK_SAVED_PIPELINES_MAX,
-    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TIME_ZONE_MAX_BYTES,
-    PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours, PlaybookAgentReportPolicy, PlaybookAnsweredFor,
-    PlaybookChangePath, PlaybookConfiguration, PlaybookDeterministicCheck,
-    PlaybookDeterministicCheckKind, PlaybookDeterministicFallback, PlaybookGateKind,
-    PlaybookMilestone, PlaybookPipeline, PlaybookPosition, PlaybookStepEvaluator,
+    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES,
+    PLAYBOOK_TIME_ZONE_MAX_BYTES, PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours,
+    PlaybookAgentReportPolicy, PlaybookAnsweredFor, PlaybookChangePath, PlaybookConfiguration,
+    PlaybookDeterministicCheck, PlaybookDeterministicCheckKind, PlaybookDeterministicFallback,
+    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookPosition, PlaybookStepEvaluator,
     PlaybookStepEvaluatorModels, PlaybookStepProgress, PlaybookStepRewind, PlaybookStepVerdict,
-    PlaybookStewardDelivery, PlaybookStewardRequest, PlaybookStewardRequestKind, PlaybookWeekday,
-    pipeline_position,
+    PlaybookStewardDelivery, PlaybookStewardRequest, PlaybookStewardRequestKind,
+    PlaybookTechnicalError, PlaybookWeekday, pipeline_position,
 };
 pub use project_developers::{
     DEVELOPER_LOGIN_MAX_BYTES, DEVELOPERS_PER_PROJECT_MAX, DeveloperChange, ProjectDeveloper,

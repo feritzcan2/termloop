@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 
 /// The most tools an admin can allow on one server.
 pub const OUTSIDE_TOOLS_MAX: usize = 200;
+/// The most services an admin can allow as a whole.
+pub const OUTSIDE_SERVICES_MAX: usize = 50;
+/// The most services one action or Team agent names as a whole.
+pub const OUTSIDE_ACTION_SERVICES_MAX: usize = 4;
+/// The most tools one run gets once its services were resolved.
+pub const OUTSIDE_RUN_TOOLS_MAX: usize = 300;
+pub const OUTSIDE_SERVICE_NAME_MAX_CHARS: usize = 80;
 /// The most tools one action, or one Team agent that decides steps, can use.
 pub const OUTSIDE_ACTION_TOOLS_MAX: usize = 12;
 pub const OUTSIDE_TOOL_NAME_MAX_BYTES: usize = 200;
@@ -39,6 +46,46 @@ pub fn valid_outside_tool(name: &str) -> bool {
         })
 }
 
+/// Whether `name` can name a whole service the way people do, like
+/// "Payments Log": one plain line, never a pattern or a tool.
+pub fn valid_outside_service(name: &str) -> bool {
+    name.trim() == name
+        && name.chars().count() <= OUTSIDE_SERVICE_NAME_MAX_CHARS
+        && !name.starts_with("mcp__")
+        && !name
+            .chars()
+            .any(|character| character.is_control() || character == '*')
+        && !matches!(
+            outside_service_key(name).as_str(),
+            "" | "termloop" | "termloopnext"
+        )
+}
+
+/// What two spellings of one service's name have in common: its letters and
+/// digits, without the prefix an account's own connectors carry.
+pub fn outside_service_key(name: &str) -> String {
+    let name = name.trim().to_lowercase();
+    name.strip_prefix("claude.ai ")
+        .unwrap_or(&name)
+        .chars()
+        .filter(|character| character.is_alphanumeric())
+        .collect()
+}
+
+pub(crate) fn valid_services(services: &[String], max: usize) -> bool {
+    services.len() <= max
+        && services.iter().enumerate().all(|(index, service)| {
+            valid_outside_service(service) && !names_service(&services[..index], service)
+        })
+}
+
+fn names_service(services: &[String], service: &str) -> bool {
+    let key = outside_service_key(service);
+    services
+        .iter()
+        .any(|named| outside_service_key(named) == key)
+}
+
 pub(crate) fn valid_tools(tools: &[String], max: usize) -> bool {
     tools.len() <= max
         && tools
@@ -55,6 +102,10 @@ pub struct OutsideToolSettings {
     pub revision: u64,
     /// Sorted.
     pub allowed: Vec<String>,
+    /// Services allowed as a whole, by the name people use, because their
+    /// tools were not known. Sorted. A run still gets exact tools only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_services: Vec<String>,
 }
 
 impl OutsideToolSettings {
@@ -63,7 +114,10 @@ impl OutsideToolSettings {
     }
 
     pub fn is_valid(&self) -> bool {
-        valid_tools(&self.allowed, OUTSIDE_TOOLS_MAX) && self.allowed.is_sorted()
+        valid_tools(&self.allowed, OUTSIDE_TOOLS_MAX)
+            && self.allowed.is_sorted()
+            && valid_services(&self.allowed_services, OUTSIDE_SERVICES_MAX)
+            && self.allowed_services.is_sorted()
     }
 
     /// The first of `tools` that is not allowed now.
@@ -72,6 +126,18 @@ impl OutsideToolSettings {
             .iter()
             .find(|tool| !self.allowed.contains(tool))
             .map(String::as_str)
+    }
+
+    /// The first of `services` that is not allowed as a whole now.
+    pub fn first_refused_service<'a>(&self, services: &'a [String]) -> Option<&'a str> {
+        services
+            .iter()
+            .find(|service| !self.allows_service(service))
+            .map(String::as_str)
+    }
+
+    pub fn allows_service(&self, service: &str) -> bool {
+        names_service(&self.allowed_services, service)
     }
 }
 
@@ -89,7 +155,11 @@ pub struct PlaybookAgentAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_agent_id: Option<String>,
     pub instructions: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
+    /// Services it uses as a whole, see `OutsideToolSettings`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_services: Vec<String>,
 }
 
 impl PlaybookAgentAction {
@@ -116,7 +186,12 @@ impl PlaybookAgentAction {
         if !valid_outside_action_instructions(&self.instructions) {
             return Some("the agent action needs instructions of 1 to 4096 bytes of plain text");
         }
-        if self.tools.is_empty() || !valid_tools(&self.tools, OUTSIDE_ACTION_TOOLS_MAX) {
+        if !valid_services(&self.outside_services, OUTSIDE_ACTION_SERVICES_MAX) {
+            return Some("the agent action names at most 4 services, each once and in plain words");
+        }
+        if (self.tools.is_empty() && self.outside_services.is_empty())
+            || !valid_tools(&self.tools, OUTSIDE_ACTION_TOOLS_MAX)
+        {
             return Some(
                 "the agent action needs 1 to 12 tools, each once and by its exact name mcp__service__tool",
             );
@@ -167,6 +242,7 @@ mod tests {
             team_agent_id: None,
             instructions: "Write to #releases.\nOne line.".into(),
             tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            outside_services: vec![],
         }
     }
 
@@ -195,6 +271,7 @@ mod tests {
         let settings = |allowed: &[&str]| OutsideToolSettings {
             revision: 1,
             allowed: allowed.iter().map(|tool| (*tool).to_owned()).collect(),
+            allowed_services: vec![],
         };
         assert!(settings(&["mcp__a__b", "mcp__a__c"]).is_valid());
         assert!(!settings(&["mcp__a__c", "mcp__a__b"]).is_valid());
@@ -208,6 +285,40 @@ mod tests {
             OutsideToolSettings::default().first_refused(&[SEND.into()]),
             Some(SEND)
         );
+    }
+
+    #[test]
+    fn a_service_is_one_plain_name_and_matches_however_it_is_written() {
+        for good in ["New Logs", "claude.ai New Logs", "Ödeme Kayıtları"] {
+            assert!(valid_outside_service(good), "{good}");
+        }
+        for wrong in [
+            "",
+            " Logs",
+            "Logs*",
+            "a\nb",
+            "mcp__logs__query",
+            "termloop_next",
+            "--",
+        ] {
+            assert!(!valid_outside_service(wrong), "{wrong}");
+        }
+        assert!(!valid_outside_service(&"x".repeat(81)));
+        let settings = OutsideToolSettings {
+            allowed_services: vec!["New Logs".into()],
+            ..OutsideToolSettings::default()
+        };
+        assert!(settings.allows_service("claude.ai new-logs"));
+        assert_eq!(
+            settings.first_refused_service(&["New Logs".into(), "Logs".into()]),
+            Some("Logs")
+        );
+        // An action may have only services.
+        let mut by_service = action(&[]);
+        by_service.outside_services = vec!["New Logs".into()];
+        assert_eq!(by_service.problem(), None);
+        by_service.outside_services.push("new logs".into());
+        assert!(by_service.problem().is_some());
     }
 
     #[test]

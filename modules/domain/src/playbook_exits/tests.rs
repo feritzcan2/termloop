@@ -80,6 +80,7 @@ pub(crate) fn answer(
         hand_decision: None,
         reading_only: false,
         answered_for: None,
+        technical_error: None,
     }
 }
 

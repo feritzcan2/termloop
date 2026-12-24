@@ -374,6 +374,7 @@ impl CoreRuntime {
                 waiting_on: None,
                 waiting_since_epoch_ms: None,
                 answered_for: None,
+                technical_error: None,
             };
             let route_move = self.planned_exit(&project_id, &answer, false, now_epoch_ms);
             let actions = self.planned_actions(&project_id, &answer, false, now_epoch_ms);

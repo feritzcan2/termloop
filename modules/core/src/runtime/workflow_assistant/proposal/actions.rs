@@ -69,6 +69,11 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
                 .ok_or_else(|| format!("there is no act Job \"{id}\""))
         })
         .transpose()?;
+    let (tools, outside_services) = draft
+        .tools
+        .or_else(|| job.and_then(|job| job.tools.clone()))
+        .map(super::tools_and_services)
+        .ok_or(INCOMPLETE)?;
     Ok(PlaybookStepAction::Agent(PlaybookAgentAction {
         name: draft
             .name
@@ -81,10 +86,8 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
             .instructions
             .or_else(|| job.and_then(|job| job.instructions.clone()))
             .ok_or(INCOMPLETE)?,
-        tools: draft
-            .tools
-            .or_else(|| job.and_then(|job| job.tools.clone()))
-            .ok_or(INCOMPLETE)?,
+        tools,
+        outside_services,
         job_id: draft.job_id,
     }))
 }
@@ -124,6 +127,13 @@ fn pull_request_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepA
     }))
 }
 
+/// Whole services stand in the content's own list and not here.
+fn name_tools(row: &mut Value, tools: &[String]) {
+    if !tools.is_empty() {
+        row["tools"] = json!(tools);
+    }
+}
+
 /// A Team agent that gets to read more outside TermLoop than it can now.
 pub(super) fn outside_tools_attention(
     agent: &TeamAgent,
@@ -132,14 +142,19 @@ pub(super) fn outside_tools_attention(
     let more = agent
         .outside_tools
         .iter()
-        .any(|tool| !known.is_some_and(|known| known.outside_tools.contains(tool)));
+        .any(|tool| !known.is_some_and(|known| known.outside_tools.contains(tool)))
+        || agent
+            .outside_services
+            .iter()
+            .any(|service| !known.is_some_and(|known| known.outside_services.contains(service)));
     more.then(|| {
-        json!({
+        let mut row = json!({
             "kind": "outsideTools",
             "teamAgentId": agent.id,
             "teamAgentName": agent.name,
-            "tools": agent.outside_tools,
-        })
+        });
+        name_tools(&mut row, &agent.outside_tools);
+        row
     })
 }
 
@@ -199,7 +214,7 @@ impl CoreRuntime {
                             row["kind"] = json!("outsideAction");
                             row["actionName"] = json!(action.name);
                             row["instructions"] = json!(action.instructions);
-                            row["tools"] = json!(action.tools);
+                            name_tools(&mut row, &action.tools);
                             if let Some(id) = &action.team_agent_id {
                                 name_agent(&mut row, id);
                             }

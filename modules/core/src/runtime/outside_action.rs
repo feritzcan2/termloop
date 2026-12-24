@@ -23,6 +23,7 @@ use termloop_domain::{
     PlaybookStepAnswer, outside_action_message, valid_tracked_branch_name,
 };
 
+use crate::outside_services::MissingService;
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::task_source::outside_action_tickets;
 use crate::task_source::pull_request_actions::{
@@ -142,7 +143,21 @@ impl CoreRuntime {
                 changed |= self.keep_action_run(dropped(run, now));
                 continue;
             }
-            let ready = match self.ready_outside_action(&run) {
+            let Some(tools) = self.tools_of_outside_action(&run, now) else {
+                // The server looks at the agent's account first.
+                continue;
+            };
+            let tools = match tools {
+                Ok(tools) => tools,
+                Err(missing) => {
+                    let reason = PlaybookActionReason::AgentCouldNotStart;
+                    let mut run = given_up(run, reason, now);
+                    run.message = outside_action_message(&missing.message());
+                    changed |= self.keep_action_run(run);
+                    continue;
+                }
+            };
+            let ready = match self.ready_outside_action(&run, tools) {
                 Ok(ready) => ready,
                 Err(obstacle) => {
                     let next = match obstacle {
@@ -163,7 +178,29 @@ impl CoreRuntime {
                 None => self.take_back_outside_action(&run_id, now),
             }
         }
+        self.settle_wanted_outside_services();
         (plans, changed)
+    }
+
+    /// The exact tools of the run's action, its services resolved. `None`
+    /// while those are not known. An action whose services are not allowed is
+    /// told apart where everything else about it is looked up.
+    fn tools_of_outside_action(
+        &mut self,
+        run: &PlaybookActionRun,
+        now: u64,
+    ) -> Option<Result<Vec<String>, MissingService>> {
+        let (tools, services) = match self.action_subject(run).map(|subject| subject.action) {
+            Ok(PlaybookStepAction::Agent(action))
+                if self
+                    .outside_service_not_allowed(&action.outside_services)
+                    .is_none() =>
+            {
+                (action.tools.clone(), action.outside_services.clone())
+            }
+            _ => return Some(Ok(Vec::new())),
+        };
+        self.outside_action_tools(&tools, &services, now)
     }
 
     fn start_outside_action(
@@ -224,22 +261,25 @@ impl CoreRuntime {
     }
 
     /// Everything an action needs, looked up as it stands now.
-    fn ready_outside_action(&self, run: &PlaybookActionRun) -> Result<Ready, Obstacle> {
+    fn ready_outside_action(
+        &self,
+        run: &PlaybookActionRun,
+        tools: Vec<String>,
+    ) -> Result<Ready, Obstacle> {
         let subject = self.action_subject(run)?;
         let PlaybookStepAction::Agent(action) = subject.action else {
             return Err(Obstacle::Final(PlaybookActionReason::ActionRemoved));
         };
-        if self
-            .store
-            .outside_tools()
-            .first_refused(&action.tools)
-            .is_some()
+        if self.outside_tool_not_allowed(&action.tools).is_some()
+            || self
+                .outside_service_not_allowed(&action.outside_services)
+                .is_some()
         {
             return Err(Obstacle::Final(PlaybookActionReason::ToolNotAllowed));
         }
         let selection = self.outside_action_selection(action)?;
         let context = self
-            .outside_action_context(run, action, &subject)
+            .outside_action_context(run, action, tools, &subject)
             .ok_or(Obstacle::Final(
                 PlaybookActionReason::PullRequestUnavailable,
             ))?;
@@ -283,6 +323,7 @@ impl CoreRuntime {
         &self,
         run: &PlaybookActionRun,
         action: &PlaybookAgentAction,
+        tools: Vec<String>,
         subject: &ActionSubject<'_>,
     ) -> Option<termloop_invocation::OutsideActionContext> {
         let project = self
@@ -301,7 +342,7 @@ impl CoreRuntime {
         named.extend(facts.map(|facts| facts.head.name.as_str()));
         Some(termloop_invocation::OutsideActionContext {
             instructions: action.instructions.clone(),
-            tools: action.tools.clone(),
+            tools,
             project: project.name.clone(),
             step: subject.step.title.clone(),
             answer: match run.answer {
@@ -336,7 +377,7 @@ impl CoreRuntime {
     ) -> bool {
         self.outside_actions.runs.get(run_id).is_some_and(|run| {
             run.session_id == session_id && run.runtime_epoch == runtime_epoch && !run.started
-        }) && self.store.outside_tools().first_refused(tools).is_none()
+        }) && self.outside_run_tools_are_allowed(tools)
             && self
                 .store
                 .playbook_action_runs()

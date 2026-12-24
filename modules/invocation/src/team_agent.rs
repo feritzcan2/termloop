@@ -67,6 +67,7 @@ pub fn built_in_team_agents() -> Vec<TeamAgent> {
         reasoning: None,
         permission: TeamAgentPermission::Read,
         outside_tools: Vec::new(),
+        outside_services: Vec::new(),
     })
     .collect()
 }

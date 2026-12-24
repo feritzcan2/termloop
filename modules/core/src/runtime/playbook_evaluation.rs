@@ -221,7 +221,16 @@ impl CoreRuntime {
         let task_id = self
             .tracker_check_task_id(capability)?
             .ok_or(CoreError::TrackerReportStale)?;
-        self.finish_steward_routine_check(capability, None, now, &configuration);
+        if !self.tell_deferred_step(capability, &task_id, &claim.result, reason, now) {
+            self.finish_steward_routine_check(capability, None, now, &configuration);
+        }
+        // The technical error names the service; a client knows it as an agent
+        // that cannot run.
+        let reason = if reason == crate::outside_services::OUTSIDE_SERVICE_NOT_CONNECTED {
+            crate::team_agents::TEAM_AGENT_UNAVAILABLE
+        } else {
+            reason
+        };
         self.playbook_evaluation.waiting.insert(
             (capability.tracker_id.clone(), task_id.clone()),
             PlaybookEvaluationWait {
@@ -777,6 +786,8 @@ impl CoreRuntime {
             runtime.remember_answered_step(evaluation);
             if let Some((evidence, criteria)) = blocked
                 && let Some(milestone_id) = evaluation.assignment["step"]["milestoneId"].as_str()
+                // What could not be looked at gives a fixer nothing to fix.
+                && !runtime.step_has_technical_error(&evaluation.task_id, milestone_id)
             {
                 runtime.request_playbook_fix(
                     &evaluation.capability.project_id,
