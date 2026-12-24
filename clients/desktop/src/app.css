@@ -2965,6 +2965,7 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .workspace-dev-server-slot .run-dev-server-chip:has(.running) .run-dev-server-edit { border-color: rgba(92,201,149,.3); background: rgba(92,201,149,.08); color: rgba(143,224,184,.5); }
 .workspace-dev-server-slot .run-dev-server-edit svg { width: 10px; height: 10px; }
 .run-dev-server-chip:hover .run-dev-server-edit, .run-dev-server-edit:focus-visible { color: var(--accent-strong); }
+.context-menu.dev-server-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 
 /* The aggregate view is deliberately denser than the ownership-oriented Task
    rail. It reuses the same Session row vocabulary while dropping drag handles

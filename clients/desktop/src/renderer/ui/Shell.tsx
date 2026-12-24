@@ -38,6 +38,8 @@ import { TaskRail, askToHelpersForSources, taskAgentToOpen, taskAttachedSessionI
 import { TaskDetailPanel } from "./TaskDetailPanel.js";
 import { OverlayPortal } from "./OverlayPortal.js";
 import { DEV_SERVER_SEED, RunEditorDialog } from "./TaskRuns.js";
+import { DevServerMenu } from "./DevServerMenu.js";
+import { devServerConfigurations, devServerRuns } from "../dev-server-runs.js";
 import type { RunImprovement } from "./TaskRuns.js";
 import { useArchivedTasks } from "./ArchivedRail.js";
 import { useDeletedSessions } from "./DeletedRail.js";
@@ -401,6 +403,7 @@ export type ShellProps = {
   closeWorkflowAgents?: ((projectId: string, executionId: string) => Promise<string | undefined>) | undefined;
   launchTaskRun(taskId: string, configurationId: string, restart: boolean, forceSetup?: boolean): Promise<string | undefined>;
   launchProjectRun(projectId: string, configurationId: string, restart: boolean, forceSetup?: boolean): Promise<string | undefined>;
+  launchDevServers(checkout: { projectId: string } | { taskId: string }, configurations: readonly RunConfiguration[]): Promise<string | undefined>;
   inspectTaskWorktreeRepair(taskId: string, candidatePath: string): Promise<TaskWorktreeRepairPreviewDto>;
   repairTaskWorktree(params: TaskRepairWorktreeParams): Promise<string | undefined>;
   dismissTaskWorktreeRepair(taskId: string, operationId: string): Promise<string | undefined>;
@@ -569,6 +572,7 @@ export function shellNativeOverlayOpen(state: {
   shortcutSettings: boolean;
   quickAction: boolean;
   runEditor: boolean;
+  devServerMenu?: boolean;
   sessionMenu: boolean;
   taskRelocation: boolean;
   projectRelocation: boolean;
@@ -593,10 +597,12 @@ export function Shell(props: ShellProps) {
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [editProjectOpen, setEditProjectOpen] = useState(false);
   const [deleteProjectOpen, setDeleteProjectOpen] = useState(false);
-  /// "new" is the first-run offer; a configuration is the existing dev server
+  /// "new" is the first-run offer; a configuration is an existing dev server
   /// opened for editing — the only Project-level way to reach its settings and
   /// its Improve-with-agent launcher.
   const [runEditor, setRunEditor] = useState<RunConfiguration | "new">();
+  /// The button that opened the choice of which dev server to edit.
+  const [devServerMenuAnchor, setDevServerMenuAnchor] = useState<HTMLElement>();
   /// One page at a time replaces the terminal stage, so the settings editors
   /// share the single slot the Skill editor introduced.
   const [stagePage, setStagePage] = useState<StagePage>();
@@ -606,19 +612,15 @@ export function Shell(props: ShellProps) {
   workflowEditorContext.current = { key: workflowDraftKey, page: stagePage };
   useEffect(() => {
     setStagePage(stagePageAfterProjectChange);
+    setDevServerMenuAnchor(undefined);
   }, [props.selectedProject?.id]);
   const runEditorOpen = Boolean(runEditor);
   /// The named offer is a first-run affordance: once the Project can actually
-  /// run a dev server, the same slot becomes the button that starts it in the
-  /// Project's own checkout — the one the Project points at, not a worktree.
-  const devServerRun = props.runConfigurations.find((configuration) => configuration.kind === "devServer");
-  const projectRunSessionId = devServerRun && props.runRuntimes.find(
-    (runtime) => runtime.taskId === null && runtime.configurationId === devServerRun.id,
-  )?.sessionId;
-  const projectRunLive = Boolean(
-    projectRunSessionId
-    && props.projectSessions.some((session) => session.id === projectRunSessionId && isLiveSession(session)),
-  );
+  /// run a dev server, the same slot becomes the button that starts every one
+  /// in the Project's own checkout — the one the Project points at, not a
+  /// worktree.
+  const devServers = useMemo(() => devServerConfigurations(props.runConfigurations), [props.runConfigurations]);
+  const projectDevServerRuns = devServerRuns(devServers, props.runRuntimes, props.projectSessions, null);
   const [settingsPage, setSettingsPage] = useState<SettingsPage>();
   const [sessionMenu, setSessionMenu] = useState<SessionMenuState>();
   const [relocationSessionId, setRelocationSessionId] = useState<string>();
@@ -1198,33 +1200,28 @@ export function Shell(props: ShellProps) {
   /// menu, and it runs in that worktree. An Agent in the Project checkout has
   /// the rail's own Run button for exactly that checkout, so repeating the
   /// offer here would only invite starting a server against source the user is
-  /// not looking at. A run already live in the worktree is opened rather than
-  /// started twice.
+  /// not looking at. It starts only the dev servers missing in the worktree; once
+  /// all are live there it opens one instead.
   const menuRunDevServer = useMemo((): SessionRunDevServer | undefined => {
-    if (!menuSession || !devServerRun) return undefined;
+    if (!menuSession) return undefined;
     if (menuSession.kind !== "Agent" || isAssistantSession(menuSession)) return undefined;
     const task = props.projectTasks.find(
       (candidate) => candidate.worktree && taskAttachedSessionIds([candidate], sessionsById).has(menuSession.id),
     );
     if (!task) return undefined;
-    const runSessionId = props.runRuntimes.find(
-      (runtime) => runtime.taskId === task.id && runtime.configurationId === devServerRun.id,
-    )?.sessionId;
-    const running = Boolean(
-      runSessionId && props.projectSessions.some((session) => session.id === runSessionId && isLiveSession(session)),
-    );
+    const runs = devServerRuns(devServers, props.runRuntimes, props.projectSessions, task.id);
+    if (!runs) return undefined;
     return {
-      name: devServerRun.name,
-      running,
+      name: runs.name,
+      several: runs.several,
+      running: runs.running,
       start: () => {
-        if (running && runSessionId) {
-          selectSession(runSessionId);
-          return;
-        }
-        void props.launchTaskRun(task.id, devServerRun.id, false);
+        if (runs.openSessionId) selectSession(runs.openSessionId);
+        else if (runs.several) void props.launchDevServers({ taskId: task.id }, runs.missing);
+        else void props.launchTaskRun(task.id, runs.missing[0]!.id, false);
       },
     };
-  }, [devServerRun, menuSession, props.launchTaskRun, props.projectSessions, props.projectTasks, props.runRuntimes, selectSession, sessionsById]);
+  }, [devServers, menuSession, props.launchDevServers, props.launchTaskRun, props.projectSessions, props.projectTasks, props.runRuntimes, selectSession, sessionsById]);
   const menuAgentActions = useMemo((): SessionAgentActions | undefined => {
     if (!menuSession
       || menuSession.kind !== "Agent"
@@ -1408,6 +1405,7 @@ export function Shell(props: ShellProps) {
     shortcutSettings: shortcutSettingsOpen,
     quickAction: quickActionOpen || Boolean(improverSetup) || Boolean(agentShortcutEdit),
     runEditor: runEditorOpen,
+    devServerMenu: Boolean(devServerMenuAnchor),
     sessionMenu: Boolean(sessionMenu),
     taskRelocation: Boolean(relocationSession),
     projectRelocation: Boolean(projectRelocationSession),
@@ -1920,17 +1918,21 @@ export function Shell(props: ShellProps) {
                 return { agentLabel: agentName(session), stateLabel: state.label ?? (state.id === "idle" ? "Idle" : state.id === "live" ? "Running" : "No status"), tone: state.tone };
               }}
             /> : undefined}
-            setupDevServer={props.selectedProject && !devServerRun && !allProjectsScope ? () => setRunEditor("new") : undefined}
-            runDevServer={props.selectedProject && devServerRun && !allProjectsScope ? {
-              name: devServerRun.name,
-              running: projectRunLive,
-              edit: () => setRunEditor(devServerRun),
+            setupDevServer={props.selectedProject && !projectDevServerRuns && !allProjectsScope ? () => setRunEditor("new") : undefined}
+            runDevServer={props.selectedProject && projectDevServerRuns && !allProjectsScope ? {
+              name: projectDevServerRuns.name,
+              several: projectDevServerRuns.several,
+              running: projectDevServerRuns.running,
+              edit: (anchor) => {
+                if (projectDevServerRuns.several) setDevServerMenuAnchor(anchor);
+                else setRunEditor(devServers[0]);
+              },
               start: () => {
-                if (projectRunLive && projectRunSessionId) {
-                  props.selectSession(projectRunSessionId);
-                  return;
-                }
-                void props.launchProjectRun(props.selectedProject!.id, devServerRun.id, false);
+                const { several, missing, openSessionId } = projectDevServerRuns;
+                const projectId = props.selectedProject!.id;
+                if (openSessionId) props.selectSession(openSessionId);
+                else if (several) void props.launchDevServers({ projectId }, missing);
+                else void props.launchProjectRun(projectId, missing[0]!.id, false);
               },
             } : undefined}
             attentionCount={activeAgentAttentionCount}
@@ -2714,6 +2716,18 @@ export function Shell(props: ShellProps) {
         close={() => setImproverSetup((current) => current === improverSetup ? undefined : current)}
       /> : null}
       {shortcutSettingsOpen ? <KeyboardShortcutsDialog platform={platform} close={() => setShortcutSettingsOpen(false)} /> : null}
+      {devServerMenuAnchor ? <DevServerMenu
+        anchor={devServerMenuAnchor}
+        configurations={devServers}
+        close={() => {
+          setDevServerMenuAnchor(undefined);
+          requestAnimationFrame(() => devServerMenuAnchor.focus());
+        }}
+        edit={(configuration) => {
+          setDevServerMenuAnchor(undefined);
+          setRunEditor(configuration);
+        }}
+      /> : null}
       {runEditor && props.selectedProject ? <RunEditorDialog
         projectId={props.selectedProject.id}
         {...(runEditor === "new" ? { seed: DEV_SERVER_SEED } : { configuration: runEditor })}

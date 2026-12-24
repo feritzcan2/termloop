@@ -354,6 +354,10 @@ describe("Session rail structure", () => {
     expect(live).toContain("Open dev server");
     expect(live).toContain("Dev server is already running in this Task&#x27;s worktree");
     expect(live).not.toContain("Run dev server");
+
+    const several = renderMenu(offer({ name: "Web, API", several: true }));
+    expect(several).toContain("Run dev servers");
+    expect(several).toContain("Start Web, API in this Task&#x27;s worktree");
   });
 });
 

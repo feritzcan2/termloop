@@ -528,9 +528,11 @@ function SessionRowContent({ session, agentStatus, plan, state, reviewReady, sub
 
 /// The dev server offer for an Agent that sits in a Task worktree, already
 /// resolved to that worktree. The menu names the worktree out loud, because
-/// the same configuration means a different server in every checkout.
+/// the same configuration means a different server in every checkout. `name`
+/// lists the ones the action is about and `running` means none is left to start.
 export type SessionRunDevServer = {
   name: string;
+  several?: boolean;
   running: boolean;
   start(): void;
 };
@@ -642,9 +644,9 @@ export function SessionContextMenu({ state, session, visible, canSplit, closeMen
         <div className="context-menu-divider" />
         {runDevServer ? <MenuButton
           icon="play"
-          label={runDevServer.running ? "Open dev server" : "Run dev server"}
+          label={runDevServer.running ? "Open dev server" : runDevServer.several ? "Run dev servers" : "Run dev server"}
           detail={runDevServer.running
-            ? `${runDevServer.name} is already running in this Task's worktree`
+            ? `${runDevServer.name} ${runDevServer.several ? "are" : "is"} already running in this Task's worktree`
             : `Start ${runDevServer.name} in this Task's worktree`}
           action={() => run(runDevServer.start)}
         /> : null}

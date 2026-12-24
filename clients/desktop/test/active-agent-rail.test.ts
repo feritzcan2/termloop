@@ -856,8 +856,8 @@ describe("Workspace view switch", () => {
       launchAgent: async () => {},
       runDevServer: { name: "Dev server", running: false, start: () => {}, edit: () => {} },
     }));
-    // The slot reads RUN: a Project has one dev server, so the name it runs
-    // belongs to the tooltip and the accessible label, not to rail width.
+    // The slot reads RUN: the name it runs belongs to the tooltip and the
+    // accessible label, not to rail width.
     expect(markup).toContain('class="run-dev-server-label">RUN<');
     expect(markup).toContain("Start Dev server in this Project&#x27;s own checkout");
     expect(markup).toContain('aria-label="Run Dev server in this Project&#x27;s own checkout"');
@@ -866,6 +866,20 @@ describe("Workspace view switch", () => {
     // Editing is the only Project-level route to this run's settings and its
     // Improve-with-agent launcher, so the chip must carry it.
     expect(markup).toContain("Edit run configuration Dev server");
+  });
+
+  it("names every dev server RUN would start and lets the pencil choose between them", () => {
+    const render = (running: boolean) => renderToStaticMarkup(createElement(WorkspaceViewSwitch, {
+      view: "overview",
+      disabled: false,
+      select: () => {},
+      launchTerminal: async () => {},
+      launchAgent: async () => {},
+      runDevServer: { name: "Web, API", several: true, running, start: () => {}, edit: () => {} },
+    }));
+    expect(render(false)).toContain("Start Web, API in this Project&#x27;s own checkout");
+    expect(render(false)).toContain('aria-label="Choose a dev server to edit" aria-haspopup="menu"');
+    expect(render(true)).toContain("Web, API are already running in this Project&#x27;s checkout");
   });
 
   it("states a live Project run instead of offering to start it again", () => {
