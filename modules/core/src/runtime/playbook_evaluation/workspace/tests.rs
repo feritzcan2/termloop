@@ -183,9 +183,9 @@ fn move_head(runtime: &mut CoreRuntime, root: &std::path::Path) {
 
 /// Other runs of this Project holding `count` workspaces.
 fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
-    for slot in 0..count {
+    for (index, slot) in EVALUATION_SLOTS.into_iter().take(count).enumerate() {
         runtime.playbook_evaluation.workspaces.leases.insert(
-            format!("other-{slot}"),
+            format!("other-{index}"),
             Lease {
                 project_id: project.to_owned(),
                 slot,
@@ -275,6 +275,16 @@ fn a_full_pool_makes_the_step_wait_and_a_release_starts_it() {
         1
     );
     std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn no_evaluator_ever_gets_the_place_a_request_keeps() {
+    let mut slots = workspace_slots().collect::<Vec<_>>();
+    slots.sort_unstable();
+    // Each once, and none left out: every folder there is has an owner.
+    assert_eq!(slots, [0, 1, 2, 3, 4, 5]);
+    // Stored requests name these.
+    assert_eq!(REQUEST_WORKSPACES, 2..4);
 }
 
 #[test]

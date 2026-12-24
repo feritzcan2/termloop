@@ -201,7 +201,7 @@ fn reports_each_projects_work_folders_with_the_sizes_the_last_walk_found() {
     };
     // Nobody measured yet, and a report does not.
     let unmeasured = json!({
-        "projectId": "used", "placeCount": 2, "busy": [], "waitingCount": 0, "everUsed": true,
+        "projectId": "used", "placeCount": 4, "busy": [], "waitingCount": 0, "everUsed": true,
     });
     assert_eq!(rows(&folders)[0], unmeasured);
     health.measure_state_directory(&activity, now());
@@ -214,7 +214,7 @@ fn reports_each_projects_work_folders_with_the_sizes_the_last_walk_found() {
     }
     assert_eq!(
         measured[1],
-        json!({"projectId": "unused", "placeCount": 2, "busy": [], "waitingCount": 0, "everUsed": false})
+        json!({"projectId": "unused", "placeCount": 4, "busy": [], "waitingCount": 0, "everUsed": false})
     );
 
     let busy = ProjectWorkFolders {

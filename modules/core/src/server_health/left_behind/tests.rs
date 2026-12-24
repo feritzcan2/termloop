@@ -223,7 +223,8 @@ impl Drop for Folder {
 #[test]
 fn a_pooled_checkout_waits_for_its_next_run_and_is_not_left_behind() {
     let folder = Folder::new();
-    for slot in 0..=REQUEST_WORKSPACES.end {
+    let beyond = workspace_slots().max().unwrap() + 1;
+    for slot in 0..=beyond {
         let name = slot_name(slot);
         folder.add(&format!(
             "{EVALUATION_WORKTREES_DIRECTORY}/project-1/{name}"
@@ -234,7 +235,7 @@ fn a_pooled_checkout_waits_for_its_next_run_and_is_not_left_behind() {
         projects: vec![("project-1".into(), "/elsewhere".into())],
         ..ServerActivity::default()
     };
-    let beyond = slot_name(REQUEST_WORKSPACES.end);
+    let beyond = slot_name(beyond);
     assert_eq!(
         folder.unneeded(&activity),
         [

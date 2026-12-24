@@ -372,14 +372,15 @@ fn a_request_that_cannot_ever_run_is_refused_with_a_typed_reason() {
 }
 
 #[test]
-fn two_run_at_once_and_the_others_follow_in_order() {
+fn four_run_at_once_and_the_others_follow_in_order() {
     let mut working = Working::new();
-    let ids = ["one", "two", "three", "four"].map(|request| working.ask(request));
+    let ids = ["one", "two", "three", "four", "five", "six"].map(|request| working.ask(request));
     let started = working.start();
-    assert_eq!(started.len(), 2);
+    assert_eq!(started.len(), 4);
     let states = |working: &Working| ids.clone().map(|id| working.row(&id)["state"].clone());
-    assert_eq!(states(&working), ["working", "working", "queued", "queued"]);
-    assert_eq!(working.row(&ids[2])["waitReason"], PROJECT_LIMIT);
+    let [w, q] = ["working", "queued"];
+    assert_eq!(states(&working), [w, w, w, w, q, q]);
+    assert_eq!(working.row(&ids[4])["waitReason"], PROJECT_LIMIT);
     let folders = working.run.runtime.work_folders().remove(0);
     assert_eq!(folders.waiting, 2);
     let places = folders.busy.iter().map(|place| {
@@ -391,6 +392,8 @@ fn two_run_at_once_and_the_others_follow_in_order() {
         [
             (Some(ids[0].as_str()), Some("Add page one")),
             (Some(ids[1].as_str()), Some("Add page two")),
+            (Some(ids[2].as_str()), Some("Add page three")),
+            (Some(ids[3].as_str()), Some("Add page four")),
         ]
     );
     let now = termloop_platform::current_epoch_ms();
@@ -401,13 +404,13 @@ fn two_run_at_once_and_the_others_follow_in_order() {
     assert_eq!(working.row(&ids[0])["failure"], "agentCouldNotStart");
     // Its container is not removed yet, and still counts.
     assert!(working.start().is_empty());
-    assert_eq!(working.row(&ids[2])["waitReason"], "evaluationCapacity");
+    assert_eq!(working.row(&ids[4])["waitReason"], "evaluationCapacity");
     // Nor is its place.
     let folders = working.run.runtime.work_folders().remove(0);
-    assert_eq!((folders.busy.len(), folders.waiting), (2, 2));
+    assert_eq!((folders.busy.len(), folders.waiting), (4, 2));
     working.sweep();
     assert_eq!(working.start().len(), 1);
-    assert_eq!(states(&working), ["failed", "working", "working", "queued"]);
+    assert_eq!(states(&working), ["failed", w, w, w, w, q]);
 }
 
 #[test]

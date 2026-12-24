@@ -22,8 +22,8 @@ use termloop_invocation::{ProductOwnerCheckout, ProductOwnerContext, ProductOwne
 
 use crate::runtime::playbook_evaluation::unattended::EVALUATOR_START_BOUND_MS;
 use crate::runtime::playbook_evaluation::workspace::{
-    EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspaceFailure,
-    EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
+    EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
+    EvaluationWorkspaceRequest,
 };
 use crate::session_launch::{AgentLaunchPlan, PRODUCT_OWNER_PROVIDER, ProductOwnerLaunch};
 use crate::{CoreError, CoreRuntime};
@@ -36,10 +36,9 @@ pub(super) const LEAVING_BOUND_MS: u64 = 30_000;
 /// How soon to look again whether a stopped agent's Session is gone.
 const GONE_RECHECK_MS: u64 = 1_000;
 
-/// The places of a Project's worktrees that requests read in. They come after
-/// the evaluators' ones.
-pub(crate) const REQUEST_WORKSPACES: std::ops::Range<usize> =
-    EVALUATION_WORKSPACES_PER_PROJECT..EVALUATION_WORKSPACES_PER_PROJECT + REQUEST_RUNNING_MAX;
+/// The places of a Project's worktrees that requests read in. No evaluator
+/// has one of them. A stored request names its own, so they never move.
+pub(crate) const REQUEST_WORKSPACES: std::ops::Range<usize> = 2..2 + REQUEST_RUNNING_MAX;
 
 #[derive(Default)]
 pub(crate) struct RequestRuntime {
@@ -306,8 +305,8 @@ impl CoreRuntime {
             .find_map(|source| source.tracked_branches.first().cloned())
     }
 
-    /// The request's own workspace, or a free one for its first turn. They
-    /// come after the evaluators' ones, which this never touches.
+    /// The request's own workspace, or a free one for its first turn. It
+    /// is never one of the evaluators'.
     fn request_workspace(&self, request: &RequestRecord) -> Option<usize> {
         let is_free = |slot: &usize| {
             !self

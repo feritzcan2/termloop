@@ -12,7 +12,7 @@ pub const AGENT_WORK_PER_PROJECT_MAX: usize = 50;
 /// Requests of one Project that wait or run. One more is refused.
 pub const AGENT_WORK_OPEN_MAX: usize = 20;
 /// Requests of one Project that run at once. The others wait their turn.
-pub const AGENT_WORK_IN_FLIGHT_MAX: usize = 2;
+pub const AGENT_WORK_IN_FLIGHT_MAX: usize = 4;
 pub const AGENT_WORK_TITLE_MAX_CHARS: usize = 120;
 pub const AGENT_WORK_INSTRUCTIONS_MAX_BYTES: usize = 8 * 1_024;
 pub const AGENT_WORK_DETAIL_MAX_BYTES: usize = 1_000;

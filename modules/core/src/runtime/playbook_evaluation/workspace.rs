@@ -38,12 +38,17 @@ use super::run_container::{
     RunContainerFailure, RunContainerRequest,
 };
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
 use crate::{CoreError, CoreRuntime};
 
 /// Workspaces per Project, and so its concurrent unattended evaluators.
-pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 2;
+pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 4;
+/// Their places among the Project's worktrees. Those in between are where
+/// requests read (`request/turn.rs`): a request keeps its place for good, so
+/// more evaluators may only be given places nobody had.
+const EVALUATION_SLOTS: [usize; EVALUATION_WORKSPACES_PER_PROJECT] = [0, 1, 4, 5];
 /// The wait reason of a step whose Project has no free workspace, or whose
 /// server has no free run container.
 pub(crate) const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
@@ -327,6 +332,11 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) set_up: Option<super::environment_setup::set_up::RunningSetup>,
 }
 
+/// Every place a Project's worktrees can have.
+pub(crate) fn workspace_slots() -> impl Iterator<Item = usize> {
+    EVALUATION_SLOTS.into_iter().chain(REQUEST_WORKSPACES)
+}
+
 impl EvaluationWorkspacePool {
     /// Every place for a container is taken, those being removed included.
     pub(super) fn containers_are_full(&self) -> bool {
@@ -338,7 +348,7 @@ impl EvaluationWorkspacePool {
     }
 
     pub(super) fn free_slot(&self, project_id: &str) -> Option<usize> {
-        (0..EVALUATION_WORKSPACES_PER_PROJECT).find(|slot| {
+        EVALUATION_SLOTS.into_iter().find(|slot| {
             !self
                 .leases
                 .values()
