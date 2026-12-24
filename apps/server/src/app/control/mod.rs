@@ -650,6 +650,7 @@ fn cancellation_safe_method(method: &str) -> bool {
             | "playbook.get"
             | "playbook.runtime"
             | "developer.list"
+            | "serverHealth.get"
             | "playbook.evaluationHistory"
             | "playbook.taskTimeline"
             | "companion.transcriptList"
@@ -1206,6 +1207,10 @@ mod tests {
         // A viewer sees every run of an agent, as an admin does.
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.list"));
         assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.get"));
+        assert!(scope_allows_method(
+            ClientScope::ReadOnly,
+            "serverHealth.get"
+        ));
         // A viewer sees whose changes a Project works on; an admin decides it.
         assert!(scope_allows_method(ClientScope::ReadOnly, "developer.list"));
         for method in [

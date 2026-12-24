@@ -23,8 +23,8 @@ pub(crate) mod fixer_lease;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    IssueLinkProvider, PlaybookConfiguration, PlaybookRunCommands, PlaybookStepVerdict,
-    PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
+    AgentRunKind, IssueLinkProvider, PlaybookConfiguration, PlaybookRunCommands,
+    PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
     github_pull_request_repository,
 };
 
@@ -40,6 +40,7 @@ use super::run_container::{
 };
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
 use crate::{CoreError, CoreRuntime};
 
@@ -206,6 +207,40 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
     fn release(&self, _run_id: &str) {}
 }
 
+/// What a person is told a workspace is used for.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LeaseUse {
+    pub(crate) since_epoch_ms: u64,
+    /// Its run may have no record until its agent starts.
+    pub(crate) run: RunLabel,
+    /// The title of the step it works at.
+    pub(crate) step: Option<String>,
+    /// It fills the Project's dependency cache and belongs to no run.
+    pub(crate) warm_up: bool,
+}
+
+impl LeaseUse {
+    fn by_run(
+        project_id: &str,
+        kind: AgentRunKind,
+        id: &str,
+        title: Option<String>,
+        step: Option<String>,
+    ) -> Self {
+        Self {
+            since_epoch_ms: termloop_platform::current_epoch_ms(),
+            run: RunLabel {
+                project_id: Some(project_id.to_owned()),
+                kind: Some(kind),
+                id: Some(id.to_owned()),
+                title,
+            },
+            step,
+            warm_up: false,
+        }
+    }
+}
+
 pub(super) struct Lease {
     project_id: String,
     slot: usize,
@@ -223,6 +258,7 @@ pub(super) struct Lease {
     ending: bool,
     /// What the commands of its agent did so far.
     commands: PlaybookRunCommands,
+    used_for: LeaseUse,
 }
 
 impl Lease {
@@ -245,6 +281,11 @@ impl Lease {
             container: None,
             ending: false,
             commands: PlaybookRunCommands::default(),
+            used_for: LeaseUse {
+                since_epoch_ms: termloop_platform::current_epoch_ms(),
+                warm_up: true,
+                ..LeaseUse::default()
+            },
         }
     }
 }
@@ -379,6 +420,27 @@ impl EvaluationWorkspacePlan {
 }
 
 impl CoreRuntime {
+    /// The runs that may still use their workspace and container, each with
+    /// its Project. One whose container is being removed is over.
+    pub(crate) fn runs_with_workspace(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.playbook_evaluation
+            .workspaces
+            .leases
+            .iter()
+            .filter(|(_, lease)| !lease.ending)
+            .map(|(run_id, lease)| (run_id.as_str(), lease.project_id.as_str()))
+    }
+
+    /// Every workspace in use, with its Project and its place there. One whose
+    /// container is being removed is not free yet.
+    pub(crate) fn workspaces_in_use(&self) -> impl Iterator<Item = (&str, usize, &LeaseUse)> {
+        self.playbook_evaluation
+            .workspaces
+            .leases
+            .values()
+            .map(|lease| (lease.project_id.as_str(), lease.slot, &lease.used_for))
+    }
+
     /// Composes where unattended evaluators run. Without it none starts.
     pub fn configure_evaluation_workspaces(
         &mut self,
@@ -492,6 +554,14 @@ impl CoreRuntime {
             slot,
             self.evaluation_commit(capability, &task_id),
         )?;
+        let used_for = LeaseUse::by_run(
+            &capability.project_id,
+            AgentRunKind::Check,
+            run_id,
+            self.title_of_task(&task_id),
+            self.claimed_step_milestone(capability)
+                .map(|milestone| milestone.title.clone()),
+        );
         self.playbook_evaluation.workspaces.leases.insert(
             run_id.clone(),
             Lease {
@@ -507,6 +577,7 @@ impl CoreRuntime {
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),
+                used_for,
             },
         );
         if let Some(RunContainerPlan { environment, .. }) = &run {

@@ -32,7 +32,7 @@ use crate::companion_integrations::repository_pull_requests::observe_project_git
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE_FAILED;
 use crate::runtime::playbook_evaluation::workspace::{
-    EvaluationWorkspaceFailure, EvaluationWorkspacePlan, PreparedEvaluation,
+    EvaluationWorkspaceFailure, EvaluationWorkspacePlan, NO_FREE_WORKSPACE, PreparedEvaluation,
 };
 use crate::runtime::playbook_fixer::submission::{clean_summary, one_line};
 use crate::runtime::playbook_fixer::{
@@ -102,6 +102,26 @@ pub(crate) struct WorkRun {
 }
 
 impl AgentWorkRuntime {
+    /// Each run with the work it is for and its agent's Session.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, &str, &str)> {
+        self.runs.iter().map(|(run_id, run)| {
+            (
+                run_id.as_str(),
+                run.work_id.as_str(),
+                run.session_id.as_str(),
+            )
+        })
+    }
+
+    /// The requests that wait for another run to end: with as many at work as
+    /// a Project may have, none of its workspaces is free either.
+    pub(crate) fn waiting_for_a_workspace(&self) -> impl Iterator<Item = &str> {
+        self.waits
+            .iter()
+            .filter(|(_, wait)| matches!(wait.reason, NO_FREE_WORKSPACE | PROJECT_LIMIT))
+            .map(|(work_id, _)| work_id.as_str())
+    }
+
     pub(crate) fn has_session(&self, session_id: &str) -> bool {
         self.runs.values().any(|run| run.session_id == session_id)
     }
@@ -358,8 +378,7 @@ impl CoreRuntime {
             .map(|project| PathBuf::from(&project.folder_path))
             .ok_or(REPOSITORY_UNAVAILABLE)?;
         let run_id = termloop_platform::generate_uuid_v4();
-        let workspace =
-            self.lease_work_workspace(&run_id, &work.project_id, &work.base_branch, environment)?;
+        let workspace = self.lease_work_workspace(&run_id, work, environment)?;
         let preparing = AgentWorkRecord {
             state: AgentWorkState::Preparing,
             ..work.clone()

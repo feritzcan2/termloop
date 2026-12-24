@@ -97,7 +97,7 @@ describe("choosing another Project", () => {
     await choose("All projects");
     expect(window.location.hash).toBe("#/");
     expect(chosen()).toBe("All projects");
-    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members"]);
+    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
   });
 });
 
@@ -180,7 +180,7 @@ describe("few Projects", () => {
   it("has no Project's rows without one, and lets an admin add it", async () => {
     await open("", only(), "admin");
     expect(chosen()).toBe("All projects");
-    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members"]);
+    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
     await click(button());
     expect(choices().map((link) => link.getAttribute("href"))).toEqual(["#/", "#/add-project"]);
   });

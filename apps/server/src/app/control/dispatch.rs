@@ -1039,6 +1039,7 @@ async fn dispatch_inner(
                     }
                 }
             }
+            "serverHealth.get" => super::super::server_health::get(request.params, state).await,
             "outsideTool.list" => super::super::outside_action::list(request.params, state).await,
             "skill.catalogGet" => get_skill_catalog(request.params, state).await,
             "skill.deploymentSet" => set_skill_deployment(request.params, state).await,

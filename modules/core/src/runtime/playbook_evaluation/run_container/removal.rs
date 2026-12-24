@@ -67,21 +67,28 @@ impl ContainerRuntime {
     /// Random and kept with the server's state, so two servers sharing an
     /// engine never touch each other's containers.
     fn server_id(&self) -> Option<String> {
-        let saved = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)
-            .ok()?
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .filter(|id| {
-                (16..=64).contains(&id.len())
-                    && id
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            });
+        let saved = self.saved_server_id().ok()?;
         if saved.is_some() {
             return saved;
         }
         let id = termloop_platform::generate_uuid_v4();
         termloop_platform::write_private_file(&self.identity_path, id.as_bytes()).ok()?;
         Some(id)
+    }
+
+    /// The identity this server has already, if any.
+    pub(super) fn saved_server_id(
+        &self,
+    ) -> Result<Option<String>, termloop_platform::PlatformError> {
+        let saved = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)?;
+        Ok(saved
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .filter(|id| {
+                (16..=64).contains(&id.len())
+                    && id
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            }))
     }
 
     /// Containers first: nothing else can go while one uses it.

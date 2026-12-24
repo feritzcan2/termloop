@@ -108,6 +108,13 @@ pub(crate) struct FixerRun {
 }
 
 impl PlaybookFixerRuntime {
+    /// Each run with its agent's Session.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.runs
+            .iter()
+            .map(|(run_id, run)| (run_id.as_str(), run.session_id.as_str()))
+    }
+
     pub(crate) fn has_session(&self, session_id: &str) -> bool {
         self.runs.values().any(|run| run.session_id == session_id)
     }
@@ -444,6 +451,15 @@ impl CoreRuntime {
             request.retry_at_epoch_ms = retry_at;
             request.preparing = None;
         }
+    }
+
+    /// The Project of each request that waits for `reason`.
+    pub(crate) fn fixers_waiting_for(&self, reason: &str) -> impl Iterator<Item = &str> {
+        self.playbook_fixer
+            .requests
+            .values()
+            .filter(move |request| request.preparing.is_none() && request.waits_for(reason))
+            .map(|request| request.project_id.as_str())
     }
 
     /// Tries matching requests again now.

@@ -67,6 +67,13 @@ struct ActingRun {
 }
 
 impl OutsideActionRuntime {
+    /// Each run with its agent's Session.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.runs
+            .iter()
+            .map(|(run_id, run)| (run_id.as_str(), run.session_id.as_str()))
+    }
+
     pub(crate) fn has_session(&self, session_id: &str) -> bool {
         self.runs.values().any(|run| run.session_id == session_id)
     }
