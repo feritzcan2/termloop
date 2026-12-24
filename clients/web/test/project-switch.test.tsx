@@ -188,7 +188,7 @@ describe("few Projects", () => {
   it("has no Project's rows without one, and lets an admin add it", async () => {
     await open("", only(), "admin");
     expect(chosen()).toBe("All projects");
-    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health", "Slack"]);
+    expect(rows()).toEqual(["Set up TermLoop", "Runs", "Agents", "GitHub", "Members", "Health", "Slack"]);
     await click(button());
     expect(choices().map((link) => link.getAttribute("href"))).toEqual(["#/", "#/add-project"]);
   });

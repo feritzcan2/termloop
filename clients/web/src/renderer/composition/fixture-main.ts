@@ -3,6 +3,7 @@ import { createTerminalViewers } from "../terminal/terminal-viewer.js";
 import { createFixtureTerminalSource } from "../transport/fixture/fixture-terminal.js";
 import { parseFixturePrograms } from "../transport/fixture/fixture-agent-setup.js";
 import { parseFixtureDocker } from "../transport/fixture/fixture-docker.js";
+import { parseFixtureGitHub } from "../transport/fixture/fixture-github.js";
 import { parseFixtureHealth } from "../transport/fixture/fixture-health.js";
 import { createFixtureTransport, parseFixtureScenario } from "../transport/fixture/fixture-transport.js";
 
@@ -12,4 +13,4 @@ import { createFixtureTransport, parseFixtureScenario } from "../transport/fixtu
     no view changes. */
 const query = new URLSearchParams(window.location.search);
 const scenario = parseFixtureScenario(query.get("fixture"));
-startDashboard(createFixtureTransport({ scenario, health: parseFixtureHealth(query.get("health")), docker: parseFixtureDocker(query.get("docker")), programs: parseFixturePrograms(query.get("programs")) }), createTerminalViewers(createFixtureTerminalSource()));
+startDashboard(createFixtureTransport({ scenario, health: parseFixtureHealth(query.get("health")), docker: parseFixtureDocker(query.get("docker")), github: parseFixtureGitHub(query.get("github")), programs: parseFixturePrograms(query.get("programs")) }), createTerminalViewers(createFixtureTerminalSource()));

@@ -5,10 +5,10 @@ import { StatusIcon } from "./icons.js";
 
 /** One thing the server needs: a check and a word once it is there, and what
     to do about it while it is not. `open` is the one to do now. */
-export function SetUpRow(props: { title: string; state: ReactNode; ready?: boolean; open?: boolean; action?: ReactNode; children?: ReactNode }) {
-  const { ready, open } = props;
-  return <li className={`set-up-row${ready ? " ready" : open ? " open" : ""}`} tabIndex={-1} data-open={open || undefined}>
-    <StatusIcon tone={ready ? "passed" : open ? "waiting" : "notReached"} />
+export function SetUpRow(props: { title: string; state?: ReactNode; ready?: boolean; open?: boolean; /** Not there, but the others go on without it. */ waits?: boolean; action?: ReactNode; children?: ReactNode }) {
+  const { ready, open, waits } = props;
+  return <li className={`set-up-row${ready ? " ready" : open || waits ? " open" : ""}`} tabIndex={-1} data-open={open || undefined}>
+    <StatusIcon tone={ready ? "passed" : open || waits ? "waiting" : "notReached"} />
     <strong className="set-up-title">{props.title}</strong>
     {props.state ? <p className="set-up-state">{props.state}</p> : null}
     {props.action}

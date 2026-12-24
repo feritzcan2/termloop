@@ -52,11 +52,11 @@ type Row = Readonly<{
 }>;
 
 /** What there is to see of the chosen Project, or of all of them. */
-function projectRows(state: ProjectionState, model: Overview | null, projectId: string | null): readonly Row[] {
+function projectRows(state: ProjectionState, model: Overview | null, projectId: string | null, settingUp: boolean): readonly Row[] {
   const runs: Row = { place: "runs", label: "Runs", href: routeHref(runsRoute(projectId)), glyph: "list" };
   if (projectId === null) {
     const needs = model?.needsPerson.length ?? 0;
-    return [{ place: "overview", label: "Overview", href: routeHref({ view: "overview" }), glyph: "overview", count: needs ? { value: needs, words: needWords(needs) } : undefined }, runs];
+    return [{ place: "overview", label: settingUp ? "Set up TermLoop" : "Overview", href: routeHref({ view: "overview" }), glyph: "overview", count: needs ? { value: needs, words: needWords(needs) } : undefined }, runs];
   }
   const project = model?.projects.find((value) => value.projectId === projectId);
   const developers = state.snapshot?.projects.find((value) => value.project.id === projectId)?.developers;
@@ -162,7 +162,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
     project: open || chosenName === undefined ? null : { label: chosenName, href: routeHref(homeRoute(projectId)) },
   }), [open, narrow, routeKey, chosenName, projectId, props.docker]);
 
-  const rows = projectRows(state, model, projectId);
+  const rows = projectRows(state, model, projectId, props.canAddProject && model?.projects.length === 0);
   const place = placeOf(route);
   const current = (row: Row) => row.place !== place ? undefined : BELOW.includes(route.view) ? "true" as const : "page" as const;
   const projectSwitch = model

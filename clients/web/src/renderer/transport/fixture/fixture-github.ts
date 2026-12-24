@@ -57,13 +57,23 @@ function fixtureOwners(classic: boolean): GitHubTokenListing["owners"] {
   ] : [acme];
 }
 
+/** How the server is connected to GitHub at first, chosen with `?github=`:
+    `connected` (default), with an App; `none`; `uninstalled`, whose App sees
+    no repository; or `unusable`, whose App lost its key. */
+const STARTS = ["connected", "none", "uninstalled", "unusable"] as const;
+export type FixtureGitHub = (typeof STARTS)[number];
+
+export function parseFixtureGitHub(value: string | null): FixtureGitHub {
+  return STARTS.find((start) => start === value) ?? "connected";
+}
+
 /** The GitHub page against nothing: an App that an admin can remove, no
     GitHub to create another on, and any token accepted unless it says
     "rejected". One that says "nothing" sees no repository, a classic one
     (`ghp_`) those of several owners, one that says "public" only public
     ones, and one that says "failing" cannot be listed later. */
-export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
-  let status = FIXTURE_GITHUB_APP;
+export function fixtureGitHubApp(admin: boolean, start: FixtureGitHub = "connected"): GitHubAppPort {
+  let status: GitHubAppStatus = start === "connected" ? FIXTURE_GITHUB_APP : start === "uninstalled" ? { ...FIXTURE_GITHUB_APP, projects: [] } : start === "unusable" ? { state: "unusable", projects: [] } : { state: "notConfigured", projects: [] };
   const settle = <T>(value: GitHubAppResult<T>) => new Promise<GitHubAppResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   const refused = { ok: false, message: "This device can only view." } as const;
   const sample = { ok: false, message: "This is sample data; there is no server to create a GitHub App for." } as const;
@@ -89,7 +99,7 @@ export function fixtureGitHubApp(admin: boolean): GitHubAppPort {
   const listed = (): GitHubRepositoryList => {
     const tokens = status.tokens ?? [];
     const visible = (owner: string) => !failing.has(owner);
-    const owners: GitHubRepositoryList["owners"] = status.app ? fixtureOwners(false).map(({ owner, repositories }) => ({ owner, repositories: repositories.map(({ write: _, ...row }) => row) })) : [];
+    const owners: GitHubRepositoryList["owners"] = status.app && start !== "uninstalled" ? fixtureOwners(false).map(({ owner, repositories }) => ({ owner, repositories: repositories.map(({ write: _, ...row }) => row) })) : [];
     for (const { owner, onlyPublicRepositories } of tokens.filter((token) => visible(token.owner) && !owners.some((entry) => entry.owner === token.owner))) {
       owners.push(onlyPublicRepositories
         ? { owner, onlyPublicRepositories, repositories: [{ repository: `${owner}/website`, private: false }] }

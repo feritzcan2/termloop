@@ -101,18 +101,46 @@ export class PendingGitHubReturn {
   }
 }
 
+const PLACE_KEY = "termloop-teams.github-place";
+/** Where a new server is set up; nobody else is sent back anywhere but to
+    the GitHub page. */
+const SET_UP_HREF = "#/";
+
+/** Keeps where this browser left for GitHub, until it comes back. A browser
+    that keeps storage off refuses already when `storage` is called. */
+export function rememberGitHubPlace(storage: () => Pick<Storage, "setItem" | "removeItem">, href: string): void {
+  try {
+    if ((href || SET_UP_HREF) === SET_UP_HREF) storage().setItem(PLACE_KEY, SET_UP_HREF);
+    else storage().removeItem(PLACE_KEY);
+  } catch {
+    // It then comes back to the GitHub page.
+  }
+}
+
+function leftFromSetUp(storage: (() => Pick<Storage, "getItem" | "removeItem">) | undefined): boolean {
+  try {
+    const place = storage?.().getItem(PLACE_KEY);
+    storage?.().removeItem(PLACE_KEY);
+    return place === SET_UP_HREF;
+  } catch {
+    return false;
+  }
+}
+
 /** Reads GitHub's return from the address and removes it from the address
     bar and this history entry at once, before anything else can see it. The
-    page then opens at the GitHub settings. */
+    page then opens where the browser left for GitHub: the setup of a new
+    server, or the GitHub settings. */
 export function receiveGitHubReturn(
   location: Readonly<{ pathname: string; search: string }>,
   history: Readonly<{ replaceState: (data: null, unused: string, url: string) => void }>,
   githubHref: string,
+  storage?: () => Pick<Storage, "getItem" | "removeItem">,
 ): PendingGitHubReturn {
   const query = new URLSearchParams(location.search);
   const code = query.get("code");
   const state = query.get("state");
   if (!code || !state) return new PendingGitHubReturn(null);
-  history.replaceState(null, "", `${location.pathname}${githubHref}`);
+  history.replaceState(null, "", `${location.pathname}${leftFromSetUp(storage) ? SET_UP_HREF : githubHref}`);
   return new PendingGitHubReturn({ code, state });
 }

@@ -11,7 +11,7 @@ import { DaemonRoot } from "../ui/DaemonRoot.js";
     over the access plane of the origin that served the page (`/pair`,
     `/control`, and `/terminal` to watch terminals), then shows the
     dashboard through the daemon transport. */
-const githubReturn = receiveGitHubReturn(window.location, window.history, routeHref({ view: "github" }));
+const githubReturn = receiveGitHubReturn(window.location, window.history, routeHref({ view: "github" }), () => window.sessionStorage);
 const environment = currentBrowserEnvironment();
 const access = createBrowserAccess({
   environment,

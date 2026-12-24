@@ -11,8 +11,9 @@ import { projectSnapshot } from "./fixture-builders.js";
     `octo/private` behaves like a repository the server cannot read without
     an access token for its owner in `github`. A
     cloned repository appears as an empty Project, which finishing the setup
-    gives its pull-request source, where every developer starts off. `putProject` adds or replaces one. */
-export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort, agents: () => readonly SetupAgent[] = () => fixtureAgents()): ProjectSetupPort {
+    gives its pull-request source, where every developer starts off. Without
+    `login` the server has no GitHub login of its own. `putProject` adds or replaces one. */
+export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort, agents: () => readonly SetupAgent[] = () => fixtureAgents(), login = true): ProjectSetupPort {
   let next = 1;
   const added = new Map<string, TeamsProjectSnapshot>();
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 400));
@@ -24,7 +25,8 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
     readiness: async () => settle({
       ok: true,
       value: {
-        github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
+        githubStatus: await tokens(),
+        github: githubCheck([{ provider: "github", target: "github.com", state: login ? "connected" : "notAuthenticated", account: login ? "ayse-demir" : null, credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
         agents: agents(),
       },
     } as const),

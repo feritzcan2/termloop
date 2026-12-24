@@ -276,11 +276,11 @@ describe("who is offered Add project", () => {
     expect(createFixtureTransport({ scenario: "viewer" }).setup).toBeUndefined();
   });
 
-  it("shows the link to an admin only", () => {
+  it("sets a server without Projects up for an admin only", () => {
     const admin = renderToStaticMarkup(createElement(App, { source: source(stateWith(ADMIN), true) }));
-    expect(admin).toContain("href=\"#/add-project\"");
+    expect(admin).toContain("First project");
     const viewer = renderToStaticMarkup(createElement(App, { source: source(stateWith(VIEWER), true) }));
-    expect(viewer).not.toContain("#/add-project");
+    expect(viewer).not.toContain("First project");
   });
 
   it("asks only for the repository", () => {
