@@ -80,6 +80,7 @@ pub use runtime::outside_action::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
+pub use runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 pub use runtime::playbook_evaluation::environment_setup::set_up::{
     EnvironmentSetupEnd, EnvironmentSetupPlan,
 };

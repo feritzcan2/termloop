@@ -162,7 +162,9 @@ pub fn playbook_fixer_headless(
             review_feedback: context.task.review_feedback.as_ref(),
             team_agent,
             job: context.job.as_ref(),
-            sections: Vec::new(),
+            sections: run_environment::unbuilt_section(environment)
+                .into_iter()
+                .collect(),
             repository_rules: &context.task.repository_rules,
             command_timeout_seconds: environment.command_timeout_seconds,
             label: "Task Playbook fix",

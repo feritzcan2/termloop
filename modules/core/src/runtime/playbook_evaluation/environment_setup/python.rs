@@ -4,12 +4,12 @@ use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, join, quoted_value};
 use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
-use super::versions::{Choice, Version, choose};
+use super::versions::{Choice, Version, choose, oldest};
 
 /// The one taken when a range allows it comes first.
-const RELEASES: [u32; 6] = [13, 12, 11, 10, 9, 14];
+const RELEASES: [u32; 7] = [13, 12, 11, 10, 9, 14, 15];
 /// What a lockfile was written with is not in it.
-const UV: &str = "0.8.22";
+const UV: [u32; 3] = [0, 14, 0];
 const ENVIRONMENT: &str = "/home/termloop/venv";
 const HOSTS: [&str; 2] = ["pypi.org", "files.pythonhosted.org"];
 
@@ -55,12 +55,18 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
     recipe.memory_mb.push(2_048);
     recipe.finds_programs_in("/home/termloop/venv/bin");
     recipe.sets("PIP_DISABLE_PIP_VERSION_CHECK", "1");
-    if files.has(folder, "uv.lock") {
-        let package = format!("uv=={UV}");
+    // It would ask Git for its version, and a run has no Git data.
+    recipe.sets("SETUPTOOLS_SCM_PRETEND_VERSION", "0.0.1");
+    let is_locked = files.has(folder, "uv.lock");
+    if is_locked || !files.has(folder, "requirements.txt") {
+        let Some((uv, uv_found_in)) = uv_version(files, recipe, folder) else {
+            return;
+        };
+        let package = format!("uv=={uv}");
         // It checks the package against the index's own checksum, and builds
         // nothing.
         recipe.install(
-            format!("uv {UV}"),
+            format!("uv {uv}"),
             HOSTS[0],
             20,
             &[
@@ -75,19 +81,34 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
                 &package,
             ],
         );
-        recipe.answers("uv --version", format!("uv {UV}"));
-        recipe.tool(EnvironmentTool::Uv, UV, None);
+        recipe.answers("uv --version", format!("uv {uv}"));
+        recipe.tool(EnvironmentTool::Uv, uv, uv_found_in);
         recipe.sets("UV_CACHE_DIR", format!("{RUN_CACHE}/uv"));
         recipe.sets("UV_PROJECT_ENVIRONMENT", ENVIRONMENT);
         recipe.sets("UV_PYTHON_DOWNLOADS", "never");
         recipe.sets("UV_LINK_MODE", "copy");
+        if is_locked {
+            recipe.fetches(
+                "uv",
+                &HOSTS,
+                inside(folder, "UV_CACHE_DIR=/cache/uv uv sync --frozen"),
+            );
+            recipe.lays_out(inside(folder, "uv sync --frozen --offline"));
+            return;
+        }
+        recipe.notes.insert(Note::NoLockfile);
+        recipe.sets("VIRTUAL_ENV", ENVIRONMENT);
+        let install = format!("uv venv {ENVIRONMENT} && uv pip install");
         recipe.fetches(
             "uv",
             &HOSTS,
-            inside(folder, "UV_CACHE_DIR=/cache/uv uv sync --frozen"),
+            inside(
+                folder,
+                &format!("export UV_CACHE_DIR=/cache/uv && {install} -e ."),
+            ),
         );
-        recipe.lays_out(inside(folder, "uv sync --frozen --offline"));
-    } else if files.has(folder, "requirements.txt") {
+        recipe.lays_out(inside(folder, &format!("{install} --offline -e .")));
+    } else {
         recipe.fetches(
             "pip",
             &HOSTS,
@@ -102,9 +123,34 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
                 "python3 -m venv {ENVIRONMENT} && {ENVIRONMENT}/bin/pip install --no-index --find-links {RUN_CACHE}/wheels -r requirements.txt"
             ),
         ));
-    } else {
-        recipe.notes.insert(Note::NoLockfile);
     }
+}
+
+/// The one this server knows, unless the Project asks for another.
+fn uv_version(
+    files: &Files,
+    recipe: &mut Recipe,
+    folder: &str,
+) -> Option<(Version, Option<String>)> {
+    let known = Version::of(&UV);
+    let said = files
+        .read(folder, "pyproject.toml")
+        .and_then(|text| quoted_value(text, "required-version"));
+    let Some(range) = said else {
+        return Some((known, None));
+    };
+    let path = join(folder, "pyproject.toml");
+    match choose(range, std::slice::from_ref(&known)) {
+        Choice::Version(version) if version.len() == 3 => return Some((version, Some(path))),
+        Choice::Unsupported => {
+            if let Some(oldest) = oldest(range) {
+                return Some((oldest, Some(path)));
+            }
+        }
+        _ => {}
+    }
+    recipe.lacks(MissingReason::VersionUnreadable, "uv", Some(range), &path);
+    None
 }
 
 fn version(files: &Files, recipe: &mut Recipe, folder: &str) -> Option<(Version, Option<String>)> {

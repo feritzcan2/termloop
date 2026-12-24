@@ -116,6 +116,7 @@ impl CacheWarmUpPlan {
             environment: self.environment,
             source: PathBuf::from(&workspace.directory),
             cache: RunCacheMount::Fill(self.volume),
+            makes_image: false,
         });
         let succeeded = commands
             .iter()

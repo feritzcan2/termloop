@@ -37,6 +37,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         environment: on_disk(),
         source: "/state/slot".into(),
         cache: RunCacheMount::None,
+        makes_image: false,
     };
     let volumes = run_volumes("name-1", &request);
     assert_eq!(
@@ -467,6 +468,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
     let start = || {
         runtime
             .start(&RunContainerRequest {
+                makes_image: false,
                 run_id: "termloop-test-disk".into(),
                 environment: ProjectRunEnvironment {
                     image: real_image(),

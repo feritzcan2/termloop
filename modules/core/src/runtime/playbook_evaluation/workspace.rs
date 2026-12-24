@@ -363,6 +363,7 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,
     pub(super) set_up: Option<super::environment_setup::set_up::RunningSetup>,
+    pub(super) automatic: super::environment_setup::automation::AutomaticSetups,
     pub(super) engine: EnginePlaces,
     ended_runs: Vec<run_record::EndedContainerRun>,
 }
@@ -480,6 +481,7 @@ impl EvaluationWorkspacePlan {
                     environment: run.environment,
                     source: PathBuf::from(&workspace.directory),
                     cache: run.cache,
+                    makes_image: false,
                 })
             })
             .transpose()

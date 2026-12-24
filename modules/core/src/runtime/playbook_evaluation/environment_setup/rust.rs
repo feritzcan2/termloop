@@ -108,15 +108,17 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
     recipe.compiles = true;
 
     for folder in &folders {
-        let Some(lock) = files
-            .has(folder, "Cargo.lock")
-            .then(|| files.read(folder, "Cargo.lock").unwrap_or_default())
-        else {
+        let is_locked = files.has(folder, "Cargo.lock");
+        let lock = files.read(folder, "Cargo.lock").unwrap_or_default();
+        if !is_locked {
             recipe.notes.insert(Note::NoLockfile);
-            continue;
-        };
+        }
+        let locked = if is_locked { " --locked" } else { "" };
         let mut hosts = vec!["index.crates.io", "static.crates.io"];
-        if lock.contains("\"git+https://github.com/") {
+        let names_git = files
+            .read(folder, "Cargo.toml")
+            .is_some_and(|manifest| manifest.contains("https://github.com/"));
+        if lock.contains("\"git+https://github.com/") || !is_locked && names_git {
             hosts.push("github.com");
         }
         recipe.fetches(
@@ -124,10 +126,10 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
             &hosts,
             inside(
                 folder,
-                "CARGO_HOME=/cache/cargo CARGO_NET_OFFLINE=false cargo fetch --locked",
+                &format!("CARGO_HOME=/cache/cargo CARGO_NET_OFFLINE=false cargo fetch{locked}"),
             ),
         );
-        recipe.builds_with(inside(folder, "cargo build --locked --workspace"));
+        recipe.builds_with(inside(folder, &format!("cargo build{locked} --workspace")));
     }
 }
 

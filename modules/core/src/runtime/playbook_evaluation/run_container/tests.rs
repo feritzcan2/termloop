@@ -150,6 +150,7 @@ fn request(folders: &Folders, environment: ProjectRunEnvironment) -> RunContaine
         environment,
         source: folders.source(),
         cache: RunCacheMount::None,
+        makes_image: false,
     }
 }
 
@@ -194,6 +195,7 @@ fn server_id(folders: &Folders) -> String {
 fn the_container_is_created_with_exactly_these_arguments() {
     let source = PathBuf::from("/state/pool/slot 1");
     let request = RunContainerRequest {
+        makes_image: false,
         run_id: "check-1".into(),
         environment: ProjectRunEnvironment {
             memory_mb: 4_096,
@@ -643,6 +645,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        makes_image: false,
         run_id: "check-1".into(),
         runtime: container.runtime.clone(),
         name: container.name.clone(),
@@ -827,6 +830,7 @@ fn a_real_engine_isolates_a_run() {
     assert_eq!(runtime.availability(), ContainerRuntimeState::Available);
     let prepared = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-run".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -922,6 +926,7 @@ fn a_real_engine_isolates_a_run() {
     // A container left by an earlier daemon goes with the next one's sweep.
     let left_behind = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -957,6 +962,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     let runtime = real_runtime(&folders);
     let prepared = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,

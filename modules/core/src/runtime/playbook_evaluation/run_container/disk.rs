@@ -130,9 +130,24 @@ impl RunContainer {
             .lines()
             .map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
             .collect::<Option<Vec<_>>>()?;
-        let used = (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum())?;
+        let mut used = (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum::<u64>())?;
+        if self.makes_image {
+            used += self.written_kb()?;
+        }
         self.note_disk(used);
         Some(used)
+    }
+
+    /// What it holds beyond its image and its volumes.
+    fn written_kb(&self) -> Option<u64> {
+        let format = "{{.SizeRw}}";
+        let ask = ["container", "inspect", "--size", "--format", format, "--"];
+        let answer = self
+            .runtime
+            .call(&[&ask[..], &[&self.name]].concat(), MEASURE_TIMEOUT)
+            .filter(|answer| answer.success())?;
+        let bytes = String::from_utf8(answer.stdout).ok()?;
+        Some(bytes.trim().parse::<u64>().ok()? / 1_024)
     }
 
     /// Whether the run was ended for its disk use.

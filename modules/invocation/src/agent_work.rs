@@ -167,6 +167,7 @@ pub fn agent_work_headless(
             vec![("definition", definition)],
         ));
     }
+    sections.extend(run_environment::unbuilt_section(&context.run_environment));
     playbook_fixer::unattended_change_launch(
         agent_id,
         cwd,

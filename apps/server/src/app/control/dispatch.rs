@@ -1980,6 +1980,9 @@ async fn dispatch_inner(
             "project.runEnvironmentSetUpCancel" => {
                 super::super::environment_setup::cancel(request.params, state).await
             }
+            "project.runEnvironmentRetry" => {
+                super::super::environment_setup::retry(request.params, state).await
+            }
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
             }

@@ -393,6 +393,10 @@
       "params": { "$ref": "#/$defs/projectIdParams" },
       "result": { "$ref": "#/$defs/projectRunEnvironmentSetUpResult" }
     },
+    "project.runEnvironmentRetry": {
+      "params": { "$ref": "#/$defs/projectIdParams" },
+      "result": { "$ref": "#/$defs/projectEnvironmentAutomationAnswer" }
+    },
     "project.worktreeSummary": {
       "params": {
         "$ref": "#/$defs/projectIdParams"
@@ -2825,6 +2829,7 @@
         "project.runEnvironmentDetect",
         "project.runEnvironmentSetUp",
         "project.runEnvironmentSetUpCancel",
+        "project.runEnvironmentRetry",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -6583,7 +6588,8 @@
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" }
+        "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" },
+        "unbuilt": { "description": "Set when the Project was not built or tested where the change was made: general or nothingToBuild.", "$ref": "#/$defs/projectEnvironmentLevel" }
       }
     },
     "agentRunGetParams": {
@@ -6941,9 +6947,77 @@
             "$ref": "#/$defs/projectRunCacheDto"
           },
           "setUp": {
-            "description": "The newest setup by button, under way or over. Omitted while there was none. Changes arrive as an invalidation of the project topic.",
+            "description": "The newest setup, by button or the server's own, under way or over. Omitted while there was none. Changes arrive as an invalidation of the project topic.",
             "$ref": "#/$defs/projectRunEnvironmentSetUpDto"
+          },
+          "automation": {
+            "description": "How far the server is with preparing this Project's environment by itself.",
+            "$ref": "#/$defs/projectEnvironmentAutomationDto"
           }
+      }
+    },
+    "projectEnvironmentLevel": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentLevel",
+      "description": "How the server came to an environment. recipe: it knows the tools the repository names. agent: a setup agent wrote a script, which the server repeated and tried. general: the usual command line tools only; agents change code there but build and test nothing. nothingToBuild: the same tools, for a repository of documents.",
+      "type": "string",
+      "enum": ["recipe", "agent", "general", "nothingToBuild"]
+    },
+    "projectEnvironmentAutomationState": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationState",
+      "description": "ready, nothingToBuild, general: that environment is on. manual: a person's own is on, which the server never changes. off: an admin turned it off. The others mean that none is on: settingUp, waiting for what waitingFor names, queued, or failed.",
+      "type": "string",
+      "enum": ["ready", "nothingToBuild", "general", "manual", "off", "settingUp", "waiting", "queued", "failed"]
+    },
+    "projectEnvironmentWait": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentWait",
+      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. The server looks again by itself.",
+      "type": "string",
+      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server"]
+    },
+    "projectEnvironmentAttemptDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAttemptDto",
+      "description": "One way that did not work for the repository as it is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "failure"],
+      "properties": {
+        "source": { "$ref": "#/$defs/projectEnvironmentLevel" },
+        "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
+        "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
+        "detail": { "description": "What the server has no recipe for. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "output": { "description": "The end of what failed printed. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
+      }
+    },
+    "projectEnvironmentAutomationDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationDto",
+      "description": "The server prepares the environment of every Project nobody set up by hand, and renews it when the tracked branch changes what it needs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "explanation", "attempts", "canRetry"],
+      "properties": {
+        "state": { "$ref": "#/$defs/projectEnvironmentAutomationState" },
+        "level": { "description": "Of the environment that is on, when the server made it.", "$ref": "#/$defs/projectEnvironmentLevel" },
+        "explanation": { "description": "One or two sentences for people. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1200 },
+        "waitingFor": { "$ref": "#/$defs/projectEnvironmentWait" },
+        "attempts": { "description": "What did not work, the newest last.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/projectEnvironmentAttemptDto" } },
+        "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" }
+      }
+    },
+    "projectEnvironmentAutomationAnswer": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationAnswer",
+      "description": "refusal is there exactly when accepted is false. alreadyRunning: a setup of this Project is under way. notManaged: a person set the environment up or turned it off.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "type": "string", "enum": ["alreadyRunning", "notManaged"] }
       }
     },
     "projectRunEnvironmentDetectResult": {
@@ -7276,6 +7350,10 @@
         },
         "build": {
           "$ref": "#/$defs/projectRunEnvironmentBuildDto"
+        },
+        "source": {
+          "description": "What the server's own setup tries. Omitted for one by button.",
+          "$ref": "#/$defs/projectEnvironmentLevel"
         }
       }
     },
@@ -7306,7 +7384,7 @@
     "projectRunEnvironmentSetUpFailure": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpFailure",
-      "description": "downloadFailed: the image of the hosts' proxy. imageFailed: the image could not be made, a failed download included. cacheFailed: a command that fetches the dependencies failed. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
+      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
       "type": "string",
       "enum": [
         "containerRuntimeUnavailable",
@@ -7318,7 +7396,14 @@
         "containerFailed",
         "diskLimit",
         "timedOut",
-        "configurationChanged"
+        "configurationChanged",
+        "installFailed",
+        "buildFailed",
+        "noSpace",
+        "notRecognised",
+        "agentUnavailable",
+        "agentGaveUp",
+        "interrupted"
       ]
     },
     "projectRunEnvironmentBuildDto": {

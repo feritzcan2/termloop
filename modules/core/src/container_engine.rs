@@ -27,6 +27,7 @@ pub(crate) mod capacity;
 pub(crate) mod for_agent;
 pub(crate) mod limits;
 pub(crate) mod resize;
+pub(crate) use resize::desktop_disk_folder;
 pub(crate) mod sizing;
 
 use sizing::{Basis, Need, Reason};
@@ -122,13 +123,13 @@ impl CoreRuntime {
     pub fn used_run_containers(&self) -> Option<Arc<ContainerRuntime>> {
         let mut projects = self.store.projects().iter();
         projects
-            .any(|project| self.enabled_run_environment(&project.id).is_ok())
+            .any(|project| self.environment_for_changes(&project.id).is_ok())
             .then(|| self.run_containers())
             .flatten()
     }
 
     pub(crate) fn engine_project(&self, project_id: &str) -> Option<EngineProject> {
-        let environment = self.enabled_run_environment(project_id).ok()?;
+        let environment = self.environment_for_changes(project_id).ok()?;
         let (expected_mb, measured) = self.command_memory(&environment);
         let has_proxy = environment.network == RunNetwork::AllowList;
         Some(EngineProject {

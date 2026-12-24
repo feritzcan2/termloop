@@ -475,6 +475,7 @@ impl CoreRuntime {
         let note = self.run_note(run);
         let short = |text: &str| bounded_excerpt(text, ROW_TEXT_MAX_BYTES);
         let (_, outcome) = ending(run);
+        let unbuilt = note.and_then(|note| note.unbuilt);
         let mut row = json!({
             "id": run.id(),
             "kind": kind_name(run.kind()),
@@ -612,6 +613,7 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
+        set("unbuilt", unbuilt.map(|level| json!(level)));
         if let AgentRun::Work(work) = run {
             set("workState", Some(json!(work.state)));
         }
