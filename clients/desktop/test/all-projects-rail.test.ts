@@ -8,12 +8,15 @@ import type { AgentStatus, Project, Session } from "../src/renderer/model.js";
 import {
   AllProjectsRail,
   agentsWaitingInOtherProjects,
+  allProjectsAgentCounts,
   allProjectsAgents,
   type AllProjectsRailProps,
 } from "../src/renderer/ui/AllProjectsRail.js";
 import { WorkspaceViewSwitch } from "../src/renderer/ui/WorkspaceViewSwitch.js";
+import { AllProjectsMenuItem, AllProjectsTriggerCopy, allProjectsScopeSummary } from "../src/renderer/ui/AllProjectsScope.js";
 
-const NOW = 10_000_000;
+/// Mid-afternoon local time, so "today" means the same in every time zone.
+const NOW = new Date(2026, 11, 22, 15).getTime();
 
 function project(id: string, name: string): Project {
   return { id, name, folder_path: `/repo/${id}` } as Project;
@@ -146,9 +149,93 @@ describe("agents across all Projects", () => {
       ["actionNeeded", ["waiting", "reviewing"]],
       ["inProgress", ["working"]],
       ["resting", ["resting"]],
-      ["older", ["old"]],
+      ["earlierToday", ["old"]],
       ["stopped", ["stopped"]],
     ]);
+  });
+
+  it("splits agents idle for over ten minutes by the day they were last active, newest first", () => {
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const ids = ["morning", "noon", "midnight", "yesterday", "weekStart", "beforeWeek", "unknown", "remembered"];
+    const view = allProjectsAgents({
+      projects: [alpha],
+      sessions: ids.map((id) => agent(id, "alpha")),
+      statusesById: new Map([
+        status("morning", "idle", at(22, 9)),
+        status("noon", "idle", at(22, 12)),
+        status("midnight", "idle", at(22, 0)),
+        status("yesterday", "idle", at(21, 23)),
+        status("weekStart", "idle", at(15, 0)),
+        status("beforeWeek", "idle", at(14, 23)),
+        status("unknown", "idle", 0),
+        status("remembered", "idle", 0),
+      ].map((value) => [value.sessionId, value])),
+      reviewReadySessionIds: new Set(),
+      favoriteSessionIds: new Set(["morning"]),
+      rememberedActivityBySessionId: new Map([["remembered", at(20, 12)]]),
+      nowEpochMs: NOW,
+    });
+    expect(view.sections.map((section) => [section.state, section.rows.map((row) => row.session.id)])).toEqual([
+      ["earlierToday", ["morning", "noon", "midnight"]],
+      ["lastWeek", ["yesterday", "remembered", "weekStart"]],
+      ["older", ["beforeWeek", "unknown"]],
+    ]);
+    expect(view.sections.map((section) => section.rows.every((row) => row.quiet))).toEqual([false, true, true]);
+    expect(view.groups[0]!.rows.every((row) => row.quiet)).toBe(true);
+  });
+
+  it("goes by the daemon's last activity, not by a restart that renewed every status", () => {
+    const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime();
+    const resumed = (id: string, lastActivityAtEpochMs: number | null | undefined) =>
+      ({ ...status(id, "idle", NOW), ...(lastActivityAtEpochMs === undefined ? {} : { lastActivityAtEpochMs }) }) as AgentStatus;
+    const ids = ["today", "lastWeek", "older", "noRecord", "olderDaemon"];
+    const view = allProjectsAgents({
+      projects: [alpha],
+      sessions: ids.map((id) => agent(id, "alpha")),
+      statusesById: new Map([
+        resumed("today", at(22, 9)),
+        resumed("lastWeek", at(20, 9)),
+        resumed("older", at(2, 9)),
+        resumed("noRecord", null),
+        resumed("olderDaemon", undefined),
+      ].map((value) => [value.sessionId, value])),
+      reviewReadySessionIds: new Set(),
+      /// Remembered by a build that counted the restart itself.
+      rememberedActivityBySessionId: new Map([["older", NOW], ["noRecord", NOW]]),
+      nowEpochMs: NOW,
+    });
+    expect(view.sections.map((section) => [section.state, section.rows.map((row) => row.session.id)])).toEqual([
+      ["resting", ["olderDaemon"]],
+      ["earlierToday", ["today"]],
+      ["lastWeek", ["lastWeek"]],
+      ["older", ["older", "noRecord"]],
+    ]);
+  });
+
+  it("shows how long ago each agent was active, but not on one that is working", async () => {
+    const { container, root } = await renderRail(railProps({ groupBy: "state" }));
+    const age = (id: string) => container.querySelector(`[data-session-id="${id}"] .row-age`)?.textContent;
+    expect(age("old")).toBe("1h");
+    expect(age("resting")).toBe("now");
+    expect(age("working")).toBeUndefined();
+    expect(age("stopped")).toBeUndefined();
+    expect(container.querySelector('[data-session-id="old"]')?.getAttribute("aria-label")).toContain("last active 1h ago");
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it("lifts a pinned agent out of the state groups but keeps it in its Project group", () => {
+    const view = allProjectsAgents({
+      projects: [alpha, beta, gamma],
+      sessions,
+      statusesById,
+      reviewReadySessionIds,
+      pinnedSessionId: old.id,
+      nowEpochMs: NOW,
+    });
+    expect(view.pinned).toMatchObject({ session: { id: "old" }, state: "earlierToday" });
+    expect(view.sections.map((section) => section.state)).not.toContain("earlierToday");
+    expect(groupIds(view)).toContainEqual(["beta", ["waiting", "old"]]);
   });
 
   it("follows the caller's Project order and leaves out Projects without agents", () => {
@@ -290,18 +377,9 @@ describe("All Projects rail", () => {
     await act(async () => root.unmount());
   });
 
-  it("offers the grouping switch only when the caller can change it, and reports the choice", async () => {
-    const plain = await renderRail(railProps());
-    expect(plain.container.querySelector(".all-projects-grouping")).toBeNull();
-    await act(async () => plain.root.unmount());
-
-    const setGroupBy = vi.fn();
-    const { container, root } = await renderRail(railProps({ groupBy: "project", setGroupBy }));
-    const options = [...container.querySelectorAll<HTMLButtonElement>("[data-all-projects-grouping]")];
-    expect(options.map((option) => [option.textContent, option.getAttribute("aria-checked")]))
-      .toEqual([["Project", "true"], ["State", "false"]]);
-    await act(async () => options[1]!.click());
-    expect(setGroupBy).toHaveBeenCalledWith("state");
+  it("leaves grouping to the view bar and carries no switch of its own", async () => {
+    const { container, root } = await renderRail(railProps({ groupBy: "state" }));
+    expect(container.querySelector("[data-all-projects-grouping]")).toBeNull();
     await act(async () => root.unmount());
   });
 
@@ -309,8 +387,7 @@ describe("All Projects rail", () => {
     const toggleSection = vi.fn();
     const { container, root } = await renderRail(railProps({
       groupBy: "state",
-      setGroupBy: () => {},
-      collapsedSections: ["resting", "older", "stopped"],
+      collapsedSections: ["resting", "earlierToday", "stopped"],
       toggleSection,
     }));
     const heads = [...container.querySelectorAll<HTMLButtonElement>(".all-projects-group-head")];
@@ -319,7 +396,7 @@ describe("All Projects rail", () => {
       ["Action needed2", "true"],
       ["In progress1", "true"],
       ["Idle / paused1", "false"],
-      ["10m+ ago1", "false"],
+      ["Earlier today1", "false"],
       ["Stopped1", "false"],
     ]);
     expect(container.querySelector("[data-all-projects-group]")).toBeNull();
@@ -330,6 +407,46 @@ describe("All Projects rail", () => {
 
     await act(async () => heads[4]!.click());
     expect(toggleSection).toHaveBeenCalledWith("stopped");
+    await act(async () => root.unmount());
+  });
+
+  it("grouped by state, keeps the open agent on top after its review clears, until it starts working", async () => {
+    const props = railProps({ groupBy: "state", collapsedSections: ["resting", "earlierToday"] });
+    const { container, root } = await renderRail(props);
+    const currentIds = () => [...container.querySelectorAll('[data-all-projects-state="current"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"));
+    const actionIds = () => [...container.querySelectorAll('[data-all-projects-state="actionNeeded"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"));
+    expect(currentIds()).toEqual([]);
+
+    // Opening the reviewed agent clears its review flag; it would fall to a folded group.
+    const opened = { ...props, selectedSession: reviewing, reviewReadySessionIds: new Set<string>() };
+    await act(async () => root.render(createElement(AllProjectsRail, opened)));
+    expect(currentIds()).toEqual(["reviewing"]);
+    expect(container.querySelector('[data-all-projects-state="current"] .all-projects-group-head')?.textContent).toBe("Open now");
+    expect(actionIds()).toEqual(["waiting"]);
+
+    // Sending it input makes it work: it takes its place among the states.
+    const workingStatuses = new Map(statusesById).set(reviewing.id, status(reviewing.id, "working"));
+    await act(async () => root.render(createElement(AllProjectsRail, { ...opened, statusesById: workingStatuses })));
+    expect(currentIds()).toEqual([]);
+    expect([...container.querySelectorAll('[data-all-projects-state="inProgress"] [data-session-id]')]
+      .map((row) => row.getAttribute("data-session-id"))).toEqual(["working", "reviewing"]);
+
+    // Done working, still open: it stays with the states instead of jumping back up.
+    await act(async () => root.render(createElement(AllProjectsRail, opened)));
+    expect(currentIds()).toEqual([]);
+
+    // Opening another agent pins that one.
+    await act(async () => root.render(createElement(AllProjectsRail, { ...opened, selectedSession: old })));
+    expect(currentIds()).toEqual(["old"]);
+    await act(async () => root.unmount());
+  });
+
+  it("pins the open agent only when grouped by state", async () => {
+    const { container, root } = await renderRail(railProps({ selectedSession: resting }));
+    expect(container.querySelector('[data-all-projects-state="current"]')).toBeNull();
+    expect(groupRowIds(container, "alpha")).toEqual(["working", "resting"]);
     await act(async () => root.unmount());
   });
 
@@ -356,6 +473,28 @@ describe("All Projects rail", () => {
 
     expect(groupRowIds(container, "gamma")).toEqual(["reviewing", "stopped"]);
     expect(container.querySelector('[data-all-projects-group="alpha"]')).toBeNull();
+    await act(async () => root.unmount());
+  });
+
+  it("opens the first match on Enter and moves focus onto it with ArrowDown from the search field", async () => {
+    const openSession = vi.fn();
+    const { container, root } = await renderRail(railProps({ openSession, searchOpen: true }));
+    const input = container.querySelector<HTMLInputElement>(".active-agent-search input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "gamma");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const first = container.querySelector("[data-session-id]")?.getAttribute("data-session-id");
+    expect(first).toBe("reviewing");
+    const press = (key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    });
+
+    await press("Enter");
+    expect(openSession).toHaveBeenCalledExactlyOnceWith("reviewing");
+    await press("ArrowDown");
+    expect(document.activeElement?.getAttribute("data-session-id")).toBe("reviewing");
+    expect(openSession).toHaveBeenCalledOnce();
     await act(async () => root.unmount());
   });
 
@@ -386,7 +525,7 @@ describe("All Projects rail", () => {
   });
 });
 
-describe("All Projects tab", () => {
+describe("All Projects scope in the view bar", () => {
   const base = {
     view: "agents" as const,
     disabled: false,
@@ -395,21 +534,62 @@ describe("All Projects tab", () => {
     launchAgent: async () => {},
   };
 
-  it("stays off the bar until the caller offers it", () => {
-    expect(renderToStaticMarkup(createElement(WorkspaceViewSwitch, base))).not.toContain("Agents across all Projects view");
+  it("is no tab beside the Project tabs", () => {
+    const markup = renderToStaticMarkup(createElement(WorkspaceViewSwitch, base));
+    expect(markup).toContain('aria-label="All active agents view"');
+    expect(markup).not.toContain("Agents across all Projects view");
+    expect(markup).not.toContain("data-all-projects-grouping");
   });
 
-  it("takes the selection from the Project tabs and marks agents waiting in other Projects", () => {
-    const markup = renderToStaticMarkup(createElement(WorkspaceViewSwitch, {
+  it("replaces the Project tabs with the grouping switch and reports the choice", async () => {
+    const select = vi.fn();
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(WorkspaceViewSwitch, {
       ...base,
       view: "allProjects",
-      showAllProjects: true,
-      otherProjectsAttentionCount: 3,
-    }));
+      allProjectsGrouping: { groupBy: "project", select },
+    })));
 
-    expect(markup).toContain('aria-label="Agents across all Projects view" aria-selected="true" class="selected"');
-    expect(markup).toContain('aria-label="All active agents view" aria-selected="false"');
-    expect(markup).toContain('aria-label="3 agents in other Projects need you"');
-    expect(markup.match(/class="workspace-view-attention"/gu)).toHaveLength(1);
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    const options = [...container.querySelectorAll<HTMLButtonElement>("[data-all-projects-grouping]")];
+    expect(options.map((option) => [option.textContent, option.getAttribute("aria-checked")]))
+      .toEqual([["By Project", "true"], ["By State", "false"]]);
+    await act(async () => options[1]!.click());
+    expect(select).toHaveBeenCalledWith("state");
+    await act(async () => root.unmount());
+  });
+
+  it("names the Project new Sessions start in when told to", () => {
+    const markup = renderToStaticMarkup(createElement(WorkspaceViewSwitch, { ...base, launchProjectName: "Beta" }));
+    expect(markup).toContain('aria-label="New Terminal in Beta"');
+    expect(renderToStaticMarkup(createElement(WorkspaceViewSwitch, base))).toContain('aria-label="New Terminal"');
+  });
+});
+
+describe("All Projects scope in the Project switcher", () => {
+  it("counts listed agents and those waiting across every Project", () => {
+    const terminal = { ...agent("t", "alpha"), kind: "Terminal" } as Session;
+    const counts = allProjectsAgentCounts([...sessions, terminal], statusesById, reviewReadySessionIds);
+    expect(counts.waiting).toBe(agentsWaitingInOtherProjects(sessions, "no-project", statusesById, reviewReadySessionIds));
+    expect(counts.waiting).toBeGreaterThan(0);
+    expect(counts.agents).toBe(sessions.filter((session) => session.kind === "Agent").length);
+    expect(allProjectsScopeSummary({ agents: 2, waiting: 1 })).toBe("2 agents · 1 need you");
+    expect(allProjectsScopeSummary({ agents: 1, waiting: 0 })).toBe("1 agent");
+  });
+
+  it("names the scope in the trigger and marks it selected in the menu", () => {
+    expect(renderToStaticMarkup(createElement(AllProjectsTriggerCopy, { summary: "3 agents" })))
+      .toContain('<strong id="project-title">All Projects</strong><small>3 agents</small>');
+    const selected = renderToStaticMarkup(createElement(AllProjectsMenuItem, { selected: true, waitingCount: 2, select: () => {} }));
+    expect(selected).toContain('aria-current="true"');
+    expect(selected).toContain('data-project-selected="true"');
+    expect(selected).toContain('aria-label="2 agents in other Projects need you"');
+    const quiet = renderToStaticMarkup(createElement(AllProjectsMenuItem, { selected: false, waitingCount: 0, select: () => {} }));
+    expect(quiet).not.toContain("aria-current");
+    expect(quiet).not.toContain("workspace-view-attention");
+    const hinted = renderToStaticMarkup(createElement(AllProjectsMenuItem, { selected: false, waitingCount: 1, shortcut: "⌘`", select: () => {} }));
+    expect(hinted).toContain('<kbd class="project-shortcut-hint">⌘`</kbd>');
+    expect(hinted).toContain("workspace-view-attention");
   });
 });

@@ -29,6 +29,7 @@ mod attachments;
 mod companion_supervisor;
 mod control;
 mod core_lock;
+mod daemon_log;
 mod discovery;
 mod forward_plane;
 mod gates;
@@ -61,7 +62,7 @@ mod tracker_runtime;
 mod voice;
 mod workflow_assistant;
 
-use control::{control_upgrade, reconcile_agent_resumes_after_start};
+use control::{backfill_agent_activity, control_upgrade, reconcile_agent_resumes_after_start};
 use core_lock::{CoreProjectionSnapshot, MonitoredMutex};
 use gates::{
     AGENT_RESUME_SHUTDOWN_TIMEOUT, AgentResumeGates, FairObservationGate, GitHostQueryScheduler,
@@ -331,16 +332,19 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .into_iter()
         .filter_map(|directive| directive.parse().ok())
         .fold(tracing_filter, tracing_subscriber::EnvFilter::add_directive);
-    tracing_subscriber::fmt()
-        .with_env_filter(tracing_filter)
-        .with_writer(std::io::stderr)
-        .init();
+    let daemon_log = daemon_log::DaemonLog::default();
+    daemon_log.install_subscriber(tracing_filter);
     if std::env::args().nth(1).as_deref() == Some("hook") {
         return crate::hook::run_hook_client().await;
     }
     let runtime_directory = termloop_platform::runtime_directory()?;
     let _daemon_instance_lease =
         termloop_platform::acquire_daemon_instance_lease(&runtime_directory)?;
+    // Only the lease holder writes the file; a losing start must not touch it.
+    if let Err(error) = daemon_log.attach(&runtime_directory) {
+        tracing::warn!(%error, "daemon log file is unavailable");
+    }
+    daemon_log::record_panics();
     let agent_restart_handoff_path = runtime_directory.join(AGENT_RESTART_HANDOFF_FILE);
     let agent_resume_stall_path = runtime_directory.join(AGENT_RESUME_STALL_FILE);
     let agent_restart_handoffs = take_agent_restart_handoff(&agent_restart_handoff_path);
@@ -754,6 +758,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     state.access_plane.start_if_enabled(state.clone()).await;
 
+    tokio::spawn(backfill_agent_activity(state.clone()));
     tokio::spawn(reconcile_agent_resumes_after_start(state.clone()));
     {
         let core = state.core.lock().await;

@@ -1080,6 +1080,7 @@ fn migrate_v29_to_v30(state: &mut CurrentState) {
                 AgentConversationReadiness::Unconfirmed
             },
             resume_after_restart: false,
+            last_activity_at_epoch_ms: None,
         })
         .collect();
     state.schema_version = 30;
@@ -1156,6 +1157,7 @@ fn migrate_v35_to_v36(state: &mut CurrentState) {
                 .copied()
                 .unwrap_or(AgentConversationReadiness::Unconfirmed),
             resume_after_restart: false,
+            last_activity_at_epoch_ms: None,
         })
         .collect();
     state.schema_version = 36;

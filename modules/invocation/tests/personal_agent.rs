@@ -14,6 +14,26 @@ fn profile() -> PersonalAgent {
     }
 }
 
+/// `cmd.exe` cannot carry a line break inside one argument, so a `.cmd` shim
+/// receives multi-line instructions with their non-blank lines space-joined.
+fn delivered_argument(launch: &termloop_invocation::LaunchPayload, value: &str) -> String {
+    let executable = launch
+        .inspectable_manifest()
+        .target
+        .executable
+        .to_ascii_lowercase();
+    if executable.ends_with(".cmd") || executable.ends_with(".bat") {
+        value
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        value.to_owned()
+    }
+}
+
 #[test]
 fn personal_agent_preview_equals_provider_delivery_and_resume_keeps_the_role() {
     let profile = profile();
@@ -46,11 +66,12 @@ fn personal_agent_preview_equals_provider_delivery_and_resume_keeps_the_role() {
                 Some(instructions.as_str())
             );
         } else {
+            let delivered = delivered_argument(&launch, instructions);
             assert!(
                 launch
                     .args()
                     .windows(2)
-                    .any(|pair| pair[0] == "--append-system-prompt" && pair[1] == *instructions)
+                    .any(|pair| pair[0] == "--append-system-prompt" && pair[1] == delivered)
             );
         }
         let resume_ref = ResumeRef::for_provider(

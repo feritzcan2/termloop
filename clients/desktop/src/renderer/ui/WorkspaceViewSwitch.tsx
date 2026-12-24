@@ -1,16 +1,17 @@
 import { Icon, agentIconName, type IconName } from "./Icon.js";
 import type { AgentCapabilityDto } from "@termloop/contract/current";
-import type { SidebarView } from "../all-projects-view-memory.js";
+import type { AllProjectsGrouping, SidebarView } from "../all-projects-view-memory.js";
 import type { ReactNode } from "react";
 import type { QuickActionShortcut } from "../quick-action-shortcuts.js";
 import { groupQuickActionShortcuts } from "../quick-action-shortcut-order.js";
 import { AgentLaunchButton } from "./AgentLaunchButton.js";
+import { AllProjectsGroupingSwitch } from "./AllProjectsScope.js";
 import { QuickActionShortcutIcon } from "./QuickActionShortcutIcon.js";
 import { QuickActionShortcutLaunchers, type QuickActionShortcutLaunchersProps } from "./QuickActionShortcutLaunchers.js";
 
 export type { WorkspaceView } from "../workspace-view-memory.js";
 
-export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents = [], select, launchTerminal, launchAgent, setupDevServer, runDevServer, attentionCount = 0, taskAttentionCount = 0, showAllProjects = false, otherProjectsAttentionCount = 0, viewAction, settingsAction, setupAgents, workflowLauncher, shortcutLaunchers, providerShortcuts = [], configureAgent }: {
+export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents = [], select, launchTerminal, launchAgent, setupDevServer, runDevServer, attentionCount = 0, taskAttentionCount = 0, allProjectsGrouping, launchProjectName, viewAction, settingsAction, setupAgents, workflowLauncher, shortcutLaunchers, providerShortcuts = [], configureAgent }: {
   view: SidebarView;
   /// False while another rail (Skills, MCP, Prompts) owns the sidebar: the bar
   /// keeps its place and its launch actions, but no tab claims to be showing
@@ -43,12 +44,13 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
   /// The subset of those agents running inside a Task, so the Tasks tab lights
   /// up too even while another view has the rail.
   taskAttentionCount?: number;
-  /// Offers the cross-Project agent view. It compares Projects, so the caller
-  /// leaves it off until there is more than one.
-  showAllProjects?: boolean;
-  /// Live agents waiting on the user in Projects other than the selected one:
-  /// the waiting work no other tab on this bar can show.
-  otherProjectsAttentionCount?: number;
+  /// While the scope is every Project (`view` is "allProjects") the Project
+  /// tabs describe nothing on screen, so this grouping switch takes their
+  /// place. The scope itself is chosen in the Project switcher.
+  allProjectsGrouping?: { groupBy: AllProjectsGrouping; select(groupBy: AllProjectsGrouping): void } | undefined;
+  /// Names the Project new Sessions start in when the bar cannot assume it is
+  /// the one on screen: across every Project it is the open agent's Project.
+  launchProjectName?: string | undefined;
   /// The selected view's one primary action — Create Task, agent search —
   /// rendered beside the tabs. The rails below carry no title row of their
   /// own, so this slot is where those actions live. The bar is two rows: the
@@ -61,38 +63,34 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
   settingsAction?: { label: string; icon: IconName; run(): void; pressed?: boolean; disabled?: boolean } | undefined;
 }) {
   const selected = (candidate: SidebarView) => viewActive && view === candidate;
+  const launchIn = launchProjectName ? ` in ${launchProjectName}` : "";
   return (
     <div className="workspace-view-bar">
       <div className="workspace-view-row">
-        <div className="workspace-view-switch" role="tablist" aria-label="Workspace view">
-          <button
-            type="button"
-            role="tab"
-            aria-label="All active agents view"
-            aria-selected={selected("agents")}
-            className={selected("agents") ? "selected" : undefined}
-            title="All active agents"
-            onClick={() => select("agents")}
-          ><Icon name="agent" /><span className="workspace-view-label">Agents</span>{attentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${attentionCount} agents need you`} /> : null}</button>
-          <button
-            type="button"
-            role="tab"
-            aria-label="Tasks and Sessions view"
-            aria-selected={selected("overview")}
-            className={selected("overview") ? "selected" : undefined}
-            title="Tasks and Sessions"
-            onClick={() => select("overview")}
-          ><Icon name="task" /><span className="workspace-view-label">Tasks</span>{taskAttentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${taskAttentionCount} Tasks need you`} /> : null}</button>
-          {showAllProjects ? <button
-            type="button"
-            role="tab"
-            aria-label="Agents across all Projects view"
-            aria-selected={selected("allProjects")}
-            className={selected("allProjects") ? "selected" : undefined}
-            title="Agents across all Projects, grouped by state"
-            onClick={() => select("allProjects")}
-          ><Icon name="layers" /><span className="workspace-view-label">All</span>{otherProjectsAttentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${otherProjectsAttentionCount} agents in other Projects need you`} /> : null}</button> : null}
-      </div>
+        {view === "allProjects" && viewActive && allProjectsGrouping ? (
+          <AllProjectsGroupingSwitch groupBy={allProjectsGrouping.groupBy} select={allProjectsGrouping.select} />
+        ) : (
+          <div className="workspace-view-switch" role="tablist" aria-label="Workspace view">
+            <button
+              type="button"
+              role="tab"
+              aria-label="All active agents view"
+              aria-selected={selected("agents")}
+              className={selected("agents") ? "selected" : undefined}
+              title="All active agents"
+              onClick={() => select("agents")}
+            ><Icon name="agent" /><span className="workspace-view-label">Agents</span>{attentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${attentionCount} agents need you`} /> : null}</button>
+            <button
+              type="button"
+              role="tab"
+              aria-label="Tasks and Sessions view"
+              aria-selected={selected("overview")}
+              className={selected("overview") ? "selected" : undefined}
+              title="Tasks and Sessions"
+              onClick={() => select("overview")}
+            ><Icon name="task" /><span className="workspace-view-label">Tasks</span>{taskAttentionCount > 0 ? <span className="workspace-view-attention" role="img" aria-label={`${taskAttentionCount} Tasks need you`} /> : null}</button>
+          </div>
+        )}
       {viewAction ? (
         <button
           type="button"
@@ -157,13 +155,13 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
       </div>
       <div className="workspace-launch-actions" aria-label="Launch Session">
         <span className="workspace-session-launchers">
-        <button id="new-terminal" type="button" title="New Terminal" aria-label="New Terminal" disabled={disabled} onClick={() => void launchTerminal()}><Icon name="terminal" /></button>
+        <button id="new-terminal" type="button" title={`New Terminal${launchIn}`} aria-label={`New Terminal${launchIn}`} disabled={disabled} onClick={() => void launchTerminal()}><Icon name="terminal" /></button>
         {groupQuickActionShortcuts(shortcutLaunchers?.shortcuts ?? [], agents.map((agent) => agent.agent_id)).map((group) => {
           const agent = agents.find((item) => item.agent_id === group.agentId);
           const shortcut = providerShortcuts.find((item) => item.agentId === group.agentId);
           const title = agent && !agent.available
             ? `${agent.label} CLI unavailable — set up in Settings`
-            : `New ${shortcut?.name ?? agent?.label} Session${agent?.integration_level === "launchOnly" ? " (launch only)" : ""}`;
+            : `New ${shortcut?.name ?? agent?.label} Session${launchIn}${agent?.integration_level === "launchOnly" ? " (launch only)" : ""}`;
           return <span className="workspace-agent-launch-group" key={group.agentId}>{agent ? <AgentLaunchButton
             type="button"
             className={agent.agent_id}

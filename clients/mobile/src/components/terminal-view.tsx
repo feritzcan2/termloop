@@ -122,14 +122,21 @@ export function TerminalView({ buffer, fontSizeIndex, onScrollBack, onReturnToLi
   // The rows on display when the reader left the live edge. While set, nothing above
   // the reader moves: evicted rows stay, new rows append, and a row the program is
   // still painting shows its live content in its frozen place.
-  const [frozen, setFrozen] = useState<{ rows: readonly HistoryLine[]; kind: HistoryKind } | undefined>(undefined);
-  if (frozen !== undefined && frozen.kind !== historyKind) {
-    // A replaced renderer numbers its rows from a different space. Start it live.
+  const [frozen, setFrozen] = useState<{ rows: readonly HistoryLine[]; kind: HistoryKind; revision: number | undefined } | undefined>(undefined);
+  const displayRevision = buffer.displayRevision;
+  const frozenStale = frozen !== undefined && (frozen.kind !== historyKind || frozen.revision !== displayRevision);
+  if (frozenStale) {
+    // A replaced renderer, or a screen rebuilt after a long suspension, numbers its
+    // rows from a different space: the frozen rows would hide all new output. Start live.
     setFrozen(undefined);
     returningToLive.current = true;
+    atBottomRef.current = true;
+    setAtBottom(true);
+    setUnread(false);
+    setSelection(undefined);
   }
-  const reading = useMemo(() => frozen === undefined || frozen.kind !== historyKind ? undefined
-    : terminalReadingRows(frozen.rows, historyLines), [frozen, historyKind, historyLines]);
+  const reading = useMemo(() => frozen === undefined || frozenStale ? undefined
+    : terminalReadingRows(frozen.rows, historyLines), [frozen, frozenStale, historyLines]);
   const liveById = useMemo(() => reading === undefined ? undefined : liveTerminalRowsById(historyLines), [reading, historyLines]);
   const displayed = reading?.rows ?? historyLines;
   const count = displayed.length;
@@ -150,8 +157,18 @@ export function TerminalView({ buffer, fontSizeIndex, onScrollBack, onReturnToLi
   /// program owns the frame and repaints it in place, so the rows must stay live.
   const leaveLive = useCallback(() => {
     returningToLive.current = false;
-    setFrozen((current) => current ?? { rows: historyRef.current, kind: historyKind });
-  }, [historyKind]);
+    setFrozen((current) => current ?? { rows: historyRef.current, kind: historyKind, revision: displayRevision });
+  }, [historyKind, displayRevision]);
+  /// A drag that never left the edge shows no Live button, so it must not leave
+  /// following switched off: the next burst of output would strand the reader.
+  const settleScroll = useCallback((resting: boolean) => {
+    scrolling.current = false;
+    requested.current = { direction: 0, lines: 0 };
+    if (!resting || !atBottomRef.current || programReading || selection !== undefined) return;
+    returningToLive.current = true;
+    setFrozen(undefined);
+    scheduleLiveScroll();
+  }, [programReading, scheduleLiveScroll, selection]);
   /// Selecting holds the rows still, exactly as scrolling back does, so the range
   /// the user is building cannot scroll out from under the next tap.
   const startSelection = useCallback((id: number, text: string) => {
@@ -354,9 +371,10 @@ export function TerminalView({ buffer, fontSizeIndex, onScrollBack, onReturnToLi
           leaveLive();
           scrolling.current = true;
         }}
-        onScrollEndDrag={() => { scrolling.current = false; requested.current = { direction: 0, lines: 0 }; }}
+        // A flick is still moving; its momentum end decides where it came to rest.
+        onScrollEndDrag={(event) => settleScroll(Math.abs(event?.nativeEvent.velocity?.y ?? 0) < 0.05)}
         onMomentumScrollBegin={() => { scrolling.current = true; }}
-        onMomentumScrollEnd={() => { scrolling.current = false; requested.current = { direction: 0, lines: 0 }; }}
+        onMomentumScrollEnd={() => settleScroll(true)}
         alwaysBounceVertical={canScrollBack} onContentSizeChange={onContentChange}>
         <ScrollView horizontal contentContainerStyle={styles.horizontal} showsHorizontalScrollIndicator={false}>
           <View>

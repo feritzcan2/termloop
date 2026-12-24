@@ -81,6 +81,20 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     if claude_account_services && claude_print.is_none() {
         return Err(InvocationError::InvalidPromptBinding);
     }
+    // `claude attach` takes only the conversation. The background process keeps
+    // the configuration it started with, so nothing else may be requested here.
+    if matches!(conversation, AgentConversationLaunch::Attach { .. })
+        && (explicit_configuration
+            || [model, permission, reasoning] != ["default"; 3]
+            || observation.is_some()
+            || mcp.is_some()
+            || prompt.is_some()
+            || explicit_provider_instructions.is_some()
+            || task_worktree_instructions.is_some()
+            || read_only_workspace)
+    {
+        return Err(InvocationError::InvalidResumeReference);
+    }
     if template.id.trim().is_empty() {
         return Err(InvocationError::UnprovenancedPrompt);
     }
@@ -94,7 +108,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     }
     let conversation_kind = match conversation {
         AgentConversationLaunch::Fresh { .. } | AgentConversationLaunch::Fork { .. } => "fresh",
-        AgentConversationLaunch::Resume { .. } => "resume",
+        AgentConversationLaunch::Resume { .. } | AgentConversationLaunch::Attach { .. } => "resume",
         AgentConversationLaunch::WithAccount { .. } => {
             return Err(InvocationError::InvalidResumeReference);
         }

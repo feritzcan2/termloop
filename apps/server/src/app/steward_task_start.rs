@@ -520,6 +520,7 @@ fn retryable_for(error: &CoreError, fallback: bool) -> bool {
             | CoreError::ConversationBusy
             | CoreError::GitObservationTimedOut
             | CoreError::RepositoryUnavailable
+            | CoreError::GitOperationFailed { .. }
             | CoreError::RemoteUnavailable
             | CoreError::GitUnavailable
             | CoreError::Store(_)

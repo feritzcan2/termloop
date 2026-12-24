@@ -130,6 +130,7 @@ impl Store {
                 session_id: session.id.clone(),
                 readiness: deleted.conversation_readiness,
                 resume_after_restart: false,
+                last_activity_at_epoch_ms: None,
             });
         self.state.sessions.push(session.clone());
         self.commit_or_restore(previous)?;

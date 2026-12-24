@@ -4,7 +4,7 @@ import path from "node:path";
 
 export type SpawnedDaemon = {
   pid: number | undefined;
-  onExit(listener: (code: number | null) => void): void;
+  onExit(listener: (code: number | null, signal: string | null) => void): void;
   terminate(): void;
 };
 
@@ -46,21 +46,23 @@ export function spawnBundledDaemon(
     stdio: "ignore",
     windowsHide: true,
   });
-  const listeners: Array<(code: number | null) => void> = [];
+  const listeners: Array<(code: number | null, signal: string | null) => void> = [];
   let exited = false;
   let exitCode: number | null = null;
-  const notify = (code: number | null) => {
+  let exitSignal: string | null = null;
+  const notify = (code: number | null, signal: string | null) => {
     if (exited) return;
     exited = true;
     exitCode = code;
-    for (const listener of listeners.splice(0)) listener(code);
+    exitSignal = signal;
+    for (const listener of listeners.splice(0)) listener(code, signal);
   };
-  child.once("exit", (code) => notify(code));
-  child.once("error", () => notify(null));
+  child.once("exit", (code, signal) => notify(code, signal));
+  child.once("error", () => notify(null, null));
   return {
     pid: child.pid,
     onExit(listener) {
-      if (exited) listener(exitCode);
+      if (exited) listener(exitCode, exitSignal);
       else listeners.push(listener);
     },
     terminate() {

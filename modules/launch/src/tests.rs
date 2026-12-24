@@ -1222,6 +1222,11 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
     );
     assert_eq!(limits, payload.args().iter().collect::<Vec<_>>());
     assert!(resuming(handle.fork()).is_err());
+    // Nor does it join a conversation that already runs in the background.
+    let AgentConversationLaunch::Resume { resume_ref } = handle.resume() else {
+        panic!("a resumed handle names its conversation");
+    };
+    assert!(resuming(AgentConversationLaunch::Attach { resume_ref }).is_err());
     // A rule that could smuggle another rule or flag in is refused.
     for rule in ["", "Bash(a),Bash(b)", "Bash(a\nb)"] {
         let allowed = [rule];

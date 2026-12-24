@@ -84,13 +84,25 @@ export function encodeAcknowledgedBytes(bytes: number): Uint8Array<ArrayBuffer> 
   return payload;
 }
 
+// High bits of the chunk-size word: restore mouse modes after replay, and report the
+// PTY grid as in-order Resize frames. Older daemons clamp both away with the size.
+export const REPLAY_MOUSE_MODES_FLAG = 0x80000000;
+export const REPLAY_GRID_EVENTS_FLAG = 0x40000000;
+
 export function replayRequestPayload(): Uint8Array {
   const payload = new Uint8Array(12);
   payload.set(encoder.encode("TLRQ"));
   const view = new DataView(payload.buffer);
   view.setUint32(4, 1024 * 1024);
-  view.setUint32(8, (64 * 1024) | 0x80000000);
+  view.setUint32(8, ((64 * 1024) | REPLAY_MOUSE_MODES_FLAG | REPLAY_GRID_EVENTS_FLAG) >>> 0);
   return payload;
+}
+
+export function decodeGrid(payload: Uint8Array): { rows: number; cols: number } | undefined {
+  if (payload.length !== 4) return undefined;
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const rows = view.getUint16(0), cols = view.getUint16(2);
+  return rows > 0 && cols > 0 ? { rows, cols } : undefined;
 }
 export function decodeReplayAck(payload: Uint8Array): { frames: number; bytes: number; mouseModes?: number } | undefined {
   if (![12, 16].includes(payload.length) || new TextDecoder().decode(payload.subarray(0, 4)) !== "TLRA") return undefined;

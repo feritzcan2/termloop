@@ -17,6 +17,11 @@ export class TerminalWriteBatcher {
     if (this.size >= 64 * 1024) this.flush();
     else this.timer ??= setTimeout(() => this.flush(), 8);
   }
+  /** Runs `action` after every byte pushed so far is parsed and before any later byte. */
+  barrier(action: () => void): void {
+    this.flush();
+    this.write(new Uint8Array(0), action);
+  }
   flush(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;

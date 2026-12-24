@@ -5,6 +5,7 @@ import path from "node:path";
 import {
   IPCMode,
   captureException,
+  captureMessage,
   childProcessIntegration,
   close,
   contextLinesIntegration,
@@ -23,6 +24,11 @@ import {
 
 import { parseRendererErrorReport, rendererErrorKey } from "../renderer-error-report.js";
 import type { TelemetryStatus } from "../telemetry-status.js";
+import {
+  unexpectedControlFailure,
+  unexpectedDaemonExit,
+  type BundledDaemonExit,
+} from "./telemetry-failures.js";
 import {
   LOCAL_MARKER_FILE,
   readTelemetryEnabled,
@@ -53,7 +59,8 @@ function unavailable(options: DesktopTelemetryOptions | undefined): options is u
 
 /**
  * Sends release-health sessions and main-process error reports, plus the
- * renderer's uncaught errors relayed through `reportRendererError`.
+ * renderer's uncaught errors relayed through `reportRendererError`, unexpected
+ * daemon exits, and classified daemon request failures.
  * Breadcrumbs, minidumps, local variables, screenshots, renderer performance
  * instrumentation, IP address, and host name are never collected; home
  * directory paths are replaced with `~`. Must run before the app is ready.
@@ -77,7 +84,11 @@ export function startDesktopTelemetry(options: DesktopTelemetryOptions): void {
       mainProcessSessionIntegration({ sendOnCreate: true }),
       onUncaughtExceptionIntegration(),
       onUnhandledRejectionIntegration(),
-      childProcessIntegration(),
+      // Without minidumps, a crashed or out-of-memory process is only visible
+      // through these events; the integration leaves both out by default.
+      childProcessIntegration({
+        events: ["abnormal-exit", "launch-failed", "integrity-failure", "crashed", "oom"],
+      }),
       linkedErrorsIntegration(),
       functionToStringIntegration(),
       dedupeIntegration(),
@@ -124,6 +135,42 @@ export function reportRendererError(value: unknown): void {
       mechanism: { type: report.kind === "error" ? "onerror" : "onunhandledrejection", handled: false },
     });
   });
+}
+
+const reportedControlFailures = new Set<string>();
+
+/** Reports an unexpected daemon request failure once per launch and kind. */
+export function reportControlFailure(method: string, error: unknown, local: boolean): void {
+  if (!running) return;
+  const failure = unexpectedControlFailure(method, error, local);
+  if (!failure) return;
+  const fingerprint = ["control-failure", failure.method, failure.kind, failure.gitOperation ?? "", failure.gitFailure ?? ""];
+  const key = fingerprint.join("\u0000");
+  if (reportedControlFailures.has(key)) return;
+  reportedControlFailures.add(key);
+  captureMessage(`${failure.method} failed (${[failure.kind, failure.gitOperation, failure.gitFailure].filter(Boolean).join(" ")})`, {
+    level: "error",
+    fingerprint,
+    tags: {
+      control_method: failure.method,
+      failure_kind: failure.kind,
+      ...(failure.gitOperation ? { git_operation: failure.gitOperation, git_failure: failure.gitFailure } : {}),
+    },
+  });
+}
+
+/** Reports a bundled daemon that stopped, or never started, without being asked to. */
+export function reportDaemonExit(exit: BundledDaemonExit): void {
+  if (!running || !unexpectedDaemonExit(exit)) return;
+  const reason = exit.signal ?? (exit.code === null ? "no exit status" : `code ${exit.code}`);
+  captureMessage(
+    exit.phase === "startup" ? `Daemon did not start (${reason})` : `Daemon exited unexpectedly (${reason})`,
+    {
+      level: "fatal",
+      fingerprint: ["daemon-exit", exit.phase, reason],
+      tags: { daemon_phase: exit.phase, daemon_exit: reason },
+    },
+  );
 }
 
 export function desktopTelemetryStatus(): TelemetryStatus {

@@ -160,7 +160,9 @@ fn normalize_opencode_hook(
 }
 
 /// A hook carrying a child's `agent_id` reports that child, not the lead turn.
-/// Attention requests still surface, because the user must answer them.
+/// Attention requests still surface, because the user must answer them. A child
+/// compacts its own context with the same `PreCompact`/`SessionStart` pair as
+/// the lead, and a background child can stop before closing it.
 fn subagent_scoped_signal(
     signal: AgentSignal,
     subagent: Option<&AgentSubagentUpdate>,
@@ -170,6 +172,10 @@ fn subagent_scoped_signal(
             Some(AgentSubagentUpdate::Active { .. }),
             AgentSignal::ToolStarted | AgentSignal::ToolFinished,
         ) => AgentSignal::SubagentActivity,
+        (
+            Some(AgentSubagentUpdate::Active { .. }),
+            AgentSignal::CompactStarted | AgentSignal::SessionStarted,
+        ) => AgentSignal::AmbientNotification,
         (Some(AgentSubagentUpdate::Stopped { .. }), AgentSignal::Failed) => {
             AgentSignal::AmbientNotification
         }
@@ -240,6 +246,14 @@ mod tests {
         assert_eq!(
             child("PostToolUse", active()),
             AgentSignal::SubagentActivity
+        );
+        assert_eq!(
+            child("PreCompact", active()),
+            AgentSignal::AmbientNotification
+        );
+        assert_eq!(
+            child("SessionStart", active()),
+            AgentSignal::AmbientNotification
         );
         assert_eq!(
             child("PermissionRequest", active()),

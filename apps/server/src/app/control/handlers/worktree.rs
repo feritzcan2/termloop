@@ -706,7 +706,36 @@ pub(in crate::app::control) async fn resolve_stale_task_worktree(
     }
 }
 
+/// Every caller (desktop, Steward Task start, Task automation) passes through
+/// here, and some of them replace the error with a broader one.
 pub(in crate::app) async fn provision_task_worktree(
+    params: serde_json::Value,
+    state: &AppState,
+) -> Result<serde_json::Value, CoreError> {
+    let started = std::time::Instant::now();
+    let identifier = |key: &str| {
+        params
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let task_id = identifier("taskId");
+    let operation_id = identifier("operationId");
+    let result = run_task_worktree_provisioning(params, state).await;
+    if let Err(error) = &result {
+        tracing::warn!(
+            %error,
+            %task_id,
+            %operation_id,
+            elapsed_ms = started.elapsed().as_millis(),
+            "Task worktree provisioning failed"
+        );
+    }
+    result
+}
+
+async fn run_task_worktree_provisioning(
     params: serde_json::Value,
     state: &AppState,
 ) -> Result<serde_json::Value, CoreError> {

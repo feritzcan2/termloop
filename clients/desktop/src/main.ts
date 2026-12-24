@@ -50,6 +50,7 @@ import {
   connectionConfig,
   controlCall,
   controlCallFor,
+  installControlFailureReporter,
   installConnectionRegistry,
   probeDaemonAlive,
   projectCwd,
@@ -133,6 +134,8 @@ import { NotificationPreferencesFileStore } from "./platform/notification-prefer
 import { launchAtLoginStatus, setLaunchAtLogin } from "./platform/launch-at-login.js";
 import {
   desktopTelemetryStatus,
+  reportControlFailure,
+  reportDaemonExit,
   reportRendererError,
   setDesktopTelemetryEnabled,
   startDesktopTelemetry,
@@ -174,6 +177,7 @@ startDesktopTelemetry({
   userDataPath: app.getPath("userData"),
   environment: process.env,
 });
+installControlFailureReporter(reportControlFailure);
 const remoteHost = new RemoteHostManager();
 const tailscaleDiscovery = new TailscaleServerDiscoveryManager();
 let layoutStore: LayoutFileStore | undefined;
@@ -1703,6 +1707,7 @@ if (ownsSingleInstance) void app.whenReady().then(async () => {
       // only invokes this for a daemon it spawned, so clientOnly and external
       // daemons are never asked to shut down.
       requestDaemonShutdown: requestDiscoveredDaemonShutdown,
+      reportExit: reportDaemonExit,
     });
     // Boots in the background; ControlSubscription and controlCall keep
     // retrying discovery until runtime.json answers.

@@ -3,6 +3,26 @@ use termloop_invocation::{
     profile_quick_action_agent_with_attachments_for_conversation,
 };
 
+/// `cmd.exe` cannot carry a line break inside one argument, so a `.cmd` shim
+/// receives multi-line instructions with their non-blank lines space-joined.
+fn delivered_argument(launch: &termloop_invocation::LaunchPayload, value: &str) -> String {
+    let executable = launch
+        .inspectable_manifest()
+        .target
+        .executable
+        .to_ascii_lowercase();
+    if executable.ends_with(".cmd") || executable.ends_with(".bat") {
+        value
+            .split(['\n', '\r'])
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        value.to_owned()
+    }
+}
+
 fn interactive_mcp() -> AgentMcpLaunch<'static> {
     AgentMcpLaunch {
         endpoint: "http://127.0.0.1:4567/mcp",
@@ -52,9 +72,10 @@ fn profile_permissions_remain_user_selected() {
                         Some(instructions.as_str())
                     );
                 } else {
+                    let delivered = delivered_argument(&launch, instructions);
                     assert!(launch.args().windows(2).any(|pair| pair[0]
                         == "--append-system-prompt"
-                        && pair[1] == *instructions));
+                        && pair[1] == delivered));
                 }
                 if permission == "plan" {
                     let expected = if agent_id == "codex" {

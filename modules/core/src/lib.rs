@@ -60,7 +60,6 @@ pub use error::{
 pub use error::{display_name, require_display_text};
 pub(crate) use error::{json_error, required_string, store_error, terminal_error};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
-pub use runtime::AgentAccountSwitchPlan;
 pub use runtime::agent_work::{
     AgentWorkPreparation, PreparedAgentWork, WorkOutcome, WorkRefusal, WorkSubmission,
 };
@@ -100,16 +99,18 @@ pub use runtime::server_activity::ServerActivity;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::work_folders::ProjectWorkFolders;
 pub use runtime::workflow_assistant::WorkflowAssistantEffects;
+pub use runtime::{AgentAccountSwitchPlan, AgentActivityBackfillPlan, ObservedAgentActivity};
 pub use server_health::{ServerHealth, ServerHealthSpan};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,
     AgentResumeFailureOutcome, AgentResumeFailurePlan, AgentResumeLane, AgentResumePlan,
-    AgentResumePlanOutcome, AgentResumePreparationError, AgentResumeTargetValidation, CodexRuntime,
-    McpAuthorizer, McpPrincipal, ObservedAgentResumeFailure, ObservedSessionRelocationPreview,
-    ObservedTaskWorktreeLaunch, SessionRelocationPreviewOutcome, SessionRelocationPreviewPlan,
-    ShellHistoryCheckpoint, ShellHistoryCheckpointPlan, ShellHistoryStore,
-    StewardProjectAgentRequest, TaskWorktreeLaunchPlan,
+    AgentResumePlanOutcome, AgentResumePreparationError, AgentResumeTargetValidation,
+    BackgroundConversationProbe, CodexRuntime, McpAuthorizer, McpPrincipal,
+    ObservedAgentResumeFailure, ObservedSessionRelocationPreview, ObservedTaskWorktreeLaunch,
+    SessionRelocationPreviewOutcome, SessionRelocationPreviewPlan, ShellHistoryCheckpoint,
+    ShellHistoryCheckpointPlan, ShellHistoryStore, StewardProjectAgentRequest,
+    TaskWorktreeLaunchPlan,
 };
 pub use settings_improvement::{SettingsImproverEntry, settings_entry_kind};
 pub use skills::{SkillCatalogPlan, SkillDeploymentAgent, SkillDeploymentPlan};
@@ -1053,6 +1054,7 @@ impl CoreRuntime {
             capability.defer_generated_input_until_hook_response = true;
         }
         let capability_runtime_epoch = capability.runtime_epoch;
+        let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, capability_runtime_epoch, next.state);
         self.observe_workflow_assistant_turn(session_id, capability_runtime_epoch, next.state);
@@ -1100,6 +1102,7 @@ impl CoreRuntime {
             || pending_wakes_changed
             || subagents_changed
             || plan_changed
+            || activity_changed
             || readiness_changed
             || generated_input_confirmed
             || generated_input_progress_confirmed;
@@ -1404,6 +1407,7 @@ impl CoreRuntime {
         capability.observation = Some(next);
         capability.last_signal = Some(signal);
         capability.last_notification_type = None;
+        let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, runtime_epoch, next.state);
         self.observe_workflow_assistant_turn(session_id, runtime_epoch, next.state);
@@ -1428,6 +1432,7 @@ impl CoreRuntime {
             self.resume_ready.insert(session_id.to_owned());
         }
         let projection_changed = observation_projection_changed(previous, next)
+            || activity_changed
             || readiness_changed
             || generated_input_confirmed
             || generated_input_progress_confirmed;
@@ -2471,7 +2476,13 @@ impl CoreRuntime {
         );
         capability.observation = Some(next);
         self.claude_turn_watches.remove(&check.session_id);
-        Ok(observation_projection_changed(previous, next))
+        let activity_changed = self.record_agent_activity(
+            &check.session_id,
+            previous,
+            termloop_agents::AgentSignal::Interrupted,
+            next,
+        )?;
+        Ok(activity_changed || observation_projection_changed(previous, next))
     }
 
     /// Moves the watch onto a newer turn the transcript proved started after
@@ -2683,6 +2694,7 @@ impl CoreRuntime {
                     "observedAtEpochMs": observed_at_epoch_ms,
                     "attentionAcknowledgedAtEpochMs":
                         self.agent_attention_acknowledged_at(&session.id),
+                    "lastActivityAtEpochMs": self.store.agent_last_activity_at(&session.id),
                     "plan": plan,
                     "generatedInputDelivery": generated_input_delivery,
                     "pendingWakes": pending_wakes,
@@ -3799,7 +3811,22 @@ mod tests {
             runtime.agent_status_list().unwrap()[0]["subagents"][0]["description"],
             "Sleep 8 seconds"
         );
-        assert!(observe(&mut runtime, "SessionEnd", None, 14));
+        // A background child compacts its own context while the lead rests,
+        // and can stop before the closing `SessionStart` ever arrives.
+        for (sequence, event) in [(14, "PreCompact"), (15, "SessionStart"), (16, "PreCompact")] {
+            observe_subagent(
+                &mut runtime,
+                event,
+                AgentSubagentUpdate::Active {
+                    key: "fedcba9876543210".into(),
+                    agent_type: None,
+                    activity: None,
+                },
+                sequence,
+            );
+            assert_eq!(runtime.agent_status_list().unwrap()[0]["status"], "idle");
+        }
+        assert!(observe(&mut runtime, "SessionEnd", None, 17));
         assert_eq!(
             runtime.agent_status_list().unwrap()[0]["subagents"],
             serde_json::json!([])

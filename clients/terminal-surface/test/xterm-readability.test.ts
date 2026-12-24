@@ -11,6 +11,7 @@ vi.mock("@xterm/xterm", () => ({
     attachCustomWheelEventHandler = vi.fn();
     onData = vi.fn();
     onResize = vi.fn();
+    parser = { registerOscHandler: vi.fn() };
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class {} }));

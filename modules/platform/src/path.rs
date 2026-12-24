@@ -386,8 +386,12 @@ pub fn path_entry_state(path: &Path) -> Result<PathEntryState, PlatformError> {
     }
 }
 
-/// Resolves an absent future directory through an existing canonical parent.
-/// The leaf itself must not exist; callers re-canonicalize it after creation.
+/// Resolves an absent future directory through its nearest existing canonical
+/// ancestor. Intermediate folders between that ancestor and the leaf may still
+/// be absent: `git worktree add` creates leading directories itself, and a user
+/// grouping checkouts under a not-yet-created folder must not be rejected as a
+/// path conflict. The leaf itself must not exist; callers re-canonicalize it
+/// after creation.
 pub fn future_directory_identity(path: &Path) -> Result<FutureDirectoryIdentity, PlatformError> {
     if !path.is_absolute() {
         return Err(io::Error::new(
@@ -424,7 +428,7 @@ pub fn future_directory_identity(path: &Path) -> Result<FutureDirectoryIdentity,
             "future directory must have a parent",
         )
     })?;
-    let canonical_parent = canonical_existing_directory_path(parent)?;
+    let canonical_parent = canonical_future_directory_parent(parent)?;
     let reserved_path = canonical_parent.join(leaf);
     match path_entry_state(&reserved_path)? {
         PathEntryState::Present => {
@@ -442,6 +446,40 @@ pub fn future_directory_identity(path: &Path) -> Result<FutureDirectoryIdentity,
         canonical_parent,
         reserved_path,
     })
+}
+
+/// Canonicalizes a lexically normalized absolute parent whose trailing
+/// components may not exist yet. The nearest existing ancestor is resolved on
+/// the filesystem (so symlinks, junctions, and host casing are honored there);
+/// absent components below it are appended verbatim. An existing non-directory
+/// entry anywhere in the chain is an error, never a free destination.
+fn canonical_future_directory_parent(parent: &Path) -> Result<PathBuf, PlatformError> {
+    let mut missing = Vec::new();
+    let mut ancestor = parent;
+    loop {
+        match path_entry_state(ancestor)? {
+            PathEntryState::Present => break,
+            PathEntryState::Absent => {}
+        }
+        let leaf = ancestor.file_name().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "future directory has no existing ancestor",
+            )
+        })?;
+        missing.push(leaf.to_os_string());
+        ancestor = ancestor.parent().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "future directory has no existing ancestor",
+            )
+        })?;
+    }
+    let mut canonical = canonical_existing_directory_path(ancestor)?;
+    for component in missing.into_iter().rev() {
+        canonical.push(component);
+    }
+    Ok(canonical)
 }
 
 /// Returns whether two existing directories are equal or one contains the
@@ -685,6 +723,35 @@ mod tests {
             .unwrap()
         );
         fs::create_dir_all(identity.reserved_path).unwrap();
+        assert!(future_directory_identity(&requested).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn future_directory_identity_accepts_absent_intermediate_folders() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-future-directory-nested-{}-{}",
+            std::process::id(),
+            current_epoch_ms()
+        ));
+        let existing = root.join("Projects");
+        fs::create_dir_all(&existing).unwrap();
+        let requested = existing.join("_worktrees").join("group").join("worktree");
+        let identity = future_directory_identity(&requested).unwrap();
+        let canonical_existing = canonical_existing_directory_path(&existing).unwrap();
+        assert_eq!(
+            identity.canonical_parent,
+            canonical_existing.join("_worktrees").join("group")
+        );
+        assert_eq!(
+            identity.reserved_path,
+            identity.canonical_parent.join("worktree")
+        );
+        assert!(!identity.reserved_path.exists());
+
+        // A regular file where a folder is required is a conflict, not a free
+        // destination.
+        fs::write(existing.join("_worktrees"), b"not a directory").unwrap();
         assert!(future_directory_identity(&requested).is_err());
         let _ = fs::remove_dir_all(root);
     }

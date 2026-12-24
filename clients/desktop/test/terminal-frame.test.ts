@@ -14,7 +14,7 @@ describe("terminal frame", () => {
   it("negotiates wheel state while keeping legacy replay framing compatible", () => {
     const request = replayRequestPayload();
     expect(request.length).toBe(12);
-    expect(new DataView(request.buffer).getUint32(8)).toBe(0x80000000 + 64 * 1024);
+    expect(new DataView(request.buffer).getUint32(8)).toBe(0x80000000 + 0x40000000 + 64 * 1024);
     const payload = new Uint8Array(16);
     payload.set(new TextEncoder().encode("TLRA"));
     const view = new DataView(payload.buffer);

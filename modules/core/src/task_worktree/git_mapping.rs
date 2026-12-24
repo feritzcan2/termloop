@@ -51,7 +51,7 @@ pub(super) fn map_git_mutation_error(error: GitError) -> CoreError {
         GitError::BranchConflict => CoreError::BranchMutationConflict,
         GitError::PathConflict => CoreError::WorktreePathConflict,
         GitError::WorktreeLocked => CoreError::WorktreeLocked,
-        error => map_git_observation_error(error),
+        error => map_git_provisioning_error(error),
     }
 }
 
@@ -67,6 +67,32 @@ pub(super) fn map_git_fetch_error(error: GitError) -> CoreError {
         | GitError::Timeout {
             operation: GitOperation::FetchRemoteBranch,
         } => CoreError::RemoteUnavailable,
+        error => map_git_provisioning_error(error),
+    }
+}
+
+/// Keeps which Git step failed, and how, when provisioning has no more specific
+/// refusal. Reporting these as an unavailable repository hid the real cause.
+pub(super) fn map_git_provisioning_error(error: GitError) -> CoreError {
+    match error {
+        GitError::CommandFailed {
+            operation,
+            kind:
+                kind @ (GitFailureKind::Exit
+                | GitFailureKind::Signal
+                | GitFailureKind::Io
+                | GitFailureKind::MalformedOutput
+                | GitFailureKind::LockContention
+                | GitFailureKind::DiskFull),
+            ..
+        } => CoreError::GitOperationFailed {
+            operation: operation.to_string(),
+            failure: format!("{kind:?}"),
+        },
+        GitError::ParseFailed { operation } => CoreError::GitOperationFailed {
+            operation: operation.to_string(),
+            failure: "ParseFailed".into(),
+        },
         error => map_git_observation_error(error),
     }
 }
@@ -124,5 +150,43 @@ pub(super) fn map_git_observation_error(error: GitError) -> CoreError {
             ..
         } => CoreError::RepositoryPermissionDenied,
         _ => CoreError::RepositoryUnavailable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unnamed_git_failure_keeps_its_step_and_kind() {
+        let error = map_git_mutation_error(GitError::CommandFailed {
+            operation: GitOperation::AddWorktree,
+            kind: GitFailureKind::DiskFull,
+            termination: None,
+        });
+        assert_eq!(
+            error.to_string(),
+            "Git operation addWorktree failed (DiskFull)"
+        );
+        assert_eq!(
+            provisioning_failure_kind(&error),
+            ProvisioningFailureKind::OperationFailed
+        );
+    }
+
+    #[test]
+    fn named_git_failures_keep_their_specific_refusal() {
+        assert!(matches!(
+            map_git_provisioning_error(GitError::CommandFailed {
+                operation: GitOperation::AddWorktree,
+                kind: GitFailureKind::CorruptRepository,
+                termination: None,
+            }),
+            CoreError::CorruptRepository
+        ));
+        assert!(matches!(
+            map_git_fetch_error(GitError::RemoteUnavailable),
+            CoreError::RemoteUnavailable
+        ));
     }
 }

@@ -326,6 +326,140 @@ fn a_session_switches_account_and_pins_the_account_against_removal() {
 }
 
 #[test]
+fn a_claude_conversation_running_in_the_background_is_attached_instead_of_resumed() {
+    let native_id = Uuid::new_v4().to_string();
+    let root = std::env::temp_dir().join(format!("termloop-account-background-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let cwd = termloop_platform::canonical_existing_directory_path(&root)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut core =
+        CoreRuntime::open(root.join("state.json"), TerminalService::default(), 1).unwrap();
+    let project = core
+        .handle(
+            "project.create",
+            json!({"name":"Accounts","folderPath":cwd}),
+        )
+        .unwrap();
+    let created = core
+        .handle(
+            "agent.accountCreate",
+            json!({"agentId":"claude","name":"Work","expectedRevision":core.state_revision()}),
+        )
+        .unwrap();
+    let mut selection: termloop_domain::AgentLaunchSelection = serde_json::from_value(
+        json!({"model":"default","permission":"default","reasoning":"default"}),
+    )
+    .unwrap();
+    selection.account_id = Some(created["createdAccountId"].as_str().unwrap().into());
+    core.store
+        .insert_session(
+            &core.write_authority,
+            SessionRecord {
+                id: "background".into(),
+                project_id: project["id"].as_str().unwrap().into(),
+                name: None,
+                kind: SessionKind::Agent,
+                process: ProcessDescriptor {
+                    program: "claude".into(),
+                    args: vec![],
+                    cwd: cwd.clone(),
+                    agent_id: Some("claude".into()),
+                    template_ref: Some("builtin.agent.interactive".into()),
+                    template_version: Some(1),
+                },
+                launch_selection: selection,
+                lifecycle_state: "running".into(),
+                runtime_epoch: 1,
+                archived_at_epoch_ms: None,
+                ask_to_source_session_id: None,
+                fork_source_session_id: None,
+                run_configuration_id: None,
+                improver_target: None,
+                ask_to_continuation: None,
+                resume_ref: ResumeRef::for_provider(ResumeProvider::Claude, native_id.clone()),
+                resume_launch_guard: None,
+                resume_failure: None,
+                hidden_in_archive: false,
+            },
+        )
+        .unwrap();
+    core.configure_agent_observations(crate::test_agent_observation_transport(root.clone()));
+    let session = core.store.sessions()[0].clone();
+    let config = core
+        .session_agent_account(&session)
+        .unwrap()
+        .unwrap()
+        .config_directory
+        .unwrap();
+    std::fs::create_dir_all(config.join("projects/one")).unwrap();
+    std::fs::write(
+        config.join(format!("projects/one/{native_id}.jsonl")),
+        "{}\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(config.join("sessions")).unwrap();
+    let record = config.join("sessions/1.json");
+    std::fs::write(
+        &record,
+        json!({"pid": std::process::id(), "sessionId": native_id, "kind": "bg"}).to_string(),
+    )
+    .unwrap();
+
+    let params = json!({"sessionId": "background"});
+    let crate::AgentResumePlanOutcome::Prepare(mut plan) =
+        core.plan_running_agent_restart(params.clone(), 10).unwrap()
+    else {
+        panic!("expected a restart plan");
+    };
+    // Claude would refuse `--resume`, so no provider process is started.
+    assert_eq!(
+        plan.prepare_runtime(),
+        Err(AgentResumePreparationError::RunningInBackground)
+    );
+    assert!(
+        core.background_conversation_probe(&params)
+            .unwrap()
+            .is_none()
+    );
+    let failure = core
+        .begin_resume_failure(
+            &plan,
+            crate::AgentResumeFailureOutcome::Failed(ResumeFailureReason::RunningInBackground),
+        )
+        .unwrap();
+    let failed = core.complete_resume_failure(failure.reap(*plan)).unwrap();
+    assert_eq!(failed["resume_failure_reason"], "runningInBackground");
+    assert_eq!(failed["retryable"], true);
+
+    let probe = core
+        .background_conversation_probe(&params)
+        .unwrap()
+        .unwrap();
+    assert!(probe.is_running());
+    let preview = core
+        .preview_agent_background_attach(params.clone())
+        .unwrap();
+    assert!(!preview.to_string().contains(&native_id));
+    let ticketed = json!({"sessionId": "background", "launchTicket": preview["launch_ticket"]});
+    let crate::AgentResumePlanOutcome::Prepare(plan) =
+        core.plan_ticketed_agent_resume(ticketed).unwrap()
+    else {
+        panic!("expected an attach plan");
+    };
+    let launch = plan.prepared_launch.as_ref().unwrap();
+    assert!(launch.args().ends_with(&["attach".to_owned(), native_id]));
+    assert_eq!(core.agent_resume_readiness("background"), Some(true));
+
+    // Once Claude's process is gone, the same action is an ordinary resume.
+    std::fs::remove_file(record).unwrap();
+    assert!(!probe.is_running());
+    drop(plan);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn a_claude_conversation_missing_from_its_account_fails_resume_without_retry() {
     let root = std::env::temp_dir().join(format!("termloop-account-missing-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&root).unwrap();
