@@ -264,7 +264,7 @@ impl CoreRuntime {
                     .iter()
                     .find(|landing| {
                         landing.task_id == run.task_id
-                            && landing.pull_request_number == subject.number
+                            && landing.pull_request_number == Some(subject.number)
                     })
                     .map(|landing| landing.branch.clone())
             })

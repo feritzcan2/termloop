@@ -59,6 +59,9 @@ pub enum EvaluationCommit {
     Landed {
         branch: String,
         commit: Option<String>,
+        /// The change itself, when `commit` is a branch head it was found in
+        /// after a direct merge.
+        change: Option<String>,
     },
     /// The head of a change's later pull request, to compare with its own.
     Comparison {
@@ -719,12 +722,14 @@ impl CoreRuntime {
             EvaluationCommit::Landed {
                 branch,
                 commit: Some(_),
+                ..
             } => Reason::LandedOnBranch {
                 branch: branch.clone(),
             },
             EvaluationCommit::Landed {
                 branch,
                 commit: None,
+                ..
             } => Reason::TrackedBranchTip {
                 branch: branch.clone(),
             },
@@ -911,7 +916,8 @@ impl CoreRuntime {
                 .iter()
                 .find(|landing| {
                     landing.task_id == task_id
-                        && Some(landing.pull_request_number) == pull_request_number
+                        && landing.pull_request_number.is_some()
+                        && landing.pull_request_number == pull_request_number
                 })
                 .map(|landing| landing.commit_oid.clone()),
             known_bases: Vec::new(),
@@ -940,7 +946,11 @@ impl CoreRuntime {
             (Some(playbook), Some(step_id)) => Self::evaluation_commit_at(
                 playbook,
                 &step_id,
-                |branch| self.landed_with_its_fixes(task_id, branch),
+                |branch| {
+                    let commit = self.landed_with_its_fixes(task_id, branch)?;
+                    let change = self.change_in_direct_merge(task_id, branch, &commit);
+                    Some((commit, change))
+                },
                 head,
             ),
             _ => EvaluationCommit::PullRequestHead { head },
@@ -950,14 +960,18 @@ impl CoreRuntime {
     fn evaluation_commit_at(
         playbook: &PlaybookConfiguration,
         step_id: &str,
-        landed_as: impl Fn(&str) -> Option<String>,
+        landed_as: impl Fn(&str) -> Option<(String, Option<String>)>,
         head: Option<String>,
     ) -> EvaluationCommit {
         match playbook.last_awaited_branch_before(step_id) {
-            Some(branch) => EvaluationCommit::Landed {
-                commit: landed_as(branch),
-                branch: branch.to_owned(),
-            },
+            Some(branch) => {
+                let (commit, change) = landed_as(branch).unzip();
+                EvaluationCommit::Landed {
+                    branch: branch.to_owned(),
+                    commit,
+                    change: change.flatten(),
+                }
+            }
             None => EvaluationCommit::PullRequestHead { head },
         }
     }

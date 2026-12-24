@@ -31,6 +31,7 @@ export function evidenceSentence(history: ChangeHistoryDto, path: Pick<ChangePat
   const said = history.hops.filter((hop) => tracked.indexOf(hop.toBranch) > 0).map((hop) => {
     const to = cleanLine(hop.toBranch, 300);
     if (!hop.changes) return `no change reached ${to}`;
+    if (kind === "directMerge") return `${hop.sameCommits} of ${plural(hop.changes, "change")} reached ${to} as the same commits`;
     const each = kind === "pullRequestPerChange";
     return `${each ? hop.secondPullRequests : hop.released} of ${plural(hop.changes, "change")} reached ${to} in a ${each ? "second" : "release"} pull request`;
   });

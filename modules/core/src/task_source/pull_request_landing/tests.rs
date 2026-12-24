@@ -51,8 +51,9 @@ fn landing(task_id: &str, branch: &str, commit: char, number: u64, at: u64) -> T
         task_id: task_id.into(),
         branch: branch.into(),
         commit_oid: oid(commit),
-        pull_request_number: number,
+        pull_request_number: Some(number),
         landed_at_epoch_ms: at,
+        before_followed: false,
     }
 }
 
@@ -138,6 +139,7 @@ fn observe(
         tasks,
         &HashSet::new(),
         0,
+        None,
     )
 }
 
@@ -499,6 +501,7 @@ fn only_waiting_pull_requests_are_followed_and_nothing_is_asked_without_them() {
         &[followed("task-open", 1, vec![]), landed, elsewhere],
         &HashSet::from([1]),
         0,
+        None,
     );
     assert_eq!(observed, PullRequestLandingObservation::default());
     assert!(host.merge_calls.borrow().is_empty());
@@ -575,6 +578,7 @@ fn refresh_with(fixture: &mut Fixture, host: &FakeHost, open: Vec<u64>, now: u64
         &followed,
         &open_numbers,
         0,
+        None,
     );
     let pull_requests = open
         .into_iter()
@@ -794,6 +798,7 @@ fn the_followed_window_keeps_places_for_marked_pull_requests_and_rotates() {
             &tasks,
             &HashSet::new(),
             rotation,
+            None,
         );
         let numbers = host.merge_calls.borrow().last().unwrap().clone();
         assert_eq!(numbers.len(), MAX_FOLLOWED_PULL_REQUESTS);
@@ -812,6 +817,7 @@ fn the_followed_window_keeps_places_for_marked_pull_requests_and_rotates() {
         &tasks[20..],
         &HashSet::new(),
         0,
+        None,
     );
     assert_eq!(host.merge_calls.borrow().last().unwrap().len(), 11);
 }
@@ -1058,6 +1064,7 @@ fn whose_change_it_is_is_still_asked_after_it_landed() {
         &[unknown],
         &HashSet::new(),
         0,
+        None,
     );
     assert_eq!(
         observed.opened_by,

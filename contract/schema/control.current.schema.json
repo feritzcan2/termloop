@@ -8056,6 +8056,14 @@
           "maxItems": 11,
           "items": { "$ref": "#/$defs/taskPullRequestLandingDto" }
         },
+        "direct_merge_landings": {
+          "description": "Tracked branches the change reached because the branch before was merged into them without a pull request, oldest first. Seen only while the Playbook's changePath is directMerge. Absent when there is none.",
+          "type": "array",
+          "maxItems": 11,
+          "items": {
+            "$ref": "#/$defs/taskDirectMergeLandingDto"
+          }
+        },
         "change_pull_requests": {
           "description": "The later pull requests of a pull-request Task's change, when the Playbook's changePath is pullRequestPerChange. Absent when it has none.",
           "type": "array",
@@ -8105,6 +8113,41 @@
           "x-rust-type": "u64"
         },
         "landed_at_epoch_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "taskDirectMergeLandingDto": {
+      "x-codegen": true,
+      "x-codegen-name": "TaskDirectMergeLandingDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "commit_oid",
+        "short_oid",
+        "landed_at_epoch_ms"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "x-utf8-max-bytes": 255
+        },
+        "commit_oid": {
+          "description": "The head of the branch the change was found in. It may hold later commits too.",
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+        },
+        "short_oid": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7}$"
+        },
+        "landed_at_epoch_ms": {
+          "description": "The time of that commit, or shortly after the change was last seen missing on the branch if that is later.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
@@ -24671,12 +24714,13 @@
     "playbookChangePath": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookChangePath",
-      "description": "How a change travels from one tracked branch to the next. singleBranch: its merge is the end. releasePullRequest: one pull request from one tracked branch to the next carries many changes. pullRequestPerChange: each change has a pull request of its own per branch, usually cherry-picked.",
+      "description": "How a change travels from one tracked branch to the next. singleBranch: its merge is the end. releasePullRequest: one pull request from one tracked branch to the next carries many changes. pullRequestPerChange: each change has a pull request of its own per branch, usually cherry-picked. directMerge: people merge one tracked branch into the next without a pull request.",
       "type": "string",
       "enum": [
         "singleBranch",
         "releasePullRequest",
-        "pullRequestPerChange"
+        "pullRequestPerChange",
+        "directMerge"
       ]
     },
     "changePullRequestState": {

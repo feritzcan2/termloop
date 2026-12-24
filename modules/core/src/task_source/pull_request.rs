@@ -27,6 +27,7 @@ use super::change_pull_requests::{
     ChangeMatchPlan, ChangePullRequestObservation, ChangeReadCache, ListedPullRequest,
     ListedRelease, Matching, ReleasePullRequestObservation, observe_releases,
 };
+use super::direct_merge_landing::DirectMergePlan;
 use super::pull_request_landing::{
     FollowedTaskChange, PullRequestLandingObservation, is_carrier_branch, observe_landings,
     observe_opened,
@@ -59,6 +60,8 @@ pub struct TaskSourcePullRequestRefresh {
     github: Option<GitHubClient>,
     /// The Tasks this source imported, followed across tracked branches.
     followed: Vec<FollowedTaskChange>,
+    /// Set when tracked branches are merged into the next directly.
+    direct_merges: Option<DirectMergePlan>,
     /// Those of them standing at or past a watched Playbook step.
     pub(super) watched: Vec<FollowedTaskChange>,
     /// The pull requests this server itself opened.
@@ -240,8 +243,10 @@ impl TaskSourcePullRequestRefresh {
             &self.own,
             list,
         );
-        let rotation = (termloop_platform::current_epoch_ms() / 60_000) as usize;
-        if !self.followed.is_empty() {
+        let now = termloop_platform::current_epoch_ms();
+        let rotation = (now / 60_000) as usize;
+        // Where a branch stands is read before the first change is on it.
+        if !self.followed.is_empty() || self.direct_merges.is_some() {
             observation.landings = Some(observe_landings(
                 github,
                 &repository,
@@ -249,6 +254,7 @@ impl TaskSourcePullRequestRefresh {
                 &self.followed,
                 &open_numbers,
                 rotation,
+                self.direct_merges.as_ref().map(|plan| (plan, now)),
             ));
         }
         match observe_opened(
@@ -692,6 +698,7 @@ impl CoreRuntime {
                     github: self.github_client.clone(),
                     watched: self.watched_task_changes(&followed),
                     followed,
+                    direct_merges: self.direct_merge_plan(source),
                     own: self.own_pull_requests(&source.project_id),
                     opened: self.followed_workflow_pull_requests(&source.project_id),
                     changes: self.change_match_plan(source),

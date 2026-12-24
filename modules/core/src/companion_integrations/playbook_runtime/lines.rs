@@ -220,12 +220,14 @@ impl CoreRuntime {
         else {
             return (LineProgress::NotStarted, false);
         };
-        let landed_at = self
+        let landing = self
             .store
             .task_landings()
             .iter()
-            .find(|landing| landing.task_id == task_id && landing.branch == branch)
-            .map(|landing| landing.landed_at_epoch_ms);
+            .find(|landing| landing.task_id == task_id && landing.branch == branch);
+        let landed_at = landing.map(|landing| landing.landed_at_epoch_ms);
+        // This line may be older than the choice to follow direct merges.
+        let before_followed = landing.is_some_and(|landing| landing.before_followed);
         let passed = answers.iter().find(|answer| {
             answer.milestone_id == start.id
                 && answer.routine_id == start.routine_id
@@ -248,10 +250,11 @@ impl CoreRuntime {
         match reached_at {
             None => (LineProgress::NotStarted, false),
             Some(at)
-                if at <= since.max(on_since.unwrap_or(u64::MAX))
+                if (before_followed || at <= since.max(on_since.unwrap_or(u64::MAX)))
                     && !walked_since(playbook, line, since, answers, route)
                     // A check that runs already may still answer.
-                    && (at <= since
+                    && (before_followed
+                        || at <= since
                         || !self
                             .tracker_runtime
                             .step_task_is_checked(&start.routine_id, task_id)) =>
@@ -510,4 +513,4 @@ fn walked_since(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

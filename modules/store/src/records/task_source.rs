@@ -106,6 +106,9 @@ impl Store {
         self.state
             .unmatched_change_pull_requests
             .retain(|record| record.source_id != source_id);
+        self.state
+            .direct_merge_starts
+            .retain(|start| start.source_id != source_id);
         self.commit_or_restore(previous)?;
         Ok(deleted)
     }

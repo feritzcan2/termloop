@@ -497,6 +497,9 @@ impl Store {
             .pull_request_carrier_decisions
             .retain(|decision| decision.task_id != task_id);
         self.state
+            .direct_merge_absences
+            .retain(|absence| absence.task_id != task_id);
+        self.state
             .pull_request_verdict_publications
             .retain(|publication| publication.task_id != task_id);
         self.state
@@ -649,6 +652,9 @@ impl Store {
         self.state
             .pull_request_carrier_decisions
             .retain(|decision| decision.task_id != task_id);
+        self.state
+            .direct_merge_absences
+            .retain(|absence| absence.task_id != task_id);
         self.state
             .pull_request_verdict_publications
             .retain(|publication| publication.task_id != task_id);

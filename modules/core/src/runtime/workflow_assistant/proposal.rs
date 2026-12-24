@@ -404,6 +404,7 @@ impl CoreRuntime {
                 Some(
                     PlaybookChangePath::ReleasePullRequest
                         | PlaybookChangePath::PullRequestPerChange
+                        | PlaybookChangePath::DirectMerge
                 )
             )
             && tracked < 2

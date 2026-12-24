@@ -319,7 +319,11 @@ impl CommitSource<'_> {
                     compared_base,
                 })
             }
-            EvaluationCommit::Landed { branch, commit } => {
+            EvaluationCommit::Landed {
+                branch,
+                commit,
+                change,
+            } => {
                 let fetch = PrivateFetch::branch(branch, target.clone()).map_err(failure)?;
                 let landed = self.available(commit.as_deref(), Some(fetch), &target)?;
                 // A branch tip says nothing about where the change begins.
@@ -328,6 +332,14 @@ impl CommitSource<'_> {
                         .first_parent(self.repository, &landed)
                         .ok()
                         .flatten()
+                });
+                // Nor does a branch head whose last step was not the change.
+                let base = base.filter(|base| {
+                    change.as_deref().is_none_or(|change| {
+                        self.runner
+                            .commit_contains(self.repository, base.as_hex(), change)
+                            .is_ok_and(|contained| contained == Some(false))
+                    })
                 });
                 Ok(Resolved {
                     commit: landed,

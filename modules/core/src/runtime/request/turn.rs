@@ -266,6 +266,7 @@ impl CoreRuntime {
                         commit: EvaluationCommit::Landed {
                             branch: branch.clone(),
                             commit: None,
+                            change: None,
                         },
                         tracked_branches: vec![branch.clone()],
                         merged_as: None,

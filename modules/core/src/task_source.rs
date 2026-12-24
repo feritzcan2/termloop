@@ -17,6 +17,7 @@ mod change_path_watch;
 mod change_pull_requests;
 pub(crate) mod developer_contacts;
 pub(crate) mod developers;
+mod direct_merge_landing;
 mod observer;
 mod projection;
 mod proposal;

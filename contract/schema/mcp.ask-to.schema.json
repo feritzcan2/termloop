@@ -3328,7 +3328,7 @@
                   "anyOf": [
                     {
                       "type": "string",
-                      "enum": ["singleBranch", "releasePullRequest", "pullRequestPerChange"]
+                      "enum": ["singleBranch", "releasePullRequest", "pullRequestPerChange", "directMerge"]
                     },
                     { "type": "null" }
                   ]

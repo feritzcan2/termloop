@@ -1003,8 +1003,9 @@ fn a_release_pull_request_lists_the_changes_its_head_contains() {
         task_id: task.into(),
         branch: branch.into(),
         commit_oid: commit.into(),
-        pull_request_number: 1,
+        pull_request_number: Some(1),
         landed_at_epoch_ms: 1,
+        before_followed: false,
     };
     let followed = |task: &str, landings| FollowedTaskChange {
         task_id: task.into(),
