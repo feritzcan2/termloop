@@ -44,6 +44,8 @@ describe("the runs of a list", () => {
 });
 
 describe("one run", () => {
+  const page = (detail: AgentRunGetResult) => renderToStaticMarkup(createElement(RunDetail, { run: runDetailView(detail, SNAPSHOT, NOW) }));
+
   it("keeps the name it had, and says what is gone instead of guessing", () => {
     const old = runView(run({ teamAgentId: "gone", agentName: "Night Watch", taskId: "gone", title: "An old change" }), SNAPSHOT, NOW);
     expect(old).toMatchObject({ agentName: "Night Watch", agentId: null, taskId: null, title: "An old change" });
@@ -52,10 +54,21 @@ describe("one run", () => {
   });
 
   it("has words for every outcome", () => {
-    const outcomes: AgentRunOutcome[] = ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed"];
+    const outcomes: AgentRunOutcome[] = ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed", "asked", "replied", "defined"];
     const labels = outcomes.map((outcome) => runView(run({ outcome }), SNAPSHOT, NOW).label);
     expect(new Set(labels).size).toBe(outcomes.length);
     expect(runView(run({ outcome: "beamedUp" as never }), SNAPSHOT, NOW).label).toBe("beamedUp");
+  });
+
+  it("names a turn of a request by its channel, and leads to the request", () => {
+    const turn = run({ kind: "request", result: "failed", outcome: "failed", requestFailure: "noAnswer", requestId: "req/1", channelName: "product", title: "Refund part of a payment" });
+    expect(runView(turn, SNAPSHOT, NOW)).toMatchObject({ at: "Slack #product", label: "No answer", tone: "blocked", href: "#/projects/proj-payments/requests/req%2F1" });
+    expect(runView({ ...turn, requestFailure: "beamedUp" as never }, SNAPSHOT, NOW).label).toBe("Did not finish");
+    expect(runView(run({ kind: "request", outcome: "defined" }), SNAPSHOT, NOW)).toMatchObject({ label: "Wrote a definition", title: "Untitled request" });
+    const html = page({ run: turn, conversation: "startedOver" });
+    expect(html).toContain('href="#/projects/proj-payments/requests/req%2F1"');
+    expect(html).toContain("The agent ended without an answer.");
+    expect(html).toContain("read the whole thread again");
   });
 
   it("counts a running one up to now", () => {
@@ -63,8 +76,6 @@ describe("one run", () => {
     expect(runView(running, SNAPSHOT, NOW)).toMatchObject({ over: false, duration: "3m 10s" });
     expect([formatDuration(0, 42_900), formatDuration(0, 180_000), formatDuration(0, 3_900_000), formatDuration(9, 0)]).toEqual(["42s", "3m", "1h 5m", "0s"]);
   });
-
-  const page = (detail: AgentRunGetResult) => renderToStaticMarkup(createElement(RunDetail, { run: runDetailView(detail, SNAPSHOT, NOW) }));
 
   it("leaves out what was not recorded", () => {
     const html = page({ run: run({ title: "An old change" }) });

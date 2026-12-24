@@ -173,7 +173,7 @@ mod provisioning;
 mod recovery;
 mod relocation;
 mod repair;
-mod request;
+pub(crate) mod request;
 mod run_configuration;
 mod session;
 mod session_admission;

@@ -6,6 +6,7 @@ import { formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText, httpsUrl } from "../model/untrusted.js";
 import { workFailureLabel, workWaitLabel } from "../model/work-model.js";
 import type { Request, RequestChangeResult, RequestDefinition, RequestMessage } from "../state/requests.js";
+import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { Glyph, StatusIcon } from "./icons.js";
@@ -107,7 +108,8 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
           {thread ? <div><dt>Thread</dt><dd><a href={thread} target="_blank" rel="noopener noreferrer nofollow">Open in Slack</a></dd></div> : null}
           <div><dt>Agent</dt><dd><a href={routeHref({ view: "teamAgent", agentId: request.teamAgentId })}>{cleanLine(request.teamAgentName, 100) || "Unnamed agent"}</a></dd></div>
           {request.build ? <div><dt>Builder</dt><dd>{builderName(request.build)}</dd></div> : null}
-          {run ? <div><dt>Work</dt><dd><a href={run}>See its run</a></dd></div> : null}
+          {run ? <div><dt>Build run</dt><dd><a href={run}>See the run</a></dd></div> : null}
+          <div><dt>Agent runs</dt><dd><a href={routeHref(runsRoute(request.projectId))}>See the Project's runs</a></dd></div>
           <div><dt>Asked</dt><dd>{formatTimestamp(request.createdAtEpochMs)}</dd></div>
           <div><dt>Last activity</dt><dd>{formatTimestamp(request.updatedAtEpochMs)}</dd></div>
         </dl>

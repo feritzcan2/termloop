@@ -81,6 +81,7 @@ export function RunDetail(props: { run: RunDetailView; actions?: ReactNode }) {
           <Fact label="Project">{run.projectName}</Fact>
           <Fact label="Change">{run.taskId ? change(run.taskId, run.title) : ""}</Fact>
           <Fact label="Asked by">{run.askedByTaskId ? change(run.askedByTaskId, "See the change") : ""}</Fact>
+          <Fact label="Request">{run.requestId ? <a href={run.href}>{run.at || "See it"}</a> : ""}</Fact>
           <Fact label="Pull request">{run.pullRequest ? <Reference value={{ label: run.pullRequest, url: run.pullRequestUrl }} /> : ""}</Fact>
           <Fact label="Step">{run.stepTitle}</Fact>
           <Fact label="Action">{run.actionName}</Fact>

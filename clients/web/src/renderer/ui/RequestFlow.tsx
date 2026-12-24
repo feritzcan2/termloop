@@ -53,37 +53,44 @@ export function RequestLine(props: RequestFlowRead & Readonly<{ proposed: Propos
         <h3 id={id}><Mark mark="slack" /><span>{flow.channels.map((channel) => channelLabel(channel.channelName)).join(", ") || "Slack"}</span></h3>
         <p>{flow.channels.length ? "Starts when the bot is mentioned" : "No channel is linked any more"}</p>
       </div>
-      <ol className="line-steps" aria-label="Steps of a request">
-        <Step {...card("define")} title="Define"><p className="line-who"><Face kind="named" name={agent} /><span>{agent}</span></p></Step>
-        <Step {...card("approve")} title="Approve">{approverLines(flow).map((line, index) => <p key={index} className="line-who"><Face kind="person" name="" /><span>{line.channels ? `${line.channels}: ` : ""}{line.who}</span></p>)}</Step>
-        {builder ? <Step {...card("build")} title="Build" word="yes" mark={proposed?.mark} after={proposed?.mark === "removed" ? null : <p className="line-on">Its pull request goes on below</p>}>
-          <p className="line-who"><Face kind="named" name={builder} /><span>{builder}{branch ? `, from ${branch}` : ""}</span></p>
-          {!proposed && !flow.build ? <p>Turned off for new requests</p> : null}
-        </Step> : null}
-      </ol>
+      <div className="line-scroll">
+        <Step {...card("define")} title="Define" who={<p className="line-who"><Face kind="named" name={agent} /><span>{agent}</span></p>}>
+          <Step {...card("approve")} title="Approve" who={approverLines(flow).map((line, index) => <p key={index} className="line-who"><Face kind="person" name="" /><span>{line.channels ? `${line.channels}: ` : ""}{line.who}</span></p>)}>
+            {builder ? <Step {...card("build")} title="Build" word="yes" mark={proposed?.mark} after={proposed?.mark === "removed" ? null : <p className="line-on">Its pull request goes on below</p>} who={<>
+              <p className="line-who"><Face kind="named" name={builder} /><span>{builder}{branch ? `, from ${branch}` : ""}</span></p>
+              {!proposed && !flow.build ? <p>Turned off for new requests</p> : null}
+            </>} /> : null}
+          </Step>
+        </Step>
+      </div>
     </section>
   </>;
 }
 
-function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; children: React.ReactNode }>) {
+/** One step, and nested in it what follows, as the tree of a line is. */
+function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; who: React.ReactNode; /** The step after it. */ children?: React.ReactNode }>) {
   const { counts, mark } = props;
   const id = useId();
   const link = ({ part, count }: StepCount, text: React.ReactNode, tone?: string) => <a className={tone ? `says-${tone}` : undefined} href={routeHref({ view: "requests", projectId: props.projectId, only: part })} aria-label={`${count} ${PARTS[part].word}: ${PARTS[part].label}`}>{text}</a>;
   const failed = counts.find(({ part }) => PARTS[part].tone === "error");
   const others = counts.filter((value) => value !== failed);
-  return <li className="line-cell">
-    <div className="line-way"><span className="line-arrow">{props.word ? <span>{props.word}</span> : null}</span></div>
-    <div className="line-main">
-      <article className={`line-card plain${mark ? ` is-${mark}` : ""}${failed ? " asks" : ""}`} aria-labelledby={id}>
-        {mark ? <MarkWord mark={mark} /> : null}
-        <h4 id={id}>{props.title}</h4>
-        {props.children}
-        {counts.length ? <div className="line-answer">
-          {others.length ? <ul className="line-counts">{others.map((value) => <li key={value.part}>{link(value, <><strong>{value.count}</strong> {PARTS[value.part].word}</>, PARTS[value.part].tone)}</li>)}</ul> : null}
-          {failed ? <p className="line-error"><StatusIcon tone="error" /><span>{link(failed, `${failed.count} failed`)}</span></p> : null}
-        </div> : null}
-      </article>
-      {props.after}
-    </div>
-  </li>;
+  return <ul className="line-ways" role="list"><li className="line-way">
+    {props.word ? <span className="line-word">{props.word}</span> : null}
+    <ul className="line-leads" role="list"><li className="line-lead">
+      <span className="line-tip" aria-hidden="true" />
+      <div className="line-main">
+        <article className={`line-card plain${mark ? ` is-${mark}` : ""}${failed ? " asks" : ""}`} aria-labelledby={id}>
+          {mark ? <MarkWord mark={mark} /> : null}
+          <h4 id={id}>{props.title}</h4>
+          {props.who}
+          {counts.length ? <div className="line-answer">
+            {others.length ? <ul className="line-counts">{others.map((value) => <li key={value.part}>{link(value, <><strong>{value.count}</strong> {PARTS[value.part].word}</>, PARTS[value.part].tone)}</li>)}</ul> : null}
+            {failed ? <p className="line-error"><StatusIcon tone="error" /><span>{link(failed, `${failed.count} failed`)}</span></p> : null}
+          </div> : null}
+        </article>
+        {props.after}
+      </div>
+      {props.children}
+    </li></ul>
+  </li></ul>;
 }

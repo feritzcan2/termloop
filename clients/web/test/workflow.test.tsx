@@ -7,7 +7,7 @@ import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
 import type { WorkflowPort } from "../src/renderer/state/workflow.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { fixtureActProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { fixtureActProposal, fixtureCommentProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
 import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
@@ -55,10 +55,12 @@ const said = (value: Element | null | undefined) => value?.textContent ?? "";
 /** A line's event, and with it what a change has to do to get there. */
 const event = (at: number) => lines()[at]!.querySelector<HTMLElement>(".line-event")!;
 const start = () => event(0).querySelector("button")!;
-/** The way down from a step: its arrows, cards and where it ends. */
-const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-exits > *")].map(said);
-/** The steps of a line, each with the word on the arrow to it. */
-const along = (at: number) => [...lines()[at]!.querySelectorAll(".line-cell")].map((cell) => [said(cell.querySelector(".line-arrow")), said(cell.querySelector("h4"))]);
+/** What follows a step or a line's start: each answer, and in it what starts
+    together with all that is behind it. */
+type Drawn = readonly [word: string, ...leads: (readonly [name: string, ...Drawn[]])[]];
+const drawn = (of: Element | null | undefined): Drawn[] => [...of?.querySelectorAll(":scope > .line-ways > .line-way") ?? []].map((way): Drawn => [said(way.querySelector(":scope > .line-word")), ...[...way.querySelectorAll(":scope > .line-leads > .line-lead")].map((lead) => [said(lead.querySelector(":scope > .line-main > article h4, :scope > .line-main > p")), ...drawn(lead)] as const)]);
+const line = (at: number) => drawn(lines()[at]!.querySelector(".line-scroll"));
+const beside = (at: number) => cards()[at]!.closest(".line-lead")!;
 const answers = () => cards().map((card) => [...card.querySelectorAll(".line-counts li")].map(said).join(", "));
 /** What stands beside the lines, if anything. */
 const side = () => host.querySelector<HTMLElement>(".workflow-side");
@@ -85,22 +87,26 @@ describe("the lines", () => {
     expect(told[0]).toContain("If yes: Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
     expect(told[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
     expect(told[2]).toContain("If yes: Done. If no: PR review.");
-    expect(beside(0)).toEqual(["no", "Fix itCode FixerElse it stops", "", "Comment on the pull requestTermLoop1 posted"]);
-    // A no that leads nowhere is drawn too, and says so.
-    expect(beside(1)).toEqual(["no", "Nothing is done"]);
-    expect(beside(2)).toEqual(["no", "Back to PR review"]);
-    // What a yes sets off forks to the next step and what is done beside it.
-    expect(along(0).map(([word]) => word)).toEqual(["", "yes", "yes"]);
-    const fork = [...lines()[0]!.querySelectorAll(".line-cell")][2]!;
-    expect([...fork.querySelectorAll(":scope > * h4")].map(said)).toEqual(["Shipped to TestFlight", "Comment on the pull request", "Tell Dana in Chat"]);
-    expect(fork.querySelectorAll(".line-way.fork")).toHaveLength(2);
-    expect([...host.querySelectorAll(".line-steps > .line-cell > .line-act .line-act-state")].map(said)).toEqual(["1 technical error", "1 technical error, 1 done"]);
+    // A yes goes on beside what else it sets off; a no is below all of that.
+    expect(line(0)).toEqual([["", ["PR review",
+      ["yes", ["Merged to main",
+        ["yes", ["Shipped to TestFlight", ["no", ["Back to PR review"]]], ["Comment on the pull request"], ["Tell Dana in Chat"]],
+      ]],
+      // Its fixer comes first; the rest only once that did not help.
+      ["no", ["Fix it", ["no", ["Comment on the pull request"]]]],
+    ]]]);
+    expect(said(beside(0).querySelector(".line-exit"))).toBe("Back to PR review");
+    expect(said(beside(0).querySelector(":scope > .line-ways > .line-way:last-child .line-act"))).toBe("Fix itCode FixerElse it stops");
+    // A no that leads nowhere has no branch, only a stub that says so.
+    expect(said(beside(1).querySelector(":scope > .line-main > .line-nothing"))).toBe("no Nothing is done");
+    expect(host.querySelectorAll(".line-nothing")).toHaveLength(1);
+    expect([...beside(1).querySelectorAll(".line-act .line-act-state")].map(said)).toEqual(["1 technical error", "1 technical error, 1 done"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
 
   it("points at the step a no goes to, and goes there on a click", async () => {
     await show({ project: MOBILE });
-    const way = cards()[2]!.parentElement!.querySelector<HTMLElement>(".line-exit button")!;
+    const way = beside(2).querySelector<HTMLElement>(".line-exit button")!;
     await act(async () => way.focus());
     expect(cards().map((card) => card.classList.contains("pointed"))).toEqual([true, false, false]);
     await press(way);
@@ -163,13 +169,14 @@ describe("the lines", () => {
   it("draws what an agent does as a card in the line, without a question of its own", async () => {
     await show({ project: project("proj-checkout") });
     expect(cards()).toHaveLength(1);
-    expect(said(lines()[1]!.querySelector(".line-cell > .line-act"))).toContain("Tell Dana in ChatDefault agent");
+    expect(line(1)).toEqual([["", ["Tell Dana in Chat"]]]);
+    expect(said(lines()[1]!.querySelector(".line-act"))).toContain("Tell Dana in ChatDefault agent");
     expect(host.querySelector(".line-act .line-counts")).toBeNull();
     await openEvent(1);
     // Everything the drawing does not say.
     for (const text of ["TermLoop looks every 10 minutes", "Find Dana Kaya in Chat", "Chat: find_person, send_message", "It waits and is asked again"]) expect(side()!.textContent).toContain(text);
     expect(said(event(2))).toContain("in a second PR");
-    expect(said(event(2).querySelector(".line-exits"))).toBe("noIf it differs from the first pull request, waits for you");
+    expect(line(2)[1]).toEqual(["no", ["If it differs from the first pull request, waits for you"]]);
     await openEvent(2);
     for (const text of ["otherwise an agent compares the two. This check is built in.", "Work is missingIt waits for you.", "The agent cannot tellIt waits for you."]) expect(side()!.textContent).toContain(text);
   });
@@ -339,13 +346,27 @@ describe("a proposal", () => {
     expect(cards().map((card) => said(card.querySelector(".mark-word")))).toEqual(["", "+Added", "", "", ""]);
     expect(cards()[1]!.className).toContain("is-added");
     // What is new as a whole is not called changed in part.
-    expect(beside(1)).toEqual(["no", "Write missing testsTest WriterThen it is asked again"]);
+    expect(drawn(beside(1)).at(-1)).toEqual(["no", ["Write missing tests"]]);
+    expect(said(beside(1).querySelector(":scope > .line-ways > .line-way:last-child"))).toBe("noWrite missing testsTest WriterThen it is asked again");
     expect(button("Add a step")).toBeUndefined();
     // Everything it would change is open without a click.
     expect(side()!.getAttribute("aria-label")).toBe("All changes");
     await press(button("Current"));
     expect(cards()).toHaveLength(4);
     expect(host.querySelector(".lines .mark-word")).toBeNull();
+  });
+
+  it("forks to everything one answer sets off, with the added and the removed beside each other", async () => {
+    const ledger = project("proj-ledger");
+    const no = (...leads: string[]) => ["no", ...leads.map((name) => [name])];
+    await show({ project: ledger, port: talk(fixtureCommentProposal(ledger.playbook!)) });
+    expect(line(1)).toEqual([["", ["Deployed to dev?",
+      ["yes", ["Real usage without errors?", ["yes", ["Open a PR to master"]], no("Open a fix PR", "Comment on the pull request", "Message the developer")]],
+      no("Open a fix PR", "Message the developer"),
+    ]]]);
+    expect([...lines()[1]!.querySelectorAll(".mark-word")].map((mark) => mark.textContent)).toEqual(["+Added", "−Removed"]);
+    // With the keyboard, the whole yes comes before the no.
+    expect([...lines()[1]!.querySelectorAll("h4 button")].map(said).slice(0, 3)).toEqual(["Deployed to dev?", "Real usage without errors?", "Open a PR to master"]);
   });
 
   it("marks an action it adds or removes on the action, not on its step", async () => {

@@ -86,27 +86,32 @@ impl CoreRuntime {
         {
             conversation.reference = reported;
         }
+        let message = RequestMessage {
+            id: termloop_platform::generate_opaque_id(),
+            author: RequestAuthor::Agent {
+                name: self
+                    .product_owner()
+                    .map_or_else(|| "Product Owner".to_owned(), |(agent, _)| agent.name),
+            },
+            text: checked.text,
+            before_the_request: false,
+            questions: checked.questions,
+            definition_id: checked
+                .definition
+                .as_ref()
+                .map(|definition| definition.id.clone()),
+            sent_at_epoch_ms: now,
+            delivery: Some(RequestDelivery::Waiting),
+            started_over: agent.started_over,
+            message_key: None,
+        };
+        let mut turn = self.current_request_turn(&request);
+        if let Some(turn) = &mut turn {
+            turn.answered(&message);
+        }
         request.take_answer(
             RequestAnswer {
-                message: RequestMessage {
-                    id: termloop_platform::generate_opaque_id(),
-                    author: RequestAuthor::Agent {
-                        name: self
-                            .product_owner()
-                            .map_or_else(|| "Product Owner".to_owned(), |(agent, _)| agent.name),
-                    },
-                    text: checked.text,
-                    before_the_request: false,
-                    questions: checked.questions,
-                    definition_id: checked
-                        .definition
-                        .as_ref()
-                        .map(|definition| definition.id.clone()),
-                    sent_at_epoch_ms: now,
-                    delivery: Some(RequestDelivery::Waiting),
-                    started_over: agent.started_over,
-                    message_key: None,
-                },
+                message,
                 definition: checked.definition,
                 given: agent.given,
                 conversation,
@@ -114,7 +119,10 @@ impl CoreRuntime {
             termloop_platform::generate_opaque_id(),
             termloop_platform::generate_opaque_id(),
         );
-        self.keep_request(request)?;
+        if let Some(turn) = &mut turn {
+            turn.title.clone_from(&request.title);
+        }
+        self.keep_request_after_turn(request, turn)?;
         if let Some(run) = self.requests.runs.get_mut(&turn_id) {
             run.phase = Phase::Leaving {
                 until_epoch_ms: now.saturating_add(LEAVING_BOUND_MS),

@@ -104,7 +104,7 @@ describe("the pages", () => {
     await pass(300);
   };
   const texts = (selector: string) => [...host.querySelectorAll(selector)].map((value) => value.textContent);
-  const cards = () => texts("section.line:has([aria-label='Steps of a request']) .line-card h4");
+  const cards = () => texts(".lines-section + section.line .line-card.plain h4");
 
   it("show requests over the lines, each number a link to what it counts", async () => {
     for (const admin of [true, false]) {
