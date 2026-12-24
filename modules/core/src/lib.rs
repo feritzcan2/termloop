@@ -87,6 +87,7 @@ pub use runtime::playbook_fixer::{
 };
 pub use runtime::server_activity::ServerActivity;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
+pub use runtime::work_folders::ProjectWorkFolders;
 pub use runtime::workflow_assistant::WorkflowAssistantEffects;
 pub use server_health::{ServerHealth, ServerHealthSpan};
 pub use session_launch::archive::SessionArchiveRetirementPlan;

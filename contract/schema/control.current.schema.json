@@ -4613,7 +4613,40 @@
         "points": { "description": "Oldest first. Each stands for a few minutes with the worst value of each measure in them, and none spans a restart.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/serverHealthPointDto" } },
         "restartsAtEpochMs": { "description": "When the server started again within the span, oldest first.", "type": "array", "maxItems": 100, "items": { "type": "integer", "minimum": 0, "x-rust-type": "u64" } },
         "measures": { "description": "Empty until the first sample.", "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/serverHealthMeasureDto" } },
-        "leftBehind": { "$ref": "#/$defs/serverHealthLeftBehindDto" }
+        "leftBehind": { "$ref": "#/$defs/serverHealthLeftBehindDto" },
+        "workFolders": { "description": "One for each Project, as they are now.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/serverHealthWorkFoldersDto" } }
+      }
+    },
+    "serverHealthWorkFoldersDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthWorkFoldersDto",
+      "description": "The places a Project's runs work in, and its clone on this server. Sizes are measured every few minutes and absent while not known.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "placeCount", "busy", "waitingCount", "everUsed"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "placeCount": { "description": "How many runs can have a place at once.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "busy": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/serverHealthBusyPlaceDto" } },
+        "waitingCount": { "description": "Runs that wait for a place. One may wait beside a free place when the server runs as many containers as it can.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "everUsed": { "description": "False while the Project has no folder for its places.", "type": "boolean" },
+        "placesBytes": { "description": "The size of all its places together.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "repositoryBytes": { "description": "The size of the clone this server made for the Project. Projects in one clone share it.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "serverHealthBusyPlaceDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthBusyPlaceDto",
+      "description": "A place that is in use, or whose container is still being removed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sinceEpochMs"],
+      "properties": {
+        "sinceEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "title": { "description": "The title of the change or work. Untrusted.", "type": "string", "maxLength": 400 },
+        "step": { "description": "The title of the step the run works at. Untrusted.", "type": "string", "maxLength": 400 },
+        "run": { "description": "Absent while its agent has not started.", "$ref": "#/$defs/serverHealthRunDto" },
+        "cacheWarmUp": { "description": "It fills the Project's dependency cache and belongs to no run.", "type": "boolean" }
       }
     },
     "serverHealthPointDto": {

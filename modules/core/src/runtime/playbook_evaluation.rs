@@ -150,15 +150,8 @@ impl CoreRuntime {
             .playbook_evaluation
             .waiting
             .iter()
-            .filter(|((routine, task_id), wait)| {
-                routine == routine_id
-                    && !self.step_task_is_checked(routine_id, task_id)
-                    && self.askable_step_assignment(routine_id, task_id).is_some()
-                    && self
-                        .store
-                        .tracker_configurations()
-                        .iter()
-                        .any(|r| r.id == routine_id && r.generation == wait.routine_generation)
+            .filter(|((routine, _), wait)| {
+                routine == routine_id && self.waiting_evaluation_project(routine, wait).is_some()
             })
             .map(|(_, wait)| wait)
             .collect::<Vec<_>>();
@@ -170,6 +163,33 @@ impl CoreRuntime {
             })
         }));
         projections
+    }
+
+    /// The Project of a deferred check, unless it is over: checked by now, or
+    /// its step or Task moved on.
+    fn waiting_evaluation_project(
+        &self,
+        routine_id: &str,
+        wait: &PlaybookEvaluationWait,
+    ) -> Option<&str> {
+        if self.step_task_is_checked(routine_id, &wait.task_id) {
+            return None;
+        }
+        self.askable_step_assignment(routine_id, &wait.task_id)?;
+        self.store
+            .tracker_configurations()
+            .iter()
+            .find(|r| r.id == routine_id && r.generation == wait.routine_generation)
+            .map(|r| r.project_id.as_str())
+    }
+
+    /// The Project of each check that waits for `reason`.
+    pub(crate) fn evaluations_waiting_for(&self, reason: &str) -> impl Iterator<Item = &str> {
+        self.playbook_evaluation
+            .waiting
+            .iter()
+            .filter(move |(_, wait)| wait.reason == reason)
+            .filter_map(|((routine_id, _), wait)| self.waiting_evaluation_project(routine_id, wait))
     }
 
     fn running_evaluation_projection(

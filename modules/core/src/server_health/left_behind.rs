@@ -21,8 +21,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use termloop_platform::RunningProcess;
 
+use super::folders_in;
+use super::work_folders::clones_in;
 use crate::EVALUATION_WORKSPACES_PER_PROJECT;
-use crate::project::MANAGED_REPOSITORIES_DIRECTORY;
 use crate::runtime::playbook_evaluation::run_container::remaining::RunPart;
 use crate::runtime::playbook_evaluation::workspace_worktree::{
     EVALUATION_WORKTREES_DIRECTORY, slot_name,
@@ -478,24 +479,13 @@ pub(super) fn unneeded_checkouts(state_directory: &Path, activity: &ServerActivi
         }
     }
 
-    let clones = state_directory.join(MANAGED_REPOSITORIES_DIRECTORY);
-    for owner in folders_in(&clones) {
-        for name in folders_in(&clones.join(&owner)) {
-            let clone = clones.join(&owner).join(&name);
-            // The Project has the folder as the system spells it.
-            let Ok(spelled) = termloop_platform::canonical_existing_directory_path(&clone) else {
-                continue;
-            };
-            if !activity
-                .projects
-                .iter()
-                .any(|(_, folder)| folder.starts_with(&spelled) || folder.starts_with(&clone))
-            {
-                add(
-                    format!("{MANAGED_REPOSITORIES_DIRECTORY}/{owner}/{name}"),
-                    None,
-                );
-            }
+    for clone in clones_in(state_directory) {
+        if !activity
+            .projects
+            .iter()
+            .any(|(_, folder)| clone.holds(folder))
+        {
+            add(clone.name, None);
         }
     }
 
@@ -518,20 +508,6 @@ pub(super) fn unneeded_checkouts(state_directory: &Path, activity: &ServerActivi
         }
     }
     found
-}
-
-/// Real folders only, and none that is hidden: those are work in progress.
-fn folders_in(directory: &Path) -> Vec<String> {
-    let mut folders = std::fs::read_dir(directory)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| !name.starts_with('.'))
-        .collect::<Vec<_>>();
-    folders.sort_unstable();
-    folders
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-import type { ServerHealthGetResult, ServerHealthMeasureDto, ServerHealthPointDto } from "@termloop/contract/current";
+import type { ServerHealthGetResult, ServerHealthMeasureDto, ServerHealthPointDto, ServerHealthWorkFoldersDto } from "@termloop/contract/current";
 import type { HealthPort, HealthSpan } from "../../state/health.js";
 
 /** What the fixture's server is like, chosen with `?health=`:
@@ -75,7 +75,32 @@ export function fixtureHealth(kind: FixtureHealth, span: HealthSpan, now: number
       notChecked: kind === "new" ? ["containers"] : [],
       checkedAtEpochMs: now - 3 * MINUTE,
     },
+    workFolders: fixtureWorkFolders(kind, now),
   };
+}
+
+function fixtureWorkFolders(kind: FixtureHealth, now: number): ServerHealthWorkFoldersDto[] {
+  const unused = (projectId: string, repositoryBytes?: number): ServerHealthWorkFoldersDto => ({
+    projectId, placeCount: 2, busy: [], waitingCount: 0, everUsed: false, ...(repositoryBytes && kind !== "new" ? { repositoryBytes } : {}),
+  });
+  const others = ["proj-infra", "proj-billing", "proj-checkout", "proj-orders", "proj-search", "proj-notify", "proj-mailer"].map((id) => unused(id));
+  if (kind === "new") return ["proj-payments", "proj-mobile", "proj-storefront", "proj-catalog"].map((id) => unused(id)).concat(others);
+  return [
+    {
+      projectId: "proj-payments", placeCount: 2, waitingCount: 3, everUsed: true, placesBytes: 2_140 * MB, repositoryBytes: 486 * MB,
+      busy: [
+        { sinceEpochMs: now - 4 * MINUTE, step: "PR review", title: "Retry webhook delivery with jitter", run: { kind: "check", id: "run-01" } },
+        { sinceEpochMs: now - 40_000, cacheWarmUp: true },
+      ],
+    },
+    {
+      projectId: "proj-mobile", placeCount: 2, waitingCount: 0, everUsed: true, placesBytes: 3.6 * GB, repositoryBytes: 1.2 * GB,
+      busy: [{ sinceEpochMs: now - 11 * MINUTE, step: "PR review", title: "Deep-link push notifications to the order screen", run: { kind: "fix", id: "run-02" } }],
+    },
+    { projectId: "proj-storefront", placeCount: 2, waitingCount: 0, everUsed: true, busy: [], placesBytes: 912 * MB, repositoryBytes: 240 * MB },
+    unused("proj-catalog", 88 * MB),
+    ...others,
+  ];
 }
 
 export function fixtureHealthPort(kind: FixtureHealth, now: () => number): HealthPort {

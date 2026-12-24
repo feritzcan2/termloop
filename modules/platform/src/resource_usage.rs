@@ -63,21 +63,26 @@ pub fn boot_identity() -> String {
     host::boot_identity()
 }
 
-/// The disk space of everything below `directory`. Links are not followed, a
-/// file with several names counts once, and other disks mounted below it do
-/// not count. `None` when it is more than `entries_max` or not done before
-/// `deadline`: half a size would look like a small one.
+/// The disk space of everything below `directory`, and what each of `parts` has
+/// of it: folders below it with the same spelling, `None` for one not found.
+/// Links are not followed, a file with several names counts once, and other
+/// disks mounted below it do not count. `None` when it is more than
+/// `entries_max` or not done before `deadline`: half a size would look like a
+/// small one.
 pub fn directory_disk_usage(
     directory: &Path,
+    parts: &[PathBuf],
     entries_max: usize,
     deadline: Instant,
-) -> Option<u64> {
+) -> Option<(u64, Vec<Option<u64>>)> {
     let root = host::disk_entry(&directory.symlink_metadata().ok()?)?;
-    let mut waiting: Vec<PathBuf> = vec![directory.to_owned()];
+    // Each folder with the parts it is in.
+    let mut waiting = vec![(directory.to_owned(), Vec::<usize>::new())];
+    let mut part_bytes = vec![None; parts.len()];
     let mut linked = HashSet::new();
     let mut entries = 0_usize;
     let mut bytes = root.bytes;
-    while let Some(folder) = waiting.pop() {
+    while let Some((folder, within)) = waiting.pop() {
         // One that went away meanwhile, or that is closed to this user.
         let Ok(listed) = std::fs::read_dir(folder) else {
             continue;
@@ -95,15 +100,26 @@ pub fn directory_disk_usage(
             if found.device != root.device {
                 continue;
             }
+            let mut count = |part: usize| {
+                let bytes = part_bytes[part].get_or_insert(0_u64);
+                *bytes = bytes.saturating_add(found.bytes);
+            };
             if metadata.is_dir() {
-                waiting.push(entry.path());
+                let path = entry.path();
+                let mut counted = within.clone();
+                for part in (0..parts.len()).filter(|part| parts[*part] == path) {
+                    count(part);
+                    counted.push(part);
+                }
+                waiting.push((path, counted));
             } else if found.names > 1 && !linked.insert(found.file) {
                 continue;
             }
             bytes = bytes.saturating_add(found.bytes);
+            within.iter().copied().for_each(&mut count);
         }
     }
-    Some(bytes)
+    Some((bytes, part_bytes))
 }
 
 struct DiskEntry {
@@ -555,16 +571,33 @@ mod tests {
         std::fs::write(outside.join("large"), vec![1; 4_000_000]).unwrap();
         std::fs::write(inside.join("deep/file"), vec![1; 1_000_000]).unwrap();
         let later = || Instant::now() + Duration::from_secs(60);
-        let measured = directory_disk_usage(&inside, 100, later()).unwrap();
+        let measured = directory_disk_usage(&inside, &[], 100, later()).unwrap().0;
         assert!((1_000_000..1_200_000).contains(&measured), "{measured}");
 
         std::os::unix::fs::symlink(&outside, inside.join("link")).unwrap();
         std::fs::hard_link(inside.join("deep/file"), inside.join("again")).unwrap();
-        let linked = directory_disk_usage(&inside, 100, later()).unwrap();
+        let linked = directory_disk_usage(&inside, &[], 100, later()).unwrap().0;
         assert!(linked < measured + 100_000, "{linked}");
 
-        assert_eq!(directory_disk_usage(&inside, 2, later()), None);
-        assert_eq!(directory_disk_usage(&root.join("none"), 100, later()), None);
+        assert_eq!(directory_disk_usage(&inside, &[], 2, later()), None);
+        assert_eq!(
+            directory_disk_usage(&root.join("none"), &[], 100, later()),
+            None
+        );
+
+        let parts = [
+            inside.join("deep"),
+            outside.clone(),
+            root.join("none"),
+            outside,
+        ];
+        let (whole, sizes) = directory_disk_usage(&root, &parts, 100, later()).unwrap();
+        let large = sizes[1].unwrap();
+        assert!((4_000_000..4_200_000).contains(&large), "{large}");
+        assert_eq!(sizes[3], sizes[1]);
+        assert_eq!(sizes[2], None);
+        assert!(sizes[0].unwrap() < 1_200_000);
+        assert!(whole > 5_000_000);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

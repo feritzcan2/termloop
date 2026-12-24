@@ -453,6 +453,15 @@ impl CoreRuntime {
         }
     }
 
+    /// The Project of each request that waits for `reason`.
+    pub(crate) fn fixers_waiting_for(&self, reason: &str) -> impl Iterator<Item = &str> {
+        self.playbook_fixer
+            .requests
+            .values()
+            .filter(move |request| request.preparing.is_none() && request.waits_for(reason))
+            .map(|request| request.project_id.as_str())
+    }
+
     /// Tries matching requests again now.
     pub(crate) fn retry_waiting_fixers(&mut self, matches: impl Fn(&FixerRequest) -> bool) {
         for request in self.playbook_fixer.requests.values_mut() {

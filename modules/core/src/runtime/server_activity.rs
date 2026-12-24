@@ -208,7 +208,7 @@ impl CoreRuntime {
             .unwrap_or_default()
     }
 
-    fn title_of_task(&self, task_id: &str) -> Option<String> {
+    pub(crate) fn title_of_task(&self, task_id: &str) -> Option<String> {
         let mut tasks = self.store.tasks().iter();
         tasks
             .find(|task| task.id == task_id)
@@ -216,7 +216,7 @@ impl CoreRuntime {
     }
 }
 
-fn title(text: &str) -> String {
+pub(crate) fn title(text: &str) -> String {
     bounded_excerpt(text, TITLE_MAX_BYTES)
 }
 

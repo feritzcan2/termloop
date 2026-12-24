@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:5b7338123e1b9f8f9eee3e4a5c943736997382327e9f3808ac52294e560f6022";
+    "sha256:67087b152cf9fbf1aca0df44a86c30e6cfece0a4d7071b73a28f01bee421b8b7";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2315,6 +2315,41 @@ pub struct ServerHealthGetResult {
     pub measures: Vec<ServerHealthMeasureDto>,
     #[serde(rename = "leftBehind")]
     pub left_behind: ServerHealthLeftBehindDto,
+    #[serde(rename = "workFolders", skip_serializing_if = "Option::is_none")]
+    pub work_folders: Option<Vec<ServerHealthWorkFoldersDto>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthWorkFoldersDto {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "placeCount")]
+    pub place_count: u64,
+    pub busy: Vec<ServerHealthBusyPlaceDto>,
+    #[serde(rename = "waitingCount")]
+    pub waiting_count: u64,
+    #[serde(rename = "everUsed")]
+    pub ever_used: bool,
+    #[serde(rename = "placesBytes", skip_serializing_if = "Option::is_none")]
+    pub places_bytes: Option<u64>,
+    #[serde(rename = "repositoryBytes", skip_serializing_if = "Option::is_none")]
+    pub repository_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthBusyPlaceDto {
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<ServerHealthRunDto>,
+    #[serde(rename = "cacheWarmUp", skip_serializing_if = "Option::is_none")]
+    pub cache_warm_up: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -17978,6 +18013,14 @@ fn validate_server_health_get_result(value: &Value) -> bool {
         }) && object
             .get("leftBehind")
             .is_some_and(|field| validate_server_health_left_behind_dto(field))
+            && object.get("workFolders").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 500
+                        && items
+                            .iter()
+                            .all(|item| validate_server_health_work_folders_dto(item))
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "nowEpochMs",
@@ -17986,8 +18029,107 @@ fn validate_server_health_get_result(value: &Value) -> bool {
                     "restartsAtEpochMs",
                     "measures",
                     "leftBehind",
+                    "workFolders",
                 ]
                 .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_work_folders_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("placeCount").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("busy").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100
+                    && items
+                        .iter()
+                        .all(|item| validate_server_health_busy_place_dto(item))
+            })
+        }) && object.get("waitingCount").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .get("everUsed")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("placesBytes").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("repositoryBytes").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "placeCount",
+                    "busy",
+                    "waitingCount",
+                    "everUsed",
+                    "placesBytes",
+                    "repositoryBytes",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_busy_place_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("sinceEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("title").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 400)
+        }) && object.get("step").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 400)
+        }) && object
+            .get("run")
+            .is_none_or(|field| validate_server_health_run_dto(field))
+            && object
+                .get("cacheWarmUp")
+                .is_none_or(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                ["sinceEpochMs", "title", "step", "run", "cacheWarmUp"].contains(&key.as_str())
             })
     })
 }
