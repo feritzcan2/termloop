@@ -11,8 +11,8 @@ use tokio::time::{Duration, Instant};
 
 use super::AppState;
 use super::invalidation::{
-    CommitImpact, InvalidationRequest, commit_invalidation, queue_invalidation,
-    wake_tracker_runtime_after,
+    CommitImpact, InvalidationRequest, commit_invalidation, commit_tracker_wake,
+    queue_invalidation, wake_tracker_runtime_after,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,7 +163,7 @@ impl<T> TaskCreationOutcome<T> {
     ) -> Result<T, CoreError> {
         self.finish_with_dispatch(
             &state.invalidation_requests,
-            &state.tracker_runtime_wake,
+            commit_tracker_wake(state.product, &state.tracker_runtime_wake),
             observation_sequence,
             |actions| {
                 let state = state.clone();
@@ -176,7 +176,7 @@ impl<T> TaskCreationOutcome<T> {
     async fn finish_with_dispatch(
         self,
         sender: &mpsc::Sender<InvalidationRequest>,
-        tracker_wake: &tokio::sync::Notify,
+        tracker_wake: Option<&tokio::sync::Notify>,
         observation_sequence: u64,
         dispatch: impl FnOnce(Vec<TaskAutomationAction>),
     ) -> Result<T, CoreError> {
@@ -1228,7 +1228,7 @@ mod tests {
         let (sender, mut receiver) = mpsc::channel(1);
         let wake = tokio::sync::Notify::new();
         outcome
-            .finish_with_dispatch(&sender, &wake, applied.observation_sequence, |_| {})
+            .finish_with_dispatch(&sender, Some(&wake), applied.observation_sequence, |_| {})
             .await
             .unwrap();
         assert!(receiver.try_recv().is_ok());

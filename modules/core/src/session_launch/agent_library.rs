@@ -39,7 +39,7 @@ impl CoreRuntime {
             "custom.agent-profile.agent-{}",
             termloop_platform::generate_capability_token()
         );
-        let profile = personal_agent(&params, id, 1)?;
+        let profile = personal_agent(&params, id, 1, None)?;
         self.store
             .update_personal_agent(&self.write_authority, profile, revision(&params)?)
             .map_err(store_error)?;
@@ -48,19 +48,25 @@ impl CoreRuntime {
 
     pub(crate) fn update_agent_profile(&mut self, params: Value) -> Result<Value, CoreError> {
         let id = required_string(&params, "id")?;
-        let current = self
+        let saved = self
             .store
             .agent_library()
             .agents
             .iter()
-            .find(|profile| profile.id == id)
+            .find(|profile| profile.id == id);
+        let current = saved
             .map(|profile| profile.version)
             .or_else(|| termloop_invocation::agent_profile(&id).map(|profile| profile.version))
             .ok_or_else(|| CoreError::InvalidParams("id".into()))?;
         let version = current
             .checked_add(1)
             .ok_or_else(|| CoreError::InvalidParams("version".into()))?;
-        let profile = personal_agent(&params, id, version)?;
+        let profile = personal_agent(
+            &params,
+            id,
+            version,
+            saved.map(|profile| profile.name.as_str()),
+        )?;
         self.store
             .update_personal_agent(&self.write_authority, profile, revision(&params)?)
             .map_err(store_error)?;
@@ -122,11 +128,17 @@ fn revision(params: &Value) -> Result<u64, CoreError> {
         .ok_or_else(|| CoreError::InvalidParams("expectedRevision".into()))
 }
 
-fn personal_agent(params: &Value, id: String, version: u32) -> Result<PersonalAgent, CoreError> {
+/// `stored_name` is the name of the saved agent this one replaces.
+fn personal_agent(
+    params: &Value,
+    id: String,
+    version: u32,
+    stored_name: Option<&str>,
+) -> Result<PersonalAgent, CoreError> {
     let agent = PersonalAgent {
         id,
         version,
-        name: display_name(params)?,
+        name: crate::kept_or_display_name("name", &required_string(params, "name")?, stored_name)?,
         description: required_string(params, "description")?,
         category: required_string(params, "category")?,
         instructions: required_string(params, "instructions")?,
@@ -148,10 +160,4 @@ fn personal_agent(params: &Value, id: String, version: u32) -> Result<PersonalAg
     )
     .map_err(super::invocation_error)?;
     Ok(agent)
-}
-
-/// A personal agent's name: tabs and line breaks become a space, and other
-/// control, bidirectional, or invisible formatting characters are refused.
-fn display_name(params: &Value) -> Result<String, CoreError> {
-    crate::display_name("name", &required_string(params, "name")?)
 }

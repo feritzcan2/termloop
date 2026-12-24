@@ -381,6 +381,20 @@ pub fn display_name(field: &str, value: &str) -> Result<String, CoreError> {
         .map_err(|character| unsafe_display_character(field, character))
 }
 
+/// `display_name`, except that a name the state already holds stays as it is:
+/// one saved before the rule must not block saving something else beside it.
+/// `stored` is empty for something new.
+pub(crate) fn kept_or_display_name<'a>(
+    field: &str,
+    value: &str,
+    stored: impl IntoIterator<Item = &'a str>,
+) -> Result<String, CoreError> {
+    if stored.into_iter().any(|stored| stored == value) {
+        return Ok(value.to_owned());
+    }
+    display_name(field, value)
+}
+
 fn unsafe_display_character(field: &str, character: char) -> CoreError {
     CoreError::InvalidParams(format!(
         "{field} contains U+{:04X}, a control, bidirectional, or invisible formatting character; names must be plain text",

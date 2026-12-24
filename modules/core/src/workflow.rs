@@ -144,7 +144,7 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams("workflow draft".into()));
         }
         object.insert("expectedRevision".into(), json!(0));
-        let input = parse_workflow_input(params)?;
+        let input = parse_workflow_input(params, None)?;
         let candidate = WorkflowConfiguration {
             id: "draft".into(),
             project_id: "draft".into(),
@@ -218,7 +218,7 @@ impl CoreRuntime {
         if !self.project_exists(&project_id) {
             return Err(CoreError::NotFound);
         }
-        let input = parse_workflow_input(params)?;
+        let input = parse_workflow_input(params, None)?;
         self.validate_workflow_agent_profiles(&input.steps)?;
         let configuration = WorkflowConfiguration {
             id: termloop_platform::generate_opaque_id(),
@@ -254,15 +254,15 @@ impl CoreRuntime {
         params: Value,
     ) -> Result<Value, CoreError> {
         let workflow_id = required_string(&params, "workflowId")?;
-        let input = parse_workflow_input(params)?;
-        self.validate_workflow_agent_profiles(&input.steps)?;
         let current = self
             .store
             .workflow_configurations()
             .iter()
             .find(|configuration| configuration.id == workflow_id)
-            .cloned()
-            .ok_or(CoreError::NotFound)?;
+            .cloned();
+        let input = parse_workflow_input(params, current.as_ref())?;
+        self.validate_workflow_agent_profiles(&input.steps)?;
+        let current = current.ok_or(CoreError::NotFound)?;
         let mut configuration = WorkflowConfiguration {
             id: current.id.clone(),
             project_id: current.project_id.clone(),
@@ -468,7 +468,11 @@ pub(crate) fn workflow_execution_json(
     })
 }
 
-fn parse_workflow_input(mut params: Value) -> Result<WorkflowConfigurationInput, CoreError> {
+/// `stored` is the Workflow this input replaces.
+fn parse_workflow_input(
+    mut params: Value,
+    stored: Option<&WorkflowConfiguration>,
+) -> Result<WorkflowConfigurationInput, CoreError> {
     let object = params
         .as_object_mut()
         .ok_or_else(|| CoreError::InvalidParams("params".into()))?;
@@ -476,9 +480,18 @@ fn parse_workflow_input(mut params: Value) -> Result<WorkflowConfigurationInput,
     object.remove("workflowId");
     let mut input: WorkflowConfigurationWireInput =
         serde_json::from_value(params).map_err(|_| CoreError::InvalidParams("workflow".into()))?;
-    input.name = crate::display_name("name", &input.name)?;
+    input.name = crate::kept_or_display_name(
+        "name",
+        &input.name,
+        stored.map(|stored| stored.name.as_str()),
+    )?;
     for step in &mut input.steps {
-        step.title = crate::display_name("step title", &step.title)?;
+        let titles = stored.into_iter().flat_map(|stored| &stored.steps);
+        step.title = crate::kept_or_display_name(
+            "step title",
+            &step.title,
+            titles.map(|stored| stored.title.as_str()),
+        )?;
     }
     let steps = input
         .steps
@@ -596,15 +609,15 @@ mod tests {
     fn input_accepts_exact_create_or_update_identity() {
         let mut create = input();
         create["projectId"] = json!("project-1");
-        assert!(parse_workflow_input(create).is_ok());
+        assert!(parse_workflow_input(create, None).is_ok());
 
         let mut update = input();
         update["workflowId"] = json!("workflow-1");
-        assert!(parse_workflow_input(update).is_ok());
+        assert!(parse_workflow_input(update, None).is_ok());
 
         let mut unknown = input();
         unknown["surprise"] = json!(true);
-        assert!(parse_workflow_input(unknown).is_err());
+        assert!(parse_workflow_input(unknown, None).is_err());
     }
 
     #[test]
@@ -612,25 +625,25 @@ mod tests {
         let mut named = input();
         named["name"] = json!("Gözden geçir 🔍");
         named["steps"][1]["title"] = json!("实现");
-        assert!(parse_workflow_input(named).is_ok());
+        assert!(parse_workflow_input(named, None).is_ok());
 
         let mut pasted = input();
         pasted["name"] = json!("Review\r\nloop");
         pasted["steps"][1]["title"] = json!("Implement\tand verify");
-        let pasted = parse_workflow_input(pasted).unwrap();
+        let pasted = parse_workflow_input(pasted, None).unwrap();
         assert_eq!(pasted.name, "Review loop");
         assert_eq!(pasted.steps[1].title, "Implement and verify");
 
         let mut name = input();
         name["name"] = json!("Review\u{202e}");
         assert!(matches!(
-            parse_workflow_input(name),
+            parse_workflow_input(name, None),
             Err(CoreError::InvalidParams(message)) if message.starts_with("name contains U+202E")
         ));
         let mut step = input();
         step["steps"][1]["title"] = json!("Implement\n\u{7}");
         assert!(matches!(
-            parse_workflow_input(step),
+            parse_workflow_input(step, None),
             Err(CoreError::InvalidParams(message)) if message.starts_with("step title contains U+0007")
         ));
     }

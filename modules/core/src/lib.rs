@@ -59,7 +59,9 @@ pub use error::{
     TaskAgentStartSuggestedAction, TaskWorktreeUnavailableReason,
 };
 pub use error::{display_name, require_display_text};
-pub(crate) use error::{json_error, required_string, store_error, terminal_error};
+pub(crate) use error::{
+    json_error, kept_or_display_name, required_string, store_error, terminal_error,
+};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
 pub use runtime::agent_work::{
     AgentWorkPreparation, PreparedAgentWork, WorkOutcome, WorkRefusal, WorkSubmission,

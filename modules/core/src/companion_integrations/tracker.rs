@@ -303,12 +303,7 @@ impl CoreRuntime {
             .find(|configuration| configuration.id == tracker_id)
             .cloned()
             .ok_or(CoreError::NotFound)?;
-        // A name saved before the display-text rule stays accepted unchanged.
-        let name = if name == current.name {
-            name
-        } else {
-            crate::display_name("name", &name)?
-        };
+        let name = crate::kept_or_display_name("name", &name, [current.name.as_str()])?;
         let steward = self
             .store
             .steward_configurations()
