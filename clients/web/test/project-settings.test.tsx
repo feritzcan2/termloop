@@ -136,7 +136,8 @@ describe("a Project's settings page", () => {
     expect(changed.get("proj-storefront")!.pullRequestSources[0]!.publishVerdicts).toBe(true);
     const cloned = await transport.setup!.cloneRepository("octo/repo");
     if (!cloned.ok) throw new Error(cloned.message);
-    await transport.setup!.finish({ projectId: cloned.value.id, trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: null, publishResults: true });
-    expect(changed.get(cloned.value.id)!.pullRequestSources[0]).toMatchObject({ trackedBranches: ["main"], publishVerdicts: true });
+    await transport.setup!.finish({ projectId: cloned.value.id, trackedBranches: ["main"], agentId: "claude" });
+    expect(changed.get(cloned.value.id)!.pullRequestSources[0]).toMatchObject({ trackedBranches: ["main"] });
+    expect(changed.get(cloned.value.id)!.pullRequestSources[0]!.publishVerdicts).not.toBe(true);
   });
 });

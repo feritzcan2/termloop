@@ -7,17 +7,17 @@ import { createBrowserAccess } from "../src/renderer/access/browser-access.js";
 import { createMemoryCredentialStore } from "../src/renderer/access/credential-store.js";
 import { signWithDeviceKey } from "../src/renderer/access/device-key.js";
 import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
-import { originBranches, repositoryInputProblem, suggestedBranches } from "../src/renderer/state/project-setup.js";
+import { defaultBranches, originBranches, repositoryInputProblem, setUpProject } from "../src/renderer/state/project-setup.js";
 import { INITIAL_PROJECTION, reduceProjection, type ProjectionState } from "../src/renderer/state/projection-store.js";
 import { parseRoute, routeHref } from "../src/renderer/state/route.js";
-import { agentChoices, githubCheck } from "../src/renderer/state/server-readiness.js";
+import { agentChoices, githubCheck, readinessBlocks } from "../src/renderer/state/server-readiness.js";
 import { DASHBOARD_METHODS } from "../src/renderer/transport/daemon/daemon-snapshot.js";
 import { createDaemonTransport } from "../src/renderer/transport/daemon/daemon-transport.js";
 import { PROJECT_SETUP_METHODS, setupAllowed } from "../src/renderer/transport/daemon/project-setup.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
-import { AddProjectView, moveBranch, readinessBlocks, templateSteps } from "../src/renderer/ui/AddProject.js";
+import { AddProjectView } from "../src/renderer/ui/AddProject.js";
 import { App, setupFor } from "../src/renderer/ui/App.js";
 import { ControlFailure, FakeAccessServer, ManualTimers } from "./fake-access-server.js";
 
@@ -75,10 +75,6 @@ async function signedIn(scope: "full" | "readOnly", identity: ConnectionIdentity
   server.handle("taskSource.pullRequestCreate", (params) => {
     record("taskSource.pullRequestCreate", params);
     return new ControlFailure("operationFailed", "stop here");
-  });
-  server.handle("taskSource.pullRequestUpdate", (params) => {
-    record("taskSource.pullRequestUpdate", params);
-    return { source: demoSnapshot(NOW).projects[0]!.pullRequestSources[0]!, stateRevision: 8 };
   });
   server.handle("playbook.template", (params) => {
     record("playbook.template", params);
@@ -174,22 +170,20 @@ describe("the wizard's inputs", () => {
     }
   });
 
-  it("lists origin's branches and suggests the usual pair in merge order", () => {
-    const branches = originBranches({
-      repository_root: "/r", branches: [], truncated: false, base_branches_truncated: false,
-      base_branches: [
-        { name: "origin/HEAD", exact_ref: "refs/remotes/origin/HEAD" },
-        { name: "origin/master", exact_ref: "refs/remotes/origin/master" },
-        { name: "origin/development", exact_ref: "refs/remotes/origin/development" },
-        { name: "fork/main", exact_ref: "refs/remotes/fork/main" },
-      ],
+  it("follows the usual pair in merge order, always with the repository's own default", () => {
+    const list = (own: string | null, ...names: string[]) => ({
+      repository_root: "/r", truncated: false, base_branches_truncated: false,
+      branches: own ? [{ name: own, exact_ref: `refs/heads/${own}` }] : [],
+      base_branches: [...names.map((name) => ({ name: `origin/${name}`, exact_ref: `refs/remotes/origin/${name}` })), { name: "fork/main", exact_ref: "refs/remotes/fork/main" }],
     });
-    expect(branches).toEqual(["master", "development"]);
-    expect(suggestedBranches(branches)).toEqual(["development", "master"]);
-    expect(suggestedBranches(["main"])).toEqual(["main"]);
-    expect(moveBranch(["a", "b", "c"], "c", -1)).toEqual(["a", "c", "b"]);
-    expect(moveBranch(["a", "b"], "a", -1)).toEqual(["a", "b"]);
-    expect(templateSteps("reviewMergesAndEnvironmentChecks", ["development", "master"])).toEqual(["PR review", "Merged to development", "Verified on development", "Merged to master", "Verified on master"]);
+    expect(originBranches(list(null, "HEAD", "master", "development"))).toEqual(["master", "development"]);
+    expect(defaultBranches(list(null, "master", "development"))).toEqual(["development", "master"]);
+    expect(defaultBranches(list("main", "feature", "main"))).toEqual(["main"]);
+    expect(defaultBranches(list("main", "develop", "main", "master"))).toEqual(["develop", "main"]);
+    expect(defaultBranches(list("dev", "develop", "dev", "main"))).toEqual(["dev", "main"]);
+    expect(defaultBranches(list("trunk", "develop", "main", "trunk"))).toEqual(["trunk"]);
+    expect(defaultBranches(list(null, "one", "two"))).toEqual(["one"]);
+    expect(defaultBranches(list(null))).toEqual([]);
   });
 
   it("routes #/add-project", () => {
@@ -211,19 +205,19 @@ describe("adding a Project through the daemon transport", () => {
     expect(readiness.ok && readiness.value.agents.filter((agent) => agent.usable).map((agent) => agent.agentId)).toEqual(["claude"]);
     expect(await setup.cloneRepository("octo/repo")).toEqual({ ok: true, value: PROJECT });
     expect(sent["project.cloneGitHubRepository"]).toEqual([{ repository: "octo/repo" }]);
-    expect(await setup.remoteBranches(PROJECT.id)).toEqual({ ok: true, value: ["development", "master"] });
+    expect(await setup.defaultBranches(PROJECT.id)).toEqual({ ok: true, value: ["development", "master"] });
 
-    const plan = { projectId: PROJECT.id, trackedBranches: ["development", "master"], template: "reviewMergesAndEnvironmentChecks" as const, agentId: "claude", model: null, publishResults: true };
+    const plan = { projectId: PROJECT.id, trackedBranches: ["development", "master"], agentId: "claude" };
     // A failed step is reported, and running finish again picks up there.
     const failed = await setup.finish(plan);
     expect(failed).toEqual({ ok: false, message: "Applying the setup failed: stop here" });
     succeedWrites();
-    expect(await setup.finish(plan)).toEqual({ ok: true, value: { sourceCreated: true, developersStartOff: true, pipelineName: "Pull request to master", branches: plan.trackedBranches } });
+    expect(await setup.finish(plan)).toEqual({ ok: true, value: null });
     expect(sent["taskSource.pullRequestCreate"]!.at(-1)).toEqual({
       projectId: PROJECT.id, name: "Pull requests", trackedBranches: ["development", "master"], importPolicy: "autoAdd",
-      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: true, onlyEnabledDevelopers: true, expectedRevision: 7,
+      autoImportActiveTaskLimit: 5, refreshIntervalSeconds: 300, publishVerdicts: false, onlyEnabledDevelopers: true, expectedRevision: 7,
     });
-    expect(sent["playbook.template"]!.at(-1)).toEqual({ template: "reviewMergesAndEnvironmentChecks", trackedBranches: ["development", "master"] });
+    expect(sent["playbook.template"]!.at(-1)).toEqual({ template: "reviewAndMerges", trackedBranches: ["development", "master"] });
     expect(sent["playbook.update"]!.at(-1)).toMatchObject({ projectId: PROJECT.id, activePipelineName: "Pull request to master", expectedPlaybookRevision: 0, expectedRevision: 8 });
     expect(sent["project.taskAutomationSet"]).toEqual([{
       workflowId: null, projectId: PROJECT.id, createWorktree: true, worktreePrefix: "task", baseRef: "refs/remotes/origin/development",
@@ -232,26 +226,26 @@ describe("adding a Project through the daemon transport", () => {
     unsubscribe();
   });
 
-  it("does not create a second pull-request source and keeps a chosen model", async () => {
+  it("keeps the pull-request source an earlier attempt created, with its branches", async () => {
     const { transport, sent, succeedWrites, existingSource, unsubscribe } = await signedIn("full", ADMIN);
     succeedWrites();
     existingSource();
-    const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: "claude-sonnet", publishResults: true });
-    expect(result).toEqual({ ok: true, value: { sourceCreated: false, developersStartOff: false, pipelineName: "Pull request to master", branches: ["development", "master"] } });
+    expect(await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], agentId: "claude" })).toEqual({ ok: true, value: null });
     expect(sent["taskSource.pullRequestCreate"]).toBeUndefined();
-    // The source already publishes, as chosen.
-    expect(sent["taskSource.pullRequestUpdate"]).toBeUndefined();
-    expect(sent["project.taskAutomationSet"]!.at(-1)).toMatchObject({ model: "claude-sonnet", baseRef: "refs/remotes/origin/main" });
+    expect(sent["playbook.template"]!.at(-1)).toMatchObject({ trackedBranches: ["development", "master"] });
+    expect(sent["project.taskAutomationSet"]!.at(-1)).toMatchObject({ baseRef: "refs/remotes/origin/development" });
     unsubscribe();
   });
 
-  it("applies the results choice to a source an earlier attempt created", async () => {
-    const { transport, sent, succeedWrites, existingSource, unsubscribe } = await signedIn("full", ADMIN);
+  it("gives a Project its defaults, and says why when it cannot", async () => {
+    const { transport, sent, succeedWrites, server, unsubscribe } = await signedIn("full", ADMIN);
     succeedWrites();
-    existingSource();
-    const result = await transport.setup!.finish({ projectId: "proj-payments", trackedBranches: ["main"], template: "reviewAndMerges", agentId: "claude", model: null, publishResults: false });
-    expect(result).toMatchObject({ ok: true, value: { sourceCreated: false } });
-    expect(sent["taskSource.pullRequestUpdate"]).toMatchObject([{ sourceId: "source-proj-payments", trackedBranches: ["development", "master"], publishVerdicts: false, expectedGeneration: 1, expectedRevision: 7 }]);
+    expect(await setUpProject(transport.setup!, PROJECT.id)).toEqual({ ok: true, value: null });
+    expect(sent["taskSource.pullRequestCreate"]).toMatchObject([{ trackedBranches: ["development", "master"], publishVerdicts: false }]);
+    server.handle("agent.authStatusList", () => [auth("claude", "signedOut")]);
+    expect(await setUpProject(transport.setup!, PROJECT.id)).toEqual({ ok: false, message: "No agent on this server can run yet." });
+    server.handle("project.listLocalBranches", () => ({ repository_root: "/r", branches: [], base_branches: [], truncated: false, base_branches_truncated: false }));
+    expect(await setUpProject(transport.setup!, PROJECT.id)).toEqual({ ok: false, message: "The repository has no branches yet." });
     unsubscribe();
   });
 
@@ -289,19 +283,11 @@ describe("who is offered Add project", () => {
     expect(viewer).not.toContain("#/add-project");
   });
 
-  it("starts with the server check and the repository step", () => {
+  it("asks only for the repository", () => {
     const setup = createFixtureTransport({ scenario: "admin" }).setup!;
     const html = renderToStaticMarkup(createElement(AddProjectView, { setup, connected: true }));
-    expect(html).toContain("Add project");
-    expect(html).toContain("Checking GitHub and the agents on this server");
-    expect(html).toContain("Clone and add");
-  });
-
-  it("offers to publish results in its last step, on unless unticked", () => {
-    const setup = createFixtureTransport({ scenario: "admin" }).setup!;
-    const html = renderToStaticMarkup(createElement(AddProjectView, { setup, connected: true, initialProject: PROJECT }));
-    expect(html).toMatch(/type="checkbox"[^>]*checked=""[^>]*\/><span><strong>Publish results on the pull request/);
-    expect(html).toContain("Never a review or an approval");
-    expect(html.toLowerCase()).not.toContain("evaluator");
+    expect(html.match(/<input/g)).toHaveLength(1);
+    expect(html).toContain("GitHub repository");
+    expect(html).toMatch(/type="submit"[^>]*>Add project</);
   });
 });

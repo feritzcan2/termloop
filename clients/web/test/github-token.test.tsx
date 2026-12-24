@@ -81,7 +81,7 @@ describe("giving the server an access token", () => {
     expect(repository().disabled).toBe(true);
     await settle();
     await settle();
-    expect(host.textContent).toContain("Added private.");
+    expect(window.location.hash).toMatch(/^#\/projects\/fixture-added-1/);
     expect(host.innerHTML).not.toContain(SECRET);
   });
 
@@ -111,7 +111,7 @@ describe("giving the server an access token", () => {
     await submit(password());
     await settle();
     expect(cloneRepository).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Press Clone and add to go on.");
+    expect(host.textContent).toContain("Press Add project to go on.");
   });
 
   const settings = async (github: GitHubAppPort) => {

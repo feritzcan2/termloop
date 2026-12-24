@@ -116,6 +116,8 @@ function PanelPage(props: { crumbs: readonly Crumb[]; children: ReactNode }) {
   </>;
 }
 
+const projectIds = (snapshot: TeamsSnapshot | null) => snapshot?.projects.map(({ project }) => project.id) ?? [];
+
 /** The Workflow page, whichever change it follows. */
 function workflowPlace({ taskId: _taskId, ...route }: Extract<Route, { view: "workflow" }>): string {
   return routeHref(route);
@@ -167,7 +169,7 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
         <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
       </StatePanel></PanelPage>;
     }
-    return <AddProjectView key={route.repository ?? ""} initialRepository={route.repository ?? ""} setup={props.setup} github={props.github} workflow={props.workflow} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
+    return <AddProjectView key={route.repository ?? ""} initialRepository={route.repository ?? ""} setup={props.setup} github={props.github} team={props.team.port} connected={state.phase === "live"} projects={projectIds(state.snapshot)} />;
   }
   if (route.view === "github") return <GitHubAppView access={props.github} returned={props.githubReturn} />;
   if (route.view === "slack") return <SlackView access={{ port: props.requests.slack, admin: props.requests.admin, connected: props.requests.connected }} projects={state.snapshot?.projects ?? null} />;
@@ -186,15 +188,15 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
   if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
   if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} projectId={props.projectId} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} setup={props.setup} terminals={props.terminals} team={props.team} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "health" } | { view: "docker" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "health" } | { view: "docker" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; setup: ProjectSetupPort | null; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   const { port, admin, connected } = props.team;
   const checkAgain: CheckAgain | null = port && admin && connected ? async (at) => { const result = await port.checkAgain(at.projectId, at.taskId, at.milestoneId); return result.ok ? null : result.message; } : null;
-  if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} onCheckAgain={checkAgain} />;
+  if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.setup !== null} onCheckAgain={checkAgain} />;
   const project = snapshot.projects.find((value) => value.project.id === route.projectId);
   if (!project) {
     return <PanelPage crumbs={[{ label: "Project not found" }]}><StatePanel title="Project not found">
@@ -203,7 +205,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} onCheckAgain={checkAgain} />;
-  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} setup={props.setup} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;

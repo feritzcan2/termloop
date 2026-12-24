@@ -1,55 +1,32 @@
-import type { PlaybookTemplateKind, ProjectDto, ProjectLocalBranchListResult } from "@termloop/contract/current";
+import type { ProjectDto, ProjectLocalBranchListResult } from "@termloop/contract/current";
 import type { SetupReadiness } from "./server-readiness.js";
 
-/** Adding a Project from the dashboard (admin only): clone a github.com
-    repository on the server, pick the branches to follow, a Playbook
-    template and a default agent. The daemon refuses every step for a
+/** Adding a Project from the dashboard (admin only): the server clones a
+    github.com repository, and everything else gets its default, which is
+    changed later where it belongs. The daemon refuses every step for a
     read-only device; the dashboard only offers it to a full-scope one. */
-
-/** The shapes this form offers; the server knows more, which name agents an
-    admin has to set up first. */
-export type SetupTemplate = Extract<PlaybookTemplateKind, "reviewAndMerges" | "reviewMergesAndEnvironmentChecks">;
-
-export const SETUP_TEMPLATES: readonly Readonly<{ id: SetupTemplate; title: string; description: string }>[] = [
-  {
-    id: "reviewAndMerges",
-    title: "Review and follow merges",
-    description: "The PR Reviewer agent reviews each pull request, then each tracked branch is a step that passes on its own once the change reaches it.",
-  },
-  {
-    id: "reviewMergesAndEnvironmentChecks",
-    title: "Review, merges and environment checks",
-    description: "The same, plus a step after each merge where the Environment Verifier agent checks the change works where that branch is deployed.",
-  },
-];
-
-/** The most branches one pull-request source may track. */
-export const TRACKED_BRANCHES_MAX = 10;
 
 export type SetupPlan = Readonly<{
   projectId: string;
   /** In order: the first is where pull requests merge first. */
   trackedBranches: readonly string[];
-  template: SetupTemplate;
   agentId: string;
-  /** Null: the agent's first (default) model. */
-  model: string | null;
-  /** Whether results are written to the pull requests too. */
-  publishResults: boolean;
 }>;
 
 export type SetupResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
-/** What `finish` did; a retry skips the parts already done. */
-export type SetupFinished = Readonly<{ sourceCreated: boolean; /** Agents start on nobody's pull requests until an admin turns developers on. */ developersStartOff: boolean; pipelineName: string; branches: readonly string[] }>;
-
 /** The setup calls a full-scope transport offers. Absent for a read-only
     connection and for any source that cannot send them. */
 export interface ProjectSetupPort {
-  readiness(): Promise<SetupResult<SetupReadiness>>;
+  /** `cached` takes the server's last look at its GitHub login while that is
+      recent, for asking again and again. */
+  readiness(cached?: boolean): Promise<SetupResult<SetupReadiness>>;
   cloneRepository(repository: string): Promise<SetupResult<ProjectDto>>;
-  remoteBranches(projectId: string): Promise<SetupResult<readonly string[]>>;
-  finish(plan: SetupPlan): Promise<SetupResult<SetupFinished>>;
+  /** The branches to follow unless somebody chooses others. */
+  defaultBranches(projectId: string): Promise<SetupResult<readonly string[]>>;
+  /** Follows the pull requests, with the review workflow and nothing written
+      to GitHub. Safe to run again after a partial failure. */
+  finish(plan: SetupPlan): Promise<SetupResult<null>>;
 }
 
 /** The branches on the clone's `origin`, as plain names, in the server's
@@ -64,11 +41,30 @@ export function originBranches(list: ProjectLocalBranchListResult): readonly str
   return names;
 }
 
-/** A first guess at the tracked branches: the usual integration branch,
-    then the usual release branch, when the repository has them. */
-export function suggestedBranches(branches: readonly string[]): readonly string[] {
-  const pick = (candidates: readonly string[]) => candidates.find((name) => branches.includes(name));
-  return [pick(["development", "develop", "dev"]), pick(["master", "main", "production"])].filter((name): name is string => name !== undefined);
+const INTEGRATION = ["development", "develop", "dev"];
+const RELEASE = ["master", "main", "production"];
+
+/** The usual integration branch, then the usual release branch. The
+    repository's own default is always one of them: a new clone has checked
+    out nothing else. */
+export function defaultBranches(list: ProjectLocalBranchListResult): readonly string[] {
+  const branches = originBranches(list);
+  const own = list.branches.length === 1 && branches.includes(list.branches[0]!.name) ? list.branches[0]!.name : undefined;
+  if (own !== undefined && !INTEGRATION.includes(own) && !RELEASE.includes(own)) return [own];
+  const pick = (names: readonly string[]) => own !== undefined && names.includes(own) ? own : names.find((name) => branches.includes(name));
+  const usual = [pick(INTEGRATION), pick(RELEASE)].filter((name) => name !== undefined);
+  return usual.length ? usual : branches.slice(0, 1);
+}
+
+/** Gives a cloned Project its defaults. */
+export async function setUpProject(setup: ProjectSetupPort, projectId: string): Promise<SetupResult<null>> {
+  const [branches, server] = await Promise.all([setup.defaultBranches(projectId), setup.readiness(true)]);
+  if (!branches.ok) return branches;
+  if (!server.ok) return server;
+  if (!branches.value.length) return { ok: false, message: "The repository has no branches yet." };
+  const agent = server.value.agents.find((entry) => entry.usable);
+  if (!agent) return { ok: false, message: "No agent on this server can run yet." };
+  return setup.finish({ projectId, trackedBranches: branches.value, agentId: agent.agentId });
 }
 
 /** A light check before anything is sent; the daemon validates strictly. */

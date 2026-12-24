@@ -20,7 +20,6 @@ import { loadDaemonSnapshot, type DashboardReads } from "../src/renderer/transpo
 import { daemonDevelopers } from "../src/renderer/transport/daemon/developers.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
-import { AddProjectView } from "../src/renderer/ui/AddProject.js";
 import { App } from "../src/renderer/ui/App.js";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -211,23 +210,6 @@ describe("on the pages", () => {
     expect(main().querySelector(".properties")!.textContent).toContain(OFF_WORDS);
     expect(main().querySelector('.detail-head a[href="#/projects/proj-catalog/developers"]')).not.toBeNull();
     for (const text of ["Needs you", "needs a person", "Decide by hand", "Run again"]) expect(main().textContent).not.toContain(text);
-  });
-
-  it("sends an admin there once a Project was added, when everyone starts off", async () => {
-    const added = { id: "proj-new", name: "Payments API", folder_path: "/srv/payments" };
-    const fixture = createFixtureTransport({ scenario: "admin" }).setup!;
-    for (const developersStartOff of [true, false]) {
-      host = document.body.appendChild(document.createElement("div"));
-      root = createRoot(host);
-      const setup = { ...fixture, finish: async () => ({ ok: true, value: { sourceCreated: true, developersStartOff, pipelineName: "Main only", branches: ["main"] } }) as const };
-      act(() => root!.render(createElement(AddProjectView, { setup, connected: true, initialProject: added })));
-      await settle();
-      act(() => [...host.querySelectorAll("button")].find((value) => value.textContent === "Finish setup")!.click());
-      await settle();
-      expect(host.textContent).toContain("Payments API is set up");
-      expect(host.querySelector('a[href="#/projects/proj-new/developers"]') !== null).toBe(developersStartOff);
-      if (developersStartOff) { act(() => root!.unmount()); host.remove(); }
-    }
   });
 
   it("offers a viewer no link to turn the developer on", async () => {

@@ -10,7 +10,6 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixtureActProposal, fixtureCommentProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
-import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -612,23 +611,5 @@ describe("in the dashboard", () => {
     expect(did().textContent).toContain("WaitingTell Dana in Chat");
     expect(did().querySelector("button")).toBeNull();
     store.stop();
-  });
-});
-
-describe("after a Project was added", () => {
-  it("looks at its history only by the button, and then goes to its workflow", async () => {
-    const asked: string[] = [];
-    let ok = false;
-    const port = { findChangePath: async (projectId: string) => { asked.push(projectId); return ok ? { ok: true, value: { projectId, messages: [] } } : { ok: false, message: "No agent program on the server can answer. See Runtimes." }; } } as unknown as WorkflowPort;
-    window.location.hash = "#/add-project";
-    await act(async () => root.render(createElement(FindAfterSetup, { projectId: "p1", port, connected: true, branches: ["development", "master"] })));
-    expect(asked).toEqual([]);
-    await press(button("Find out how changes reach master"));
-    expect(host.querySelector("[role=alert]")!.textContent).toContain("See Runtimes");
-    expect(window.location.hash).toBe("#/add-project");
-    ok = true;
-    await press(button("Find out how changes reach master"));
-    expect(asked).toEqual(["p1", "p1"]);
-    expect(window.location.hash).toBe("#/projects/p1/workflow");
   });
 });

@@ -1,9 +1,7 @@
-import { useState } from "react";
 import { COUNTING, evidenceSentence, findLabel, mismatchSentence, type PathFacts } from "../model/change-history.js";
 import { pathSentence, pathWords, type ChangePath } from "../model/change-path.js";
 import type { FlowChanges } from "../model/flow-changes.js";
 import { routeHref } from "../state/route.js";
-import type { WorkflowPort } from "../state/workflow.js";
 import { MarkWord, Unmatched } from "./FlowParts.js";
 
 type PathProps = Readonly<{
@@ -59,27 +57,4 @@ export function PathStory(props: PathProps) {
     {evidence ? <p className="quiet">{evidence}</p> : null}
     {shown ? null : <FindButton label={label} facts={facts} onFind={props.onFind} />}
   </div>;
-}
-
-/** The same start right after a Project was added. It asks for the count and
-    goes to the Workflow page, where the answer appears. */
-export function FindAfterSetup(props: { projectId: string; port: WorkflowPort; connected: boolean; branches: readonly string[] }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const label = findLabel({ kind: null, tracked: props.branches, releases: [], unmatched: [] }, props.branches);
-  if (!label) return null;
-  const start = () => {
-    setBusy(true);
-    setError(null);
-    void props.port.findChangePath(props.projectId).then((result) => {
-      setBusy(false);
-      if (result.ok) window.location.hash = routeHref({ view: "workflow", projectId: props.projectId });
-      else setError(result.message);
-    });
-  };
-  return <>
-    <p>TermLoop can look at the last 90 days and propose the right path. You decide.</p>
-    <p><button type="button" className="button primary" disabled={busy || !props.connected} onClick={start}>{label}</button></p>
-    {error ? <p className="access-error" role="alert">{error}</p> : null}
-  </>;
 }
