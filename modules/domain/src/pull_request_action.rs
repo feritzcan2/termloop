@@ -144,7 +144,7 @@ impl PlaybookActionWork {
     }
 }
 
-fn valid_repository(repository: &str) -> bool {
+pub(crate) fn valid_repository(repository: &str) -> bool {
     !repository.is_empty()
         && repository.len() <= 256
         && repository.split('/').count() == 2

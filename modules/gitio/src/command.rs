@@ -324,6 +324,32 @@ impl GitRunner {
         stdin: Option<Vec<u8>>,
         timeout: Duration,
     ) -> Result<CommandOutcome, GitError> {
+        let outcome = self.execute_prepared_partial(
+            operation,
+            cwd,
+            args,
+            environment,
+            removed,
+            stdin,
+            timeout,
+        )?;
+        ensure_complete(&outcome, operation)?;
+        Ok(outcome)
+    }
+
+    /// The same for output somebody reads: what is over the limit is cut and
+    /// marked instead of an error.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn execute_prepared_partial(
+        &self,
+        operation: GitOperation,
+        cwd: &Path,
+        args: Vec<OsString>,
+        environment: Vec<(OsString, OsString)>,
+        removed: &[&str],
+        stdin: Option<Vec<u8>>,
+        timeout: Duration,
+    ) -> Result<CommandOutcome, GitError> {
         let timeout = self.remaining_timeout(operation, timeout)?;
         let mut request = base_request(&self.program, Some(cwd), args)
             .timeout(timeout)
@@ -337,7 +363,8 @@ impl GitRunner {
         if let Some(stdin) = stdin {
             request = request.stdin(stdin);
         }
-        self.run_request(operation, request)
+        termloop_platform::run_command(request)
+            .map_err(|error| map_platform_error(error, operation))
     }
 
     fn remaining_timeout(

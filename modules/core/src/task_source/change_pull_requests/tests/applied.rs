@@ -503,6 +503,7 @@ fn tell_on(walk: &mut Walk, branch: &str) {
             tools: vec![SEND.into()],
             recipient: None,
             outside_services: vec![],
+            repository: false,
         },
     )];
     let revision = walk.runtime.state_revision();

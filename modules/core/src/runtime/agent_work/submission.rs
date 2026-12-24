@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use termloop_domain::{AgentWorkFailure, AgentWorkOrigin, PlaybookStepAnswer, fold_case};
-use termloop_gitio::{ObjectId, PreparedRepository, PushOutcome};
+use termloop_gitio::{GitError, ObjectId, PreparedRepository, PushOutcome};
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
     NewPullRequest, OpenedPullRequest,
@@ -135,6 +135,81 @@ impl WorkDestination {
             return Err(WorkRefusal::branch(PROTECTED_BRANCH));
         }
         Ok(())
+    }
+
+    /// What the push that should create the branch at `commit` came to.
+    /// Blocking: asks GitHub when the push itself does not say.
+    pub(crate) fn settle_push(
+        &self,
+        outcome: Result<PushOutcome, GitError>,
+        commit: &str,
+    ) -> Result<(), WorkRefusal> {
+        match outcome {
+            Ok(PushOutcome::Pushed) => Ok(()),
+            Ok(
+                refused @ (PushOutcome::Unauthorized
+                | PushOutcome::Rejected
+                | PushOutcome::WorkflowsRefused),
+            ) => Err(WorkRefusal::push(push_refusal(
+                &*self.host,
+                &self.repository,
+                refused,
+            ))),
+            // Whether an unanswered push arrived is only known by looking.
+            Ok(PushOutcome::Moved) | Err(_) => {
+                match self.host.branch_commit(&self.repository, &self.branch) {
+                    Ok(Some(found)) if found == commit => Ok(()),
+                    Ok(Some(_)) => Err(WorkRefusal::branch(BRANCH_EXISTS)),
+                    Ok(None) => Err(WorkRefusal::new(
+                        AgentWorkFailure::PushRefused,
+                        SubmissionFailure::again(
+                            "The push did not reach GitHub; submit again in a moment",
+                        ),
+                    )),
+                    Err(_) => Err(WorkRefusal::new(
+                        AgentWorkFailure::PushUnknown,
+                        SubmissionFailure::last(
+                            "The push got no answer, so it is not known whether the commit arrived",
+                        ),
+                    )),
+                }
+            }
+        }
+    }
+
+    /// Opens the pull request `wanted` from the branch that stands at
+    /// `commit`: its number, or why there is none.
+    pub(crate) fn open(&self, wanted: &NewPullRequest, commit: &str) -> Result<u64, &'static str> {
+        let mut refusal = "GitHub did not answer whether it opened the pull request";
+        // One whose answer got lost is found, never opened twice.
+        for _ in 0..2 {
+            let opened = match self.host.open_pull_request(&self.repository, wanted) {
+                Ok(opened) => Some(opened),
+                Err(failure) => {
+                    match failure {
+                        GitHubAppFailure::Refused => {
+                            refusal = "GitHub refused to open the pull request";
+                        }
+                        GitHubAppFailure::TokenRefused => {
+                            refusal = "GitHub refused to open the pull request: the stored access token needs \"Pull requests: Read and write\"";
+                        }
+                        _ => {}
+                    }
+                    self.host
+                        .find_pull_request(&self.repository, wanted)
+                        .ok()
+                        .flatten()
+                }
+            };
+            match opened {
+                Some(opened) if opened.head_commit == commit => return Ok(opened.number),
+                Some(_) => {
+                    return Err("Somebody pushed to the branch before its pull request was opened");
+                }
+                None => {}
+            }
+        }
+        Err(refusal)
     }
 }
 
@@ -282,38 +357,8 @@ impl WorkSubmission {
                 "This run ended, or an admin changed its agent or Project, before the push",
             ));
         }
-        match repository.push_new_branch(commit, &target) {
-            Ok(PushOutcome::Pushed) => Ok(pushed),
-            Ok(
-                refused @ (PushOutcome::Unauthorized
-                | PushOutcome::Rejected
-                | PushOutcome::WorkflowsRefused),
-            ) => Err(WorkRefusal::push(push_refusal(
-                &*destination.host,
-                &destination.repository,
-                refused,
-            ))),
-            // Whether an unanswered push arrived is only known by looking.
-            Ok(PushOutcome::Moved) | Err(_) => match destination
-                .host
-                .branch_commit(&destination.repository, &destination.branch)
-            {
-                Ok(Some(found)) if found == pushed.commit => Ok(pushed),
-                Ok(Some(_)) => Err(WorkRefusal::branch(BRANCH_EXISTS)),
-                Ok(None) => Err(WorkRefusal::new(
-                    AgentWorkFailure::PushRefused,
-                    SubmissionFailure::again(
-                        "The push did not reach GitHub; submit again in a moment",
-                    ),
-                )),
-                Err(_) => Err(WorkRefusal::new(
-                    AgentWorkFailure::PushUnknown,
-                    SubmissionFailure::last(
-                        "The push got no answer, so it is not known whether the commit arrived",
-                    ),
-                )),
-            },
-        }
+        destination.settle_push(repository.push_new_branch(commit, &target), &pushed.commit)?;
+        Ok(pushed)
     }
 
     fn open_pull_request(&self, commit: &str) -> Result<u64, &'static str> {
@@ -324,40 +369,7 @@ impl WorkSubmission {
             head_branch: destination.branch.clone(),
             base_branch: destination.base_branch.clone(),
         };
-        let mut refusal = "GitHub did not answer whether it opened the pull request";
-        // One whose answer got lost is found, never opened twice.
-        for _ in 0..2 {
-            let opened = match destination
-                .host
-                .open_pull_request(&destination.repository, &wanted)
-            {
-                Ok(opened) => Some(opened),
-                Err(failure) => {
-                    match failure {
-                        GitHubAppFailure::Refused => {
-                            refusal = "GitHub refused to open the pull request";
-                        }
-                        GitHubAppFailure::TokenRefused => {
-                            refusal = "GitHub refused to open the pull request: the stored access token needs \"Pull requests: Read and write\"";
-                        }
-                        _ => {}
-                    }
-                    destination
-                        .host
-                        .find_pull_request(&destination.repository, &wanted)
-                        .ok()
-                        .flatten()
-                }
-            };
-            match opened {
-                Some(opened) if opened.head_commit == commit => return Ok(opened.number),
-                Some(_) => {
-                    return Err("Somebody pushed to the branch before its pull request was opened");
-                }
-                None => {}
-            }
-        }
-        Err(refusal)
+        destination.open(&wanted, commit)
     }
 }
 

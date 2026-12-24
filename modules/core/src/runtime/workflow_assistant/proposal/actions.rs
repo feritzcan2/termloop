@@ -22,6 +22,7 @@ pub(super) struct ActionDraft {
     team_agent_id: Option<String>,
     instructions: Option<String>,
     tools: Option<Vec<String>>,
+    repository: Option<bool>,
     waits: Option<bool>,
 }
 
@@ -45,6 +46,7 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
         || draft.team_agent_id.is_some()
         || draft.instructions.is_some()
         || draft.tools.is_some()
+        || draft.repository.is_some()
         || draft.waits.is_some()
     {
         return Err("a comment action has only a text".into());
@@ -59,8 +61,7 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
 const TO_DEVELOPER: &str = "recipient: developer";
 
 fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
-    const INCOMPLETE: &str =
-        "an agent action needs the jobId of an act Job, or a name, instructions, and tools";
+    const INCOMPLETE: &str = "an agent action needs the jobId of an act Job, or a name, instructions, and tools or repository true";
     if draft.text.is_some() || draft.waits.is_some() {
         return Err("an agent action has instructions and neither text nor waits".into());
     }
@@ -78,6 +79,7 @@ fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepActi
     let own_tools = draft
         .tools
         .take_if(|tools| recipient.is_none() || !tools.is_empty() || draft.job_id.is_none());
+    let repository = draft.repository == Some(true);
     let job = draft
         .job_id
         .as_ref()
@@ -89,6 +91,8 @@ fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepActi
         .transpose()?;
     let (tools, outside_services) = own_tools
         .or_else(|| job.and_then(|job| job.tools.clone()))
+        // One that works with the repository may need no other tool.
+        .or_else(|| repository.then(Vec::new))
         .map(super::tools_and_services)
         .ok_or(INCOMPLETE)?;
     Ok(PlaybookStepAction::Agent(PlaybookAgentAction {
@@ -106,6 +110,7 @@ fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepActi
         recipient,
         tools,
         outside_services,
+        repository,
         job_id: draft.job_id,
     }))
 }
@@ -113,8 +118,10 @@ fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepActi
 fn pull_request_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
     const INCOMPLETE: &str =
         "a pullRequest action needs the jobId of a pullRequest Job, or a name and instructions";
-    if draft.text.is_some() || draft.tools.is_some() {
-        return Err("a pullRequest action has instructions and neither text nor tools".into());
+    if draft.text.is_some() || draft.tools.is_some() || draft.repository.is_some() {
+        return Err(
+            "a pullRequest action has instructions and neither text, tools, nor repository".into(),
+        );
     }
     let job = draft
         .job_id

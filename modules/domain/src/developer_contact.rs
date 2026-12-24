@@ -88,9 +88,9 @@ impl PlaybookActionSentTo {
     }
 }
 
-/// Where an agent with these exact tools can write to somebody. One without
-/// any outside tool writes on the pull request.
-pub fn message_services(tools: &[String]) -> Vec<String> {
+/// Where an agent with these exact tools can write to somebody. One that works
+/// with the repository can do it on the pull request too.
+pub fn message_services(tools: &[String], repository: bool) -> Vec<String> {
     let mut services = Vec::<String>::new();
     for tool in tools {
         let Some((service, _)) = tool
@@ -107,7 +107,7 @@ pub fn message_services(tools: &[String]) -> Vec<String> {
             services.push(service);
         }
     }
-    if services.is_empty() {
+    if repository && !services.iter().any(|known| is_github_service(known)) {
         services.push(GITHUB.into());
     }
     services
@@ -201,14 +201,21 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            message_services(&tools(&[
-                "mcp__claude_ai_Team_Chat__send",
-                "mcp__claude_ai_Team_Chat__find",
-                "mcp__mail__send",
-            ])),
+            message_services(
+                &tools(&[
+                    "mcp__claude_ai_Team_Chat__send",
+                    "mcp__claude_ai_Team_Chat__find",
+                    "mcp__mail__send",
+                ]),
+                false
+            ),
             ["Team Chat", "mail"]
         );
-        assert_eq!(message_services(&[]), ["GitHub"]);
+        assert_eq!(message_services(&[], true), ["GitHub"]);
+        assert_eq!(
+            message_services(&tools(&["mcp__mail__send"]), true),
+            ["mail", "GitHub"]
+        );
         assert!(is_github_service("github") && !is_github_service("Chat"));
         assert!(same_service("Team Chat", "team-chat"));
     }

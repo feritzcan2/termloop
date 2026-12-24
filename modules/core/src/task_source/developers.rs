@@ -190,6 +190,10 @@ impl CoreRuntime {
             run.pull_request
                 .as_ref()
                 .is_some_and(|opened| opened.is(repository, number))
+                || run
+                    .opened
+                    .iter()
+                    .any(|opened| opened.is(repository, number))
                 || work
                     .and_then(|work| work.origin.as_ref())
                     .is_some_and(|origin| origin.action_run_id == run.id)

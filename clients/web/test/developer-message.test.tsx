@@ -106,6 +106,9 @@ describe("on the pages", () => {
     host.remove();
     await open("admin", "#/projects/proj-catalog/developers");
     expect(row("renovate[bot]").querySelector(".developer-known")).toBeNull();
+    press(main(), "Edit contacts");
+    expect(main().querySelector(".developer-rows.contacts")).not.toBeNull();
+    press(main(), "Done");
     press(row("lea"), "Add contact");
     type(row("lea").querySelector<HTMLInputElement>('form input[id$="name"]')!, "Lea Moreau");
     press(row("lea"), "Save");

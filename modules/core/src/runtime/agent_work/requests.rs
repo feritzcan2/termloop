@@ -297,6 +297,19 @@ impl CoreRuntime {
                     commits: work.pushed_commit.iter().cloned().chain(fixes).collect(),
                 })
             })
+            .chain(
+                self.store
+                    .playbook_action_runs()
+                    .iter()
+                    .filter(|run| run.project_id == project_id)
+                    .flat_map(|run| &run.opened)
+                    .map(|opened| OwnPullRequest {
+                        repository: opened.repository.clone(),
+                        number: opened.number,
+                        branch: opened.branch.clone(),
+                        commits: opened.commits.clone(),
+                    }),
+            )
             .collect()
     }
 }

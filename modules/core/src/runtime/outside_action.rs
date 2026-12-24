@@ -12,8 +12,9 @@
 //! What runs is in memory: no agent outlives the daemon, so after a restart a
 //! running one has ended unclear.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -34,6 +35,14 @@ use crate::{CoreError, CoreRuntime, required_string, store_error};
 mod recipient;
 pub use recipient::CommitAuthorLookup;
 use recipient::{AuthorLookup, NotYet, RunMessage};
+mod repository;
+mod repository_files;
+mod repository_tools;
+
+pub use repository::{PreparedRepositoryAction, RepositoryActionPreparation};
+pub use repository_tools::{RepositoryToolCall, RepositoryToolOutcome};
+
+use repository::{RepositoryHost, RepositoryNeed, RepositoryWork};
 
 /// The only provider that can do this for now.
 pub(crate) const PROVIDER: &str = "claude";
@@ -41,6 +50,8 @@ pub(crate) const PROVIDER: &str = "claude";
 const RUNNING_MAX: usize = 2;
 /// How long one may take, its start included.
 const RUN_BOUND_MS: u64 = 3 * 60 * 1_000;
+/// The same for one that works with the repository, from its launch.
+const REPOSITORY_RUN_BOUND_MS: u64 = 10 * 60 * 1_000;
 /// Starts that may fail before the agent's process exists.
 const STARTS_MAX: u32 = 3;
 /// Holds one empty folder for each agent that acts.
@@ -53,6 +64,12 @@ pub(crate) struct OutsideActionRuntime {
     ended: Vec<ActingRun>,
     /// By waiting run, for a message to its developer.
     authors: HashMap<String, AuthorLookup>,
+    /// Runs whose checkout is being prepared outside the core lock.
+    preparing: HashSet<String>,
+    /// What the server still has to prepare.
+    preparations: Vec<RepositoryActionPreparation>,
+    /// Stands in for GitHub in tests.
+    host: Option<Arc<dyn RepositoryHost>>,
 }
 
 struct ActingRun {
@@ -65,6 +82,8 @@ struct ActingRun {
     directory: PathBuf,
     /// Whom it writes to, when its action is a message to the developer.
     message: Option<RunMessage>,
+    /// Its checkout and what it may do with it, when it has one.
+    repository: Option<Arc<RepositoryWork>>,
 }
 
 impl OutsideActionRuntime {
@@ -77,6 +96,13 @@ impl OutsideActionRuntime {
 
     pub(crate) fn has_session(&self, session_id: &str) -> bool {
         self.runs.values().any(|run| run.session_id == session_id)
+    }
+
+    /// Whether the checkout of this run may still be written to.
+    pub(crate) fn uses_checkout(&self, run_id: &str) -> bool {
+        self.preparing.contains(run_id)
+            || self.runs.contains_key(run_id)
+            || self.ended.iter().any(|run| run.run_id == run_id)
     }
 
     pub(crate) fn note_started(&mut self, run_id: &str, session_id: &str) {
@@ -106,6 +132,7 @@ struct Ready {
     team_agent_id: Option<String>,
     context: termloop_invocation::OutsideActionContext,
     message: Option<RunMessage>,
+    repository: Option<RepositoryNeed>,
 }
 
 /// Removes the folders an earlier daemon left. Nothing runs in them.
@@ -148,6 +175,7 @@ impl CoreRuntime {
                     && due_at_epoch_ms(run) <= now
                     // Never two agents for one run, not even for a moment.
                     && !self.outside_actions.runs.contains_key(&run.id)
+                    && !self.outside_actions.preparing.contains(&run.id)
                     && !self.outside_actions.ended.iter().any(|ended| ended.run_id == run.id)
             })
             .cloned()
@@ -174,7 +202,7 @@ impl CoreRuntime {
                     continue;
                 }
             };
-            let mut ready = match self.ready_outside_action(&run, tools) {
+            let ready = match self.ready_outside_action(&run, tools) {
                 Ok(ready) => ready,
                 Err(obstacle) => {
                     let next = match obstacle {
@@ -185,12 +213,8 @@ impl CoreRuntime {
                     continue;
                 }
             };
-            match self.message_recipient(&run, &ready.context.tools) {
-                Ok(None) => {}
-                Ok(Some((recipient, message))) => {
-                    ready.context.recipient = Some(recipient);
-                    ready.message = Some(message);
-                }
+            let ready = match self.with_recipient(&run, ready) {
+                Ok(ready) => ready,
                 Err(NotYet::LooksUp) => continue,
                 Err(NotYet::Never(why)) => {
                     let mut run = given_up(run, PlaybookActionReason::AgentCouldNotStart, now);
@@ -198,13 +222,19 @@ impl CoreRuntime {
                     changed |= self.keep_action_run(run);
                     continue;
                 }
+            };
+            if self.outside_actions.runs.len() + self.outside_actions.preparing.len() >= RUNNING_MAX
+            {
+                continue;
             }
-            if self.outside_actions.runs.len() >= RUNNING_MAX {
+            if let Some(need) = &ready.repository {
+                // Not running yet: it does nothing before its checkout stands.
+                self.prepare_repository_action(&run, need);
                 continue;
             }
             changed = true;
             let run_id = run.id.clone();
-            match self.start_outside_action(run, ready, now) {
+            match self.start_outside_action(run, ready, None, now) {
                 Some(plan) => plans.push((run_id, plan)),
                 None => self.take_back_outside_action(&run_id, now),
             }
@@ -238,6 +268,7 @@ impl CoreRuntime {
         &mut self,
         run: PlaybookActionRun,
         ready: Ready,
+        repository: Option<Arc<RepositoryWork>>,
         now: u64,
     ) -> Option<Box<AgentLaunchPlan>> {
         let run_id = run.id.clone();
@@ -287,6 +318,7 @@ impl CoreRuntime {
                 started: false,
                 directory,
                 message: ready.message,
+                repository,
             },
         );
         Some(Box::new(plan))
@@ -315,9 +347,14 @@ impl CoreRuntime {
             .ok_or(Obstacle::Final(
                 PlaybookActionReason::PullRequestUnavailable,
             ))?;
+        let repository = action
+            .repository
+            .then(|| self.repository_need(run, &subject))
+            .transpose()?;
         Ok(Ready {
             selection,
             context,
+            repository,
             team_agent_id: action.team_agent_id.clone(),
             message: None,
         })
@@ -397,6 +434,8 @@ impl CoreRuntime {
                 .filter(|author| is_github_login(author)),
             tickets: outside_action_tickets(&named),
             recipient: None,
+            // Known once its checkout is prepared.
+            repository: None,
         })
     }
 
@@ -634,6 +673,9 @@ impl CoreRuntime {
     /// Its Session is then swept like an evaluator's.
     fn let_go_of_outside_action(&mut self, run_id: &str) {
         if let Some(run) = self.outside_actions.runs.remove(run_id) {
+            if let Some(repository) = &run.repository {
+                repository.close();
+            }
             self.mcp_authorizer.remove(&run.session_id);
             self.pending_agent_forks.remove(&run.session_id);
             self.outside_actions.ended.push(run);
@@ -644,7 +686,10 @@ impl CoreRuntime {
     fn forget_ended_outside_actions(&mut self) {
         let (alive, gone) = std::mem::take(&mut self.outside_actions.ended)
             .into_iter()
-            .partition::<Vec<_>, _>(|run| self.session_runs(&run.session_id, run.runtime_epoch));
+            .partition::<Vec<_>, _>(|run| {
+                self.session_runs(&run.session_id, run.runtime_epoch)
+                    || run.repository.as_ref().is_some_and(RepositoryWork::is_used)
+            });
         self.outside_actions.ended = alive;
         for run in gone {
             let _ = termloop_platform::sweep_directory_files(&run.directory);
@@ -654,7 +699,12 @@ impl CoreRuntime {
 
 impl ActingRun {
     fn deadline(&self) -> u64 {
-        self.launched_at_epoch_ms.saturating_add(RUN_BOUND_MS)
+        self.launched_at_epoch_ms
+            .saturating_add(if self.repository.is_some() {
+                REPOSITORY_RUN_BOUND_MS
+            } else {
+                RUN_BOUND_MS
+            })
     }
 }
 

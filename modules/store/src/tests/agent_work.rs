@@ -221,6 +221,7 @@ fn a_run_and_its_work_start_together_and_never_twice() {
         work: None,
         pull_request: None,
         sent_to: None,
+        opened: Vec::new(),
     };
     super::super::records::playbook_action::add_runs(&mut store.state, vec![waiting.clone()]);
     let running = PlaybookActionRun {

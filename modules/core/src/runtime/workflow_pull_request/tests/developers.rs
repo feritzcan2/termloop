@@ -92,6 +92,49 @@ fn an_agent_at_work_finishes_and_its_pull_request_belongs_to_the_changes_develop
 }
 
 #[test]
+fn what_an_agent_action_opened_leads_to_the_changes_developer() {
+    let mut flow = asked_for_a_fix();
+    let project = flow.working.run.project.clone();
+    let revision = flow.runtime().state_revision();
+    let answers = flow.runtime().task_playbook_position(TASK).unwrap().1;
+    let runtime = flow.runtime();
+    let asked = runtime.store.playbook_action_runs()[0].clone();
+    let picked = PlaybookActionRun {
+        id: "picked".into(),
+        entry: asked.entry + 1,
+        kind: PlaybookStepActionKind::Agent,
+        waits: false,
+        opened: vec![termloop_domain::PlaybookAgentPullRequest {
+            repository: "acme/widgets".into(),
+            number: 9,
+            branch: "termloop/workflow-action-1-pick".into(),
+            base_branch: "release".into(),
+            commits: vec![HEAD_A.into()],
+        }],
+        ..asked
+    };
+    runtime
+        .store
+        .settle_playbook_answer(
+            &runtime.write_authority,
+            &project,
+            TASK,
+            answers,
+            None,
+            vec![picked],
+            revision,
+        )
+        .unwrap();
+    flow.import(9, OTHER);
+    let developer = flow.runtime().developer_of_change(OTHER).ok().unwrap();
+    assert_eq!(
+        (developer.login.as_str(), developer.task_id.as_str()),
+        (AUTHOR, TASK)
+    );
+    assert!(flow.runtime().change_is_on(OTHER));
+}
+
+#[test]
 fn work_started_by_hand_is_always_on() {
     let mut flow = Flow::new();
     let now = flow.now;

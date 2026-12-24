@@ -2,7 +2,7 @@
 .developers-how { max-width: 46rem; padding: var(--space-5) var(--page-gutter); color: var(--muted-foreground); }
 .developers > .developers-search { display: block; width: min(20rem, 100% - 2 * var(--page-gutter)); margin: 0 var(--page-gutter) var(--space-4); }
 .developer-rows { border-top: 1px solid var(--border); }
-.developer-row { display: grid; grid-template-columns: minmax(9rem, 18rem) 17rem minmax(0, 1fr) 4.5rem; align-items: center; gap: 0 1rem; }
+.developer-row { display: grid; grid-template-columns: minmax(9rem, 23rem) 17rem minmax(0, 1fr) 4.5rem; align-items: center; gap: 0 1rem; }
 .developer-who { min-width: 0; overflow-wrap: anywhere; }
 .developer-error { margin: 0 var(--page-gutter) .5714rem; }
 .everyone-off { padding: .8571rem var(--page-gutter); border-bottom: 1px solid var(--border); }
@@ -26,9 +26,21 @@
 }
 
 /* Who a developer is where agents write to them. */
+.developer-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5714rem; }
 .developer-known { display: flex; flex-wrap: wrap; gap: 0 .5714rem; font-size: var(--text-caption); overflow-wrap: anywhere; }
+/* One that is known has its own line. */
+.developer-known:has(.quiet) { flex-basis: 100%; }
+.developer-set { opacity: 0; }
+.developer-rows > li:is(:hover, :focus-within) .developer-set, .developer-set[aria-expanded="true"] { opacity: 1; }
+.developers-contacts { display: none; }
+/* Nothing hovers here: one switch above the list shows them. */
+@media (hover: none) {
+  .developers > .developers-contacts { display: block; margin: 0 var(--page-gutter) var(--space-4); }
+  .developer-set { display: none; opacity: 1; }
+  .developer-rows.contacts .developer-set { display: inline; }
+}
 .developer-contact { display: flex; flex-wrap: wrap; align-items: center; gap: .5714rem; padding: .5714rem var(--page-gutter) .8571rem; font-size: var(--text-label); }
-.developer-row:has(.developer-known) { padding-block: .5714rem; }
+.developer-row:has(.developer-known > .quiet) { padding-block: .5714rem; }
 .developer-contact > .setup-select { flex: 0 1 14rem; min-width: 0; }
 .developer-contact-acts { display: flex; gap: .2857rem; }
 .developer-contact > .access-error { flex-basis: 100%; }

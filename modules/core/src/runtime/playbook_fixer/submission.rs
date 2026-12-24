@@ -448,11 +448,11 @@ impl ChangeCommit<'_> {
     }
 }
 
-/// A folder of the daemon for one commit, removed with the value.
-struct PrivateFolder(PathBuf);
+/// A folder of the daemon for one private repository, removed with the value.
+pub(crate) struct PrivateFolder(PathBuf);
 
 impl PrivateFolder {
-    fn create(state_directory: &Path) -> Option<Self> {
+    pub(crate) fn create(state_directory: &Path) -> Option<Self> {
         let parent = state_directory.join(CHECKOUTS_FOLDER);
         termloop_platform::ensure_private_directory(&parent).ok()?;
         let folder = parent.join(termloop_platform::generate_uuid_v4());
@@ -461,6 +461,10 @@ impl PrivateFolder {
         }
         termloop_platform::ensure_private_directory(&folder).ok()?;
         Some(Self(folder))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
     }
 }
 

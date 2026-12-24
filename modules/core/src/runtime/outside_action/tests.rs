@@ -1,3 +1,5 @@
+mod repository;
+
 use serde_json::{Value, json};
 use termloop_domain::{PlaybookMilestone, PlaybookNoExit, PlaybookPosition, PlaybookStepVerdict};
 
@@ -30,6 +32,7 @@ fn action(instructions: &str) -> PlaybookAgentAction {
         tools: vec![SEND.into()],
         recipient: None,
         outside_services: vec![],
+        repository: false,
     }
 }
 
@@ -369,6 +372,7 @@ fn two_act_at_once_and_the_next_one_waits() {
                 started: false,
                 directory: PathBuf::from("nowhere"),
                 message: None,
+                repository: None,
             },
         );
     }

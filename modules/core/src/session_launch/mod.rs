@@ -169,7 +169,7 @@ pub struct AgentLaunchPlan {
     playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
     agent_work_context: Option<termloop_invocation::AgentWorkContext>,
-    outside_action_context: Option<termloop_invocation::OutsideActionContext>,
+    pub(crate) outside_action_context: Option<termloop_invocation::OutsideActionContext>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {

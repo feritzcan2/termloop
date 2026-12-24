@@ -16,6 +16,7 @@ use termloop_domain::{
 use termloop_invocation::{CommitAuthorFacts, MessageRecipient};
 use termloop_providers::{CommitAuthor, GitHubClient, GitHubRepository};
 
+use super::Ready;
 use crate::task_source::developer_contacts::{ChangeDeveloper, NoDeveloper};
 use crate::task_source::link_pull_request;
 use crate::{CoreError, CoreRuntime};
@@ -82,12 +83,27 @@ struct SentMessage {
 const SENT_FORM: &str = "message: after done it has to be one JSON object with service, one of the listed ones, name, the person's name there without a mail address, id if known, and text, one short sentence";
 
 impl CoreRuntime {
-    /// The recipient of a run that is about to start with `tools`; `None` for
-    /// an action that is no message to the developer.
+    /// The run with its recipient, when its action is a message to the
+    /// developer.
+    pub(super) fn with_recipient(
+        &mut self,
+        run: &PlaybookActionRun,
+        mut ready: Ready,
+    ) -> Result<Ready, NotYet> {
+        if let Some((recipient, message)) =
+            self.message_recipient(run, &ready.context.tools, ready.repository.is_some())?
+        {
+            ready.context.recipient = Some(recipient);
+            ready.message = Some(message);
+        }
+        Ok(ready)
+    }
+
     pub(super) fn message_recipient(
         &mut self,
         run: &PlaybookActionRun,
         tools: &[String],
+        repository: bool,
     ) -> Result<Option<(MessageRecipient, RunMessage)>, NotYet> {
         let to_developer = self.action_subject(run).is_ok_and(|subject| {
             matches!(subject.action, PlaybookStepAction::Agent(action)
@@ -104,7 +120,7 @@ impl CoreRuntime {
                 NoDeveloper::Bot => "A bot opened this pull request, so nobody was written to.",
             })
         })?;
-        let services = message_services(tools);
+        let services = message_services(tools, repository);
         let mut contacts = self.developer_contacts(&run.project_id, &developer.login);
         contacts.retain(|contact| services.iter().any(|service| contact.is_for(service)));
         let known = !contacts.is_empty() || services.iter().all(|name| is_github_service(name));

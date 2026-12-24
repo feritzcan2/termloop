@@ -163,6 +163,10 @@ pub struct PlaybookAgentAction {
     /// Services it uses as a whole, see `OutsideToolSettings`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside_services: Vec<String>,
+    /// It also works in a private checkout with TermLoop's own Git and GitHub
+    /// tools. Without this it reaches neither.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub repository: bool,
 }
 
 impl PlaybookAgentAction {
@@ -192,7 +196,7 @@ impl PlaybookAgentAction {
         if !valid_services(&self.outside_services, OUTSIDE_ACTION_SERVICES_MAX) {
             return Some("the agent action names at most 4 services, each once and in plain words");
         }
-        if (self.tools.is_empty() && self.outside_services.is_empty())
+        if (self.tools.is_empty() && self.outside_services.is_empty() && !self.repository)
             || !valid_tools(&self.tools, OUTSIDE_ACTION_TOOLS_MAX)
         {
             return Some(
@@ -247,6 +251,7 @@ mod tests {
             tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
             recipient: None,
             outside_services: vec![],
+            repository: false,
         }
     }
 
@@ -351,6 +356,17 @@ mod tests {
         ] {
             assert!(wrong.problem().is_some(), "{wrong:?}");
         }
+    }
+
+    #[test]
+    fn only_one_that_works_with_the_repository_needs_no_outside_tool() {
+        let repository = |tools: &[&str]| PlaybookAgentAction {
+            repository: true,
+            ..action(tools)
+        };
+        assert_eq!(repository(&[]).problem(), None);
+        assert_eq!(repository(&[SEND]).problem(), None);
+        assert!(repository(&["mcp__claude_ai_Chat__*"]).problem().is_some());
     }
 
     #[test]

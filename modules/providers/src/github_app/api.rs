@@ -22,6 +22,7 @@ const RESPONSE_MAX_BYTES: u64 = 1024 * 1024;
 pub enum GitHubAppApiMethod {
     Get,
     Post,
+    Patch,
 }
 
 /// One request below `https://api.github.com`. `path` may hold a one-time
@@ -127,6 +128,7 @@ impl GitHubAppApi for HttpsGitHubAppApi {
         let mut builder = match request.method {
             GitHubAppApiMethod::Get => client.get(url),
             GitHubAppApiMethod::Post => client.post(url),
+            GitHubAppApiMethod::Patch => client.patch(url),
         }
         .timeout(timeout)
         .header(ACCEPT, "application/vnd.github+json")

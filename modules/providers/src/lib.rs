@@ -34,10 +34,11 @@ pub use commit_checks::{CommitCheck, CommitCheckState, CommitChecks};
 #[cfg(feature = "test-support")]
 pub use github_app::test_support as github_app_test_support;
 pub use github_app::{
-    GITHUB_APP_REQUEST_TIMEOUT, GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod,
-    GitHubAppApiRequest, GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection,
-    GitHubAppContentsAccess, GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation,
-    GitHubAppManifest, GitHubAppManifestError, GitHubAppRegistration, GitHubDiscoveredRepository,
+    AgentGitHubAction, AgentGitHubAnswer, AgentGitHubRequest, GITHUB_APP_REQUEST_TIMEOUT,
+    GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
+    GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection, GitHubAppContentsAccess,
+    GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
+    GitHubAppManifestError, GitHubAppRegistration, GitHubDiscoveredRepository,
     GitHubDiscoveredToken, GitHubListedRepository, GitHubPermissionAccess, GitHubPermissionState,
     GitHubRepositoryList, GitHubRepositorySource, GitHubStoredToken, GitHubTokenAccount,
     GitHubTokenCheckFailure, GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck,

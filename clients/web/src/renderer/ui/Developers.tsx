@@ -50,6 +50,8 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
   const { edit } = props;
   const { projectId, developers, onlyEnabled } = props.list;
   const [search, setSearch] = useState("");
+  /** Where nothing hovers, contacts are changed only while this is on. */
+  const [contacts, setContacts] = useState(false);
   const [sent, setSent] = useState<ReadonlyMap<string, Sent>>(new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
   // Everyone keeps the place they had when the page was opened.
@@ -85,7 +87,8 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
       onChange={(event) => setSearch(event.target.value)}
       onKeyDown={(event) => { if (event.key === "Escape" && search) { event.preventDefault(); setSearch(""); } }}
     /> : null}
-    {shown.length ? <ul className="rows developer-rows" aria-label="Developers">
+    {edit ? <button type="button" className="link-button developers-contacts" onClick={() => setContacts(!contacts)}>{contacts ? "Done" : "Edit contacts"}</button> : null}
+    {shown.length ? <ul className={`rows developer-rows${contacts ? " contacts" : ""}`} aria-label="Developers">
       {shown.map((developer) => {
         const key = loginKey(developer.login);
         const wanted = sent.get(key);
@@ -110,7 +113,7 @@ function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: st
   return <li>
     <div className="row developer-row">
       <span className="developer-who"><span className="developer-login"><span id={id}>{cleanLine(developer.login, 256)}</span>{developer.bot ? <span className="quiet"> bot</span> : null}</span>
-        {contact || props.onContact ? <span className="developer-known">{contact ? <span className="quiet">{contact}</span> : null}{props.onContact ? <button type="button" className="link-button" aria-expanded={editing} aria-label={`${contact ? "Change" : "Add"} the contact of ${cleanLine(developer.login, 256)}`} onClick={() => setEditing(!editing)}>{contact ? "Change" : "Add contact"}</button> : null}</span> : null}
+        {contact || props.onContact ? <span className="developer-known">{contact ? <span className="quiet">{contact}</span> : null}{props.onContact ? <button type="button" className="link-button developer-set" aria-expanded={editing} aria-label={`${contact ? "Change" : "Add"} the contact of ${cleanLine(developer.login, 256)}`} onClick={() => setEditing(!editing)}>{contact ? "Change" : "Add contact"}</button> : null}</span> : null}
       </span>
       <span className="row-fact" id={`${id}-open`}>{openWords(developer, onSwitch !== null && !enabled)}</span>
       <span className="row-fact developer-last">{last === undefined ? null : <>Last opened <time dateTime={new Date(last).toISOString()} title={formatTimestamp(last)}>{formatAgo(last, props.now)}</time></>}</span>
