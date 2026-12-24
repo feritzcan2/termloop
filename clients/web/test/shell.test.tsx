@@ -20,8 +20,13 @@ const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><svg.*?
 
 describe("the menu", () => {
   it("lists one Project's pages, or what there is for all, above the server's", () => {
-    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Requests", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Slack", "Members", "Health"]);
-    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Slack", "Members", "Health"]);
+    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Requests", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members", "Health", "Slack"]);
+    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health", "Slack"]);
+  });
+
+  it("lists Slack under Integrations", () => {
+    const [, integrations] = shell({ view: "overview" }, null).split(">Integrations</h2>");
+    expect(labels(integrations!)).toEqual(["Slack"]);
   });
 
   it.each<[string, string | null, string[] | null]>([
