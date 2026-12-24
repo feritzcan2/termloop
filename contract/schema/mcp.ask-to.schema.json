@@ -3437,7 +3437,7 @@
           "type": "boolean"
         },
         "waited": {
-          "description": "True: only those that waited for their place.",
+          "description": "True: only those of which a command waited for memory.",
           "type": "boolean"
         },
         "sinceEpochMs": {

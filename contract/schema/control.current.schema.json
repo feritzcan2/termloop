@@ -4979,6 +4979,10 @@
         "state": {
           "$ref": "#/$defs/containerCapacityState"
         },
+        "runtime": {
+          "description": "Whether the container program is there and its engine answers, also while no Project uses it. A Teams server always fills it. It clears by itself. While the server itself gives the engine other memory, it stays what it was before.",
+          "$ref": "#/$defs/containerRuntimeState"
+        },
         "reasons": {
           "description": "The gravest first. Empty for ok and unknown.",
           "type": "array",
