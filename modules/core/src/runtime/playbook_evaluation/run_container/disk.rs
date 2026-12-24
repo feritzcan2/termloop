@@ -94,7 +94,7 @@ impl RunContainer {
             state.over_disk_budget |= !state.closed;
             state.closed = true;
         }
-        self.runtime.remove_run(&self.parts);
+        self.remove();
         self.refusal()
     }
 
@@ -110,7 +110,9 @@ impl RunContainer {
             .lines()
             .map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
             .collect::<Option<Vec<_>>>()?;
-        (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum())
+        let used = (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum())?;
+        self.note_disk(used);
+        Some(used)
     }
 
     /// Whether the run was ended for its disk use.

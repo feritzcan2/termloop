@@ -17,8 +17,11 @@ use termloop_platform::{Cancellation, CommandOutputTail, CommandRequest, Command
 mod arguments;
 pub mod cache;
 pub(crate) mod changed_files;
+mod desktop;
 mod disk;
 pub(crate) mod images;
+pub(crate) mod measures;
+pub(crate) mod memory_gate;
 pub mod proxy;
 pub(crate) mod remaining;
 mod removal;
@@ -29,12 +32,17 @@ use super::run_commands::{
     RUN_NETWORK_UNAVAILABLE, RUN_PROXY_FAILED, RUN_PROXY_IMAGE_MISSING,
 };
 use super::run_output::{bounded_output, split};
+use crate::companion_integrations::steward::bounded_excerpt;
+pub(crate) use arguments::RUN_WAITS_MAX;
 use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
     volume_arguments, writable_volumes,
 };
 use cache::{COPY_CACHE, RunCacheMount, cache_volume_arguments};
 use disk::DiskBudget;
+use images::SetupLimits;
+use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
+use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
 use removal::RunParts;
 
 /// What a command's output may add to the agent's context.
@@ -47,6 +55,10 @@ pub const RUN_COMMANDS_MAX: u32 = 60;
 /// Kept free at the end of a run, so the agent can still report.
 pub const RUN_REPORT_RESERVE: Duration = Duration::from_secs(60);
 pub const RUN_PIDS_MAX: u32 = 1_024;
+/// How long one command waits for memory at most. The agent's client waits for
+/// as much longer than a command may take.
+const COMMAND_WAIT_MAX: Duration =
+    Duration::from_secs(termloop_invocation::RUN_COMMAND_WAIT_SECONDS as u64);
 const AVAILABILITY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one availability answer is reused.
 const AVAILABILITY_REUSED_FOR: Duration = Duration::from_secs(5);
@@ -107,6 +119,16 @@ pub enum ContainerRuntimeState {
     Available,
     ProgramMissing,
     EngineNotAnswering,
+}
+
+impl ContainerRuntimeState {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::ProgramMissing => "programMissing",
+            Self::EngineNotAnswering => "engineNotAnswering",
+        }
+    }
 }
 
 /// Why a run got no container.
@@ -267,6 +289,10 @@ pub struct ContainerRuntime {
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
     availability: Mutex<Option<(Instant, ContainerRuntimeState)>>,
+    measures: Arc<Measures>,
+    gate: Arc<MemoryGate>,
+    /// Those of a setup, which can be called off as a whole.
+    limits: SetupLimits,
 }
 
 impl ContainerRuntime {
@@ -301,6 +327,9 @@ impl ContainerRuntime {
             warn: Arc::new(|_| ()),
             swept: Mutex::default(),
             availability: Mutex::default(),
+            measures: Arc::default(),
+            gate: Arc::default(),
+            limits: SetupLimits::default(),
         }
     }
 
@@ -336,6 +365,11 @@ impl ContainerRuntime {
         };
         *known = Some((Instant::now(), state));
         state
+    }
+
+    /// The engine stopped or started: what was known of it no longer counts.
+    pub(crate) fn forget_availability(&self) {
+        *lock(&self.availability) = None;
     }
 
     fn call(&self, arguments: &[&str], timeout: Duration) -> Option<ContainerAnswer> {
@@ -388,8 +422,11 @@ impl ContainerRuntime {
             termloop_platform::generate_uuid_v4()
         );
         let parts = self.parts_of(&name, request);
+        self.measures
+            .begin(&request.run_id, parts.measured(&name).collect());
         let created = self.create_parts(&server_id, &name, request);
         if let Err(failure) = created {
+            self.measures.begin(&request.run_id, vec![]);
             // A failed or slow answer does not say that nothing was created.
             self.remove_run(&parts);
             return Err(failure);
@@ -401,6 +438,7 @@ impl ContainerRuntime {
             .collect();
         let container = Arc::new(RunContainer {
             runtime: self.clone(),
+            run_id: request.run_id.clone(),
             name,
             parts,
             disk: DiskBudget::new(folders, request.environment.effective_disk_mb()),
@@ -527,6 +565,10 @@ pub enum RunCommandRefusal {
     NotAvailable,
     #[error("Another command of this run is still running. Run one command at a time.")]
     Busy,
+    #[error(
+        "The container engine has no memory left for this command: commands of other runs use it. Nothing ran, and it does not count. Try it again, or do something lighter first."
+    )]
+    EngineBusy,
     #[error("This run has used all its commands. Report what you know.")]
     CommandLimit,
     #[error("This run has no time left for commands. Report what you know now.")]
@@ -550,9 +592,19 @@ struct RunState {
     /// Its changes were read for a submission, which may still push them.
     changes_read: bool,
     commands: u32,
+    /// How long its commands waited for memory, which costs it no time.
+    waited: Duration,
+    waiting_since: Option<Instant>,
+    /// The engine was asked whether anything in it was killed for memory.
+    asked_if_killed: bool,
 }
 
 impl RunState {
+    fn waited(&self) -> Duration {
+        let now = self.waiting_since.map(|since| since.elapsed());
+        self.waited + now.unwrap_or_default()
+    }
+
     fn refusal(&self) -> RunCommandRefusal {
         if self.over_disk_budget {
             RunCommandRefusal::DiskLimit
@@ -565,6 +617,7 @@ impl RunState {
 /// One run's container. Only that run's evaluation holds it.
 pub struct RunContainer {
     runtime: Arc<ContainerRuntime>,
+    run_id: String,
     name: String,
     parts: RunParts,
     /// `None` when nothing of it is on disk.
@@ -623,12 +676,18 @@ impl RunContainer {
     /// When the run's total time is over.
     pub(crate) fn ends_at_epoch_ms(&self) -> u64 {
         self.ends_at_epoch_ms
+            .saturating_add(self.waited().as_millis() as u64)
+    }
+
+    /// How long its commands waited so far, the one that waits now included.
+    fn waited(&self) -> Duration {
+        lock(&self.state).waited()
     }
 
     /// No container of this run can exist any more, even when nothing could
     /// be asked: it ends by itself.
     pub(crate) fn has_ended_by_itself(&self) -> bool {
-        self.ends_at.elapsed() > CONTAINER_LIFETIME_GRACE
+        self.ends_at.elapsed() > CONTAINER_LIFETIME_GRACE + RUN_WAITS_MAX
     }
 
     fn set_up(&self) -> Vec<termloop_invocation::PlaybookEvaluatorSetupCommand> {
@@ -650,15 +709,17 @@ impl RunContainer {
         let commands = &self.environment.setup_commands;
         let output_max_bytes = output_max_bytes / commands.len().max(1);
         let ends_at = Instant::now() + time;
+        let waited_before = self.waited();
         let mut stopped = false;
         commands
             .iter()
             .map(|command| {
+                let ends_at = ends_at + (self.waited() - waited_before);
                 let left = ends_at.saturating_duration_since(Instant::now());
                 let ran = (!stopped && left >= Duration::from_secs(1) && !self.is_closed())
                     .then(|| {
                         let timeout = left.min(self.command_timeout());
-                        self.execute(command, timeout, output_max_bytes).ok()
+                        self.execute(command, timeout, output_max_bytes, false).ok()
                     })
                     .flatten();
                 let (outcome, output) = match ran {
@@ -698,7 +759,7 @@ impl RunContainer {
             if state.commands >= RUN_COMMANDS_MAX {
                 return Err(RunCommandRefusal::CommandLimit);
             }
-            let left = self.time_left();
+            let left = self.time_left(&state);
             if left < Duration::from_secs(1) {
                 return Err(RunCommandRefusal::TimeLimit);
             }
@@ -711,9 +772,12 @@ impl RunContainer {
                 .min(self.command_timeout())
                 .min(left)
         };
-        let ran = self.execute(command, timeout, RUN_OUTPUT_MAX_BYTES);
+        let ran = self.execute(command, timeout, RUN_OUTPUT_MAX_BYTES, true);
         let mut state = lock(&self.state);
         state.busy = false;
+        if matches!(ran, Err(RunCommandRefusal::EngineBusy)) {
+            state.commands -= 1;
+        }
         let (exit_code, output, output_bytes_left_out) = ran?;
         Ok(RunCommandOutput {
             exit_code,
@@ -721,22 +785,25 @@ impl RunContainer {
             output,
             output_bytes_left_out,
             commands_left: RUN_COMMANDS_MAX.saturating_sub(state.commands),
-            seconds_left: self.time_left().as_secs(),
+            seconds_left: self.time_left(&state).as_secs(),
         })
     }
 
-    fn time_left(&self) -> Duration {
-        self.ends_at
+    fn time_left(&self, state: &RunState) -> Duration {
+        (self.ends_at + state.waited())
             .saturating_duration_since(Instant::now())
             .saturating_sub(RUN_REPORT_RESERVE)
     }
 
-    /// The exit code, or `None` once the time was up and the command killed.
+    /// Runs a command once the engine has memory for it. The exit code, or
+    /// `None` once the time was up and the command killed. Waiting takes none
+    /// of that time; one that may give up is refused when it takes too long.
     fn execute(
         &self,
         command: &str,
         timeout: Duration,
         output_max_bytes: usize,
+        gives_up: bool,
     ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
         let arguments = [
             "exec",
@@ -751,10 +818,24 @@ impl RunContainer {
             command,
         ]
         .map(str::to_owned);
+        let text = bounded_excerpt(command, COMMAND_TEXT_MAX_BYTES);
+        let (pass, waited) = self.wait_for_memory(&text, gives_up)?;
+        let began = (termloop_platform::current_epoch_ms(), Instant::now());
         let Some(answer) = self.runtime.cli.call(&arguments, timeout, output_max_bytes) else {
             self.close_and_remove();
             return Err(self.refusal());
         };
+        let (output, left_out) =
+            bounded_output(&answer.stdout, &answer.stdout_tail, output_max_bytes);
+        let failed = answer.code.is_some_and(|code| code != 0);
+        let was_killed = failed && self.was_killed_just_now();
+        let memory = CommandMemory {
+            waited,
+            expected_mb: pass.expected_mb,
+            was_killed,
+            peak_mb: pass.end(was_killed),
+        };
+        self.note_command((command, &text), began, answer.code, &output, memory);
         match answer.code {
             None => self.kill_commands(),
             // The command's own output never reaches this stream, so only a
@@ -770,9 +851,51 @@ impl RunContainer {
         } else if self.is_over_disk_budget() {
             return Err(self.refusal());
         }
-        let (output, left_out) =
-            bounded_output(&answer.stdout, &answer.stdout_tail, output_max_bytes);
         Ok((answer.code, output, left_out))
+    }
+
+    fn wait_for_memory<'a>(
+        &'a self,
+        command: &'a str,
+        gives_up: bool,
+    ) -> Result<(Pass<'a>, Duration), RunCommandRefusal> {
+        let wanted = Wanted {
+            environment: &self.environment,
+            container: &self.name,
+            command,
+        };
+        let left = RUN_WAITS_MAX.saturating_sub(self.waited());
+        let patience = Patience {
+            lasts: COMMAND_WAIT_MAX.min(left),
+            gives_up,
+        };
+        let entered = self.runtime.gate.enter(
+            wanted,
+            patience,
+            &|| self.is_closed() || self.runtime.limits.cancelled.is_cancelled(),
+            &|| {
+                lock(&self.state).waiting_since = Some(Instant::now());
+                self.note_waiting(true);
+            },
+        );
+        let waited = {
+            let mut state = lock(&self.state);
+            let waited = state.waiting_since.take().map(|since| since.elapsed());
+            state.waited += waited.unwrap_or_default();
+            waited.unwrap_or_default()
+        };
+        if !waited.is_zero() {
+            self.note_waiting(false);
+            *lock(&self.runtime.limits.waited) += waited;
+        }
+        match entered {
+            Ok(pass) => Ok((pass, waited)),
+            Err(NoRoom::Busy) => {
+                self.note_waited(waited);
+                Err(RunCommandRefusal::EngineBusy)
+            }
+            Err(NoRoom::Over) => Err(self.refusal()),
+        }
     }
 
     /// Stopping the container program leaves the command running inside. If
@@ -809,8 +932,7 @@ impl RunContainer {
     }
 
     fn close_and_remove(&self) {
-        self.close();
-        self.runtime.remove_run(&self.parts);
+        self.remove();
     }
 
     fn is_closed(&self) -> bool {
@@ -830,7 +952,12 @@ impl RunContainer {
     /// Removes the container and its volumes. False when that could not be confirmed.
     pub(crate) fn remove(&self) -> bool {
         self.close();
-        self.runtime.remove_run(&self.parts)
+        self.note_killed();
+        let removed = self.runtime.remove_run(&self.parts);
+        if removed {
+            self.note_gone();
+        }
+        removed
     }
 }
 

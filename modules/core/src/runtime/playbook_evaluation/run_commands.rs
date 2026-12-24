@@ -12,7 +12,7 @@ use termloop_domain::{
 };
 
 use super::run_container::{
-    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RunCommandRefusal, RunContainer,
+    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_WAITS_MAX, RunCommandRefusal, RunContainer,
 };
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::session_launch::AgentMcpRole;
@@ -23,8 +23,10 @@ use crate::{CoreError, CoreRuntime};
 /// that a short one that readies its volumes; both belong to its place.
 pub const RUN_CONTAINERS_MAX: usize = 4;
 /// What a run may take from its claim until its commands can start: the
-/// checkout, CI, the container, and the copy, each with its own limit.
-pub(super) const RUN_PREPARATION_ALLOWANCE_MS: u64 = 10 * 60 * 1_000;
+/// checkout, CI, the container, and the copy, each with its own limit, and
+/// what its setup commands may wait for memory.
+pub(super) const RUN_PREPARATION_ALLOWANCE_MS: u64 =
+    10 * 60 * 1_000 + RUN_WAITS_MAX.as_millis() as u64;
 
 /// Why an agent that changes code waits in a Project without an enabled run
 /// environment. An agent that answers a step reads only there instead.

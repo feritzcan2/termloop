@@ -7,6 +7,7 @@ mod context_bank;
 mod dev_profile_identity;
 mod diagnostic_log;
 mod directory_browser;
+mod docker_desktop;
 mod env;
 mod fs;
 mod keep_awake;
@@ -61,6 +62,7 @@ pub use directory_browser::{
     BrowsedDirectory, BrowsedDirectoryEntry, BrowsedDirectoryKind, browse_directory,
     default_projects_root, user_home_directory,
 };
+pub use docker_desktop::docker_desktop_settings_file;
 pub use env::{
     LaunchEnvironment, gemini_cli_system_defaults_path, gemini_cli_system_defaults_source_present,
 };
@@ -109,6 +111,7 @@ pub use process_tree::{ProcessTreeGuard, SignalDelivery, attach_process_tree_gua
 pub use resource_usage::{
     RunningProcess, available_memory_bytes, boot_identity, directory_disk_usage, free_disk_bytes,
     own_open_file_count, process_environment_value, process_memory_bytes, running_processes,
+    total_memory_bytes,
 };
 pub use runtime::{
     MonotonicDeadline, current_epoch_ms, default_shell, generate_capability_token,

@@ -559,6 +559,7 @@ impl CoreRuntime {
         &mut self,
         now_epoch_ms: u64,
     ) -> Result<TrackerDeadlineAdvance, CoreError> {
+        self.give_back_waited_time();
         let mut changed = false;
         let mut expired = Vec::new();
         for (routine_id, health) in &mut self.tracker_runtime.health {

@@ -129,6 +129,8 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: None,
+                is_set_up: false,
+                ended_as: None,
                 cache: None,
                 container: None,
                 ending: false,
@@ -165,10 +167,7 @@ impl CoreRuntime {
         // CI says nothing about work that does not exist yet.
         let ci_source = pool.ci_source.clone().filter(|_| task_id.is_some());
         let facts_source = pool.facts_source.clone();
-        let slot = pool
-            .free_slot(project_id)
-            .filter(|_| !pool.containers_are_full())
-            .ok_or(NO_FREE_WORKSPACE)?;
+        let slot = self.place_for_container(project_id)?;
         let cache = self.run_cache_mount(project_id);
         let request = self
             .evaluation_workspace_request(
@@ -188,6 +187,8 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
+                is_set_up: false,
+                ended_as: None,
                 cache: cache.volume().map(str::to_owned),
                 container: None,
                 ending: false,

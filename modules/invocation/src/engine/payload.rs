@@ -17,6 +17,7 @@ pub enum AgentMcpProfile {
     WorkflowAssistant,
     ProductOwner,
     OutsideAction,
+    ContainerAssistant,
 }
 
 impl AgentMcpProfile {

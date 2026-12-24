@@ -11,12 +11,14 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     AGENT_RUN_ASKED_MAX_BYTES, AgentRun, AgentRunKind, AgentRunNote, AgentWorkRecord,
-    AgentWorkState, PastAgentRun, PlaybookActionRun, PlaybookActionState,
-    PlaybookEvaluationOutcome, PlaybookFixerOutcome, PlaybookStepActionKind, RequestTurnEnd,
-    RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent,
+    AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord, PastAgentRun,
+    PlaybookActionRun, PlaybookActionState, PlaybookEvaluationOutcome, PlaybookFixerOutcome,
+    PlaybookStepActionKind, RequestTurnEnd, RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID,
+    TeamAgent, WorkflowAssistantFailure, WorkflowAssistantTurnState,
 };
 
 use crate::companion_integrations::steward::bounded_excerpt;
+use crate::runtime::server_activity::RunLabel;
 use crate::{CoreError, CoreRuntime};
 
 const PAGE_DEFAULT: usize = 50;
@@ -25,6 +27,7 @@ const PAGE_MAX: usize = 100;
 const CURRENT_MAX: usize = 100;
 /// A name or title in a row. The whole one belongs to what it names.
 const ROW_TEXT_MAX_BYTES: usize = 320;
+const DETAIL_MAX_BYTES: usize = 1_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,13 +66,14 @@ fn place(run: AgentRun<'_>) -> Place<'_> {
     (run.at_epoch_ms(), run.kind(), run.id())
 }
 
-fn kind_name(kind: AgentRunKind) -> &'static str {
+pub(crate) fn kind_name(kind: AgentRunKind) -> &'static str {
     match kind {
         AgentRunKind::Check => "check",
         AgentRunKind::Fix => "fix",
         AgentRunKind::Action => "action",
         AgentRunKind::Work => "work",
         AgentRunKind::Request => "request",
+        AgentRunKind::ContainerHelp => "containerHelp",
     }
 }
 
@@ -86,6 +90,7 @@ fn parse_cursor(cursor: &str) -> Option<Place<'_>> {
         "action" => AgentRunKind::Action,
         "work" => AgentRunKind::Work,
         "request" => AgentRunKind::Request,
+        "containerHelp" => AgentRunKind::ContainerHelp,
         _ => return None,
     };
     Some((at, kind, parts.next().filter(|id| !id.is_empty())?))
@@ -139,6 +144,35 @@ fn ending(run: AgentRun<'_>) -> (RunResult, &'static str) {
             Some(RequestTurnEnd::Failed) => (Failed, "failed"),
             Some(RequestTurnEnd::Cancelled) => (Failed, "cancelled"),
         },
+        AgentRun::ContainerHelp(run) => match run.state {
+            WorkflowAssistantTurnState::Waiting => (Waiting, "queued"),
+            WorkflowAssistantTurnState::Working => (Running, "running"),
+            WorkflowAssistantTurnState::Answered => (Yes, "replied"),
+            WorkflowAssistantTurnState::Failed => (Failed, "failed"),
+            WorkflowAssistantTurnState::Cancelled => (Failed, "cancelled"),
+        },
+    }
+}
+
+/// Why the agent that knows the container engine gave no answer.
+fn help_failure(failure: WorkflowAssistantFailure) -> &'static str {
+    match failure {
+        WorkflowAssistantFailure::AgentUnavailable => "No agent on this server can answer.",
+        WorkflowAssistantFailure::AgentCouldNotStart => "The agent could not start.",
+        WorkflowAssistantFailure::SignInMissing => {
+            "The agent never began: usually nobody is signed in to its account."
+        }
+        WorkflowAssistantFailure::AgentStopped => {
+            "The agent stopped with an error: usually its sign-in or usage limit."
+        }
+        WorkflowAssistantFailure::NoAnswer | WorkflowAssistantFailure::ChangesNotCounted => {
+            "The agent ended without an answer."
+        }
+        WorkflowAssistantFailure::ProposalInvalid => {
+            "What the agent proposed is not allowed or not possible."
+        }
+        WorkflowAssistantFailure::TimedOut => "The agent took too long.",
+        WorkflowAssistantFailure::ServerRestarted => "The server restarted meanwhile.",
     }
 }
 
@@ -152,6 +186,13 @@ fn agent_acted(run: &PlaybookActionRun) -> bool {
         }
         PlaybookStepActionKind::PullRequest => run.work.is_some(),
     }
+}
+
+/// Turns whose records the state keeps only in part, put together to be read.
+#[derive(Default)]
+struct StateTurns {
+    requests: Vec<RequestTurnRecord>,
+    help: Option<ContainerHelpRecord>,
 }
 
 /// One Project's runs, each once.
@@ -236,12 +277,8 @@ impl CoreRuntime {
     }
 
     /// Runs of the current state count before older ones of the same id.
-    /// `turns` are the state's own of all or only this Project's requests.
-    fn project_runs<'a>(
-        &'a self,
-        project_id: &str,
-        turns: &'a [RequestTurnRecord],
-    ) -> ProjectRuns<'a> {
+    /// `turns` are the state's own, of all or only this Project.
+    fn project_runs<'a>(&'a self, project_id: &str, turns: &'a StateTurns) -> ProjectRuns<'a> {
         let past = self
             .store
             .project_run_history(project_id)
@@ -256,13 +293,39 @@ impl CoreRuntime {
             .chain(fixes.map(AgentRun::Fix))
             .chain(actions.map(AgentRun::Action))
             .chain(work.map(AgentRun::Work))
-            .chain(turns.iter().map(AgentRun::Request))
+            .chain(turns.requests.iter().map(AgentRun::Request))
+            .chain(turns.help.iter().map(AgentRun::ContainerHelp))
             .filter(|run| run.project_id() == project_id);
         ProjectRuns {
             runs: past
                 .chain(current)
                 .map(|run| ((run.kind(), run.id()), run))
                 .collect(),
+        }
+    }
+
+    /// How this run ended or stands, in its own word. `None` for one that is
+    /// in no list.
+    pub(crate) fn outcome_of_run(&self, label: &RunLabel) -> Option<&'static str> {
+        let (project_id, kind, id) = (
+            label.project_id.as_ref()?,
+            label.kind?,
+            label.id.as_deref()?,
+        );
+        let turns = StateTurns::default();
+        let runs = self.project_runs(project_id, &turns);
+        runs.runs.get(&(kind, id)).map(|run| ending(*run).1)
+    }
+
+    fn turns_of_state(&self, project_id: &str) -> StateTurns {
+        StateTurns {
+            requests: self.request_turns_of_state(project_id),
+            // One that is over is in the history.
+            help: self
+                .store
+                .workflow_assistant_conversation(CONTAINER_ASSISTANT_CONVERSATION_ID)
+                .and_then(|conversation| ContainerHelpRecord::of(conversation, 0))
+                .filter(|run| !run.state.is_over() && run.project_id == project_id),
         }
     }
 
@@ -278,7 +341,7 @@ impl CoreRuntime {
             AgentRun::Fix(run) => run.team_agent_id == team_agent_id,
             AgentRun::Work(run) => run.team_agent_id == team_agent_id,
             AgentRun::Request(_) => team_agent_id == TEAM_AGENT_PRODUCT_OWNER_ID,
-            AgentRun::Action(_) => self
+            AgentRun::Action(_) | AgentRun::ContainerHelp(_) => self
                 .run_note(run)
                 .is_some_and(|note| note.team_agent_id.as_deref() == Some(team_agent_id)),
         }
@@ -295,7 +358,7 @@ impl CoreRuntime {
                     .is_some_and(|action| action.task_id == task_id)
                     || self.task_of_agent_work(work) == Some(task_id)
             }
-            AgentRun::Request(_) => false,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => false,
         }
     }
 
@@ -322,7 +385,7 @@ impl CoreRuntime {
         }
         let turns = project_ids
             .iter()
-            .map(|project_id| self.request_turns_of_state(project_id))
+            .map(|project_id| self.turns_of_state(project_id))
             .collect::<Vec<_>>();
         let projects = project_ids
             .iter()
@@ -386,7 +449,7 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         self.store.read_run_history(&params.project_id);
-        let turns = self.request_turns_of_state(&params.project_id);
+        let turns = self.turns_of_state(&params.project_id);
         let runs = self.project_runs(&params.project_id, &turns);
         let run = runs
             .runs
@@ -445,7 +508,7 @@ impl CoreRuntime {
                 None,
                 None,
             ),
-            AgentRun::Action(_) => (None, None, None, None),
+            AgentRun::Action(_) | AgentRun::ContainerHelp(_) => (None, None, None, None),
             AgentRun::Work(run) => (
                 Some(run.team_agent_id.as_str()),
                 Some(run.team_agent_name.as_str()),
@@ -490,6 +553,9 @@ impl CoreRuntime {
             AgentRun::Action(run) => (run.last_attempt_at_epoch_ms, run.finished_at_epoch_ms),
             AgentRun::Work(run) => (run.started_at_epoch_ms, run.finished_at_epoch_ms),
             AgentRun::Request(run) => (run.started_at_epoch_ms, run.finished_at_epoch_ms),
+            AgentRun::ContainerHelp(run) => {
+                (Some(run.started_at_epoch_ms), run.finished_at_epoch_ms)
+            }
         };
         set("startedAtEpochMs", started.map(|at| json!(at)));
         set("finishedAtEpochMs", finished.map(|at| json!(at)));
@@ -498,7 +564,7 @@ impl CoreRuntime {
             AgentRun::Fix(run) => Some(run.task_id.as_str()),
             AgentRun::Action(run) => Some(run.task_id.as_str()),
             AgentRun::Work(run) => self.task_of_agent_work(run),
-            AgentRun::Request(_) => None,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => None,
         }
         .filter(|id| self.task_title(id).is_some());
         set("taskId", task_id.map(|id| json!(id)));
@@ -506,6 +572,9 @@ impl CoreRuntime {
             AgentRun::Check(run) => Some(run.task_title.as_str()),
             AgentRun::Work(run) => Some(run.title.as_str()),
             AgentRun::Request(run) => Some(run.title.as_str()),
+            AgentRun::ContainerHelp(run) => {
+                run.question.lines().find(|line| !line.trim().is_empty())
+            }
             AgentRun::Fix(_) | AgentRun::Action(_) => note
                 .and_then(|note| note.task_title.as_deref())
                 .or_else(|| self.task_title(task_id?)),
@@ -514,7 +583,10 @@ impl CoreRuntime {
         let pull_request = match run {
             AgentRun::Work(run) => run.pull_request_number,
             AgentRun::Check(run) => run.pull_request_number,
-            AgentRun::Fix(_) | AgentRun::Action(_) | AgentRun::Request(_) => None,
+            AgentRun::Fix(_)
+            | AgentRun::Action(_)
+            | AgentRun::Request(_)
+            | AgentRun::ContainerHelp(_) => None,
         };
         set(
             "pullRequestNumber",
@@ -531,7 +603,7 @@ impl CoreRuntime {
                 .origin
                 .as_ref()
                 .map(|origin| origin.milestone_title.as_str()),
-            AgentRun::Request(_) => None,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => None,
         };
         set("stepTitle", step.map(|step| json!(short(step))));
         let action = match run {
@@ -618,6 +690,12 @@ impl CoreRuntime {
                 }
             }
             AgentRun::Request(turn) => set("conversation", json!(turn.conversation)),
+            AgentRun::ContainerHelp(run) => {
+                let short = |text: &String| bounded_excerpt(text, DETAIL_MAX_BYTES);
+                set("asked", json!(run.question));
+                set("summary", json!(run.answer.as_ref().map(short)));
+                set("detail", json!(run.failure.map(help_failure)));
+            }
         }
         detail
     }

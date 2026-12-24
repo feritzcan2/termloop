@@ -109,6 +109,10 @@ pub struct WorkflowAssistantTurn {
     pub counts_changes: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count_failure: Option<ChangeHistoryFailure>,
+    /// The Project its agent's Session belongs to, for a conversation that
+    /// belongs to none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ran_under_project_id: Option<String>,
     /// Proposals of this turn the daemon refused.
     #[serde(default)]
     pub corrections: u8,
@@ -277,6 +281,10 @@ impl WorkflowAssistantConversation {
             && self.turn.as_ref().is_none_or(|turn| {
                 one_line(&turn.id, 128)
                     && one_line(&turn.message_id, 128)
+                    && turn
+                        .ran_under_project_id
+                        .as_deref()
+                        .is_none_or(|id| one_line(id, 256))
                     && turn.corrections <= WORKFLOW_ASSISTANT_CORRECTIONS_MAX
                     && turn.failure.is_some() == (turn.state == WorkflowAssistantTurnState::Failed)
                     && turn.count_failure.is_some()
@@ -341,6 +349,7 @@ mod tests {
             state: WorkflowAssistantTurnState::Working,
             counts_changes: false,
             count_failure: None,
+            ran_under_project_id: None,
             corrections: 0,
             started_at_epoch_ms: Some(1),
             failure: None,

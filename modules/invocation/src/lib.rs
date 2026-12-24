@@ -8,6 +8,7 @@ mod ci_results;
 mod developer_message;
 mod jira_task;
 pub use developer_message::{CommitAuthorFacts, MessageRecipient};
+mod container_assistant;
 mod outside_action;
 mod outside_evidence;
 mod personal_agent;
@@ -23,6 +24,10 @@ pub use ci_results::{
     PlaybookEvaluatorCiCheck, PlaybookEvaluatorCiLog, PlaybookEvaluatorCiResults,
     PlaybookEvaluatorCiState,
 };
+pub use container_assistant::{
+    CONTAINER_ASSISTANT_INSTRUCTIONS_VERSION, CONTAINER_ASSISTANT_MCP_TOOLS,
+    container_assistant_headless,
+};
 pub use outside_action::{
     LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, REPOSITORY_ACTION_TOOLS,
     RepositoryActionFacts, outside_action_headless, outside_tool_reading,
@@ -32,7 +37,7 @@ pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
     PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS, PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES,
     PlaybookChangeComparison, PlaybookEvaluatorCheckout, PlaybookEvaluatorCheckoutReason,
-    PlaybookEvaluatorTaskContext, playbook_change_comparison_rule,
+    PlaybookEvaluatorTaskContext, RUN_COMMAND_WAIT_SECONDS, playbook_change_comparison_rule,
     playbook_evaluator_for_conversation, playbook_evaluator_headless,
     playbook_evaluator_no_exit_instructions, playbook_evaluator_retry_prompt,
     playbook_evaluator_with_task_context,
@@ -369,6 +374,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_fixer::PLAYBOOK_FIXER_JOB_TEMPLATE,
         workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
         workflow_assistant::WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
+        container_assistant::CONTAINER_ASSISTANT_TEMPLATE,
+        container_assistant::CONTAINER_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,

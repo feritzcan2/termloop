@@ -21,6 +21,8 @@ pub(super) const FALLBACK_USER: u32 = 10_001;
 /// How long a started container may exist beyond its run's total time before
 /// it ends by itself, should the daemon no longer be there to remove it.
 pub(super) const CONTAINER_LIFETIME_GRACE: Duration = Duration::from_secs(10 * 60);
+/// How long the commands of one run may wait for memory together.
+pub(crate) const RUN_WAITS_MAX: Duration = Duration::from_secs(60 * 60);
 
 /// The container's first process. It outlives every command, a killed one
 /// included, and ends the container by itself after `$1` seconds.
@@ -175,7 +177,9 @@ pub(super) fn create_arguments(
             environment.memory_mb / parts
         )
     };
-    let lifetime = Duration::from_secs(environment.total_seconds.into()) + CONTAINER_LIFETIME_GRACE;
+    let lifetime = Duration::from_secs(environment.total_seconds.into())
+        + CONTAINER_LIFETIME_GRACE
+        + RUN_WAITS_MAX;
     let mut arguments = ["run", "--detach", "--rm", "--pull=never", "--name", name]
         .map(str::to_owned)
         .to_vec();

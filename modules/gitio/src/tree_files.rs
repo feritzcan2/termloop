@@ -11,6 +11,8 @@ use crate::{GitError, GitOperation, GitRunner, ObjectId};
 const TREE_FILES_DEADLINE: Duration = Duration::from_secs(20);
 /// One listing. A repository with more entries near its root is refused.
 const LISTING_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// The listing of a whole commit.
+const WHOLE_LISTING_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct TreeFileLimits {
@@ -94,6 +96,40 @@ impl GitRunner {
         Ok(found)
     }
 
+    /// Tells `visit` the path below `folder` and the size of every regular
+    /// file of `commit`, by its listing alone. Nothing is fetched: a partial
+    /// clone that lacks a size is refused, like a listing that is too long.
+    pub fn visit_tree(
+        &self,
+        folder: &Path,
+        commit: &ObjectId,
+        mut visit: impl FnMut(&str, usize),
+    ) -> Result<(), GitError> {
+        let runner = self
+            .clone()
+            .with_limits(TREE_FILES_DEADLINE, WHOLE_LISTING_MAX_BYTES);
+        let listed = runner.execute_with_environment(
+            GitOperation::ReadPreImage,
+            folder,
+            ["ls-tree", "-r", "-z", "-l", commit.as_hex()],
+            &[("GIT_NO_LAZY_FETCH", "1")],
+            TREE_FILES_DEADLINE,
+        )?;
+        if !listed.success() {
+            return Err(crate::error::command_failure(
+                GitOperation::ReadPreImage,
+                listed.termination,
+                &listed.stderr,
+            ));
+        }
+        for record in records(&listed.stdout) {
+            if let Some(file) = entry(record)?.filter(|entry| !entry.is_folder) {
+                visit(&file.path, file.size);
+            }
+        }
+        Ok(())
+    }
+
     /// The entries of the root, or of all `folders`.
     fn tree_entries(
         &self,
@@ -110,13 +146,16 @@ impl GitRunner {
                 .map(|folder| OsString::from(format!(":(literal){folder}/"))),
         );
         let listed = self.checked(GitOperation::ReadPreImage, root, arguments)?;
-        listed
-            .stdout
-            .split(|byte| *byte == 0)
-            .filter(|record| !record.is_empty())
+        records(&listed.stdout)
             .filter_map(|record| entry(record).transpose())
             .collect()
     }
+}
+
+fn records(listing: &[u8]) -> impl Iterator<Item = &[u8]> {
+    listing
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
 }
 
 /// `<mode> SP <type> SP <oid> SP+ <size or -> TAB <path>`.
@@ -215,6 +254,22 @@ mod tests {
         assert_eq!(
             inside.files["b/c/wanted"].as_deref(),
             Some(&b"a/b/c/wanted"[..])
+        );
+        // The whole commit, as deep as it goes, and only what is below the folder.
+        let mut whole = BTreeMap::new();
+        runner
+            .visit_tree(&root.join("a"), &oid, |path, bytes| {
+                whole.insert(path.to_owned(), bytes);
+            })
+            .unwrap();
+        assert_eq!(
+            whole.into_iter().collect::<Vec<_>>(),
+            [
+                ("b/c/wanted".to_owned(), 12),
+                ("b/wanted".to_owned(), 10),
+                ("large".to_owned(), 101),
+                ("wanted".to_owned(), 8),
+            ]
         );
         let few = read(&root, TreeFileLimits { files: 1, ..LIMITS });
         assert!(few.truncated && few.files.len() == 1);

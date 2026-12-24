@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use termloop_domain::{AgentRunKind, AgentWorkState, PlaybookFixerOutcome, SessionKind};
+use termloop_domain::{
+    AgentRunKind, AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord,
+    PlaybookFixerOutcome, SessionKind,
+};
 
 use crate::companion_integrations::steward::bounded_excerpt;
 use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
@@ -82,7 +85,7 @@ impl CoreRuntime {
             unattended.insert(session_id, (run_id, self.action_label(run_id)));
         }
         for (run_id, session_id) in self.workflow_assistant.sessions() {
-            unattended.insert(session_id, (run_id, RunLabel::default()));
+            unattended.insert(session_id, (run_id, self.container_help_label(run_id)));
         }
         for (turn_id, session_id) in self.requests.sessions() {
             unattended.insert(session_id, (turn_id, self.request_turn_label(turn_id)));
@@ -195,6 +198,21 @@ impl CoreRuntime {
                 kind: Some(AgentRunKind::Action),
                 id: Some(run.id.clone()),
                 title: self.title_of_task(&run.task_id),
+            })
+            .unwrap_or_default()
+    }
+
+    /// Nothing for an answer about a workflow, which is in no list.
+    fn container_help_label(&self, turn_id: &str) -> RunLabel {
+        self.store
+            .workflow_assistant_conversation(CONTAINER_ASSISTANT_CONVERSATION_ID)
+            .and_then(|conversation| ContainerHelpRecord::of(conversation, 0))
+            .filter(|run| run.id == turn_id)
+            .map(|run| RunLabel {
+                project_id: Some(run.project_id),
+                kind: Some(AgentRunKind::ContainerHelp),
+                id: Some(run.id),
+                title: Some(title(&run.question)),
             })
             .unwrap_or_default()
     }

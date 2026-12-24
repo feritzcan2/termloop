@@ -22,6 +22,7 @@ use crate::runtime::playbook_evaluation::run_container::trial::{TrialFailure, Tr
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
+use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
@@ -310,11 +311,10 @@ impl CoreRuntime {
         else {
             return Ok(Err(NOT_POSSIBLE));
         };
-        let Some(slot) = pool
-            .free_slot(project_id)
-            .filter(|_| !pool.containers_are_full())
-        else {
-            return Ok(Err(SERVER_BUSY));
+        let slot = match self.place_for_container(project_id) {
+            Ok(slot) => slot,
+            Err(ENGINE_RESTARTING) => return Ok(Err(ENGINE_RESTARTING)),
+            Err(_) => return Ok(Err(SERVER_BUSY)),
         };
         let run_id = format!("set-up-{}", termloop_platform::generate_uuid_v4());
         let volume = containers.cache_volume_name();
@@ -349,6 +349,7 @@ impl CoreRuntime {
                 commit.clone(),
                 proposal.environment.for_warm_up(),
                 volume.clone(),
+                true,
             ),
         );
         pool.set_up = Some(RunningSetup {
@@ -441,6 +442,14 @@ impl CoreRuntime {
         };
         // Its volume, unless it is kept below, has to go.
         pool.caches.look_again();
+        let (outcome, output) = match &end.result {
+            _ if running.cancelled.is_cancelled() => (EnvironmentSetupState::Cancelled, None),
+            Ok(_) => (EnvironmentSetupState::Succeeded, None),
+            Err(Ended::Cancelled) => (EnvironmentSetupState::Cancelled, None),
+            Err(Ended::Failed(_, output)) => (EnvironmentSetupState::Failed, output.clone()),
+        };
+        self.note_lease_outcome(run_id, outcome, output);
+        let pool = &mut self.playbook_evaluation.workspaces;
         if let Some(container) = end.leftover {
             pool.ended_containers
                 .push(EndedRunContainer::new(run_id, container));

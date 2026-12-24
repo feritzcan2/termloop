@@ -9,10 +9,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use termloop_platform::{Cancellation, CommandOutputTail};
 
+use termloop_domain::ProjectRunEnvironment;
+use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
+
 use super::arguments::{LABEL_SERVER, PROXY_VARIABLES};
-use super::{ContainerAnswer, ContainerCli, ContainerRuntime, INSPECT_TIMEOUT, bounded_output};
+use super::{
+    ContainerAnswer, ContainerCli, ContainerProgram, ContainerRuntime, INSPECT_TIMEOUT,
+    bounded_output, lock,
+};
 
 /// Marks an image a setup made, with the hash of its text.
 pub(super) const LABEL_ENVIRONMENT: &str = "dev.termloop.environment";
@@ -23,9 +30,21 @@ const REMOVE_IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Of a build's own words, which it writes to its standard error.
 const BUILD_OUTPUT_MAX_BYTES: usize = 4 * 1_024 * 1_024;
 
+/// Where the engine runs, which decides how it can be given more memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EngineKind {
+    DockerDesktop,
+    /// Another virtual machine, on this computer or elsewhere.
+    VirtualMachine,
+    NativeLinux,
+    Unknown,
+}
+
 /// What the engine's machine has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EngineMachine {
+pub struct EngineMachine {
+    pub(crate) kind: EngineKind,
     pub(crate) cpus: u32,
     pub(crate) memory_mb: u32,
     /// Where it keeps its images and volumes. `None` when that is not visible
@@ -53,8 +72,16 @@ pub(crate) enum ImageFailure {
 /// or out of time. Everything that cleans up still runs then.
 struct LimitedCli {
     cli: Arc<dyn ContainerCli>,
-    cancelled: Cancellation,
+    limits: SetupLimits,
     ends_at: Instant,
+}
+
+/// What a setup shares with the containers it uses.
+#[derive(Clone, Default)]
+pub(super) struct SetupLimits {
+    pub(super) cancelled: Cancellation,
+    /// How long its commands waited for memory, which costs it no time.
+    pub(super) waited: Arc<Mutex<Duration>>,
 }
 
 impl LimitedCli {
@@ -71,14 +98,15 @@ impl LimitedCli {
         if !limited {
             return self.cli.call(arguments, timeout, output_max_bytes);
         }
-        let left = self.ends_at.saturating_duration_since(Instant::now());
-        if left.is_zero() || self.cancelled.is_cancelled() {
+        let ends_at = self.ends_at + *lock(&self.limits.waited);
+        let left = ends_at.saturating_duration_since(Instant::now());
+        if left.is_zero() || self.limits.cancelled.is_cancelled() {
             return Some(ContainerAnswer::default());
         }
         self.cli.call_with(
             arguments,
             input,
-            &self.cancelled,
+            &self.limits.cancelled,
             timeout.min(left),
             output_max_bytes,
         )
@@ -111,11 +139,15 @@ impl ContainerRuntime {
     /// The same engine for one setup. `None` while it does not answer.
     pub(crate) fn limited(&self, cancelled: &Cancellation, ends_at: Instant) -> Option<Arc<Self>> {
         let server_id = self.swept_server_id()?;
+        let limits = SetupLimits {
+            cancelled: cancelled.clone(),
+            ..SetupLimits::default()
+        };
         Some(Arc::new(Self {
             program: self.program,
             cli: Arc::new(LimitedCli {
                 cli: self.cli.clone(),
-                cancelled: cancelled.clone(),
+                limits: limits.clone(),
                 ends_at,
             }),
             identity_path: self.identity_path.clone(),
@@ -125,29 +157,73 @@ impl ContainerRuntime {
             warn: self.warn.clone(),
             swept: Mutex::new(Some(server_id)),
             availability: Mutex::default(),
+            measures: self.measures.clone(),
+            gate: self.gate.clone(),
+            limits,
         }))
     }
 
-    pub(crate) fn machine(&self) -> Option<EngineMachine> {
+    /// What the engine last said it has, without asking it.
+    pub(crate) fn known_machine(&self) -> Option<EngineMachine> {
+        self.gate.machine()
+    }
+
+    /// Takes what [`Self::machine`] said. Without an answer the last counts.
+    pub fn note_machine(&self, machine: Option<EngineMachine>) {
+        self.gate.note_machine(machine);
+    }
+
+    pub(crate) fn learn(&self, runs: &[ContainerRunRecord], commands: &[ContainerCommandRecord]) {
+        runs.iter().for_each(|run| self.gate.learn_run(run));
+        self.gate.learn_commands(commands);
+    }
+
+    pub(crate) fn command_memory(
+        &self,
+        environment: &ProjectRunEnvironment,
+    ) -> (u32, Option<(u32, usize)>) {
+        let expected_mb = self.gate.expected_of_project(environment);
+        (expected_mb, self.gate.measured(environment))
+    }
+
+    /// Blocking. `None` when the engine does not say.
+    pub fn machine(&self) -> Option<EngineMachine> {
+        let format = match self.program {
+            ContainerProgram::Docker => {
+                "{{.NCPU}}\t{{.MemTotal}}\t{{.DockerRootDir}}\t{{.OperatingSystem}}"
+            }
+            ContainerProgram::Podman => {
+                "{{.Host.CPUs}}\t{{.Host.MemTotal}}\t{{.Store.GraphRoot}}\t{{.Host.Distribution.Distribution}}"
+            }
+        };
         let answer = self
-            .call(
-                &[
-                    "info",
-                    "--format",
-                    "{{.NCPU}}\t{{.MemTotal}}\t{{.DockerRootDir}}",
-                ],
-                INSPECT_TIMEOUT,
-            )
+            .call(&["info", "--format", format], INSPECT_TIMEOUT)
             .filter(ContainerAnswer::success)?;
         let text = String::from_utf8(answer.stdout).ok()?;
         let mut facts = text.trim().split('\t');
         let cpus = facts.next()?.parse().ok()?;
-        let memory = facts.next()?.parse::<u64>().ok()?;
+        // An engine that does not answer has zero of everything.
+        let memory = facts
+            .next()?
+            .parse()
+            .ok()
+            .filter(|bytes: &u64| *bytes > 0)?;
         let folder = facts.next().map(PathBuf::from).unwrap_or_default();
+        let system = facts.next().unwrap_or_default();
+        let is_here = folder.is_absolute() && folder.is_dir();
         Some(EngineMachine {
+            kind: if system.contains("Docker Desktop") {
+                EngineKind::DockerDesktop
+            } else if is_here {
+                EngineKind::NativeLinux
+            } else if system.is_empty() {
+                EngineKind::Unknown
+            } else {
+                EngineKind::VirtualMachine
+            },
             cpus,
             memory_mb: u32::try_from(memory >> 20).ok()?,
-            free_disk_mb: (folder.is_absolute() && folder.is_dir())
+            free_disk_mb: is_here
                 .then(|| termloop_platform::free_disk_bytes(&folder))
                 .flatten()
                 .map(|bytes| bytes >> 20),

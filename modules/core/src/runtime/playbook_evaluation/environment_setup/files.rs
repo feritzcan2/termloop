@@ -15,6 +15,7 @@ pub(crate) const FILE_LIMITS: TreeFileLimits = TreeFileLimits {
 };
 /// Folders of one language that are not covered by its files at the root.
 const FOLDERS_MAX: usize = 3;
+const SOURCE_FILE_MAX_BYTES: usize = 1_024 * 1_024;
 const NAME_MAX_BYTES: usize = 90;
 
 const WANTED: [&str; 45] = [
@@ -86,6 +87,39 @@ pub(crate) fn wants(name: &str) -> bool {
 
 pub(crate) fn enters(name: &str) -> bool {
     plain(name) && !NOT_ENTERED.contains(&name)
+}
+
+/// How much of a repository is the Project's own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SourceSize {
+    pub(crate) packages: usize,
+    pub(crate) crates: usize,
+    pub(crate) modules: usize,
+    pub(crate) source_bytes: u64,
+}
+
+impl SourceSize {
+    /// Counts one file, unless it is no part of what is built or too large to
+    /// be written by a person.
+    pub(crate) fn add(&mut self, path: &str, bytes: usize) {
+        let (folder, name) = split(path);
+        if folder
+            .split('/')
+            .any(|folder| NOT_ENTERED.contains(&folder))
+        {
+            return;
+        }
+        match name {
+            "package.json" | "pyproject.toml" => self.packages += 1,
+            "Cargo.toml" => self.crates += 1,
+            "go.mod" | "pom.xml" | "build.gradle" | "build.gradle.kts" => self.modules += 1,
+            _ if is_dotnet_project(name) => self.modules += 1,
+            _ => {}
+        }
+        if bytes <= SOURCE_FILE_MAX_BYTES {
+            self.source_bytes += bytes as u64;
+        }
+    }
 }
 
 /// Whether leaving this folder out is worth saying: only its name is why.

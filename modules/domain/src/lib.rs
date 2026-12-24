@@ -34,6 +34,7 @@ pub use display_text::{
 };
 
 mod configuration_version;
+mod container_help;
 pub use configuration_version::{
     CONFIGURATION_HISTORY_MAX, CONFIGURATION_HISTORY_MAX_BYTES,
     CONFIGURATION_VERSION_ALSO_CHANGED_MAX, CONFIGURATION_VERSION_CONTENT_MAX_BYTES,
@@ -108,6 +109,10 @@ pub use request_build::{
 mod request_turn;
 pub use request_turn::{RequestTurnConversation, RequestTurnEnd, RequestTurnRecord};
 mod workflow_assistant;
+pub use container_help::{
+    CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerChange, ContainerChangeKind, ContainerHelpRecord,
+    ContainerRunLimits,
+};
 pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
     WORKFLOW_ASSISTANT_REPLY_MAX_BYTES, WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES,
@@ -354,6 +359,20 @@ pub enum McpToolName {
     RequestDefine,
     #[serde(rename = "outside_action_report")]
     OutsideActionReport,
+    #[serde(rename = "container_help_read")]
+    ContainerHelpRead,
+    #[serde(rename = "container_projects_read")]
+    ContainerProjectsRead,
+    #[serde(rename = "container_runs_read")]
+    ContainerRunsRead,
+    #[serde(rename = "container_run_read")]
+    ContainerRunRead,
+    #[serde(rename = "container_timeline_read")]
+    ContainerTimelineRead,
+    #[serde(rename = "container_warnings_read")]
+    ContainerWarningsRead,
+    #[serde(rename = "container_help_reply")]
+    ContainerHelpReply,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -433,7 +452,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 57] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -446,6 +465,13 @@ impl McpToolName {
         Self::RequestReply,
         Self::RequestDefine,
         Self::OutsideActionReport,
+        Self::ContainerHelpRead,
+        Self::ContainerProjectsRead,
+        Self::ContainerRunsRead,
+        Self::ContainerRunRead,
+        Self::ContainerTimelineRead,
+        Self::ContainerWarningsRead,
+        Self::ContainerHelpReply,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -500,6 +526,13 @@ impl McpToolName {
             Self::RequestReply => "request_reply",
             Self::RequestDefine => "request_define",
             Self::OutsideActionReport => "outside_action_report",
+            Self::ContainerHelpRead => "container_help_read",
+            Self::ContainerProjectsRead => "container_projects_read",
+            Self::ContainerRunsRead => "container_runs_read",
+            Self::ContainerRunRead => "container_run_read",
+            Self::ContainerTimelineRead => "container_timeline_read",
+            Self::ContainerWarningsRead => "container_warnings_read",
+            Self::ContainerHelpReply => "container_help_reply",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -559,6 +592,13 @@ impl std::str::FromStr for McpToolName {
             "request_reply" => Ok(Self::RequestReply),
             "request_define" => Ok(Self::RequestDefine),
             "outside_action_report" => Ok(Self::OutsideActionReport),
+            "container_help_read" => Ok(Self::ContainerHelpRead),
+            "container_projects_read" => Ok(Self::ContainerProjectsRead),
+            "container_runs_read" => Ok(Self::ContainerRunsRead),
+            "container_run_read" => Ok(Self::ContainerRunRead),
+            "container_timeline_read" => Ok(Self::ContainerTimelineRead),
+            "container_warnings_read" => Ok(Self::ContainerWarningsRead),
+            "container_help_reply" => Ok(Self::ContainerHelpReply),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1856,6 +1896,13 @@ mod tests {
                 "request_reply",
                 "request_define",
                 "outside_action_report",
+                "container_help_read",
+                "container_projects_read",
+                "container_runs_read",
+                "container_run_read",
+                "container_timeline_read",
+                "container_warnings_read",
+                "container_help_reply",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

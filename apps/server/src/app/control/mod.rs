@@ -1203,6 +1203,16 @@ mod tests {
         // Which outside tools the server's agent has, and which of them agent
         // actions may use, is for an admin alone; so is acting once more.
         for method in [
+            "containerEngine.capacity",
+            "containerEngine.get",
+            "containerEngine.resize",
+            "containerEngine.resizeCancel",
+            "containerAssistant.get",
+            "containerAssistant.send",
+            "containerAssistant.cancel",
+            "containerAssistant.apply",
+            "containerAssistant.discard",
+            "containerAssistant.clear",
             "outsideTool.list",
             "outsideTool.update",
             "playbook.checkAgain",

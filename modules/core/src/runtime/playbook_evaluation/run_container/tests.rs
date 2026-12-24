@@ -6,6 +6,7 @@ use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
 mod cache;
 mod disk;
+mod measures;
 mod proxy;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
@@ -258,7 +259,8 @@ fn the_container_is_created_with_exactly_these_arguments() {
             "-c",
             KEEPALIVE,
             "termloop",
-            "2400",
+            // Its time, what its commands may wait, and what is kept to end it.
+            "6000",
         ]
         .map(str::to_owned),
     );
@@ -625,6 +627,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        run_id: "check-1".into(),
         runtime: container.runtime.clone(),
         name: container.name.clone(),
         parts: container.parts.clone(),

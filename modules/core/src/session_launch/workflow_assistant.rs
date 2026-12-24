@@ -2,10 +2,18 @@
 //! read-only in the Project's own checkout.
 
 use termloop_domain::{AgentLaunchSelection, WorkflowAssistantContinuation};
-use termloop_invocation::{AgentConversationLaunch, WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION};
+use termloop_invocation::{
+    AgentConversationLaunch, CONTAINER_ASSISTANT_INSTRUCTIONS_VERSION,
+    WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION,
+};
 
 use super::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CoreError, CoreRuntime};
+
+const CONTAINER_ASSISTANT_FOLDER: &str = "container-assistant.v1";
+/// The one provider whose unattended run has no shell of its own.
+pub(crate) const CONTAINER_ASSISTANT_PROVIDER: &str = "claude";
+pub(crate) const CONTAINER_ASSISTANT_NAME: &str = "Docker setup";
 
 impl CoreRuntime {
     /// `None` when the agent cannot start.
@@ -35,12 +43,49 @@ impl CoreRuntime {
         Ok(Some(plan))
     }
 
+    /// The same for the server's own conversation: in a folder that holds
+    /// nothing, always the same one, because the provider keeps a conversation
+    /// with the folder it began in. Its Session is one of `project_id`.
+    pub(crate) fn plan_container_assistant(
+        &self,
+        turn_id: &str,
+        project_id: &str,
+        selection: AgentLaunchSelection,
+    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
+        let folder = self
+            .store
+            .state_directory()
+            .join(CONTAINER_ASSISTANT_FOLDER);
+        termloop_platform::ensure_private_directory(&folder)
+            .and_then(|()| termloop_platform::canonical_existing_directory_path(&folder))
+            .map_err(|error| CoreError::Terminal(error.to_string()))
+            .and_then(|folder| {
+                self.plan_evaluator_launch_in(
+                    project_id,
+                    folder.to_string_lossy().into_owned(),
+                    None,
+                    CONTAINER_ASSISTANT_PROVIDER,
+                    selection,
+                )
+            })
+            .map(|plan| {
+                plan.map(|mut plan| {
+                    plan.mcp_role = AgentMcpRole::ContainerAssistant {
+                        turn_id: turn_id.to_owned(),
+                    };
+                    plan.fork_name = Some(CONTAINER_ASSISTANT_NAME.into());
+                    plan
+                })
+            })
+    }
+
     pub(super) fn revalidate_workflow_assistant_launch(
         &self,
         plan: &AgentLaunchPlan,
     ) -> Result<(), CoreError> {
         match &plan.mcp_role {
             AgentMcpRole::WorkflowAssistant { turn_id }
+            | AgentMcpRole::ContainerAssistant { turn_id }
                 if !self.workflow_assistant_may_start(
                     turn_id,
                     &plan.session_id,
@@ -74,6 +119,11 @@ impl AgentLaunchPlan {
         same
     }
 
+    /// Whether it answers about the container engine and no Project's workflow.
+    pub fn is_container_assistant(&self) -> bool {
+        matches!(self.mcp_role, AgentMcpRole::ContainerAssistant { .. })
+    }
+
     /// What the next message can go on with. Codex names no conversation to a
     /// run without a terminal, so there is none.
     pub(crate) fn assistant_continuation(&self) -> Option<WorkflowAssistantContinuation> {
@@ -83,7 +133,10 @@ impl AgentLaunchPlan {
                 .account
                 .as_ref()
                 .map(|account| account.account_id.clone()),
-            instructions_version: WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION,
+            instructions_version: match self.mcp_role {
+                AgentMcpRole::ContainerAssistant { .. } => CONTAINER_ASSISTANT_INSTRUCTIONS_VERSION,
+                _ => WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION,
+            },
         })
     }
 }
@@ -100,7 +153,13 @@ pub(super) fn workflow_assistant_launch(
         }
         _ => conversation,
     };
-    termloop_invocation::workflow_assistant_headless(
+    let headless = match plan.mcp_role {
+        AgentMcpRole::ContainerAssistant { .. } => {
+            termloop_invocation::container_assistant_headless
+        }
+        _ => termloop_invocation::workflow_assistant_headless,
+    };
+    headless(
         &plan.agent_id,
         &plan.cwd,
         &plan.interactive_options.clone().unwrap_or_default(),

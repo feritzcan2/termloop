@@ -51,6 +51,7 @@ fn working() -> WorkflowAssistantConversation {
         state: WorkflowAssistantTurnState::Working,
         counts_changes: false,
         count_failure: None,
+        ran_under_project_id: None,
         corrections: 0,
         started_at_epoch_ms: Some(2),
         failure: None,
@@ -170,4 +171,28 @@ fn the_providers_conversation_survives_a_restart_and_older_state_has_none() {
             .is_err()
     );
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn an_answer_about_the_container_engine_is_kept_with_the_runs_of_a_project() {
+    let (path, mut store, authority) = temp_store("container-help");
+    let mut conversation = working();
+    conversation.project_id = termloop_domain::CONTAINER_ASSISTANT_CONVERSATION_ID.into();
+    let turn = conversation.turn.as_mut().unwrap();
+    turn.ran_under_project_id = Some("project-a".into());
+    store
+        .advance_workflow_assistant_conversation(&authority, conversation)
+        .unwrap();
+    drop(store);
+    // The server stopped in the middle of it: that is how this one ended.
+    let mut store = Store::open(&path).unwrap();
+    store.keep_run_history(&authority, true);
+    store
+        .settle_workflow_assistant_on_restart(&authority)
+        .unwrap();
+    let conversation =
+        store.workflow_assistant_conversation(termloop_domain::CONTAINER_ASSISTANT_CONVERSATION_ID);
+    let turn = conversation.unwrap().turn.as_ref().unwrap();
+    assert_eq!(turn.state, WorkflowAssistantTurnState::Failed);
+    let _ = std::fs::remove_file(path);
 }

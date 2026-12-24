@@ -2655,6 +2655,7 @@ dependencies = [
 name = "termloop-observability"
 version = "2.0.21"
 dependencies = [
+ "serde",
  "serde_json",
  "termloop-gitio",
  "termloop-platform",

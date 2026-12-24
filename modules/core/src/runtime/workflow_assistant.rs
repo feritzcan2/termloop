@@ -17,12 +17,13 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentLaunchSelection, PlaybookDecisionActor, WORKFLOW_ASSISTANT_CORRECTIONS_MAX,
-    WORKFLOW_ASSISTANT_REPLY_MAX_BYTES, WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES,
-    WORKFLOW_ASSISTANT_RUNNING_MAX, WorkflowAssistantAuthor, WorkflowAssistantConversation,
-    WorkflowAssistantFailure, WorkflowAssistantMessage, WorkflowAssistantSubject,
-    WorkflowAssistantSubjectKind, WorkflowAssistantTurn, WorkflowAssistantTurnState,
-    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
+    AgentLaunchSelection, CONTAINER_ASSISTANT_CONVERSATION_ID, PlaybookDecisionActor,
+    WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_REPLY_MAX_BYTES,
+    WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES, WORKFLOW_ASSISTANT_RUNNING_MAX, WorkflowAssistantAuthor,
+    WorkflowAssistantConversation, WorkflowAssistantFailure, WorkflowAssistantMessage,
+    WorkflowAssistantSubject, WorkflowAssistantSubjectKind, WorkflowAssistantTurn,
+    WorkflowAssistantTurnState, WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
+    valid_workflow_assistant_text,
 };
 
 use crate::runtime::playbook_evaluation::unattended::EVALUATOR_START_BOUND_MS;
@@ -31,6 +32,7 @@ use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CommittedStewardChange, CoreError, CoreRuntime, required_string, store_error};
 
 mod change_path;
+pub(crate) mod container;
 mod continuation;
 mod proposal;
 #[cfg(test)]
@@ -182,6 +184,7 @@ impl CoreRuntime {
             state: WorkflowAssistantTurnState::Waiting,
             counts_changes,
             count_failure: None,
+            ran_under_project_id: None,
             corrections: 0,
             started_at_epoch_ms: None,
             failure: None,
@@ -341,11 +344,19 @@ impl CoreRuntime {
             .workflow_assistant_agent(project_id)
             .ok_or(WorkflowAssistantFailure::AgentUnavailable)?;
         let could_not_start = WorkflowAssistantFailure::AgentCouldNotStart;
-        let mut plan = self
-            .plan_workflow_assistant(turn_id, project_id, &agent_id, selection)
-            .ok()
-            .flatten()
-            .ok_or(could_not_start)?;
+        let host = is_servers(project_id)
+            .then(|| self.container_assistant_project())
+            .flatten();
+        let mut plan = match &host {
+            Some(host) => {
+                self.note_container_help(host, turn_id, &agent_id, &selection);
+                self.plan_container_assistant(turn_id, host, selection)
+            }
+            None => self.plan_workflow_assistant(turn_id, project_id, &agent_id, selection),
+        }
+        .ok()
+        .flatten()
+        .ok_or(could_not_start)?;
         let mut conversation = self
             .assistant_conversation(project_id)
             .map_err(|_| could_not_start)?;
@@ -357,6 +368,7 @@ impl CoreRuntime {
         let turn = conversation.turn.as_mut().ok_or(could_not_start)?;
         turn.state = WorkflowAssistantTurnState::Working;
         turn.started_at_epoch_ms = Some(now);
+        turn.ran_under_project_id = host;
         self.keep_conversation(conversation)
             .map_err(|_| could_not_start)?;
         let (session_id, runtime_epoch) = plan.session_identity();
@@ -420,7 +432,7 @@ impl CoreRuntime {
                     WorkflowAssistantFailure::SignInMissing
                 } else if now >= run.deadline() {
                     WorkflowAssistantFailure::TimedOut
-                } else if !self.project_exists(&run.project_id) {
+                } else if !self.may_talk_about(&run.project_id) {
                     WorkflowAssistantFailure::NoAnswer
                 } else {
                     return None;
@@ -486,6 +498,9 @@ impl CoreRuntime {
     /// it is; nothing the caller says is looked at.
     pub fn read_workflow_assistant(&mut self, token: &str) -> Result<Value, CoreError> {
         let (turn_id, project_id) = self.authenticated_assistant_turn(token)?;
+        if is_servers(&project_id) {
+            return Err(CoreError::CapabilityDenied);
+        }
         let value = self.assistant_reading(&project_id)?;
         let read_at = self.workflow_revisions(&project_id);
         if let Some(run) = self.workflow_assistant.runs.get_mut(&turn_id) {
@@ -540,21 +555,12 @@ impl CoreRuntime {
         project_id: &str,
         answer: Value,
     ) -> Result<(String, Option<WorkflowProposal>), String> {
+        if is_servers(project_id) {
+            return self.checked_container_answer(answer);
+        }
         let answer: proposal::AnswerDraft =
             serde_json::from_value(answer).map_err(|error| error.to_string())?;
-        let reply = answer
-            .reply
-            .replace("\r\n", "\n")
-            .chars()
-            .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
-            .collect::<String>()
-            .trim()
-            .to_owned();
-        if !valid_workflow_assistant_text(&reply, WORKFLOW_ASSISTANT_REPLY_MAX_BYTES) {
-            return Err(format!(
-                "reply: write 1 to {WORKFLOW_ASSISTANT_REPLY_MAX_BYTES} bytes of plain text"
-            ));
-        }
+        let reply = plain_reply(&answer.reply)?;
         let Some(draft) = answer.proposal else {
             return Ok((reply, None));
         };
@@ -574,18 +580,7 @@ impl CoreRuntime {
             termloop_domain::WORKFLOW_PROPOSAL_TITLE_MAX_CHARS,
         );
         let content = self.checked_proposal(project_id, draft)?;
-        let request = self
-            .store
-            .workflow_assistant_conversation(project_id)
-            .and_then(|conversation| {
-                let turn = conversation.turn.as_ref()?;
-                conversation
-                    .messages
-                    .iter()
-                    .find(|message| message.id == turn.message_id)
-            })
-            .map(|message| message.text.clone())
-            .ok_or("the admin's message is gone")?;
+        let request = self.answered_message(project_id)?;
         Ok((
             reply,
             Some(WorkflowProposal {
@@ -597,6 +592,21 @@ impl CoreRuntime {
                 content,
             }),
         ))
+    }
+
+    /// The admin's message the newest turn is to answer.
+    fn answered_message(&self, project_id: &str) -> Result<String, String> {
+        self.store
+            .workflow_assistant_conversation(project_id)
+            .and_then(|conversation| {
+                let turn = conversation.turn.as_ref()?;
+                conversation
+                    .messages
+                    .iter()
+                    .find(|message| message.id == turn.message_id)
+            })
+            .map(|message| message.text.clone())
+            .ok_or_else(|| "the admin's message is gone".into())
     }
 
     fn refuse_answer(
@@ -629,7 +639,9 @@ impl CoreRuntime {
     /// The turn and Project of this token's own live Session.
     fn authenticated_assistant_turn(&self, token: &str) -> Result<(String, String), CoreError> {
         let principal = self.mcp_authorizer.authenticate(token)?;
-        let AgentMcpRole::WorkflowAssistant { turn_id } = principal.role() else {
+        let (AgentMcpRole::WorkflowAssistant { turn_id }
+        | AgentMcpRole::ContainerAssistant { turn_id }) = principal.role()
+        else {
             return Err(CoreError::CapabilityDenied);
         };
         self.workflow_assistant
@@ -658,6 +670,9 @@ impl CoreRuntime {
     /// The agent the Project already names for its own work, else the one the
     /// server's built-in reviewer runs on.
     fn workflow_assistant_agent(&self, project_id: &str) -> Option<(String, AgentLaunchSelection)> {
+        if is_servers(project_id) {
+            return self.container_assistant_agent();
+        }
         self.unattended_evaluator_agent(project_id)
             .or_else(|| {
                 self.launchable_team_agent(termloop_domain::TEAM_AGENT_PR_REVIEWER_ID)
@@ -679,7 +694,7 @@ impl CoreRuntime {
         &self,
         project_id: &str,
     ) -> Result<WorkflowAssistantConversation, CoreError> {
-        if !self.project_exists(project_id) {
+        if !self.may_talk_about(project_id) {
             return Err(CoreError::NotFound);
         }
         Ok(self
@@ -687,6 +702,10 @@ impl CoreRuntime {
             .workflow_assistant_conversation(project_id)
             .cloned()
             .unwrap_or_else(|| WorkflowAssistantConversation::new(project_id.to_owned())))
+    }
+
+    fn may_talk_about(&self, project_id: &str) -> bool {
+        is_servers(project_id) || self.project_exists(project_id)
     }
 
     fn keep_conversation(
@@ -757,54 +776,38 @@ impl CoreRuntime {
     }
 
     fn workflow_assistant_value(&self, project_id: &str) -> Value {
+        if is_servers(project_id) {
+            return self.container_assistant_value();
+        }
         let mut value = json!({ "projectId": project_id, "messages": [] });
         self.add_change_path_facts(project_id, &mut value);
         let Some(conversation) = self.store.workflow_assistant_conversation(project_id) else {
             return value;
         };
-        value["messages"] = conversation
-            .messages
-            .iter()
-            .map(|message| {
-                let mut row = json!({
-                    "id": message.id,
-                    "text": message.text,
-                    "sentAtEpochMs": message.sent_at_epoch_ms,
-                });
-                match &message.author {
-                    WorkflowAssistantAuthor::Admin { actor } => {
-                        row["author"] = json!("admin");
-                        row["actor"] = json!(actor);
-                    }
-                    WorkflowAssistantAuthor::Assistant => row["author"] = json!("assistant"),
-                }
-                if let Some(subject) = &message.subject {
-                    row["subject"] = json!(subject);
-                }
-                if let Some(id) = &message.proposal_id {
-                    row["proposalId"] = json!(id);
-                }
-                row
-            })
-            .collect();
+        value["messages"] = messages_value(conversation);
         if let Some(turn) = &conversation.turn {
-            let mut row = json!(turn);
-            if let Some(fields) = row.as_object_mut() {
-                fields.remove("corrections");
-            }
-            if turn.counts_changes && turn.state == WorkflowAssistantTurnState::Waiting {
-                row["waitReason"] = json!("countingChanges");
-            } else if turn.state == WorkflowAssistantTurnState::Waiting
-                && self.workflow_assistant.runs.len() >= WORKFLOW_ASSISTANT_RUNNING_MAX
-            {
-                row["waitReason"] = json!("serverLimit");
-            }
-            value["turn"] = row;
+            value["turn"] = self.turn_value(turn);
         }
         if let Some(proposal) = &conversation.proposal {
             value["proposal"] = self.proposal_value(project_id, proposal);
         }
         value
+    }
+
+    fn turn_value(&self, turn: &WorkflowAssistantTurn) -> Value {
+        let mut row = json!(turn);
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("corrections");
+            fields.remove("ranUnderProjectId");
+        }
+        if turn.counts_changes && turn.state == WorkflowAssistantTurnState::Waiting {
+            row["waitReason"] = json!("countingChanges");
+        } else if turn.state == WorkflowAssistantTurnState::Waiting
+            && self.workflow_assistant.runs.len() >= WORKFLOW_ASSISTANT_RUNNING_MAX
+        {
+            row["waitReason"] = json!("serverLimit");
+        }
+        row
     }
 
     fn assistant_subject(
@@ -843,6 +846,56 @@ impl CoreRuntime {
             name,
         })
     }
+}
+
+/// The conversation that belongs to the server and to no Project.
+fn is_servers(project_id: &str) -> bool {
+    project_id == CONTAINER_ASSISTANT_CONVERSATION_ID
+}
+
+/// What the agent wrote, as plain text.
+fn plain_reply(reply: &str) -> Result<String, String> {
+    let reply = reply
+        .replace("\r\n", "\n")
+        .chars()
+        .filter(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+        .collect::<String>()
+        .trim()
+        .to_owned();
+    if !valid_workflow_assistant_text(&reply, WORKFLOW_ASSISTANT_REPLY_MAX_BYTES) {
+        return Err(format!(
+            "reply: write 1 to {WORKFLOW_ASSISTANT_REPLY_MAX_BYTES} bytes of plain text"
+        ));
+    }
+    Ok(reply)
+}
+
+fn messages_value(conversation: &WorkflowAssistantConversation) -> Value {
+    conversation
+        .messages
+        .iter()
+        .map(|message| {
+            let mut row = json!({
+                "id": message.id,
+                "text": message.text,
+                "sentAtEpochMs": message.sent_at_epoch_ms,
+            });
+            match &message.author {
+                WorkflowAssistantAuthor::Admin { actor } => {
+                    row["author"] = json!("admin");
+                    row["actor"] = json!(actor);
+                }
+                WorkflowAssistantAuthor::Assistant => row["author"] = json!("assistant"),
+            }
+            if let Some(subject) = &message.subject {
+                row["subject"] = json!(subject);
+            }
+            if let Some(id) = &message.proposal_id {
+                row["proposalId"] = json!(id);
+            }
+            row
+        })
+        .collect()
 }
 
 impl AssistantRun {

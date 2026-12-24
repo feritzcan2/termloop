@@ -23,7 +23,6 @@ use super::run_container::{
 };
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, Lease,
-    NO_FREE_WORKSPACE,
 };
 use crate::{CoreError, CoreRuntime, required_string};
 
@@ -209,10 +208,8 @@ impl CoreRuntime {
             .clone()
             .ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let provider = pool.provider.clone().ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
-        let slot = pool
-            .free_slot(&project_id)
-            .filter(|_| !pool.containers_are_full())
-            .ok_or(NO_FREE_WORKSPACE)?;
+        let slot = self.place_for_container(&project_id)?;
+        let pool = &mut self.playbook_evaluation.workspaces;
         let run_id = format!("warm-up-{}", termloop_platform::generate_uuid_v4());
         let volume = containers.cache_volume_name();
         let commit = EvaluationCommit::Landed {
@@ -228,6 +225,7 @@ impl CoreRuntime {
                 commit.clone(),
                 environment.clone(),
                 volume.clone(),
+                false,
             ),
         );
         pool.caches.warming.insert(
@@ -268,6 +266,7 @@ impl CoreRuntime {
         run_id: &str,
         end: CacheWarmUpEnd,
     ) -> Result<(), CoreError> {
+        self.note_lease_outcome(run_id, end.outcome, None);
         if let Some(container) = end.leftover {
             // The lease lasts until the server managed to remove it.
             self.playbook_evaluation

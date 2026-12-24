@@ -143,6 +143,7 @@ impl ProjectRunHistory {
             AgentRunKind::Action,
             AgentRunKind::Work,
             AgentRunKind::Request,
+            AgentRunKind::ContainerHelp,
         ] {
             let mut kept = self
                 .runs

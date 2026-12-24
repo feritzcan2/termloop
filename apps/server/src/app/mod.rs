@@ -27,10 +27,12 @@ mod agent_launch;
 mod agent_work;
 mod attachments;
 mod companion_supervisor;
+mod container_engine;
 mod control;
 mod core_lock;
 mod daemon_log;
 mod discovery;
+mod engine_resize;
 mod environment_setup;
 mod forward_plane;
 mod gates;
@@ -126,6 +128,9 @@ struct AppState {
     skill_manager: termloop_platform::SkillManager,
     outside_tools: outside_action::LastReading,
     server_health: Arc<termloop_core::ServerHealth>,
+    container_engine: Arc<termloop_core::ContainerEngineWatch>,
+    /// Present exactly on a Teams server.
+    engine_resize: Option<Arc<termloop_core::EngineResize>>,
     secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore>,
     voice: termloop_core::VoiceService,
     voice_settings: voice::VoiceSettingsStore,
@@ -255,6 +260,9 @@ fn generated_mcp_tool_catalog()
             if termloop_contract::current::MCP_OUTSIDE_ACTION_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::OutsideAction);
             }
+            if termloop_contract::current::MCP_CONTAINER_ASSISTANT_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::ContainerAssistant);
+            }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);
             }
@@ -329,7 +337,11 @@ fn default_tracing_filter() -> String {
 
 /// What TermLoop Teams connects to and works in. A Desktop daemon reads none
 /// of it.
-fn configure_teams(core: &mut termloop_core::CoreRuntime, state_directory: &std::path::Path) {
+fn configure_teams(
+    core: &mut termloop_core::CoreRuntime,
+    container_engine: &Arc<termloop_core::ContainerEngineWatch>,
+    state_directory: &std::path::Path,
+) -> Arc<termloop_core::EngineResize> {
     if let Err(error) = core.configure_github_app(state_directory) {
         tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
     }
@@ -344,10 +356,15 @@ fn configure_teams(core: &mut termloop_core::CoreRuntime, state_directory: &std:
             .with_github(core.github_app_connection()),
     ));
     core.configure_evaluation_ci_results();
-    let run_containers = playbook_run_command::container_runtime(state_directory);
+    let run_containers = playbook_run_command::container_runtime(container_engine, state_directory);
     core.configure_run_containers(run_containers.clone());
     playbook_run_command::sweep_orphans(run_containers);
     playbook_fixer::sweep_leftovers(state_directory);
+    let resize = Arc::new(termloop_core::EngineResize::open(state_directory));
+    // An earlier server was in the middle of it: nothing starts before that
+    // is over.
+    core.hold_containers(resize.is_working());
+    resize
 }
 
 /// The loops that work only for TermLoop Teams. The others that do some work
@@ -355,6 +372,8 @@ fn configure_teams(core: &mut termloop_core::CoreRuntime, state_directory: &std:
 fn run_teams(state: &AppState) {
     tokio::spawn(slack::run(state.clone()));
     server_health::watch(state);
+    container_engine::watch(state);
+    engine_resize::recover(state);
     tokio::spawn(control::run_verdict_publications(state.clone()));
     tokio::spawn(playbook_action::run(state.clone()));
 }
@@ -543,9 +562,10 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_endpoint,
         claude_mcp_config_path: claude_mcp_config_path.display().to_string(),
     });
-    if product.is_teams() {
-        configure_teams(&mut core, &state_directory);
-    }
+    let container_engine = Arc::new(termloop_core::ContainerEngineWatch::new(&state_directory));
+    let engine_resize = product
+        .is_teams()
+        .then(|| configure_teams(&mut core, &container_engine, &state_directory));
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()
@@ -613,6 +633,8 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
             &state_directory,
             termloop_platform::current_epoch_ms(),
         )),
+        container_engine,
+        engine_resize,
         secure_credentials,
         voice,
         voice_settings,

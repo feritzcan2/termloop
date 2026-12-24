@@ -226,6 +226,15 @@ fn a_run_starts_after_its_proxy_and_takes_all_of_it_along() {
     assert_eq!(
         *cli.calls.lock().unwrap(),
         [
+            vec![
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.State.OOMKilled}}",
+                "--",
+                &name
+            ],
             vec!["rm", "--force", "--volumes", "--", &name],
             vec!["rm", "--force", "--volumes", "--", &proxy],
             vec!["network", "rm", "--", &format!("{name}-network")],

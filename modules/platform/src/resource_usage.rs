@@ -52,6 +52,11 @@ pub fn available_memory_bytes() -> Option<u64> {
     host::available_memory_bytes()
 }
 
+/// All memory the machine has.
+pub fn total_memory_bytes() -> Option<u64> {
+    host::total_memory_bytes()
+}
+
 /// Space this user may still fill on the disk that holds `path`.
 pub fn free_disk_bytes(path: &Path) -> Option<u64> {
     host::free_disk_bytes(path)
@@ -291,6 +296,10 @@ mod host {
         (percent <= 100).then(|| installed / 100 * percent)
     }
 
+    pub(super) fn total_memory_bytes() -> Option<u64> {
+        system_value::<u64>(c"hw.memsize")
+    }
+
     /// `T` must be the plain number the system keeps under `name`.
     fn system_value<T: Copy + Default>(name: &CStr) -> Option<T> {
         let mut value = T::default();
@@ -380,7 +389,11 @@ mod host {
     }
 
     pub(super) fn available_memory_bytes() -> Option<u64> {
-        super::available_of_meminfo(&fs::read_to_string("/proc/meminfo").ok()?)
+        super::value_of_meminfo(&fs::read_to_string("/proc/meminfo").ok()?, "MemAvailable:")
+    }
+
+    pub(super) fn total_memory_bytes() -> Option<u64> {
+        super::value_of_meminfo(&fs::read_to_string("/proc/meminfo").ok()?, "MemTotal:")
     }
 
     pub(super) fn free_disk_bytes(path: &Path) -> Option<u64> {
@@ -431,6 +444,9 @@ mod host {
     pub(super) fn available_memory_bytes() -> Option<u64> {
         None
     }
+    pub(super) fn total_memory_bytes() -> Option<u64> {
+        None
+    }
     pub(super) fn free_disk_bytes(_path: &Path) -> Option<u64> {
         None
     }
@@ -473,10 +489,8 @@ fn process_of_stat(process_id: u32, stat: &str) -> Option<RunningProcess> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn available_of_meminfo(meminfo: &str) -> Option<u64> {
-    let line = meminfo
-        .lines()
-        .find_map(|line| line.strip_prefix("MemAvailable:"))?;
+fn value_of_meminfo(meminfo: &str, name: &str) -> Option<u64> {
+    let line = meminfo.lines().find_map(|line| line.strip_prefix(name))?;
     let kilobytes = line.split_whitespace().next()?.parse::<u64>().ok()?;
     Some(kilobytes.saturating_mul(1_024))
 }
@@ -501,10 +515,10 @@ mod tests {
         assert_eq!(process_of_stat(42, &stat.replace(" S ", " Z ")), None);
         assert_eq!(process_of_stat(42, "nothing"), None);
         assert_eq!(
-            available_of_meminfo("MemTotal: 8 kB\nMemAvailable:   2 kB\n"),
+            value_of_meminfo("MemTotal: 8 kB\nMemAvailable:   2 kB\n", "MemAvailable:"),
             Some(2_048)
         );
-        assert_eq!(available_of_meminfo("MemTotal: 8 kB\n"), None);
+        assert_eq!(value_of_meminfo("MemTotal: 8 kB\n", "MemAvailable:"), None);
     }
 
     #[test]
@@ -555,6 +569,7 @@ mod tests {
         drop(files);
 
         assert!(available_memory_bytes().unwrap() > 1_024 * 1_024);
+        assert!(total_memory_bytes().unwrap() >= available_memory_bytes().unwrap());
         assert!(free_disk_bytes(&std::env::temp_dir()).unwrap() > 0);
         assert_eq!(free_disk_bytes(Path::new("/no/such/folder")), None);
     }
