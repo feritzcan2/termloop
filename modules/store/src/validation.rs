@@ -101,6 +101,7 @@ const STATE_RULES: &[StateRule] = &[
         "workflow assistant",
         super::records::workflow_assistant::conversations_are_invalid,
     ),
+    ("requests", super::records::request::records_are_invalid),
     (
         "project change histories",
         super::records::change_history::histories_are_invalid,

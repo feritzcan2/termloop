@@ -79,6 +79,17 @@ pub use outside_action::{
     PlaybookAgentAction, outside_action_message, valid_outside_action_instructions,
     valid_outside_tool,
 };
+mod request;
+pub use request::{
+    REQUEST_CONVERSATION_KEPT_MS, REQUEST_CONVERSATION_TURNS_MAX, REQUEST_CORRECTIONS_MAX,
+    REQUEST_CRITERIA_MAX, REQUEST_EARLIER_MAX, REQUEST_EARLIER_MAX_BYTES, REQUEST_LINE_MAX_BYTES,
+    REQUEST_MESSAGES_MAX, REQUEST_QUESTIONS_MAX, REQUEST_RUNNING_MAX, REQUEST_SECTION_MAX_BYTES,
+    REQUEST_TEXT_MAX_BYTES, REQUEST_TITLE_MAX_CHARS, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX,
+    RequestAnswer, RequestAuthor, RequestConversation, RequestDefinition, RequestDefinitionState,
+    RequestDelivery, RequestFailure, RequestMessage, RequestPerson, RequestPersonKind, RequestPost,
+    RequestPostKind, RequestRecord, RequestState, RequestThread, RequestTurn, request_title,
+    valid_request_text,
+};
 mod workflow_assistant;
 pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
@@ -143,8 +154,8 @@ pub use run_environment::{
 mod team_agent;
 pub use team_agent::{
     BUILT_IN_TEAM_AGENT_IDS, TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES,
-    TEAM_AGENT_PR_REVIEWER_ID, TEAM_AGENTS_MAX, TeamAgent, TeamAgentLibrary, TeamAgentPermission,
-    is_built_in_team_agent, valid_team_agent_id,
+    TEAM_AGENT_PR_REVIEWER_ID, TEAM_AGENT_PRODUCT_OWNER_ID, TEAM_AGENTS_MAX, TeamAgent,
+    TeamAgentLibrary, TeamAgentPermission, is_built_in_team_agent, valid_team_agent_id,
 };
 
 mod companion;
@@ -303,6 +314,10 @@ pub enum McpToolName {
     WorkflowAssistantRead,
     #[serde(rename = "workflow_assistant_reply")]
     WorkflowAssistantReply,
+    #[serde(rename = "request_reply")]
+    RequestReply,
+    #[serde(rename = "request_define")]
+    RequestDefine,
     #[serde(rename = "outside_action_report")]
     OutsideActionReport,
     #[serde(rename = "workflow_delegate")]
@@ -384,7 +399,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 50] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -394,6 +409,8 @@ impl McpToolName {
         Self::PlaybookChangeSubmit,
         Self::WorkflowAssistantRead,
         Self::WorkflowAssistantReply,
+        Self::RequestReply,
+        Self::RequestDefine,
         Self::OutsideActionReport,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
@@ -446,6 +463,8 @@ impl McpToolName {
             Self::PlaybookChangeSubmit => "playbook_change_submit",
             Self::WorkflowAssistantRead => "workflow_assistant_read",
             Self::WorkflowAssistantReply => "workflow_assistant_reply",
+            Self::RequestReply => "request_reply",
+            Self::RequestDefine => "request_define",
             Self::OutsideActionReport => "outside_action_report",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
@@ -503,6 +522,8 @@ impl std::str::FromStr for McpToolName {
             "playbook_change_submit" => Ok(Self::PlaybookChangeSubmit),
             "workflow_assistant_read" => Ok(Self::WorkflowAssistantRead),
             "workflow_assistant_reply" => Ok(Self::WorkflowAssistantReply),
+            "request_reply" => Ok(Self::RequestReply),
+            "request_define" => Ok(Self::RequestDefine),
             "outside_action_report" => Ok(Self::OutsideActionReport),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
@@ -1790,6 +1811,8 @@ mod tests {
                 "playbook_change_submit",
                 "workflow_assistant_read",
                 "workflow_assistant_reply",
+                "request_reply",
+                "request_define",
                 "outside_action_report",
                 "workflow_delegate",
                 "workflow_step_complete",

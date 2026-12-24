@@ -63,13 +63,16 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         return Err(InvocationError::InvalidPromptBinding);
     }
     // A fresh print run may carry the Session id Core assigned it
-    // (`--session-id`); it never resumes or forks a conversation.
+    // (`--session-id`), and may be continued by that; it never forks one.
     if claude_print.is_some()
         && (agent_id != "claude"
             || permission != "plan"
             || read_only_workspace
             || execution.is_some()
-            || !matches!(conversation, AgentConversationLaunch::Fresh { .. }))
+            || !matches!(
+                conversation,
+                AgentConversationLaunch::Fresh { .. } | AgentConversationLaunch::Resume { .. }
+            ))
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
@@ -378,6 +381,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             environment = environment.with_explicit(variable, path);
         }
     }
+    let mcp_is_present = mcp.is_some();
     if let Some(mcp) = mcp {
         environment = environment.with_explicit("TERMLOOP_MCP_TOKEN", mcp.token);
     }
@@ -393,9 +397,12 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             (u64::from(seconds) * 1_000).to_string(),
         );
     }
-    if claude_account_services {
-        // Without it print mode starts before any of the account's services
-        // is connected, and the run never sees them.
+    // Print mode starts before a server is connected and may never see its
+    // tools. The launch's own is waited for with `sleep`, where there is a
+    // shell.
+    let cannot_wait =
+        claude_print.is_some_and(|print| mcp_is_present && !print.tools.contains(&"Bash"));
+    if claude_account_services || cannot_wait {
         environment = environment.with_explicit(CLAUDE_MCP_NONBLOCKING_VARIABLE, "0");
     }
     if let Some(context) = session_start_context {

@@ -15,6 +15,7 @@ pub enum AgentMcpProfile {
     PlaybookEvaluator,
     PlaybookFixer,
     WorkflowAssistant,
+    ProductOwner,
     OutsideAction,
 }
 

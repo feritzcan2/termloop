@@ -25,6 +25,7 @@ pub(crate) mod project_developer;
 pub(crate) mod project_run_cache;
 pub(crate) mod project_run_environment;
 mod project_task_automation;
+pub(crate) mod request;
 mod run_configuration;
 mod session;
 mod session_admission;

@@ -763,6 +763,40 @@
         "openWorldHint": false
       }
     },
+    "request_reply": {
+      "description": "Answer the people in the thread once, with up to three questions while something that changes the result is unclear. It is posted in their chat. refused means the answer breaks a rule named in reason; correct it and call again while correctionsLeft allows. After delivered, stop.",
+      "role": "productOwner",
+      "params": {
+        "$ref": "#/$defs/requestReplyParams"
+      },
+      "result": {
+        "$ref": "#/$defs/requestAnswerResult"
+      },
+      "annotations": {
+        "title": "Answer in the thread",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
+    "request_define": {
+      "description": "Hand over the complete definition once it is clear enough to build and check. It is posted in the chat, where a person approves it or asks for a change; nothing starts by it. refused means the answer breaks a rule named in reason; correct it and call again while correctionsLeft allows. After delivered, stop.",
+      "role": "productOwner",
+      "params": {
+        "$ref": "#/$defs/requestDefineParams"
+      },
+      "result": {
+        "$ref": "#/$defs/requestAnswerResult"
+      },
+      "annotations": {
+        "title": "Define what is wanted",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      }
+    },
     "outside_action_report": {
       "description": "Say once whether you did what this action asks for. done: you did it and the tool confirmed it. failed: you did not. message is one short plain sentence for the people who read the change's page. After it was accepted, stop.",
       "role": "outsideAction",
@@ -3197,6 +3231,46 @@
             "maxLength": 200
           }
         }
+      }
+    },
+    "requestReplyParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestReplyParams",
+      "description": "An answer to the people in the thread.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "description": "What they read, in their language. Plain words, no secrets and no personal data.", "type": "string", "minLength": 1, "maxLength": 8192 },
+        "questions": { "description": "Each on one line, answerable by someone who does not read code.", "type": "array", "minItems": 0, "maxItems": 3, "items": { "type": "string", "minLength": 1, "maxLength": 600 } }
+      }
+    },
+    "requestDefineParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDefineParams",
+      "description": "A definition that somebody else can build and check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "goal", "acceptanceCriteria", "outOfScope"],
+      "properties": {
+        "title": { "description": "What it is called, on one line.", "type": "string", "minLength": 1, "maxLength": 160 },
+        "goal": { "description": "What people can do afterwards and why.", "type": "string", "minLength": 1, "maxLength": 4096 },
+        "acceptanceCriteria": { "description": "Each on one line, checkable with yes or no.", "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 600 } },
+        "outOfScope": { "description": "What somebody could expect and does not get.", "type": "array", "minItems": 0, "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 600 } },
+        "notes": { "description": "What you decided yourself, and what you do not know.", "type": "string", "minLength": 1, "maxLength": 4096 }
+      }
+    },
+    "requestAnswerResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestAnswerResult",
+      "description": "What became of the answer.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "correctionsLeft"],
+      "properties": {
+        "status": { "description": "delivered: the people get it, stop. refused: nothing was delivered.", "type": "string", "enum": ["delivered", "refused"] },
+        "reason": { "description": "What is wrong with the answer.", "type": "string", "minLength": 1, "maxLength": 2048 },
+        "correctionsLeft": { "type": "integer", "minimum": 0, "maximum": 2, "x-rust-type": "u8" }
       }
     },
     "workflowAssistantReplyParams": {

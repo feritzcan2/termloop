@@ -1110,7 +1110,7 @@ fn template_body_drops_only_the_leading_provenance_header() {
 }
 
 #[test]
-fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
+fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
     let template = PromptTemplate {
         id: "builtin.test.print",
         version: 1,
@@ -1180,8 +1180,7 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
         })
         .is_err()
     );
-    // Never another provider, a wider permission, a resumed or forked
-    // conversation, or the Codex execution policy at the same time.
+    // Never another provider, a wider permission, a forked conversation, or the Codex execution policy at the same time.
     assert!(resolve(request("codex")).is_err());
     assert!(
         resolve(LaunchRequest {
@@ -1195,11 +1194,23 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
             .unwrap();
     assert!(
         resolve(LaunchRequest {
-            conversation: handle.resume(),
+            conversation: handle.fork(),
             ..request("claude")
         })
         .is_err()
     );
+    // A continued one keeps exactly the same policy.
+    let resumed = resolve(LaunchRequest {
+        conversation: handle.resume(),
+        ..request("claude")
+    })
+    .unwrap()
+    .into_payload();
+    assert_eq!(
+        resumed.args()[..2],
+        ["--resume", "123e4567-e89b-42d3-a456-426614174000"]
+    );
+    assert_eq!(resumed.args()[2..], *payload.args());
     // A rule that could smuggle another rule or flag in is refused.
     for rule in ["", "Bash(a),Bash(b)", "Bash(a\nb)"] {
         let allowed = [rule];

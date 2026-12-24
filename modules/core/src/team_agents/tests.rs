@@ -70,7 +70,7 @@ fn attach_with_fixer(
 }
 
 #[test]
-fn a_fresh_server_has_both_built_ins_once_and_an_edit_survives_restart() {
+fn a_fresh_server_has_every_built_in_once_and_an_edit_survives_restart() {
     let (mut runtime, root, _) = pipeline_runtime_with_steward(false);
     let listed = runtime.handle("teamAgent.list", json!({})).unwrap();
     assert_eq!(listed["revision"], 0);
@@ -80,7 +80,7 @@ fn a_fresh_server_has_both_built_ins_once_and_an_edit_survives_restart() {
             .iter()
             .map(|agent| &agent["name"])
             .collect::<Vec<_>>(),
-        ["PR Reviewer", "Environment Verifier"]
+        ["PR Reviewer", "Environment Verifier", "Product Owner"]
     );
     for agent in agents {
         assert_eq!(agent["builtIn"], true);
@@ -113,7 +113,7 @@ fn a_fresh_server_has_both_built_ins_once_and_an_edit_survives_restart() {
     )
     .unwrap();
     let agents = reopened.list_team_agents()["agents"].clone();
-    assert_eq!(agents.as_array().unwrap().len(), 2);
+    assert_eq!(agents.as_array().unwrap().len(), 3);
     assert_eq!(agents[0]["id"], "pr-reviewer");
     assert_eq!(agents[0]["name"], "Reviewer");
     assert_eq!(agents[1]["name"], "Environment Verifier");
@@ -201,7 +201,7 @@ fn an_agent_in_use_or_built_in_is_not_deleted() {
 
     let listed = runtime.list_team_agents();
     assert_eq!(
-        listed["agents"][2]["attachments"],
+        listed["agents"][3]["attachments"],
         json!([{
             "projectId": project,
             "projectName": "Pipeline",

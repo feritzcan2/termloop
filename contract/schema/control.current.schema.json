@@ -42,6 +42,8 @@
       "agentRun.get",
       "playbookJob.list",
       "workflowAssistant.get",
+      "request.list",
+      "request.get",
       "githubApp.status"
     ],
     "control.hook": [
@@ -1848,6 +1850,26 @@
       "params": { "$ref": "#/$defs/workflowAssistantParams" },
       "result": { "$ref": "#/$defs/workflowAssistantResult" }
     },
+    "request.list": {
+      "params": { "$ref": "#/$defs/requestListParams" },
+      "result": { "$ref": "#/$defs/requestListResult" }
+    },
+    "request.get": {
+      "params": { "$ref": "#/$defs/requestParams" },
+      "result": { "$ref": "#/$defs/requestGetResult" }
+    },
+    "request.decide": {
+      "params": { "$ref": "#/$defs/requestDecideParams" },
+      "result": { "$ref": "#/$defs/requestChangeResult" }
+    },
+    "request.cancel": {
+      "params": { "$ref": "#/$defs/requestParams" },
+      "result": { "$ref": "#/$defs/requestChangeResult" }
+    },
+    "request.retry": {
+      "params": { "$ref": "#/$defs/requestParams" },
+      "result": { "$ref": "#/$defs/requestChangeResult" }
+    },
     "workflow.creatorPreview": {
       "params": { "$ref": "#/$defs/workflowCreatorParams" },
       "result": { "$ref": "#/$defs/quickActionPreviewResult" }
@@ -2900,6 +2922,11 @@
         "workflowAssistant.apply",
         "workflowAssistant.discard",
         "workflowAssistant.clear",
+        "request.list",
+        "request.get",
+        "request.decide",
+        "request.cancel",
+        "request.retry",
         "workflow.creatorPreview",
         "workflow.creatorLaunch",
         "workflow.creatorDraftGet",
@@ -3297,6 +3324,8 @@
         "playbook_change_submit",
         "workflow_assistant_read",
         "workflow_assistant_reply",
+        "request_reply",
+        "request_define",
         "outside_action_report",
         "playbook_step_read",
         "playbook_step_report",
@@ -3316,6 +3345,7 @@
         "playbookEvaluator",
         "playbookFixer",
         "workflowAssistant",
+        "productOwner",
         "outsideAction"
       ]
     },
@@ -3386,7 +3416,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 48,
+          "maxItems": 50,
           "uniqueItems": true
         }
       }
@@ -4173,6 +4203,267 @@
         "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "jobs": { "type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/playbookJobDto"} }
       }
+    },
+    "requestParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestParams",
+      "description": "Names one request.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId"],
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "requestListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestListParams",
+      "description": "Of one Project, or of all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "limit": { "description": "50 when it is left out.", "type": "integer", "minimum": 1, "maximum": 200, "x-rust-type": "u64" }
+      }
+    },
+    "requestListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestListResult",
+      "description": "The requests, the newest activity first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests"],
+      "properties": {
+        "requests": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/requestSummaryDto" } }
+      }
+    },
+    "requestGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestGetResult",
+      "description": "The request with its whole thread.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["request"],
+      "properties": {
+        "request": { "$ref": "#/$defs/requestDto" }
+      }
+    },
+    "requestDecision": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDecision",
+      "description": "approve: this is what is wanted. change: it is not, for the reason in text.",
+      "type": "string",
+      "enum": ["approve", "change"]
+    },
+    "requestDecideParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDecideParams",
+      "description": "Decides on exactly the definition named, which must still be open.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId", "definitionId", "decision"],
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "definitionId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "decision": { "$ref": "#/$defs/requestDecision" },
+        "text": { "description": "What should be different. Required for change.", "type": "string", "minLength": 1, "maxLength": 8192, "x-utf8-max-bytes": 8192 }
+      }
+    },
+    "requestRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestRefusal",
+      "description": "notOpen: it is not in a state that allows this. definitionReplaced: a newer definition, or the conversation, took the place of the one named. busy: its agent is at work, the Project has as many open requests as it may, or the thread is full. agentUnavailable: the Product Owner cannot run on this server.",
+      "type": "string",
+      "enum": ["notOpen", "definitionReplaced", "busy", "agentUnavailable"]
+    },
+    "requestChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestChangeResult",
+      "description": "The request as it now stands. refusal is present exactly when nothing changed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "request": { "$ref": "#/$defs/requestDto" },
+        "refusal": { "$ref": "#/$defs/requestRefusal" }
+      }
+    },
+    "requestState": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestState",
+      "description": "waitingForAgent: the agent answers next. working: it is at it. waitingForPerson: it asked or answered. waitingForApproval: the definition is open. approved and cancelled are final. failed: the agent did not answer; a new message or request.retry tries again.",
+      "type": "string",
+      "enum": ["waitingForAgent", "working", "waitingForPerson", "waitingForApproval", "approved", "cancelled", "failed"]
+    },
+    "requestPersonKind": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestPersonKind",
+      "description": "slack: a person in the channel. admin: someone at the dashboard.",
+      "type": "string",
+      "enum": ["slack", "admin"]
+    },
+    "requestPersonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestPersonDto",
+      "description": "Named as they were when they acted.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id", "name"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/requestPersonKind" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "requestSourceKind": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSourceKind",
+      "description": "The channel it came from.",
+      "type": "string",
+      "enum": ["slack"]
+    },
+    "requestSourceDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSourceDto",
+      "description": "Where the thread is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "channelName"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/requestSourceKind" },
+        "channelId": { "description": "Stays the same when the channel is renamed.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "permalink": { "description": "Opens the thread.", "type": "string", "minLength": 9, "maxLength": 2048, "pattern": "^https://" }
+      }
+    },
+    "requestSummaryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSummaryDto",
+      "description": "What a person asked for in a chat thread. Untrusted text of people and of an agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "title", "state", "requestedBy", "teamAgentId", "teamAgentName", "createdAtEpochMs", "updatedAtEpochMs", "source"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "state": { "$ref": "#/$defs/requestState" },
+        "requestedBy": { "$ref": "#/$defs/requestPersonDto" },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "updatedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "source": { "$ref": "#/$defs/requestSourceDto" }
+      }
+    },
+    "requestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDto",
+      "description": "A request with its thread and its newest definition.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "title", "state", "requestedBy", "teamAgentId", "teamAgentName", "createdAtEpochMs", "updatedAtEpochMs", "source", "messages"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "state": { "$ref": "#/$defs/requestState" },
+        "requestedBy": { "$ref": "#/$defs/requestPersonDto" },
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "createdAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "updatedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "source": { "$ref": "#/$defs/requestSourceDto" },
+        "messages": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/requestMessageDto" } },
+        "definition": { "$ref": "#/$defs/requestDefinitionDto" },
+        "failure": { "$ref": "#/$defs/requestFailure" },
+        "detail": { "description": "What exactly was wrong, when it is known.", "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "requestAuthorDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestAuthorDto",
+      "x-codegen-tagged-union": "kind",
+      "description": "Who wrote a message.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "person"],
+          "properties": {
+            "kind": { "const": "person" },
+            "person": { "$ref": "#/$defs/requestPersonDto" }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {
+            "kind": { "const": "agent" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 400 }
+          }
+        }
+      ]
+    },
+    "requestDelivery": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDelivery",
+      "description": "Whether the thread has what TermLoop wrote. failed: it never will.",
+      "type": "string",
+      "enum": ["waiting", "delivered", "failed"]
+    },
+    "requestMessageDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestMessageDto",
+      "description": "One message of the thread, oldest first.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "author", "text", "sentAtEpochMs"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "author": { "$ref": "#/$defs/requestAuthorDto" },
+        "text": { "description": "Empty when a person only mentioned the bot.", "type": "string", "maxLength": 8192, "x-utf8-max-bytes": 8192 },
+        "questions": { "type": "array", "maxItems": 3, "items": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 } },
+        "definitionId": { "description": "The definition that came with it.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "sentAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "delivery": { "description": "Absent for one that came from the thread.", "$ref": "#/$defs/requestDelivery" },
+        "startedOver": { "description": "The agent could not continue its earlier conversation and read the thread anew.", "type": "boolean" }
+      }
+    },
+    "requestDefinitionState": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDefinitionState",
+      "description": "replaced: the conversation went on after it; it can never be approved.",
+      "type": "string",
+      "enum": ["open", "approved", "replaced"]
+    },
+    "requestDefinitionDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDefinitionDto",
+      "description": "What is wanted, so that it can be built and checked.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "goal", "acceptanceCriteria", "outOfScope", "state"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "goal": { "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "acceptanceCriteria": { "type": "array", "minItems": 1, "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 } },
+        "outOfScope": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 } },
+        "notes": { "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
+        "state": { "$ref": "#/$defs/requestDefinitionState" },
+        "decidedBy": { "$ref": "#/$defs/requestPersonDto" },
+        "decidedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "requestFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFailure",
+      "description": "agentUnavailable: the Product Owner cannot run on this server. agentCouldNotStart: its checkout or its process could not be started. signInMissing: it showed no sign of work, usually because nobody is signed in to its account. agentStopped: its process failed. noAnswer: it ended without an answer that keeps the rules. timedOut: it took too long. serverRestarted: a restart ended it.",
+      "type": "string",
+      "enum": ["agentUnavailable", "agentCouldNotStart", "signInMissing", "agentStopped", "noAnswer", "timedOut", "serverRestarted"]
     },
     "workflowAssistantParams": {
       "x-codegen": true,
@@ -21485,7 +21776,7 @@
       "required": ["revision", "agents"],
       "properties": {
         "revision": { "type": "integer", "minimum": 0 },
-        "agents": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/teamAgentDto" } }
+        "agents": { "type": "array", "maxItems": 51, "items": { "$ref": "#/$defs/teamAgentDto" } }
       }
     },
     "teamAgentCreateParams": {

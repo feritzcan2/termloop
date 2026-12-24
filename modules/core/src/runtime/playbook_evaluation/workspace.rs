@@ -145,7 +145,16 @@ pub enum EvaluationWorkspaceFailure {
 
 impl EvaluationWorkspaceFailure {
     fn evidence(self) -> String {
-        let (problem, action) = match self {
+        let (problem, action) = self.explanation();
+        format!(
+            "Nobody checked this step yet: {problem}. {action}. TermLoop tries again by itself."
+        )
+    }
+
+    /// What went wrong and who can do what about it, without a path or
+    /// account.
+    pub(crate) fn explanation(self) -> (&'static str, &'static str) {
+        match self {
             Self::RepositoryUnavailable => (
                 "the Project folder on the server is not a readable Git repository",
                 "An admin should check the Project folder",
@@ -182,10 +191,7 @@ impl EvaluationWorkspaceFailure {
                 "the container for the run's commands could not be prepared",
                 "An admin should check the Project's run environment",
             ),
-        };
-        format!(
-            "Nobody checked this step yet: {problem}. {action}. TermLoop tries again by itself."
-        )
+        }
     }
 }
 
@@ -379,6 +385,12 @@ impl EvaluationWorkspacePlan {
 }
 
 impl CoreRuntime {
+    pub(crate) fn evaluation_workspace_provider(
+        &self,
+    ) -> Option<Arc<dyn EvaluationWorkspaceProvider>> {
+        self.playbook_evaluation.workspaces.provider.clone()
+    }
+
     /// Composes where unattended evaluators run. Without it none starts.
     pub fn configure_evaluation_workspaces(
         &mut self,
