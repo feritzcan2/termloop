@@ -3,6 +3,7 @@ import { overview, type Overview } from "../model/board-model.js";
 import { homeRoute, routeProject, runsRoute } from "../state/project-choice.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { routeHref, type Route } from "../state/route.js";
+import { markDevelopersSeen, newDevelopers } from "../state/seen-developers.js";
 import type { AccountInfo } from "./AccountPanel.js";
 import { AccountMenu } from "./AccountMenu.js";
 import { useMediaQuery } from "./hooks.js";
@@ -47,12 +48,14 @@ type Row = Readonly<{
   /** The words say what the number counts, to a screen reader and on hover. */
   count?: Readonly<{ value: number; words: string }> | undefined;
   needs?: number;
+  /** People who came since an admin last looked; shown instead of the count. */
+  added?: number;
   /** Something is wrong there; the label says what. */
   warns?: boolean;
 }>;
 
 /** What there is to see of the chosen Project, or of all of them. */
-function projectRows(state: ProjectionState, model: Overview | null, projectId: string | null, settingUp: boolean): readonly Row[] {
+function projectRows(state: ProjectionState, model: Overview | null, projectId: string | null, settingUp: boolean, addedDevelopers: number): readonly Row[] {
   const runs: Row = { place: "runs", label: "Runs", href: routeHref(runsRoute(projectId)), glyph: "list" };
   if (projectId === null) {
     const needs = model?.needsPerson.length ?? 0;
@@ -64,7 +67,7 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
     { place: "changes", label: "Changes", href: routeHref(homeRoute(projectId)), glyph: "pullRequest", count: project && { value: project.changeCount, words: `${project.changeCount} open` }, needs: project?.attentionCount ?? 0 },
     { place: "requests", label: "Requests", href: routeHref({ view: "requests", projectId }), glyph: "comment" },
     { place: "workflow", label: "Workflow", href: routeHref({ view: "workflow", projectId }), glyph: "workflow" },
-    { place: "developers", label: "Developers", href: routeHref({ view: "developers", projectId }), glyph: "people", count: developers?.onlyEnabled ? { value: developers.developers.length, words: `${developers.developers.length} opened a pull request` } : undefined },
+    { place: "developers", label: "Developers", href: routeHref({ view: "developers", projectId }), glyph: "people", count: developers?.onlyEnabled ? { value: developers.developers.length, words: `${developers.developers.length} opened a pull request` } : undefined, added: addedDevelopers },
     runs,
     { place: "settings", label: "Project settings", href: routeHref({ view: "projectSettings", projectId }), glyph: "settings", inMenuOnly: true },
   ];
@@ -162,8 +165,12 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
     project: open || chosenName === undefined ? null : { label: chosenName, href: routeHref(homeRoute(projectId)) },
   }), [open, narrow, routeKey, chosenName, projectId, props.docker]);
 
-  const rows = projectRows(state, model, projectId, props.canAddProject && model?.projects.length === 0);
   const place = placeOf(route);
+  const developers = props.canAddProject ? state.snapshot?.projects.find((value) => value.project.id === projectId)?.developers : undefined;
+  const looking = place === "developers";
+  const addedDevelopers = useMemo(() => looking || !developers ? 0 : newDevelopers(developers).size, [looking, developers]);
+  useEffect(() => { if (looking && developers) markDevelopersSeen(developers); }, [looking, developers]);
+  const rows = projectRows(state, model, projectId, props.canAddProject && model?.projects.length === 0, addedDevelopers);
   const current = (row: Row) => row.place !== place ? undefined : BELOW.includes(route.view) ? "true" as const : "page" as const;
   const projectSwitch = model
     ? <ProjectSwitch model={model} chosen={projectId} route={route} canAdd={props.canAddProject} touch={narrow} />
@@ -194,7 +201,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
       {narrow && open ? <div className="menu-scrim" onClick={control.toggle} /> : null}
       {props.children}
       {narrow ? <nav className="bottom-bar" aria-label="Main pages">
-        {rows.filter((row) => !row.inMenuOnly).map((row) => <a key={row.place} href={row.href} aria-current={current(row)}><Glyph name={row.glyph} />{row.label}<NeedsDot count={row.needs ?? 0} /></a>)}
+        {rows.filter((row) => !row.inMenuOnly).map((row) => <a key={row.place} href={row.href} aria-current={current(row)}><Glyph name={row.glyph} />{row.label}<NeedsDot count={row.needs ?? 0} />{row.added ? <AddedBadge count={row.added} /> : null}</a>)}
       </nav> : null}
     </div>
   </MenuContext.Provider>;
@@ -206,6 +213,11 @@ function NavRow({ row, current }: { row: Row; current: "page" | "true" | undefin
     <span className="nav-label">{row.label}</span>
     <NeedsDot count={row.needs ?? 0} />
     {row.warns ? <span className="status-dot" /> : null}
-    {row.count ? <span className="nav-count" title={row.count.words}><span aria-hidden="true">{row.count.value}</span><span className="visually-hidden">, {row.count.words}</span></span> : null}
+    {row.added ? <AddedBadge count={row.added} /> : row.count ? <span className="nav-count" title={row.count.words}><span aria-hidden="true">{row.count.value}</span><span className="visually-hidden">, {row.count.words}</span></span> : null}
   </a></li>;
+}
+
+function AddedBadge({ count }: { count: number }) {
+  const words = `${count} new`;
+  return <span className="nav-added" title={words}><span aria-hidden="true">{count}</span><span className="visually-hidden">, {words}</span></span>;
 }

@@ -21,6 +21,7 @@
 .nav-item[aria-current] .nav-count { color: var(--muted-foreground); }
 .nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-lg); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-added { flex: none; min-width: 1.2857rem; padding: 0 .3571rem; border-radius: var(--radius-full); background: var(--brand); color: var(--brand-foreground); font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: 1.2857rem; text-align: center; font-variant-numeric: tabular-nums; }
 :is(.nav-item, .switch-button, .bottom-bar) .status-dot { background: var(--status-waiting); }
 
 /* ---------- Project switch ---------- */
@@ -123,6 +124,7 @@ main > * { flex: none; }
   .bottom-bar a:hover { text-decoration: none; }
   .bottom-bar a[aria-current] { background: var(--surface-selected); color: var(--foreground); }
   .bottom-bar svg { width: 1.2857rem; height: 1.2857rem; }
+  .bottom-bar .nav-added { position: absolute; top: .1429rem; left: calc(50% + .4286rem); }
   .bottom-bar .status-dot { position: absolute; top: .4286rem; left: calc(50% + .7143rem); }
   .page-head { padding-left: var(--page-gutter); }
   .crumbs { margin-left: 0; }

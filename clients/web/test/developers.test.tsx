@@ -108,7 +108,7 @@ describe("on the pages", () => {
 
   it("lists developers, those on first, with a named switch for an admin", async () => {
     await open("admin", "#/projects/proj-catalog/developers");
-    expect(logins().slice(0, 4)).toEqual(["Dana-K", "devon", "lea", "renovate[bot] bot"]);
+    expect(logins().slice(0, 4)).toEqual(["Dana-K", "devon", "lea New", "renovate[bot] bot"]);
     expect(row("lea").textContent).toContain("Turning on starts 2 open pull requests");
     expect(row("lea").textContent).toMatch(/Last opened \d+h( \d+m)? ago/);
     expect(row("Dana-K").textContent).toContain("1 open pull request");

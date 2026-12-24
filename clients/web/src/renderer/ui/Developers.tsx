@@ -6,6 +6,7 @@ import { formatAgo, formatTimestamp } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
 import type { DevelopersPort } from "../state/developers.js";
 import { routeHref } from "../state/route.js";
+import { newDevelopers } from "../state/seen-developers.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { DeveloperContactForm, type SetContact } from "./DeveloperContact.js";
 import { PageHead, StatePanel } from "./parts.js";
@@ -50,6 +51,8 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
   const { edit } = props;
   const { projectId, developers, onlyEnabled } = props.list;
   const [search, setSearch] = useState("");
+  /** Those the badge in the menu counted when the page was opened. */
+  const [added] = useState(() => edit ? newDevelopers(props.list) : new Set<string>());
   /** Where nothing hovers, contacts are changed only while this is on. */
   const [contacts, setContacts] = useState(false);
   const [sent, setSent] = useState<ReadonlyMap<string, Sent>>(new Map());
@@ -94,7 +97,7 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
         const wanted = sent.get(key);
         return <DeveloperRow
           key={key} developer={{ ...developer, enabled: wanted?.enabled ?? developer.enabled }} busy={wanted?.stage === "sending"} error={errors.get(key) ?? null}
-          connected={edit?.connected ?? false} onSwitch={edit && onlyEnabled ? (enabled) => change(developer.login, enabled) : null} chosen={onlyEnabled} now={props.now}
+          isNew={added.has(key)} connected={edit?.connected ?? false} onSwitch={edit && onlyEnabled ? (enabled) => change(developer.login, enabled) : null} chosen={onlyEnabled} now={props.now}
           onContact={edit && !developer.bot ? (service, name) => edit.port.setContact(projectId, developer.login, service, name).then((result) => result.ok ? null : result.message) : null}
         />;
       })}
@@ -102,7 +105,7 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
   </>;
 }
 
-function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: string | null; connected: boolean; /** Null for someone who may only look. */ onSwitch: ((enabled: boolean) => void) | null; /** False while agents work for everybody: then nobody is on or off. */ chosen: boolean; /** Null for someone who may only look. */ onContact: SetContact | null; now: number }) {
+function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: string | null; isNew: boolean; connected: boolean; /** Null for someone who may only look. */ onSwitch: ((enabled: boolean) => void) | null; /** False while agents work for everybody: then nobody is on or off. */ chosen: boolean; /** Null for someone who may only look. */ onContact: SetContact | null; now: number }) {
   const { developer, onSwitch } = props;
   const { enabled, lastPullRequestAtEpochMs: last } = developer;
   const id = useId();
@@ -112,7 +115,7 @@ function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: st
   const word = enabled ? "On" : "Off";
   return <li>
     <div className="row developer-row">
-      <span className="developer-who"><span className="developer-login"><span id={id}>{cleanLine(developer.login, 256)}</span>{developer.bot ? <span className="quiet"> bot</span> : null}</span>
+      <span className="developer-who"><span className="developer-login"><span id={id}>{cleanLine(developer.login, 256)}</span>{developer.bot ? <span className="quiet"> bot</span> : null}{props.isNew ? <span className="developer-new"> New</span> : null}</span>
         {contact || props.onContact ? <span className="developer-known">{contact ? <span className="quiet">{contact}</span> : null}{props.onContact ? <button type="button" className="link-button developer-set" aria-expanded={editing} aria-label={`${contact ? "Change" : "Add"} the contact of ${cleanLine(developer.login, 256)}`} onClick={() => setEditing(!editing)}>{contact ? "Change" : "Add contact"}</button> : null}</span> : null}
       </span>
       <span className="row-fact" id={`${id}-open`}>{openWords(developer, onSwitch !== null && !enabled)}</span>
