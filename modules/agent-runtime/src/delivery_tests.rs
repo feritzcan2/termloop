@@ -977,7 +977,10 @@ fn unacknowledged_wake_presses_enter_again_until_the_provider_confirms() {
     let Some(composer) = SilentComposer::spawn() else {
         return;
     };
-    let mut runtime = GeneratedInputDeliveryRuntime::default();
+    let mut runtime = GeneratedInputDeliveryRuntime {
+        provider_ack_timeout: Duration::from_secs(1),
+        ..Default::default()
+    };
     let events = runtime.take_events().unwrap();
     let submission = wake_submission();
     assert!(runtime.begin(
@@ -1007,7 +1010,7 @@ fn unacknowledged_wake_presses_enter_again_until_the_provider_confirms() {
         Some(GeneratedInputDeliveryState::Confirmed)
     );
     assert!(
-        events.recv_timeout(Duration::from_secs(7)).is_err(),
+        events.recv_timeout(Duration::from_secs(2)).is_err(),
         "a confirmed wake must stop retrying"
     );
     let mut expected = submission.paste_input().to_vec();

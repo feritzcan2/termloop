@@ -2,9 +2,7 @@ use std::fs;
 
 use termloop_gitio::{GitRunner, PATH_HISTORY_MAX_ENTRIES};
 
-mod support;
-
-use support::TestRepository;
+use crate::support::TestRepository;
 
 fn commit_as(repository: &TestRepository, author: &str, path: &str, message: &str) {
     let file = repository.root().join(path);

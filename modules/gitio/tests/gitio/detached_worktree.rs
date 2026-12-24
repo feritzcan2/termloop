@@ -1,8 +1,6 @@
-mod support;
-
 use std::path::{Path, PathBuf};
 
-use support::TestRepository;
+use crate::support::TestRepository;
 use termloop_gitio::{GitError, GitRefName, GitRunner, ObjectId, PrivateFetch};
 
 fn runner() -> GitRunner {

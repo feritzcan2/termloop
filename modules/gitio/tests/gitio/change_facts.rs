@@ -1,12 +1,10 @@
-mod support;
-
 use std::fs;
 
 use termloop_gitio::{
     CHANGE_DIFF_MAX_BYTES, GitRunner, WorktreeChangeKind, WorktreeChangeSide, WorktreeDiffContent,
 };
 
-use support::TestRepository;
+use crate::support::TestRepository;
 
 #[test]
 fn list_and_diff_keep_staged_unstaged_untracked_and_binary_independent() {
