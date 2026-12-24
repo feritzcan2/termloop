@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:2b4b4b6917d3c77c4bb6b0a9b772713b41703e7c72d5072c89003b361bb4b896";
+    "sha256:aee77679ee171541712c7e75c2a21464130768c5e29f30accb69478a7498c89e";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2412,6 +2412,8 @@ pub struct ContainerCapacityReasonDto {
 #[serde(deny_unknown_fields)]
 pub struct ContainerCapacityDto {
     pub state: ContainerCapacityState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<ContainerRuntimeState>,
     pub reasons: Vec<ContainerCapacityReasonDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sizing: Option<ContainerSizingDto>,
@@ -19756,6 +19758,9 @@ fn validate_container_capacity_dto(value: &Value) -> bool {
         object
             .get("state")
             .is_some_and(|field| validate_container_capacity_state(field))
+            && object
+                .get("runtime")
+                .is_none_or(|field| validate_container_runtime_state(field))
             && object.get("reasons").is_some_and(|field| {
                 field.as_array().is_some_and(|items| {
                     items.len() <= 50
@@ -19769,7 +19774,7 @@ fn validate_container_capacity_dto(value: &Value) -> bool {
                 .is_none_or(|field| validate_container_sizing_dto(field))
             && object
                 .keys()
-                .all(|key| ["state", "reasons", "sizing"].contains(&key.as_str()))
+                .all(|key| ["state", "runtime", "reasons", "sizing"].contains(&key.as_str()))
     })
 }
 
