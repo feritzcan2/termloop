@@ -7,6 +7,7 @@ use std::time::Duration;
 use termloop_domain::RunNetwork;
 
 use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
+use super::cache_layer::{CacheLayer, is_layer};
 use super::proxy::{network_name, proxy_name};
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
@@ -21,6 +22,8 @@ pub(super) struct RunParts {
     containers: Vec<String>,
     networks: Vec<String>,
     volumes: Vec<String>,
+    /// The writable layer over the shared cache.
+    pub(super) layer: Option<CacheLayer>,
     /// The proxy's configuration on the server.
     configuration: Option<PathBuf>,
 }
@@ -37,7 +40,12 @@ impl RunParts {
 }
 
 impl ContainerRuntime {
-    pub(super) fn parts_of(&self, name: &str, request: &RunContainerRequest) -> RunParts {
+    pub(super) fn parts_of(
+        &self,
+        name: &str,
+        request: &RunContainerRequest,
+        layer: Option<CacheLayer>,
+    ) -> RunParts {
         let volumes = run_volumes(name, request);
         let mut containers = vec![name.to_owned()];
         if !writable_volumes(name, request).is_empty() {
@@ -51,6 +59,7 @@ impl ContainerRuntime {
             containers,
             networks: proxied.then(|| network_name(name)).into_iter().collect(),
             volumes: volumes.into_iter().map(|(volume, _)| volume).collect(),
+            layer,
             configuration: proxied.then(|| self.configuration_path(name)),
         }
     }
@@ -120,7 +129,10 @@ impl ContainerRuntime {
                 return None;
             }
         }
-        for volume in self.listed(&["volume", "ls", "--quiet"], server_id, LABEL_RUN)? {
+        let mut volumes = self.listed(&["volume", "ls", "--quiet"], server_id, LABEL_RUN)?;
+        // A layer goes before what it is made of.
+        volumes.sort_by_key(|volume| !is_layer(volume));
+        for volume in volumes {
             if !self.is_own_name(&volume) || !self.remove_volume(&volume) {
                 return None;
             }
@@ -179,10 +191,13 @@ impl ContainerRuntime {
         if let Some(configuration) = &parts.configuration {
             let _ = termloop_platform::remove_file_if_present(configuration);
         }
-        parts
-            .volumes
-            .iter()
-            .fold(networks, |gone, name| self.remove_volume(name) && gone)
+        // What a layer is made of stays for as long as the layer does.
+        let layers = parts.layer.as_ref().is_none_or(|layer| {
+            self.remove_volume(&layer.volume) && self.remove_volume(&layer.changes)
+        });
+        parts.volumes.iter().fold(networks && layers, |gone, name| {
+            self.remove_volume(name) && gone
+        })
     }
 
     pub(super) fn remove(&self, container: &str) -> bool {

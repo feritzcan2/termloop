@@ -7,6 +7,7 @@ use std::time::Duration;
 use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
 use super::cache::{CACHE_FOLDER, RunCacheMount};
+use super::cache_layer::{CHANGES_FOLDER, PREPARE_LAYER};
 use super::proxy::{NO_PROXY, PROXY_URL, network_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
 
@@ -14,6 +15,8 @@ pub(super) const LABEL_SERVER: &str = "dev.termloop.server";
 pub(super) const LABEL_RUN: &str = "dev.termloop.run";
 /// Marks a dependency cache, with its Project.
 pub(super) const LABEL_CACHE: &str = "dev.termloop.cache";
+/// Whose files a dependency cache holds, all of them writable for that user.
+pub(super) const LABEL_CACHE_USER: &str = "dev.termloop.cache-user";
 pub(super) const LABEL_PROJECT: &str = "dev.termloop.project";
 pub(super) const HOME: &str = "/home/termloop";
 /// Used when the checkout's owner is root or unknown; never root.
@@ -137,6 +140,7 @@ pub(super) fn prepare_arguments(
     for (volume, folder) in volumes {
         arguments.extend(["--volume".into(), format!("{volume}:{folder}:rw,nocopy")]);
     }
+    let has_layer = volumes.iter().any(|(_, folder)| *folder == CHANGES_FOLDER);
     arguments.extend(
         [
             "--no-healthcheck",
@@ -145,7 +149,7 @@ pub(super) fn prepare_arguments(
             "--",
             &request.environment.image,
             "-c",
-            PREPARE,
+            if has_layer { PREPARE_LAYER } else { PREPARE },
             "termloop",
         ]
         .map(str::to_owned),
@@ -193,7 +197,7 @@ pub(super) fn create_arguments(
             RunNetwork::AllowList => network_name(name),
         },
         "--user".into(),
-        container_user(termloop_platform::path_owner(&request.source), rootless),
+        run_user(request, rootless),
     ]);
     arguments.extend(confinement(request));
     if run_volumes(name, request).is_empty() {
@@ -272,6 +276,11 @@ pub(super) fn mountable(path: &Path) -> Option<&str> {
                 .chars()
                 .any(|character| matches!(character, ',' | '"') || character.is_control())
     })
+}
+
+/// The user a run's commands run as.
+pub(super) fn run_user(request: &RunContainerRequest, rootless: bool) -> String {
+    container_user(termloop_platform::path_owner(&request.source), rootless)
 }
 
 /// Commands run as the checkout's owner, who can read it, and never as the

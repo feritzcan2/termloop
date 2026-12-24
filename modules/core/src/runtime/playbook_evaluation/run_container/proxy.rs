@@ -247,7 +247,7 @@ impl ContainerRuntime {
 
 /// Why the engine did not do it, in its own words: one bounded line. An
 /// address or path from the daemon's environment is only named.
-fn engine_error(answer: Option<&ContainerAnswer>) -> String {
+pub(super) fn engine_error(answer: Option<&ContainerAnswer>) -> String {
     let Some(answer) = answer else {
         return "the container program could not run".into();
     };

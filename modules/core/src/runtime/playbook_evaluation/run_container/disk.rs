@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::cache_layer::{CHANGED_FILES, MEASURE_LAYERED};
 use super::{RunCommandRefusal, RunContainer, lock};
 
 /// The pause between two rounds.
@@ -26,13 +27,24 @@ pub(super) const MEASURE: &str = r#"find "$@" -type d ! -perm -500 -exec chmod u
 pub(super) struct DiskBudget {
     pub(super) folders: Vec<&'static str>,
     pub(super) limit_kb: u64,
+    script: &'static str,
 }
 
 impl DiskBudget {
-    pub(super) fn new(folders: Vec<&'static str>, limit_mb: u32) -> Option<Self> {
+    /// With a layer over the shared cache, what the run changed in it counts
+    /// and the cache itself does not.
+    pub(super) fn new(
+        mut folders: Vec<&'static str>,
+        layered: bool,
+        limit_mb: u32,
+    ) -> Option<Self> {
+        if layered {
+            folders.push(CHANGED_FILES);
+        }
         (!folders.is_empty()).then(|| Self {
             folders,
             limit_kb: u64::from(limit_mb) * 1_024,
+            script: if layered { MEASURE_LAYERED } else { MEASURE },
         })
     }
 }
@@ -98,8 +110,16 @@ impl RunContainer {
         self.refusal()
     }
 
-    fn used_kb(&self, budget: &DiskBudget) -> Option<u64> {
-        let mut arguments = vec!["exec", "--", &self.name, "sh", "-c", MEASURE, "termloop"];
+    pub(super) fn used_kb(&self, budget: &DiskBudget) -> Option<u64> {
+        let mut arguments = vec![
+            "exec",
+            "--",
+            &self.name,
+            "sh",
+            "-c",
+            budget.script,
+            "termloop",
+        ];
         arguments.extend(&budget.folders);
         let answer = self.runtime.call(&arguments, MEASURE_TIMEOUT)?;
         if !answer.success() {

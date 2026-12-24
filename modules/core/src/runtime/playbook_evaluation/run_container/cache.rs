@@ -5,16 +5,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::arguments::{LABEL_CACHE, LABEL_SERVER};
+use termloop_invocation::PlaybookEvaluatorSetupOutcome;
+
+use super::arguments::{LABEL_CACHE, LABEL_CACHE_USER, LABEL_SERVER, run_user};
 use super::{
-    ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES, RunContainer, RunContainerFailure,
-    RunContainerRequest,
+    COPY_TIMEOUT, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES, RunContainer,
+    RunContainerFailure, RunContainerRequest,
 };
 
 pub(super) const CACHE_FOLDER: &str = "/cache";
 /// Gives the run its own copy, writable whatever the cache's modes are.
 pub(super) const COPY_CACHE: &str =
     r#"mkdir "$HOME/cache" && cp -RP /cache/. "$HOME/cache/" && chmod -R u+rwX "$HOME/cache""#;
+/// Makes a filled cache writable for its user once and for all, as some tools
+/// close what they store. Whatever a command left running is stopped first.
+pub(super) const OPEN_CACHE: &str = r#"{ kill -9 -1 || true; } 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} +"#;
 /// The output of all warm-up commands together, which the dashboard shows.
 const WARM_UP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
 const _: () = assert!(WARM_UP_OUTPUT_MAX_BYTES <= RUN_OUTPUT_MAX_BYTES);
@@ -82,13 +87,19 @@ impl ContainerRuntime {
         };
         let total = Duration::from_secs(request.environment.total_seconds.into());
         let commands = container.run_configured(total, WARM_UP_OUTPUT_MAX_BYTES, true);
+        let succeeded = commands
+            .iter()
+            .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
+        // A run without a copy of its own relies on it, so a cache for which
+        // this failed is none.
+        let opened = !succeeded || container.is_closed() || self.open_cache(&container.name);
         let over_budget = container.is_over_disk_budget();
         let removed = container.remove();
         WarmedCache {
             failure: match (over_budget, removed) {
                 (true, _) => Some(RunContainerFailure::DiskLimit),
-                (false, false) => Some(RunContainerFailure::CreateFailed),
-                (false, true) => None,
+                (false, true) if opened => None,
+                (false, _) => Some(RunContainerFailure::CreateFailed),
             },
             commands,
             leftover: (!removed).then_some(container),
@@ -98,14 +109,48 @@ impl ContainerRuntime {
     /// Whether the engine still has this volume. Naming one it does not have
     /// in a mount would silently make an empty one.
     pub(super) fn has_volume(&self, volume: &str) -> Result<bool, RunContainerFailure> {
+        Ok(self.inspected_volume(volume, "{{.Name}}")?.is_some())
+    }
+
+    /// What the engine says of a volume, `None` when it does not have it.
+    pub(super) fn inspected_volume(
+        &self,
+        volume: &str,
+        format: &str,
+    ) -> Result<Option<String>, RunContainerFailure> {
         match self.call(
-            &["volume", "inspect", "--format", "{{.Name}}", "--", volume],
+            &["volume", "inspect", "--format", format, "--", volume],
             INSPECT_TIMEOUT,
         ) {
-            Some(answer) if answer.success() => Ok(true),
-            Some(answer) if answer.code.is_some() => Ok(false),
+            Some(answer) if answer.success() => {
+                Ok(Some(String::from_utf8_lossy(&answer.stdout).into_owned()))
+            }
+            Some(answer) if answer.code.is_some() => Ok(None),
             _ => Err(RunContainerFailure::RuntimeUnavailable),
         }
+    }
+
+    /// Creates the volume a warm-up fills, for the user its commands run as.
+    pub(super) fn create_filled_cache(
+        &self,
+        server_id: &str,
+        request: &RunContainerRequest,
+        rootless: bool,
+    ) -> Result<(), RunContainerFailure> {
+        let RunCacheMount::Fill(volume) = &request.cache else {
+            return Ok(());
+        };
+        self.created(&cache_volume_arguments(
+            server_id,
+            volume,
+            &request.environment.project_id,
+            &run_user(request, rootless),
+        ))
+    }
+
+    fn open_cache(&self, name: &str) -> bool {
+        self.call(&["exec", "--", name, "sh", "-c", OPEN_CACHE], COPY_TIMEOUT)
+            .is_some_and(|answer| answer.success())
     }
 
     /// The cache volumes of this server, of whatever Project. `None` when the
@@ -129,10 +174,11 @@ impl ContainerRuntime {
 
 /// Creates an empty volume for a warm-up. It carries no run's label, so what
 /// removes a run's leftovers never takes a cache.
-pub(super) fn cache_volume_arguments(
+fn cache_volume_arguments(
     server_id: &str,
     volume: &str,
     project_id: &str,
+    user: &str,
 ) -> Vec<String> {
     vec![
         "volume".into(),
@@ -141,6 +187,8 @@ pub(super) fn cache_volume_arguments(
         format!("{LABEL_SERVER}={server_id}"),
         "--label".into(),
         format!("{LABEL_CACHE}={project_id}"),
+        "--label".into(),
+        format!("{LABEL_CACHE_USER}={user}"),
         "--".into(),
         volume.into(),
     ]

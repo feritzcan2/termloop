@@ -43,6 +43,10 @@ fn engine(
     )
 }
 
+fn user(folders: &Folders) -> String {
+    container_user(termloop_platform::path_owner(&folders.source()), false)
+}
+
 fn mounts(call: &[String]) -> Vec<&str> {
     call.windows(2)
         .filter(|pair| matches!(pair[0].as_str(), "--volume" | "--tmpfs"))
@@ -193,6 +197,8 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
             &format!("dev.termloop.server={server}"),
             "--label",
             "dev.termloop.cache=project-1",
+            "--label",
+            &format!("dev.termloop.cache-user={}", user(&folders)),
             "--",
             VOLUME
         ]]
@@ -317,7 +323,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
     let small = |storage, commands: &[&str], cache| RunContainerRequest {
         run_id: "termloop-test-cache".into(),
         environment: ProjectRunEnvironment {
-            image: "alpine".into(),
+            image: real_image(),
             memory_mb: 1_024,
             cpus: 1,
             command_timeout_seconds: 60,

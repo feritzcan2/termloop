@@ -5,6 +5,7 @@ use termloop_domain::RunNetwork;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
 mod cache;
+mod cache_layer;
 mod disk;
 mod measures;
 mod proxy;
@@ -166,6 +167,11 @@ fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
     let mut runtime = ContainerRuntime::new(ContainerProgram::Docker, &folders.0);
     runtime.name_prefix = "termloop-test-";
     Arc::new(runtime)
+}
+
+/// An image that is there already, as nothing here pulls one.
+fn real_image() -> String {
+    std::env::var("TERMLOOP_TEST_RUN_IMAGE").unwrap_or_else(|_| "alpine".into())
 }
 
 fn started(
@@ -919,7 +925,7 @@ fn a_real_engine_isolates_a_run() {
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
-                image: "alpine".into(),
+                image: real_image(),
                 memory_mb: 256,
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
@@ -954,7 +960,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
-                image: "alpine".into(),
+                image: real_image(),
                 memory_mb: 256,
                 cpus: 1,
                 command_timeout_seconds: 20,

@@ -469,7 +469,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
             .start(&RunContainerRequest {
                 run_id: "termloop-test-disk".into(),
                 environment: ProjectRunEnvironment {
-                    image: "alpine".into(),
+                    image: real_image(),
                     // Pages not yet written to the disk count as memory.
                     memory_mb: 1_024,
                     disk_mb: Some(2_048),
