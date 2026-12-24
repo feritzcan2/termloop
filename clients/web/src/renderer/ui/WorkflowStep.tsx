@@ -50,7 +50,7 @@ export function StepPanel(props: Readonly<{
   const { steps, index, agents } = props;
   const step = steps[index]!;
   const story = stepStory(steps, index, agents, props.attempts, props.path, props.independent);
-  const facts = stepFacts(steps, index, agents, props.independent).filter((fact) => !TOLD.has(fact.label));
+  const facts = stepFacts(steps, index, agents, props.independent, props.path.tracked).filter((fact) => !TOLD.has(fact.label));
   const quoted = (fact: Fact) => fact.quoted === true || fact.label === "Told to";
   // What it stands at here is said once, in the list below.
   const listed = props.groups.some((group) => group.key !== "off" && group.changes.some((change) => change.state && change.taskId === props.followed?.taskId));

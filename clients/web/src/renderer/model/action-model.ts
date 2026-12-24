@@ -19,6 +19,8 @@ export type ActionRunView = Readonly<{
   headCommit: string | null;
   /** Why it waits or failed; empty when there is nothing to say. */
   reason: string;
+  /** What TermLoop itself says about how it went. */
+  note: string;
   /** What the acting agent said about it, its own words. */
   message: string;
   /** What it waits for or failed on is the Project's run environment. */
@@ -196,6 +198,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         headCommit: shortCommit(run.headCommit),
         reason: waits,
         remedy: waitRemedy(run.reason ?? (opens ? run.waitReason : null)),
+        note: cleanLine(run.note, 600),
         message: cleanText(run.message, 600),
         error: state.tone === "error",
         // An agent that says it failed may have done a part of it.

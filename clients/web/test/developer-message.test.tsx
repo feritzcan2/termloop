@@ -35,7 +35,7 @@ describe("a message to the developer", () => {
   it("has its own card, named when the server sent no name", () => {
     const { name: _name, ...unnamed } = message();
     const step = { ...ORDERS.playbook!.milestones[0]!, onYesActions: [unnamed] };
-    expect(sideActions(step, "yes", null, [])).toMatchObject([{ title: "Message the developer", recipient: "PR author, via Slack", recipientTitle: "whoever opened the pull request, via Slack", tools: [] }]);
+    expect(sideActions(step, "yes", null, [])).toMatchObject([{ title: "Message the developer", who: "Default agent", continues: null, recipient: "To the PR author, via Slack", recipientTitle: "whoever opened the pull request, via Slack", tools: [] }]);
     expect(messagesDevelopers(ORDERS.playbook)).toBe(true);
     expect(messagesDevelopers(null)).toBe(false);
   });
@@ -85,8 +85,13 @@ describe("on the pages", () => {
   it("opens the list of messages from the card", async () => {
     await open("viewer", "#/projects/proj-orders/workflow");
     const card = [...main().querySelectorAll(".line-act")].find((value) => value.querySelector("h4")!.textContent === "Message the developer")!;
-    expect(card.querySelector(".line-who")!.textContent).toBe("PR author, via Slack");
-    expect(card.querySelector(".line-who span[title]")!.getAttribute("title")).toBe("whoever opened the pull request, via Slack");
+    // Its agent first, as on a step; then whom it writes to.
+    const step = [...main().querySelectorAll(".line-card")].find((value) => value.querySelector("h4")!.textContent === "PR review")!;
+    expect(card.querySelector(".line-who span:not(.face)")!.textContent).toBe(step.querySelector(".line-who span:not(.face)")!.textContent);
+    expect(card.querySelector(".face")!.className).toBe(step.querySelector(".face")!.className);
+    const under = [...card.querySelectorAll<HTMLElement>(".line-under")];
+    expect(under.map((value) => value.textContent)).toEqual(['continues from "PR review"', "To the PR author, via Slack"]);
+    expect(under[1]!.title).toBe("whoever opened the pull request, via Slack");
     press(card, "3 sent");
     const list = main().querySelector(".workflow-side")!;
     expect(list.querySelectorAll("li")).toHaveLength(3);

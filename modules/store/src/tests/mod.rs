@@ -166,6 +166,7 @@ mod outside_action;
 mod playbook;
 pub(crate) mod playbook_evaluation;
 mod playbook_fixer;
+mod playbook_step_conversation;
 mod project;
 mod project_branch_cleanup;
 mod project_developer;

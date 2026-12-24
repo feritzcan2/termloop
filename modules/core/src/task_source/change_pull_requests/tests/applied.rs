@@ -505,6 +505,7 @@ fn tell_on(walk: &mut Walk, branch: &str) {
             recipient: None,
             outside_services: vec![],
             repository: false,
+            continues_step: None,
         },
     )];
     let revision = walk.runtime.state_revision();

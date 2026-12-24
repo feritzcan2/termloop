@@ -68,6 +68,7 @@ impl PlaybookJob {
                 recipient: None,
                 outside_services: Vec::new(),
                 repository: false,
+                continues_step: None,
             }),
             PlaybookJobContent::Do { .. }
             | PlaybookJobContent::Tell { .. }

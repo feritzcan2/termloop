@@ -25,6 +25,12 @@ const SKILL_DESCRIPTION_MAX_CHARS: usize = 300;
 
 /// Ends the runs that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
+    // The process that answered may still write the conversation an action
+    // goes on with.
+    let waits = state.core.lock().await.waits_for_an_ending_evaluator();
+    if waits {
+        super::playbook_evaluation::reap_obsolete_evaluators(state).await;
+    }
     let lookups;
     let (changed, due, preparations) = {
         let mut core = state.core.lock().await;
@@ -114,8 +120,26 @@ pub(super) async fn note_services(state: &AppState, needed: &[String], since: In
         .note_outside_services(reading.outcome, reading.checked_at_epoch_ms);
 }
 
-async fn launch(state: AppState, run_id: String, plan: Box<AgentLaunchPlan>) {
-    if let Err(error) = super::agent_launch::execute_agent_launch(&state, *plan).await {
+async fn launch(state: AppState, run_id: String, mut plan: Box<AgentLaunchPlan>) {
+    // Before anything starts: afterwards nobody could tell whether it acted.
+    let looked = tokio::task::spawn_blocking(move || {
+        let lost = plan.let_go_of_lost_conversation();
+        (plan, lost)
+    })
+    .await;
+    let launched = match looked {
+        Ok((plan, lost)) => {
+            if lost {
+                let mut core = state.core.lock().await;
+                core.note_lost_step_conversation(&run_id);
+            }
+            super::agent_launch::execute_agent_launch(&state, *plan)
+                .await
+                .map(|_| ())
+        }
+        Err(error) => Err(CoreError::Terminal(error.to_string())),
+    };
+    if let Err(error) = launched {
         tracing::warn!(%error, "an agent that acts outside could not start");
         state
             .core

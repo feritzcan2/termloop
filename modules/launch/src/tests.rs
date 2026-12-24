@@ -1121,6 +1121,7 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
         allowed_rules: &["Bash(git log *)"],
         denied_rules: &["Edit", "Bash(git *--ou*)"],
         may_resume: false,
+        may_fork: false,
     };
     let request = |agent_id| LaunchRequest {
         permission: "plan",
@@ -1206,6 +1207,7 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
             conversation,
             claude_print: Some(ClaudePrintPolicy {
                 may_resume: true,
+                may_fork: false,
                 ..policy
             }),
             ..request("claude")
@@ -1222,6 +1224,28 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
     );
     assert_eq!(limits, payload.args().iter().collect::<Vec<_>>());
     assert!(resuming(handle.fork()).is_err());
+    // A copy is allowed by itself, with the same limits again.
+    let copying = |conversation| {
+        resolve(LaunchRequest {
+            conversation,
+            claude_print: Some(ClaudePrintPolicy {
+                may_fork: true,
+                ..policy
+            }),
+            ..request("claude")
+        })
+    };
+    let copied = copying(handle.fork()).unwrap().into_payload();
+    assert_eq!(
+        copied.args()[..3],
+        [
+            "--resume",
+            "123e4567-e89b-42d3-a456-426614174000",
+            "--fork-session"
+        ]
+    );
+    assert_eq!(copied.args()[3..], *payload.args());
+    assert!(copying(handle.resume()).is_err());
     // Nor does it join a conversation that already runs in the background.
     let AgentConversationLaunch::Resume { resume_ref } = handle.resume() else {
         panic!("a resumed handle names its conversation");

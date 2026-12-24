@@ -182,6 +182,7 @@ impl CoreRuntime {
                 plan.runs_headless_playbook_evaluator(),
                 facts,
             );
+            self.note_step_conversation(&plan, &capability.check_id);
         }
         if let Err(error) = self.record_playbook_evaluation_start(&plan, &capability.check_id) {
             self.playbook_evaluation

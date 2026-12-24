@@ -336,6 +336,8 @@ fn runs_of_a_deleted_task_and_checks_of_a_deleted_agent_keep_their_names() {
         pull_request: None,
         sent_to: None,
         opened: Vec::new(),
+        answered_by_agent: false,
+        note: None,
     });
     store.delete_task(&authority(), "task-1").unwrap();
     assert!(store.playbook_action_runs().is_empty());

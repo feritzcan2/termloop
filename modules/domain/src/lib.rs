@@ -209,6 +209,11 @@ mod playbook_check;
 mod playbook_evaluation;
 mod playbook_exits;
 mod playbook_job;
+mod playbook_step_conversation;
+pub use playbook_step_conversation::{
+    PLAYBOOK_STEP_CONVERSATIONS_PER_PROJECT_MAX, PlaybookStepConversation,
+    playbook_continues_step_problem,
+};
 mod playbook_lines;
 mod playbook_waiting;
 mod playbook_watching;

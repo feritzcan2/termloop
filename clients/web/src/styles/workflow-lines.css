@@ -34,6 +34,10 @@
 .line-card:not(.plain):hover { border-color: var(--muted-foreground); box-shadow: 0 .2857rem .8571rem rgba(20, 20, 40, .1); }
 .line-card:is(.selected, .pointed) { border-color: var(--foreground); }
 .line-card.pointed { outline: 1px solid var(--foreground); }
+/* Just gone to from another card. */
+.line-card.found { outline: 2px solid var(--link); outline-offset: 2px; animation: found 2s ease-out; }
+@keyframes found { 0%, 60% { outline-color: var(--link); } 100% { outline-color: transparent; } }
+@media (prefers-reduced-motion: reduce) { .line-card.found { animation: none; } }
 .line-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .line-answer { margin-top: .7143rem; }
 .line-answer > p:first-child { color: var(--foreground); }
@@ -75,6 +79,11 @@
 .line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--flow-card)); }
 /* Who does it. */
 .line-who { display: flex; align-items: center; gap: .6429rem; margin-top: .3571rem; }
+/* More about it, level with its name. */
+.line-under { display: flex; gap: .3571rem; margin-top: .1429rem; padding-left: 2.3571rem; }
+.line-under > svg { flex: none; width: 1rem; height: 1rem; margin-top: .2143rem; color: var(--faint-foreground); }
+.line-under button { position: relative; z-index: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.line-under button:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: .2143rem; }
 .face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); color: #fff; }
 .face > svg { width: 1.2143rem; height: 1.2143rem; }
 .face.plain { color: var(--muted-foreground); background: var(--muted); }

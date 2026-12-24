@@ -167,6 +167,10 @@ pub struct PlaybookAgentAction {
     /// tools. Without this it reaches neither.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repository: bool,
+    /// The step whose conversation it goes on with: its own or an earlier
+    /// one, answered by the same Team agent. Absent: it starts fresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues_step: Option<String>,
 }
 
 impl PlaybookAgentAction {
@@ -252,6 +256,7 @@ mod tests {
             recipient: None,
             outside_services: vec![],
             repository: false,
+            continues_step: None,
         }
     }
 

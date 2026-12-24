@@ -5,6 +5,11 @@
 //! It loads the services of its own account, and has nothing else: no files,
 //! no shell, no repository, one TermLoop tool that ends it, and of the
 //! services exactly the tools its action names.
+//!
+//! One that goes on with an earlier conversation begins with a copy of it, so
+//! that several can and none sees another's work. Claude finds a conversation
+//! by its id from whatever folder it runs in, and takes tools, permissions,
+//! settings, and the folder from this launch alone.
 
 use super::*;
 
@@ -18,6 +23,14 @@ pub(super) const REPOSITORY_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.repository-action",
     version: 1,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.repository-action.md"),
+};
+
+/// Stands before either of them when the agent goes on with its own earlier
+/// conversation. That one had other rules, so those of the action follow whole.
+pub(super) const CONTINUED_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.continued-action",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.continued-action.md"),
 };
 
 pub(super) const OUTSIDE_TOOL_READING_TEMPLATE: PromptTemplate = PromptTemplate {
@@ -66,6 +79,19 @@ pub struct OutsideActionContext {
     pub recipient: Option<MessageRecipient>,
     /// For an agent that also works with the repository.
     pub repository: Option<RepositoryActionFacts>,
+    /// For an agent that goes on with its own earlier conversation.
+    pub earlier: Option<EarlierWork>,
+}
+
+/// What the conversation was about that an action goes on with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierWork {
+    /// The step's title, an admin's words.
+    pub step: String,
+    /// `yes` or `no`.
+    pub answer: &'static str,
+    /// The pull request's head then, when it was known.
+    pub commit: Option<String>,
 }
 
 /// The repository as such an agent finds it. Branch names are an admin's or
@@ -110,6 +136,8 @@ pub fn outside_action_headless(
             .iter()
             .all(|tool| termloop_domain::valid_outside_tool(tool))
         || !termloop_domain::valid_commit_oid(&context.head_commit)
+        // Told that it goes on exactly when it does.
+        || context.earlier.is_some() != begins_with_a_copy(&conversation)
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
@@ -166,6 +194,12 @@ pub fn outside_action_headless(
     )?
     .trim_end()
     .to_owned();
+    if let Some(earlier) = &context.earlier {
+        delivered = format!(
+            "{}\n\n{delivered}",
+            earlier_part(context, earlier)?.trim_end()
+        );
+    }
     if let Some(recipient) = &context.recipient {
         delivered.push_str("\n\n");
         delivered.push_str(developer_message::recipient_part(recipient)?.trim_end());
@@ -195,6 +229,38 @@ pub fn outside_action_headless(
     resolved.add_binding("outsideActionTemplateVersion", template.version.to_string());
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())
+}
+
+fn begins_with_a_copy(conversation: &AgentConversationLaunch<'_>) -> bool {
+    match conversation {
+        AgentConversationLaunch::WithAccount { conversation, .. } => {
+            begins_with_a_copy(conversation)
+        }
+        conversation => matches!(conversation, AgentConversationLaunch::Fork { .. }),
+    }
+}
+
+fn earlier_part(
+    context: &OutsideActionContext,
+    earlier: &EarlierWork,
+) -> Result<String, InvocationError> {
+    let commit = earlier.commit.as_deref();
+    if !commit.is_none_or(termloop_domain::valid_commit_oid) {
+        return Err(InvocationError::InvalidPromptBinding);
+    }
+    assistant::validate_template_asset(&CONTINUED_ACTION_TEMPLATE)?;
+    // One line of JSON, like the facts.
+    let facts = serde_json::json!({
+        "step": earlier.step,
+        "answer": earlier.answer,
+        "commit": commit,
+        "changedSince": commit.map(|commit| commit != context.head_commit),
+    })
+    .to_string();
+    bind_ordered(
+        CONTINUED_ACTION_TEMPLATE.body(),
+        &[("earlier", facts.as_str())],
+    )
 }
 
 /// The same launch without anything it may call. Its first line of output
@@ -246,6 +312,7 @@ fn account_services_launch<'a>(
             allowed_rules: &[TOOL_SEARCH],
             denied_rules: &[],
             may_resume: false,
+            may_fork: true,
         }),
         claude_account_services: true,
         ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)
