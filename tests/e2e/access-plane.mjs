@@ -622,7 +622,7 @@ try {
 async function startServer() {
   const child = spawn(serverBinary, [], {
     cwd: root,
-    env: { ...process.env, TERMLOOP_RUNTIME_DIR: runtimeDirectory, TERMLOOP_STATE_DIR: stateDirectory },
+    env: { ...process.env, TERMLOOP_PRODUCT: "teams", TERMLOOP_RUNTIME_DIR: runtimeDirectory, TERMLOOP_STATE_DIR: stateDirectory },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";

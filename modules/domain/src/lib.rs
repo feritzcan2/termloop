@@ -24,6 +24,9 @@ pub use archive::{
     TaskArchiveOperationState, TaskArchiveSuspension, TaskArchiveTarget, TaskSuspensionReason,
 };
 
+mod daemon_product;
+pub use daemon_product::{DAEMON_PRODUCT_VARIABLE, DaemonProduct};
+
 mod display_text;
 pub use display_text::{
     clean_display_text, first_unsafe_display_character, is_unsafe_display_character,

@@ -412,6 +412,7 @@ mod tests {
             ("TERM".into(), "parent-term".into()),
             ("CLAUDE_CODE_CHILD_SESSION".into(), "1".into()),
             ("TERMLOOP_MCP_TOKEN".into(), "secret-mcp".into()),
+            ("TERMLOOP_PRODUCT".into(), "teams".into()),
             ("ANTHROPIC_API_KEY".into(), "secret-anthropic".into()),
             ("AWS_SECRET_ACCESS_KEY".into(), "secret-aws".into()),
             (
@@ -453,6 +454,8 @@ mod tests {
         );
         assert!(!entries.contains_key("CLAUDE_CODE_CHILD_SESSION"));
         assert!(!entries.contains_key("TERMLOOP_MCP_TOKEN"));
+        // A daemon an agent starts is not what the agent's own daemon is.
+        assert!(!entries.contains_key("TERMLOOP_PRODUCT"));
         assert!(!entries.contains_key("ANTHROPIC_API_KEY"));
         assert!(!entries.contains_key("AWS_SECRET_ACCESS_KEY"));
 

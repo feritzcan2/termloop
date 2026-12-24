@@ -316,7 +316,7 @@ impl CoreRuntime {
         for_fixer: bool,
         now_epoch_ms: u64,
     ) -> Vec<PlaybookActionRun> {
-        if !self.change_is_on(&answer.task_id) {
+        if !self.is_teams() || !self.change_is_on(&answer.task_id) {
             return Vec::new();
         }
         let Some((index, given)) = self.given_answer(project_id, answer, for_fixer, now_epoch_ms)

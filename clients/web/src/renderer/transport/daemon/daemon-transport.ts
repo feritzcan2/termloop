@@ -62,15 +62,27 @@ function dashboardReads(connection: ControlConnection): DashboardReads {
   };
 }
 
-/** Asks the server who this connection is. An older daemon without the
-    method, or one that refuses it, leaves the identity unreported. */
-async function readIdentity(connection: ControlConnection): Promise<ConnectionIdentity | null> {
+/** What the server answers, or null from an older daemon without the method
+    and from one that refuses it. */
+async function answerOrNull<T>(answer: Promise<T>): Promise<T | null> {
   try {
-    return await dashboardReads(connection).call("system.connectionIdentity", {});
+    return await answer;
   } catch (error) {
     if (error instanceof TermLoopControlError && error.code !== undefined && error.code !== "serviceBusy") return null;
     throw error;
   }
+}
+
+/** Asks the server who this connection is; null leaves it unreported. */
+function readIdentity(connection: ControlConnection): Promise<ConnectionIdentity | null> {
+  return answerOrNull(dashboardReads(connection).call("system.connectionIdentity", {}));
+}
+
+export const NOT_IN_TEAMS_MODE = "This server is not in Teams mode: its administrator has to start it with TERMLOOP_PRODUCT=teams.";
+
+/** A daemon too old to say what it is counts as a Teams server. */
+async function isDesktopServer(connection: ControlConnection): Promise<boolean> {
+  return (await answerOrNull(dashboardReads(connection).call("system.version", {})))?.serverMode === "desktop";
 }
 
 const NOT_SENT = "Nothing was changed.";
@@ -158,11 +170,15 @@ class DaemonSession {
       connection.onInvalidation((payload) => {
         if (this.#connection === connection && payload.topics.some((topic) => DASHBOARD_TOPICS.includes(topic))) this.#scheduleRefresh(this.options.refreshDebounceMs);
       });
-      readIdentity(connection).then((identity) => {
+      isDesktopServer(connection).then(async (desktop) => {
+        if (this.#connection !== connection) return;
+        // Nothing of it is shown. It may be started as a Teams server any time.
+        if (desktop) { this.#lost(NOT_IN_TEAMS_MODE); return; }
+        const identity = await readIdentity(connection);
         if (this.#connection !== connection) return;
         this.#identity = identity;
         this.#emit({ kind: "identity", identity: identity ? { kind: "reported", identity } : { kind: "unreported" } });
-        return this.#subscribe(connection, []);
+        await this.#subscribe(connection, []);
       }).then(() => this.#refresh(), (error: unknown) => {
         if (this.#connection === connection) this.#lost(this.#describe(error));
       });

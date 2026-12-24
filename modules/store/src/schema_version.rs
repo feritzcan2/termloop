@@ -44,7 +44,7 @@ pub(super) fn to_write(state: &CurrentState) -> u32 {
     }
 }
 
-fn holds_teams_data(state: &CurrentState) -> bool {
+pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
     let CurrentState {
         // A daemon from before Teams knows these and all they can hold.
         schema_version: _,

@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:e3c978111847c081aaa80949ddaaf2d48c72ed82bc0c486fdf25560576be7dcd";
+    "sha256:457f1568cb9e0e8498a631b135227025b3a5604eb55ecb30b1bfe5544b9915de";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -5008,6 +5008,8 @@ pub struct SystemVersionResult {
     pub version: String,
     #[serde(rename = "protocolVersion")]
     pub protocol_version: String,
+    #[serde(rename = "serverMode", skip_serializing_if = "Option::is_none")]
+    pub server_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -25449,9 +25451,14 @@ fn validate_system_version_result(value: &Value) -> bool {
             && object
                 .get("protocolVersion")
                 .is_some_and(|field| field == &serde_json::json!(CONTRACT_IDENTITY))
-            && object
-                .keys()
-                .all(|key| ["product", "version", "protocolVersion"].contains(&key.as_str()))
+            && object.get("serverMode").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["desktop", "teams"].contains(&text))
+            })
+            && object.keys().all(|key| {
+                ["product", "version", "protocolVersion", "serverMode"].contains(&key.as_str())
+            })
     })
 }
 

@@ -65,6 +65,8 @@ const environment = (name) => finalStage.find((line) => line.startsWith("ENV "))
 const accessPort = accessPlane.match(/DEFAULT_ACCESS_PORT: u16 = ([\d_]+);/)?.[1].replaceAll("_", "");
 agree("the Rust image version", dockerfile.match(/^FROM rust:(\d+\.\d+\.\d+)/m)?.[1], toolchain.match(/^channel = "([^"]+)"/m)?.[1]);
 agree("the pnpm version", dockerfile.match(/\b(pnpm@\d+\.\d+\.\d+)/)?.[1], manifest.packageManager);
+// Without it the daemon in the image would be a Desktop one.
+if (environment("TERMLOOP_PRODUCT") !== "teams") fail("CONTAINER_PRODUCT", `the final stage must set TERMLOOP_PRODUCT=teams, not ${environment("TERMLOOP_PRODUCT") ?? "nothing"}`);
 agree("TERMLOOP_ACCESS_PORT", environment("TERMLOOP_ACCESS_PORT"), accessPort);
 agree("the dashboard's destination", finalStage.find((line) => /^COPY\s.*\s\/out\/web\s/.test(line))?.split(/\s+/).at(-1), environment("TERMLOOP_WEB_ROOT"));
 for (const [index, file] of composeFiles.entries()) {

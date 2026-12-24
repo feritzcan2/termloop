@@ -4,6 +4,8 @@
 //! HTTPS. Two things let a browser use it, both off until an administrator
 //! configures them:
 //!
+//! Only a Teams daemon has either; a Desktop daemon leaves the settings alone.
+//!
 //! - A web root. The listener then serves the Teams dashboard's fixed files
 //!   at its own origin, so the page needs no CORS. Only `/` and the bundle's
 //!   fixed file names are served, read through a confined directory handle
@@ -30,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use termloop_contract::current::AccessBrowserAccessDto;
 
 use super::super::AppState;
+use super::ACCESS_FILE_LIMIT;
 
 pub(super) const ACCESS_BROWSER_FILE: &str = "access-browser.json";
 pub(super) const MAX_ALLOWED_ORIGINS: usize = 16;
@@ -70,6 +73,19 @@ impl BrowserAccessConfig {
             web_root: None,
             allowed_origins: Vec::new(),
         }
+    }
+
+    /// What was set up under `path`, or nothing.
+    pub(super) fn read(path: &Path) -> Result<Self, String> {
+        let bytes = termloop_platform::read_bounded_file_if_present(path, ACCESS_FILE_LIMIT)
+            .map_err(|error| format!("access browser configuration could not be read: {error}"))?;
+        let Some(bytes) = bytes else {
+            return Ok(Self::empty());
+        };
+        let browser = serde_json::from_slice::<Self>(&bytes)
+            .map_err(|_| "access browser configuration is invalid".to_owned())?;
+        browser.validate()?;
+        Ok(browser)
     }
 
     pub(super) fn dto(&self) -> AccessBrowserAccessDto {
@@ -212,6 +228,17 @@ pub(super) async fn origin_guard(
 }
 
 pub(super) async fn dashboard_index(State(state): State<AppState>) -> Response {
+    // Whoever opens the dashboard of a server that was started without Teams
+    // learns that, instead of finding nothing.
+    if state.access_plane.inner.dashboard_is_kept_off {
+        return with_security_headers(
+            (
+                StatusCode::NOT_FOUND,
+                format!("{}\n", termloop_core::CoreError::NeedsTeams),
+            )
+                .into_response(),
+        );
+    }
     dashboard_file(state, "index.html").await
 }
 

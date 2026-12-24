@@ -1,6 +1,5 @@
-//! Looks at what this server uses and leaves behind while it serves the
-//! dashboard, whose Health page is the only place that shows it. Any other
-//! daemon looks at nothing and writes nothing.
+//! Looks at what a Teams server uses and leaves behind, for the dashboard's
+//! Health page. A Desktop daemon looks at nothing and writes nothing.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -42,8 +41,6 @@ fn look_every(state: &AppState, interval: Duration, look: Look) {
         loop {
             look_once(
                 &state.server_health,
-                // It can be turned on and off while the daemon runs.
-                state.access_plane.serves_dashboard(),
                 async || state.core.lock().await.server_activity(),
                 look,
             )
@@ -55,13 +52,9 @@ fn look_every(state: &AppState, interval: Duration, look: Look) {
 
 async fn look_once(
     health: &Arc<ServerHealth>,
-    serves_dashboard: bool,
     activity: impl AsyncFnOnce() -> ServerActivity,
     look: Look,
 ) {
-    if !serves_dashboard {
-        return;
-    }
     let activity = activity().await;
     let health = health.clone();
     let looked = tokio::task::spawn_blocking(move || look(&health, &activity, current_epoch_ms()));
@@ -91,7 +84,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn only_a_server_with_a_dashboard_is_looked_at() {
+    async fn a_look_is_kept_and_reported() {
         let root = std::env::temp_dir().join(format!(
             "termloop-health-watch-{}",
             termloop_platform::generate_opaque_id()
@@ -99,11 +92,8 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let health = Arc::new(ServerHealth::new(&root, 1));
         let files = || std::fs::read_dir(&root).unwrap().count();
-        let unasked = async || panic!("a desktop daemon asks for nothing");
-        look_once(&health, false, unasked, ServerHealth::look).await;
-        assert_eq!(files(), 0);
         let activity = async || ServerActivity::default();
-        look_once(&health, true, activity, ServerHealth::look).await;
+        look_once(&health, activity, ServerHealth::look).await;
         assert_eq!(files(), 1);
         let folders = [ProjectWorkFolders {
             project_id: "payments".into(),

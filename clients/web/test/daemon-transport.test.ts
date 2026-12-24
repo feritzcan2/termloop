@@ -1,3 +1,4 @@
+import { CONTRACT_IDENTITY } from "@termloop/contract/current";
 import { describe, expect, it } from "vitest";
 import { AccessFailure, openControlConnection, sameOriginEndpoints } from "../src/renderer/access/access-connection.js";
 import { createBrowserAccess } from "../src/renderer/access/browser-access.js";
@@ -6,7 +7,7 @@ import { signWithDeviceKey } from "../src/renderer/access/device-key.js";
 import { reduceProjection, INITIAL_PROJECTION, type ProjectionState } from "../src/renderer/state/projection-store.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { DASHBOARD_METHODS, loadDaemonSnapshot } from "../src/renderer/transport/daemon/daemon-snapshot.js";
-import { createDaemonTransport, DASHBOARD_TOPICS } from "../src/renderer/transport/daemon/daemon-transport.js";
+import { createDaemonTransport, DASHBOARD_TOPICS, NOT_IN_TEAMS_MODE } from "../src/renderer/transport/daemon/daemon-transport.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
 import { ControlFailure, FakeAccessServer, ManualTimers, settle } from "./fake-access-server.js";
@@ -242,6 +243,22 @@ describe("the daemon transport", () => {
     expect(snapshots().length).toBe(settled);
     await timers.advance(2_000);
     expect(snapshots().length).toBe(settled + 1);
+    unsubscribe();
+  });
+
+  it("says when the server is not in Teams mode, asks it for nothing else, and goes on once it is", async () => {
+    const server = new FakeAccessServer();
+    serve(server, DEMO);
+    let serverMode = "desktop";
+    server.handle("system.version", () => ({ product: "TermLoop", version: "1.0.0", protocolVersion: CONTRACT_IDENTITY, serverMode }));
+    const credential = await paired(server);
+    const { timers, state, unsubscribe } = harness(server, credential);
+    await timers.advance(0);
+    expect(state()).toMatchObject({ phase: "unavailable", message: NOT_IN_TEAMS_MODE, retrying: true });
+    expect(server.calls).toEqual(["system.version"]);
+    serverMode = "teams";
+    await timers.advance(timers.pending()[0]!);
+    expect(state().phase).toBe("live");
     unsubscribe();
   });
 

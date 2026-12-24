@@ -107,13 +107,15 @@ fn the_agent() {
     std::fs::write(run.join("response"), response).unwrap();
 }
 
-struct House {
+pub(in crate::app) struct House {
     slack: FakeSlack,
-    directory: PathBuf,
+    pub(in crate::app) directory: PathBuf,
     daemon: Option<Child>,
     record: Value,
     starts: usize,
     project: String,
+    /// What the next daemon is told to be, or nothing.
+    pub(in crate::app) product: Option<&'static str>,
 }
 
 impl Drop for House {
@@ -129,7 +131,27 @@ impl Drop for House {
 impl House {
     /// Connected, with the channel linked and Dana as approver. `None` where
     /// a script cannot stand in for the agent.
-    async fn open() -> Option<Self> {
+    pub(in crate::app) async fn open() -> Option<Self> {
+        let mut house = Self::empty().await?;
+        house.start().await;
+        let agents = house.call("agent.capabilityList", json!({})).await;
+        assert!(agents.to_string().contains("9.9.9 (a test)"), "{agents}");
+        let folder = house.directory.join("project");
+        let project = json!({ "name": "Payments API", "folderPath": folder });
+        let project = house.call("project.create", project).await;
+        house.project = project["id"].as_str().unwrap().to_owned();
+        let keys = json!({ "botToken": BOT_KEY, "appToken": APP_KEY });
+        house.call("slack.connect", keys).await;
+        let link = json!({
+            "projectId": house.project, "channelId": "CPAY", "approverIds": ["UDANA"],
+        });
+        house.call("slack.linkPut", link).await;
+        house.connected().await;
+        Some(house)
+    }
+
+    /// A home and a Slack for a Teams daemon that was not started yet.
+    pub(in crate::app) async fn empty() -> Option<Self> {
         let directory = std::env::temp_dir().join(format!(
             "termloop-whole-{}",
             termloop_platform::generate_uuid_v4()
@@ -165,35 +187,22 @@ impl House {
                 "#!/bin/sh\nexit 1\n",
             );
         }
-        let mut house = Self {
+        Some(Self {
             slack: FakeSlack::start().await,
             directory,
             daemon: None,
             record: Value::Null,
             starts: 0,
             project: String::new(),
-        };
-        house.start().await;
-        let agents = house.call("agent.capabilityList", json!({})).await;
-        assert!(agents.to_string().contains("9.9.9 (a test)"), "{agents}");
-        let folder = house.directory.join("project");
-        let project = json!({ "name": "Payments API", "folderPath": folder });
-        let project = house.call("project.create", project).await;
-        house.project = project["id"].as_str().unwrap().to_owned();
-        let keys = json!({ "botToken": BOT_KEY, "appToken": APP_KEY });
-        house.call("slack.connect", keys).await;
-        let link = json!({
-            "projectId": house.project, "channelId": "CPAY", "approverIds": ["UDANA"],
-        });
-        house.call("slack.linkPut", link).await;
-        house.connected().await;
-        Some(house)
+            product: Some("teams"),
+        })
     }
 
-    async fn start(&mut self) {
+    fn spawn(&mut self) -> Child {
         self.starts += 1;
         let log = std::fs::File::create(self.directory.join(format!("log-{}", self.starts)));
-        let daemon = Command::new(std::env::current_exe().unwrap())
+        let mut daemon = Command::new(std::env::current_exe().unwrap());
+        daemon
             .args([
                 "--exact",
                 &test_name("the_daemon"),
@@ -210,9 +219,23 @@ impl House {
             .env("TERMLOOP_RUNTIME_DIR", self.directory.join("runtime"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(log.unwrap())
-            .spawn()
-            .unwrap();
+            .stderr(log.unwrap());
+        if let Some(product) = self.product {
+            daemon.env(termloop_core::DAEMON_PRODUCT_VARIABLE, product);
+        }
+        daemon.spawn().unwrap()
+    }
+
+    /// Starts a daemon that has to refuse. Returns what it said.
+    pub(in crate::app) fn start_is_refused(&mut self) -> String {
+        let status = self.spawn().wait().unwrap();
+        assert!(!status.success());
+        assert!(!self.directory.join("runtime/runtime.json").exists());
+        self.last_log()
+    }
+
+    pub(in crate::app) async fn start(&mut self) {
+        let daemon = self.spawn();
         let pid = daemon.id();
         self.daemon = Some(daemon);
         let record = self.directory.join("runtime/runtime.json");
@@ -230,7 +253,7 @@ impl House {
     }
 
     /// As a crash does it: nothing is finished or written.
-    fn kill(&mut self) {
+    pub(in crate::app) fn kill(&mut self) {
         if let Some(mut daemon) = self.daemon.take() {
             let _ = daemon.kill();
             let _ = daemon.wait();
@@ -244,11 +267,21 @@ impl House {
         self.connected().await;
     }
 
-    async fn connected(&self) {
+    pub(in crate::app) async fn connected(&self) {
         eventually("Slack is connected", || self.slack.is_connected()).await;
     }
 
-    async fn call(&self, method: &str, params: Value) -> Value {
+    pub(in crate::app) async fn call(&self, method: &str, params: Value) -> Value {
+        let answer = self.answer(method, params).await;
+        assert!(
+            answer.get("error").is_none_or(Value::is_null),
+            "{method}: {answer}"
+        );
+        answer["result"].clone()
+    }
+
+    /// The whole answer, be it a refusal.
+    pub(in crate::app) async fn answer(&self, method: &str, params: Value) -> Value {
         let url = self.record["controlUrl"].as_str().unwrap();
         let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
         let request = json!({
@@ -269,11 +302,7 @@ impl House {
             };
             let answer: Value = serde_json::from_str(&text).unwrap();
             if answer["id"] == "1" {
-                assert!(
-                    answer.get("error").is_none_or(Value::is_null),
-                    "{method}: {answer}"
-                );
-                return answer["result"].clone();
+                return answer;
             }
         }
     }
@@ -287,7 +316,7 @@ impl House {
         self.call("request.get", id).await["request"].clone()
     }
 
-    async fn state_is(&self, state: &str) -> Value {
+    pub(in crate::app) async fn state_is(&self, state: &str) -> Value {
         for _ in 0..300 {
             let requests = self.call("request.list", json!({})).await;
             if requests["requests"][0]["state"] == state {
@@ -358,10 +387,32 @@ impl House {
     }
 
     fn log(&self) -> String {
-        (1..=self.starts)
-            .filter_map(|start| std::fs::read(self.directory.join(format!("log-{start}"))).ok())
-            .map(|log| String::from_utf8_lossy(&log).into_owned())
-            .collect()
+        (1..=self.starts).map(|start| self.log_of(start)).collect()
+    }
+
+    /// What the newest daemon said.
+    pub(in crate::app) fn last_log(&self) -> String {
+        self.log_of(self.starts)
+    }
+
+    fn log_of(&self, start: usize) -> String {
+        let log = std::fs::read(self.directory.join(format!("log-{start}")));
+        String::from_utf8_lossy(&log.unwrap_or_default()).into_owned()
+    }
+
+    /// Someone asks the bot for something new.
+    pub(in crate::app) fn someone_asks(&self) {
+        self.slack
+            .say("e1", "UOCTO", None, "<@UBOT> Export payments");
+    }
+
+    pub(in crate::app) fn slack_connections(&self) -> usize {
+        self.slack.world().connections
+    }
+
+    /// The agent's run, as in `agent_answers`, asks something back.
+    pub(in crate::app) async fn agent_asks_back(&self, run: usize) {
+        self.agent_answers(run, "request_reply", question()).await;
     }
 
     /// Neither state nor logs hold a key, or a word nobody asked the bot to

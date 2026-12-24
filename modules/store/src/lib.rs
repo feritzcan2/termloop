@@ -508,6 +508,10 @@ impl Store {
     pub fn revision(&self) -> u64 {
         self.state.revision
     }
+    /// Whether a daemon from before TermLoop Teams would lose anything here.
+    pub fn holds_teams_data(&self) -> bool {
+        schema_version::holds_teams_data(&self.state)
+    }
     pub fn projects(&self) -> &[ProjectRecord] {
         &self.state.projects
     }

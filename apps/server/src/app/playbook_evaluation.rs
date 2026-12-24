@@ -104,11 +104,15 @@ pub(super) async fn route_assignment(
 
 /// Plans the claimed step's evaluator. An unattended one first gets a
 /// workspace at the commit it judges; preparing that runs Git and the network,
-/// so it happens between two holds of the core lock.
+/// so it happens between two holds of the core lock. A Desktop daemon has no
+/// unattended ones.
 async fn plan_in_workspace(
     state: &AppState,
     claim: &mut StewardRoutineClaim,
 ) -> Result<PlaybookEvaluationLaunch, CoreError> {
+    if !state.product.is_teams() {
+        return state.core.lock().await.plan_playbook_evaluation(claim);
+    }
     // Before anything is leased: looking at the account may take seconds.
     let services = state.core.lock().await.outside_services_of_claim(claim);
     if !services.is_empty() {
@@ -409,11 +413,12 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
     }
     // An evaluator that ended or was just stopped leaves its workspace to
     // whoever waits for one.
-    if state
-        .core
-        .lock()
-        .await
-        .release_ended_evaluation_workspaces()
+    if state.product.is_teams()
+        && state
+            .core
+            .lock()
+            .await
+            .release_ended_evaluation_workspaces()
     {
         state.tracker_runtime_wake.notify_one();
     }

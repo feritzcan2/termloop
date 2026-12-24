@@ -226,6 +226,9 @@ pub(super) fn streamed(work: impl Future<Output = Response> + Send + 'static) ->
 /// Removes the containers of runs that ended, then frees their workspaces.
 /// Also the regular look for dependency caches nobody reads any more.
 pub(super) async fn remove_ended_containers(state: &AppState) {
+    if !state.product.is_teams() {
+        return;
+    }
     collect_caches(state).await;
     let ended = state.core.lock().await.take_ended_run_containers();
     for ended in ended {

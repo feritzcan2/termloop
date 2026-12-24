@@ -83,7 +83,8 @@ RUN ln -s /opt/termloop/bin/termloop-server /usr/local/bin/termloop-server \
  && useradd --uid 10001 --user-group --no-create-home --home-dir /data/home --shell /bin/bash termloop \
  && install -d -o termloop -g termloop -m 0700 /data
 
-ENV HOME=/data/home \
+ENV TERMLOOP_PRODUCT=teams \
+    HOME=/data/home \
     USER=termloop \
     SHELL=/bin/bash \
     LANG=C.UTF-8 \

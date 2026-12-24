@@ -489,7 +489,7 @@ impl CoreRuntime {
         self.store
             .task_source_configurations()
             .iter()
-            .filter(|source| source.enabled)
+            .filter(|source| source.enabled && self.follows_task_source(source.provider))
             .filter(|source| self.project_exists(&source.project_id))
             .filter(|source| {
                 let runtime = self.task_source_runtime.entries.get(&source.id);
@@ -653,6 +653,9 @@ impl CoreRuntime {
             .ok_or(CoreError::NotFound)?;
         if !self.project_exists(&source.project_id) {
             return Err(CoreError::NotFound);
+        }
+        if !self.follows_task_source(source.provider) {
+            return Err(CoreError::NeedsTeams);
         }
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);

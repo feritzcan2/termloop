@@ -26,8 +26,12 @@ impl CoreRuntime {
 
     /// Whether this Project's Playbook automation is on for this Task: every
     /// Task under an enabled Steward, and otherwise only a Task an enabled
-    /// pull-request source of the Project imported.
+    /// pull-request source of the Project imported. A Desktop daemon leaves
+    /// the imported ones alone.
     pub(crate) fn playbook_automation_covers_task(&self, project_id: &str, task_id: &str) -> bool {
+        if self.task_belongs_to_teams(task_id) {
+            return false;
+        }
         self.playbook_steward(project_id).is_some()
             || self
                 .enabled_pull_request_import_link(task_id)
@@ -42,11 +46,13 @@ impl CoreRuntime {
     /// Whether this Task is left out of a Project whose automation runs only
     /// for pull-request imports. Under an enabled Steward, or with no
     /// automation at all, no Task is left out, so those Projects schedule
-    /// and show their steps exactly as before.
+    /// and show their steps exactly as before, but for what a Desktop daemon
+    /// leaves to TermLoop Teams.
     pub(crate) fn playbook_task_left_out(&self, project_id: &str, task_id: &str) -> bool {
-        self.playbook_steward(project_id).is_none()
-            && self.project_has_enabled_pull_request_source(project_id)
-            && !self.playbook_automation_covers_task(project_id, task_id)
+        self.task_belongs_to_teams(task_id)
+            || self.playbook_steward(project_id).is_none()
+                && self.project_has_enabled_pull_request_source(project_id)
+                && !self.playbook_automation_covers_task(project_id, task_id)
     }
 
     /// When the active step `routine_id` evaluates is outside its hours at
