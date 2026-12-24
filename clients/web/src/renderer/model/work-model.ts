@@ -35,6 +35,13 @@ const WAITS: Record<RequestBuildWaitReason, string> = {
   runProxyFailed: "The proxy for its allowed hosts could not be started.",
 };
 
+/** Waits that end by themselves. Any other needs a person. */
+const PASSING: readonly RequestBuildWaitReason[] = ["tooManyOpen", "projectLimit", "evaluationCapacity", "githubUnavailable"];
+
+export function waitNeedsPerson(reason: RequestBuildWaitReason | undefined): boolean {
+  return reason !== undefined && !PASSING.includes(reason);
+}
+
 const FAILURES: Record<AgentWorkFailure, string> = {
   agentCouldNotStart: "The agent could not start.",
   timedOut: "It ran out of time.",

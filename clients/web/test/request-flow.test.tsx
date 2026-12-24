@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowAssistantDto, WorkflowProposalDto } from "@termloop/contract/current";
-import { approverLines, builders, proposedBuild, requestCounts, requestPart } from "../src/renderer/model/request-flow.js";
+import { approverLines, builders, heldReasons, proposedBuild, requestCounts, requestPart } from "../src/renderer/model/request-flow.js";
 import { requestStanding } from "../src/renderer/model/request-model.js";
 import { parseRoute, routeHref } from "../src/renderer/state/route.js";
 import type { Request, RequestBuild, RequestFlow, RequestsPort } from "../src/renderer/state/requests.js";
@@ -38,6 +38,8 @@ describe("the way of a request", () => {
     expect(requestPart(request("req-export"))).toBeNull();
     expect(requestPart(built({}))).toBe("building");
     expect(requestPart(built({ waitReason: "tooManyOpen" }))).toBe("building");
+    expect(requestPart(built({ state: "queued", waitReason: "projectLimit" }))).toBe("building");
+    expect(requestPart(built({ state: "working" }))).toBe("building");
     for (const state of ["pushedAndOpened", "nothingToSubmit", "cancelled"] as const) {
       expect(requestPart(built({ state }))).toBeNull();
       expect(requestStanding(built({ state }), null).group).toBe("over");
@@ -58,6 +60,13 @@ describe("the way of a request", () => {
     expect(builders(ON, [])).toBe("Code Fixer");
     expect(builders(OFF, [])).toBeNull();
     expect(builders(OFF, [built({ state: "failed" }), built({ state: "pushedAndOpened", teamAgentName: "Other" })])).toBe("Code Fixer");
+  });
+
+  it("does not call a build under way that a person has to help first", () => {
+    const held = built({ state: "queued", waitReason: "runEnvironmentMissing" });
+    expect(requestPart(held)).toBe("buildHeld");
+    expect(requestStanding(held, null)).toMatchObject({ group: "person", label: "Approved, but the build cannot start" });
+    expect(heldReasons([held, held, built({ state: "queued", waitReason: "projectLimit" })])).toEqual(["This Project has no run environment turned on. An admin sets it up in the Project's settings."]);
   });
 
   it("tells what a proposal does to Build", () => {

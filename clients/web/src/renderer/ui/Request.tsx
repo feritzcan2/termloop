@@ -85,7 +85,7 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
           {request.detail ? <p className="quiet">{cleanText(request.detail, 2_000)}</p> : null}
           {props.retry}
         </div> : null}
-        {build?.waitReason && requestPart(request) === "building" ? <p className="quiet">{workWaitLabel(build.waitReason)}</p> : null}
+        {build?.waitReason && ["building", "buildHeld"].includes(requestPart(request) ?? "") ? <p className="quiet">{workWaitLabel(build.waitReason)}</p> : null}
         {build?.state === "failed" || build?.state === "cancelled" ? <div className="request-failure">
           {build.failure ? <p>{workFailureLabel(build.failure)}</p> : null}
           {props.retry}

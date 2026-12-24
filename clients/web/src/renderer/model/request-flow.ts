@@ -2,13 +2,14 @@ import type { WorkflowProposalContentDto } from "@termloop/contract/current";
 import type { RequestFlow, RequestSummary } from "../state/requests.js";
 import { channelLabel, personName } from "./slack-model.js";
 import { cleanLine } from "./untrusted.js";
+import { waitNeedsPerson, workWaitLabel } from "./work-model.js";
 
 /** The steps every request goes through. The last only where a Project has
     approved requests built. */
 export type RequestStep = "define" | "approve" | "build";
 
 /** The open requests of one step that wait for the same thing. */
-export const REQUEST_PARTS = ["answer", "agent", "failed", "approval", "building", "buildFailed"] as const;
+export const REQUEST_PARTS = ["answer", "agent", "failed", "approval", "building", "buildHeld", "buildFailed"] as const;
 export type RequestPart = (typeof REQUEST_PARTS)[number];
 
 type Part = Readonly<{ step: RequestStep; /** Behind the number on a card. */ word: string; /** Over the list of them. */ label: string; tone?: "ask" | "run" | "error" }>;
@@ -19,6 +20,7 @@ export const PARTS: Record<RequestPart, Part> = {
   failed: { step: "define", word: "failed", label: "Requests the agent could not define", tone: "error" },
   approval: { step: "approve", word: "to approve", label: "Requests that wait for approval", tone: "ask" },
   building: { step: "build", word: "under way", label: "Requests that are being built", tone: "run" },
+  buildHeld: { step: "build", word: "cannot start", label: "Requests whose build cannot start yet", tone: "ask" },
   buildFailed: { step: "build", word: "failed", label: "Requests whose build failed", tone: "error" },
 };
 
@@ -32,6 +34,7 @@ export function requestPart({ state, build }: Pick<RequestSummary, "state" | "bu
     case "waitingForApproval": return "approval";
     case "approved":
       if (!build) return null;
+      if ((!build.state || build.state === "queued") && waitNeedsPerson(build.waitReason)) return "buildHeld";
       return build.state === "failed" ? "buildFailed" : !build.state || build.state === "queued" || build.state === "preparing" || build.state === "working" ? "building" : null;
     default: return null;
   }
@@ -44,6 +47,11 @@ export function requestCounts(requests: readonly RequestSummary[]): Readonly<{ o
   const of = (step: RequestStep) => REQUEST_PARTS.filter((part) => PARTS[part].step === step)
     .map((part) => ({ part, count: parts.filter((value) => value === part).length })).filter(({ count }) => count);
   return { open: parts.filter((part) => part !== null).length, steps: { define: of("define"), approve: of("approve"), build: of("build") } };
+}
+
+/** Why builds cannot start, each reason once. */
+export function heldReasons(requests: readonly RequestSummary[]): readonly string[] {
+  return [...new Set(requests.filter((request) => requestPart(request) === "buildHeld").map((request) => workWaitLabel(request.build?.waitReason)))];
 }
 
 /** Who may approve, one line for all channels, or one for each group of

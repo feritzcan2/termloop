@@ -1,5 +1,5 @@
 import { useCallback, useId } from "react";
-import { approverLines, builders, PARTS, requestCounts, type ProposedBuild, type RequestStep, type StepCount } from "../model/request-flow.js";
+import { approverLines, builders, heldReasons, PARTS, requestCounts, type ProposedBuild, type RequestStep, type StepCount } from "../model/request-flow.js";
 import { agentHasIt } from "../model/request-model.js";
 import { channelLabel } from "../model/slack-model.js";
 import { cleanLine } from "../model/untrusted.js";
@@ -56,7 +56,7 @@ export function RequestLine(props: RequestFlowRead & Readonly<{ proposed: Propos
       <div className="line-scroll">
         <Step {...card("define")} title="Define" who={<p className="line-who"><Face kind="named" name={agent} /><span>{agent}</span></p>}>
           <Step {...card("approve")} title="Approve" who={approverLines(flow).map((line, index) => <p key={index} className="line-who"><Face kind="person" name="" /><span>{line.channels ? `${line.channels}: ` : ""}{line.who}</span></p>)}>
-            {builder ? <Step {...card("build")} title="Build" word="yes" mark={proposed?.mark} after={proposed?.mark === "removed" ? null : <p className="line-on">Its pull request goes on below</p>} who={<>
+            {builder ? <Step {...card("build")} title="Build" word="yes" notes={heldReasons(requests)} mark={proposed?.mark} after={proposed?.mark === "removed" ? null : <p className="line-on">Its pull request goes on below</p>} who={<>
               <p className="line-who"><Face kind="named" name={builder} /><span>{builder}{branch ? `, from ${branch}` : ""}</span></p>
               {!proposed && !flow.build ? <p>Turned off for new requests</p> : null}
             </>} /> : null}
@@ -68,7 +68,7 @@ export function RequestLine(props: RequestFlowRead & Readonly<{ proposed: Propos
 }
 
 /** One step, and nested in it what follows, as the tree of a line is. */
-function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; who: React.ReactNode; /** The step after it. */ children?: React.ReactNode }>) {
+function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** Under the numbers. */ notes?: readonly string[]; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; who: React.ReactNode; /** The step after it. */ children?: React.ReactNode }>) {
   const { counts, mark } = props;
   const id = useId();
   const link = ({ part, count }: StepCount, text: React.ReactNode, tone?: string) => <a className={tone ? `says-${tone}` : undefined} href={routeHref({ view: "requests", projectId: props.projectId, only: part })} aria-label={`${count} ${PARTS[part].word}: ${PARTS[part].label}`}>{text}</a>;
@@ -85,6 +85,7 @@ function Step(props: Readonly<{ projectId: string; step: RequestStep; title: str
           {props.who}
           {counts.length ? <div className="line-answer">
             {others.length ? <ul className="line-counts">{others.map((value) => <li key={value.part}>{link(value, <><strong>{value.count}</strong> {PARTS[value.part].word}</>, PARTS[value.part].tone)}</li>)}</ul> : null}
+            {props.notes?.map((note) => <p key={note}>{note}</p>)}
             {failed ? <p className="line-error"><StatusIcon tone="error" /><span>{link(failed, `${failed.count} failed`)}</span></p> : null}
           </div> : null}
         </article>

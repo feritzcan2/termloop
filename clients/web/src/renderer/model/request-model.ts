@@ -4,6 +4,7 @@ import type { NextActor } from "./next-actor.js";
 import { builderName, requestPart } from "./request-flow.js";
 import { personName } from "./slack-model.js";
 import { cleanLine } from "./untrusted.js";
+import { waitNeedsPerson } from "./work-model.js";
 
 export type RequestTone = "waiting" | "evaluating" | "passed" | "blocked" | "pending" | "off";
 export type RequestGroup = "person" | "agent" | "over";
@@ -45,6 +46,7 @@ export function requestStanding(request: RequestSummary, approvers: readonly Sla
 function buildStanding(build: RequestBuild): RequestStanding {
   switch (build.state) {
     case undefined: case "queued":
+      if (waitNeedsPerson(build.waitReason)) return { tone: "waiting", label: "Approved, but the build cannot start", group: "person", actor: { kind: "person", label: "The build cannot start yet" } };
       return { tone: "pending", label: "Approved, waits to be built", group: "agent", actor: { kind: "agent", label: "Waits to be built" } };
     case "preparing": case "working":
       return { tone: "evaluating", label: `${builderName(build)} is building it`, group: "agent", actor: { kind: "agent", label: "Being built" } };
