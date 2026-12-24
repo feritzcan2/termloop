@@ -19,6 +19,14 @@
 .slack-approvers legend { padding: 0; font-size: var(--text-label); font-weight: var(--weight-medium); }
 .slack-approvers .setup-select { width: 100%; margin-top: .5714rem; }
 .slack-people { max-height: 15rem; margin-top: .5714rem; padding: .2857rem .7143rem; border: 1px solid var(--border); border-radius: var(--radius-md); overflow-y: auto; overscroll-behavior: contain; }
+.slack-form > p:focus { outline: none; }
+.slack-form .slack-people { max-height: 17rem; }
+.slack-channels { padding-inline: 0; }
+.slack-channels button { display: flex; justify-content: space-between; gap: 1rem; width: 100%; padding: .2857rem .7143rem; border: 0; background: none; color: inherit; font: inherit; font-size: var(--text-label); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.slack-channels .quiet { flex: none; max-width: 60%; font-size: var(--text-caption); }
+.slack-channels button:disabled { cursor: default; color: var(--muted-foreground); }
+.slack-channels button:not(:disabled):hover { background: var(--surface-hover); }
+.slack-channels button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .slack-people .setup-option { padding: .2857rem 0; }
 .slack-people .setup-option span { min-width: 0; overflow-wrap: anywhere; }
 

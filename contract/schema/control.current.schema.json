@@ -5617,7 +5617,8 @@
       "required": [
         "id",
         "name",
-        "isPrivate"
+        "isPrivate",
+        "botInChannel"
       ],
       "properties": {
         "id": {
@@ -5633,6 +5634,10 @@
         },
         "isPrivate": {
           "type": "boolean"
+        },
+        "botInChannel": {
+          "type": "boolean",
+          "description": "False only for a public channel, which the bot joins when it is linked."
         },
         "projectId": {
           "type": "string",
@@ -5654,7 +5659,7 @@
       "properties": {
         "channels": {
           "type": "array",
-          "description": "Only channels the bot was invited to.",
+          "description": "The public channels, and the private ones the bot was invited to.",
           "maxItems": 200,
           "items": {
             "$ref": "#/$defs/slackChannelDto"

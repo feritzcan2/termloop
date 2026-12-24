@@ -19,10 +19,11 @@ export interface SlackPort {
   connect(botToken: string, appToken: string): Promise<SlackResult<SlackStatus>>;
   /** The server forgets the keys and keeps the linked channels. */
   disconnect(): Promise<SlackResult<SlackStatus>>;
-  /** The channels the bot was invited to. */
+  /** The public channels, and the private ones the bot was invited to. */
   channels(query: string): Promise<SlackResult<SlackChannels>>;
   people(channelId: string): Promise<SlackResult<SlackPeople>>;
-  /** Links a channel to a Project, or changes who approves in it. */
+  /** Links a channel to a Project, or changes who approves in it. The bot
+      joins a public channel it is not in. */
   putLink(projectId: string, channelId: string, approverIds: readonly string[]): Promise<SlackResult<SlackStatus>>;
   removeLink(channelId: string): Promise<SlackResult<SlackStatus>>;
 }

@@ -150,18 +150,83 @@ describe("the Slack page", () => {
     expect(host.textContent).toContain("cannot reach Slack");
   });
 
-  it("links a channel with the approvers chosen from its people", async () => {
+  const channelButtons = () => [...host.querySelectorAll<HTMLButtonElement>(".slack-channels button")];
+  const type = async (text: string) => {
+    const input = host.querySelector<HTMLInputElement>("input[type=search]")!;
+    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text); input.dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+
+  it("links a public channel the bot is not in, with the approvers chosen from its people", async () => {
     const port = await show(FIXTURE_SLACK);
     const putLink = vi.spyOn(port, "putLink");
     await click("Add a channel");
-    const select = host.querySelector("select")!;
-    expect([...select.options].map((option) => [option.text, option.disabled])).toContainEqual(["#storefront (linked to Web Storefront)", true]);
-    await act(async () => { select.value = "C0PRODUCT"; select.dispatchEvent(new Event("change", { bubbles: true })); });
-    await settle();
+    expect(channelButtons().map((entry) => [entry.textContent, entry.disabled])).toContainEqual(["#storefront linked to Web Storefront", true]);
+    expect(host.textContent).toContain("A private channel appears here after someone invites the bot");
+    await click("#product");
+    expect(host.textContent).toContain("The bot joins #product when you save.");
     await act(async () => host.querySelectorAll<HTMLInputElement>(".slack-people input")[1]!.click());
     await click("Save");
     expect(putLink).toHaveBeenCalledExactlyOnceWith("proj-payments", "C0PRODUCT", ["U0SAM"]);
     expect(host.textContent).toContain("#productSam Ortiz and admins approve");
+    expect(host.querySelector(".slack-form")).toBeNull();
+  });
+
+  it("asks the server for a name once typing stops, and says when there are more", async () => {
+    const port = fixtureSlack(true, () => NOW);
+    const channels = vi.fn(async (query: string) => {
+      const result = await port.channels(query);
+      return result.ok ? { ...result, value: { ...result.value, truncated: !query } } : result;
+    });
+    await show(FIXTURE_SLACK, { port: { channels } });
+    await click("Add a channel");
+    expect(host.textContent).toContain("There are more channels than are listed here.");
+    const before = channelButtons().length;
+    for (const text of ["r", "ro", "road"]) await type(text);
+    expect(channelButtons()).toHaveLength(before);
+    await settle();
+    await settle();
+    expect(channels.mock.calls).toEqual([[""], ["road"]]);
+    expect(channelButtons().map((entry) => entry.textContent)).toEqual(["#roadmap private"]);
+    expect(host.textContent).not.toContain("There are more channels");
+    await type("nowhere");
+    await settle();
+    await settle();
+    expect(host.textContent).toContain("No channel matches.");
+  });
+
+  it("links without approvers when Slack does not say who is in the channel", async () => {
+    const port = await show(FIXTURE_SLACK);
+    const putLink = vi.spyOn(port, "putLink");
+    await click("Add a channel");
+    await click("#releases");
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("The bot is not in this channel yet.");
+    expect(host.textContent).toContain("choose approvers later");
+    await click("Save");
+    expect(putLink).toHaveBeenCalledExactlyOnceWith("proj-payments", "C0RELEASES", []);
+    expect(host.textContent).toContain("#releasesOnly admins approve");
+  });
+
+  it("keeps the approvers when they are saved while Slack does not list the people", async () => {
+    const port = await show(FIXTURE_SLACK, { port: { people: async () => ({ ok: false, message: "Slack asked the server to wait." }) } });
+    const putLink = vi.spyOn(port, "putLink");
+    await click("Approvers");
+    await click("Save");
+    expect(putLink).toHaveBeenCalledExactlyOnceWith("proj-payments", "C0IDEAS", ["U0MIRA", "U0SAM"]);
+  });
+
+  it("joins a public channel again with the same approvers, and asks for an invite to a private one", async () => {
+    const out = { ...FIXTURE_SLACK, links: FIXTURE_SLACK.links.map((link) => ({ ...link, botInChannel: false })) };
+    const port = await show(out);
+    const putLink = vi.spyOn(port, "putLink");
+    expect(buttons().filter((entry) => entry.textContent === "Join again")).toHaveLength(2);
+    expect(host.textContent!.match(/Invite it again in Slack/g)).toHaveLength(1);
+    await click("Join again");
+    expect(putLink).toHaveBeenCalledExactlyOnceWith("proj-payments", "C0IDEAS", ["U0MIRA", "U0SAM"]);
+    expect(buttons().filter((entry) => entry.textContent === "Join again")).toHaveLength(1);
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show(out, { admin: false });
+    expect(buttons().map((entry) => entry.textContent)).toEqual(["Check again"]);
   });
 
   it("keeps an approver who left the channel until somebody takes them out", async () => {
@@ -171,16 +236,6 @@ describe("the Slack page", () => {
     await click("Approvers");
     await click("Save");
     expect(putLink).toHaveBeenCalledExactlyOnceWith("proj-payments", "C0IDEAS", ["U0GONE"]);
-  });
-
-  it("says how to invite the bot only while it is in no channel", async () => {
-    const channels = vi.fn(async () => ({ ok: true as const, value: { channels: [], truncated: false } }));
-    await show(FIXTURE_SLACK, { port: { channels } });
-    expect(host.textContent).not.toContain("/invite");
-    await click("Add a channel");
-    expect(host.textContent).toContain("/invite @termloop");
-    await click("Look again");
-    expect(channels).toHaveBeenCalledTimes(2);
   });
 
   it("removes a channel and disconnects only after a second yes", async () => {

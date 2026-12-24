@@ -8,6 +8,7 @@ import { loadedFrom, type Loaded } from "./parts.js";
 /** Fewer than this are found by looking. */
 const SEARCHED = 10;
 
+type Channel = Channels["channels"][number];
 type Controls = Readonly<{ status: SlackStatus; port: SlackPort; connected: boolean; onStatus: (status: SlackStatus) => void }>;
 
 /** Which channels start requests for which Project, and who approves there. */
@@ -50,34 +51,37 @@ function LinkedChannel(props: Controls & Readonly<{ link: SlackLink; admin: bool
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const channel = channelLabel(link.channelName);
-  const remove = async () => {
+  const removed = !link.botInChannel && props.status.state === "connected";
+  const change = async (action: () => Promise<SlackResult<SlackStatus>>) => {
     setBusy(true);
-    const result = await port.removeLink(link.channelId);
+    const result = await action();
     setBusy(false);
     setError(result.ok ? null : result.message);
     if (result.ok) props.onStatus(result.value);
   };
+  const joinAgain = () => change(() => port.putLink(link.projectId, link.channelId, link.approvers.map((person) => person.id)));
   return <li>
     <div className="slack-link">
       <div>
         <p>{channel}{link.isPrivate ? <span className="quiet"> private</span> : null}</p>
         <p className="field-hint">{link.approvers.length ? `${link.approvers.map(personName).join(", ")} and admins approve` : "Only admins approve"}</p>
-        {link.botInChannel || props.status.state !== "connected" ? null : <p className="slack-warning">The bot is not in this channel, so nothing starts here. Invite it again in Slack.</p>}
+        {removed ? <p className="slack-warning">The bot is not in this channel, so nothing starts here.{link.isPrivate ? " Invite it again in Slack." : ""}</p> : null}
       </div>
       {props.admin && open === null ? <div className="slack-link-tools">
-        {props.usable ? <button type="button" className="button setup-small" disabled={!connected} aria-label={`Change who approves in ${channel}`} onClick={() => setOpen("approvers")}>Approvers</button> : null}
-        <button type="button" className="button setup-small" disabled={!connected} aria-label={`Remove ${channel}`} onClick={() => setOpen("remove")}>Remove</button>
+        {props.usable && removed && !link.isPrivate ? <button type="button" className="button setup-small" disabled={!connected || busy} aria-busy={busy || undefined} aria-label={`Join ${channel} again`} onClick={() => void joinAgain()}>{busy ? "Joining…" : "Join again"}</button> : null}
+        {props.usable ? <button type="button" className="button setup-small" disabled={!connected || busy} aria-label={`Change who approves in ${channel}`} onClick={() => setOpen("approvers")}>Approvers</button> : null}
+        <button type="button" className="button setup-small" disabled={!connected || busy} aria-label={`Remove ${channel}`} onClick={() => setOpen("remove")}>Remove</button>
       </div> : null}
     </div>
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     {open === "remove" ? <>
       <p className="field-hint">After this, mentions in {channel} start nothing and replies there are not read.</p>
       <div className="access-actions">
-        <button type="button" className="button danger setup-small" disabled={!connected || busy} aria-busy={busy || undefined} onClick={() => void remove()}>{busy ? "Removing…" : "Yes, remove it"}</button>
+        <button type="button" className="button danger setup-small" disabled={!connected || busy} aria-busy={busy || undefined} onClick={() => void change(() => port.removeLink(link.channelId))}>{busy ? "Removing…" : "Yes, remove it"}</button>
         <button type="button" className="button setup-small" disabled={busy} onClick={() => setOpen(null)}>Keep it</button>
       </div>
     </> : null}
-    {open === "approvers" && props.usable ? <Approvers {...props} projectId={link.projectId} channelId={link.channelId} current={link.approvers} onClose={() => setOpen(null)} /> : null}
+    {open === "approvers" && props.usable ? <Approvers {...props} projectId={link.projectId} channelId={link.channelId} current={link.approvers} linked onClose={() => setOpen(null)} onSaved={() => setOpen(null)} /> : null}
   </li>;
 }
 
@@ -92,52 +96,59 @@ function useAsked<T>(ask: () => Promise<SlackResult<T>>, key: string): Loaded<T>
   return answer?.key === key ? answer.loaded : { kind: "loading" };
 }
 
+const focus = (element: HTMLElement | null) => element?.focus();
+
+/** First the channel, then who approves there. */
 function AddChannel(props: Controls & Readonly<{ project: Readonly<{ id: string; name: string }>; nameOf: (id: string) => string; onClose: () => void }>) {
-  const { project, port, status } = props;
+  const [chosen, setChosen] = useState<Channel | null>(null);
+  if (!chosen) return <PickChannel {...props} onChoose={setChosen} />;
+  const channel = channelLabel(chosen.name);
+  return <div className="slack-form">
+    <p ref={focus} tabIndex={-1}><strong>{channel}</strong>{chosen.isPrivate ? <span className="quiet"> private</span> : null}</p>
+    {chosen.botInChannel ? null : <p className="field-hint">The bot joins {channel} when you save.</p>}
+    <Approvers {...props} projectId={props.project.id} channelId={chosen.id} current={[]} linked={false} onClose={() => setChosen(null)} onSaved={props.onClose} />
+  </div>;
+}
+
+function PickChannel(props: Controls & Readonly<{ project: Readonly<{ id: string }>; nameOf: (id: string) => string; onChoose: (channel: Channel) => void; onClose: () => void }>) {
+  const { project, port } = props;
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
-  const [round, setRound] = useState(0);
-  const [chosen, setChosen] = useState("");
   const id = useId();
   useEffect(() => {
     const timer = setTimeout(() => setQuery(typed.trim()), 300);
     return () => clearTimeout(timer);
   }, [typed]);
-  const channels = useAsked<Channels>(() => port.channels(query), `${round}:${query}`);
-  // Searching is offered once the server could not list everything.
-  const [searchable, setSearchable] = useState(false);
-  if (channels.kind === "ready" && channels.value.truncated && !searchable) setSearchable(true);
-  const back = <button type="button" className="button setup-small" onClick={props.onClose}>Back</button>;
-  if (channels.kind === "ready" && !query && !channels.value.channels.length) return <div className="slack-form">
-    <p>The bot is in no channel yet. In Slack, open the channel and send <code className="setup-command">/invite {botMention(status) === "the bot" ? "@the-bot" : botMention(status)}</code>.</p>
-    <div className="access-actions"><button type="button" className="button setup-small" onClick={() => setRound(round + 1)}>Look again</button>{back}</div>
-  </div>;
-  const list = channels.kind === "ready" ? channels.value.channels : [];
-  const taken = (projectId: string | undefined) => projectId === undefined ? "" : projectId === project.id ? " (already here)" : ` (linked to ${props.nameOf(projectId)})`;
+  const answer = useAsked<Channels>(() => port.channels(query), query);
+  // The earlier list stays while Slack is asked again.
+  const [listed, setListed] = useState<Channels | null>(null);
+  if (answer.kind === "ready" && answer.value !== listed) setListed(answer.value);
+  const taken = (projectId: string | undefined) => projectId === undefined ? null : projectId === project.id ? "already here" : `linked to ${props.nameOf(projectId)}`;
   return <div className="slack-form access-form">
-    {searchable ? <>
-      <label htmlFor={`${id}-find`}>Find a channel</label>
-      <input id={`${id}-find`} type="search" maxLength={80} value={typed} autoComplete="off" onChange={(event) => { setTyped(event.target.value); setChosen(""); }} />
-    </> : null}
-    <label htmlFor={`${id}-channel`}>Channel</label>
-    <select id={`${id}-channel`} className="setup-select" value={chosen} disabled={channels.kind !== "ready"} onChange={(event) => setChosen(event.target.value)}>
-      <option value="">{channels.kind === "loading" ? "Asking Slack…" : channels.kind === "ready" && !list.length ? "No channel matches" : "Choose a channel"}</option>
-      {list.map((channel) => <option key={channel.id} value={channel.id} disabled={channel.projectId !== undefined}>{channelLabel(channel.name)}{channel.isPrivate ? " (private)" : ""}{taken(channel.projectId)}</option>)}
-    </select>
-    {channels.kind === "failed" ? <p className="access-error" role="alert">{channels.message}</p> : null}
-    {chosen ? <Approvers key={chosen} {...props} projectId={project.id} channelId={chosen} current={[]} /> : <div className="access-actions">{back}</div>}
+    <label htmlFor={`${id}-find`}>Channel</label>
+    <input id={`${id}-find`} ref={focus} type="search" maxLength={80} placeholder="Find a channel" value={typed} autoComplete="off" aria-describedby={`${id}-hint`} onChange={(event) => setTyped(event.target.value)} />
+    {answer.kind === "failed" ? <p className="access-error" role="alert">{answer.message}</p>
+      : !listed ? <p className="quiet" aria-busy="true">Asking Slack…</p>
+        : listed.channels.length ? <ul className="slack-people slack-channels" aria-label="Channels" aria-busy={answer.kind === "loading" || undefined}>{listed.channels.map((channel) => {
+          const facts = [channel.isPrivate ? "private" : null, taken(channel.projectId)].filter(Boolean).join(", ");
+          return <li key={channel.id}><button type="button" disabled={channel.projectId !== undefined} onClick={() => props.onChoose(channel)}>{channelLabel(channel.name)}{facts ? <span className="quiet"> {facts}</span> : null}</button></li>;
+        })}</ul> : <p className="quiet">{query ? "No channel matches." : "Slack lists no channel."}</p>}
+    {listed?.truncated && answer.kind !== "failed" ? <p className="field-hint">There are more channels than are listed here. Type a name to find yours.</p> : null}
+    <p id={`${id}-hint`} className="field-hint">A private channel appears here after someone invites the bot to it in Slack.</p>
+    <div className="access-actions"><button type="button" className="button setup-small" onClick={props.onClose}>Back</button></div>
   </div>;
 }
 
-/** Who may approve in one channel. Saving links the channel. */
-function Approvers(props: Controls & Readonly<{ projectId: string; channelId: string; current: SlackLink["approvers"]; onClose: () => void }>) {
+/** Who may approve in one channel. Saving links the channel, which works even
+    while Slack does not say who is in it. */
+function Approvers(props: Controls & Readonly<{ projectId: string; channelId: string; current: SlackLink["approvers"]; linked: boolean; onClose: () => void; onSaved: () => void }>) {
   const { port, channelId, current } = props;
   const people = useAsked<SlackPeople>(() => port.people(channelId), channelId);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set(current.map((person) => person.id)));
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const listed = people.kind === "ready" ? choosablePeople(people.value.people, current) : [];
+  const listed = people.kind === "loading" ? [] : choosablePeople(people.kind === "ready" ? people.value.people : [], current);
   const words = search.trim().toLowerCase();
   const shown = listed.filter((person) => personName(person).toLowerCase().includes(words));
   const full = chosen.size >= SLACK_LIMITS.approvers;
@@ -148,7 +159,7 @@ function Approvers(props: Controls & Readonly<{ projectId: string; channelId: st
     setBusy(false);
     if (!result.ok) { setError(result.message); return; }
     props.onStatus(result.value);
-    props.onClose();
+    props.onSaved();
   };
   const toggle = (id: string, on: boolean) => setChosen((known) => { const next = new Set(known); if (on) next.add(id); else next.delete(id); return next; });
   return <div className="slack-approvers">
@@ -157,16 +168,17 @@ function Approvers(props: Controls & Readonly<{ projectId: string; channelId: st
       <p className="field-hint">{full ? `At most ${SLACK_LIMITS.approvers} people.` : "Admins of this server always may."}</p>
       {people.kind === "loading" ? <p className="quiet" aria-busy="true">Asking Slack who is in the channel…</p> : null}
       {people.kind === "failed" ? <p className="access-error" role="alert">{people.message}</p> : null}
+      {people.kind === "failed" && !props.linked ? <p className="field-hint">You can link the channel now and choose approvers later.</p> : null}
       {listed.length >= SEARCHED ? <input type="search" className="setup-select" aria-label="Find a person" placeholder="Find a person" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
-      {people.kind === "ready" ? shown.length ? <ul className="slack-people">{shown.map((person) => <li key={person.id}><label className="setup-option">
+      {shown.length ? <ul className="slack-people">{shown.map((person) => <li key={person.id}><label className="setup-option">
         <input type="checkbox" checked={chosen.has(person.id)} disabled={full && !chosen.has(person.id)} onChange={(event) => toggle(person.id, event.target.checked)} />
         <span>{personName(person)}</span>
-      </label></li>)}</ul> : <p className="quiet">{listed.length ? "Nobody matches" : "Nobody else is in this channel."}</p> : null}
+      </label></li>)}</ul> : people.kind === "ready" ? <p className="quiet">{listed.length ? "Nobody matches" : "Nobody else is in this channel."}</p> : null}
       {people.kind === "ready" && people.value.truncated ? <p className="field-hint">Slack has more people in this channel than are listed here.</p> : null}
     </fieldset>
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     <div className="access-actions">
-      <button type="button" className="button primary setup-small" disabled={!props.connected || busy || people.kind !== "ready"} aria-busy={busy || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
+      <button type="button" className="button primary setup-small" disabled={!props.connected || busy || people.kind === "loading"} aria-busy={busy || undefined} onClick={() => void save()}>{busy ? "Saving…" : "Save"}</button>
       <button type="button" className="button setup-small" disabled={busy} onClick={props.onClose}>Back</button>
     </div>
   </div>;
