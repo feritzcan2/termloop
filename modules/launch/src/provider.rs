@@ -244,6 +244,10 @@ pub enum AgentConversationLaunch<'a> {
     Fork {
         source_ref: &'a termloop_domain::ResumeRef,
     },
+    /// Opens a conversation Claude already runs in its own background process.
+    Attach {
+        resume_ref: &'a termloop_domain::ResumeRef,
+    },
 }
 
 impl<'a> AgentConversationLaunch<'a> {

@@ -7,6 +7,7 @@ fn conversation_args(
         AgentConversationLaunch::Fresh { resume_ref } => (resume_ref, "fresh"),
         AgentConversationLaunch::Resume { resume_ref } => (Some(resume_ref), "resume"),
         AgentConversationLaunch::Fork { source_ref } => (Some(source_ref), "fork"),
+        AgentConversationLaunch::Attach { resume_ref } => (Some(resume_ref), "attach"),
         AgentConversationLaunch::WithAccount { .. } => {
             return Err(InvocationError::InvalidResumeReference);
         }
@@ -39,6 +40,7 @@ fn conversation_args(
             resume_ref.native_session_id.clone(),
             "--fork-session".into(),
         ]),
+        ("claude", "attach") => Ok(vec!["attach".into(), resume_ref.native_session_id.clone()]),
         ("codex", "fresh") => Err(InvocationError::InvalidResumeReference),
         ("codex", "resume") => Ok(vec!["resume".into(), resume_ref.native_session_id.clone()]),
         ("codex", "fork") => Ok(vec!["fork".into(), resume_ref.native_session_id.clone()]),

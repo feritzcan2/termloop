@@ -653,3 +653,74 @@ it("steps text size from a two-finger pinch without scrolling the program", asyn
   expect(onScrollBack).not.toHaveBeenCalled();
   expect(gesture.onPanResponderTerminationRequest()).toBe(true);
 });
+
+it("shows current output when a resume rebuilds the screen under a reader's frozen rows", async () => {
+  const encoder = new TextEncoder();
+  const transcript = (label: string, count: number) => encoder.encode(
+    `\x1b[2J\x1b[H${Array.from({ length: count }, (_, index) => `${label} ${index}`).join("\r\n")}`,
+  );
+  const state = new TerminalSessionState("mac", "resume-rebuild");
+  const attach = async (bytes: Uint8Array) => {
+    state.begin();
+    state.push({ type: "replay", bytes });
+    state.push({ type: "state", state: "connected" });
+    state.push({ type: "ready" });
+    await state.whenIdle();
+  };
+  await attach(transcript("before", 400));
+  const props: Props = { buffer: state.buffer, fontSizeIndex: 1, capNotice: undefined };
+  const harness = await terminalHarness(props);
+  const height = terminalGeometry.lineHeights[1]!;
+  const texts = () => nodes(harness.tree()).filter((node) => node.props.spans)
+    .map((node) => node.props.spans.map((span: { text: string }) => span.text).join(""));
+  try {
+    let view = harness.render();
+    view.onContentSizeChange();
+    harness.frames();
+    view = harness.render();
+    view.onScrollBeginDrag();
+    view.onScroll(scrollEvent(1000, 400 * height));
+    view = harness.render();
+    view.onScrollEndDrag();
+    expect(harness.liveButton()).toBeDefined();
+    // More output than the daemon retains was written while the phone was suspended.
+    state.detach();
+    await attach(transcript("after", 200));
+    props.buffer = state.buffer;
+    harness.render();
+    expect(texts()).toContain("after 199");
+    expect(texts().some((text) => text.startsWith("before"))).toBe(false);
+    expect(harness.liveButton()).toBeUndefined();
+  } finally {
+    state.dispose();
+  }
+});
+
+it.each(["still finger", "momentum"])("resumes following when a drag ends at the live edge (%s)", async (ending) => {
+  const rows = (count: number) => Array.from({ length: count }, (_, index) => ({ id: index + 1, spans: [] }));
+  const props: Props = { buffer: { ...emptyTerminalBuffer(), screen: rows(100), ready: true, stream: "live" }, fontSizeIndex: 1, capNotice: undefined };
+  const harness = await terminalHarness(props);
+  const height = terminalGeometry.lineHeights[1]!;
+  const contentHeight = (count: number) => count * height + 2 * terminalGeometry.contentPadding;
+  let view = harness.render();
+  view.onContentSizeChange();
+  harness.frames();
+  view = harness.render();
+  // A nudge too small to leave the edge shows no Live button, so it must not stop following.
+  view.onScrollBeginDrag();
+  view.onScroll(scrollEvent(contentHeight(100) - 605, contentHeight(100)));
+  view = harness.render();
+  view.onScrollEndDrag({ nativeEvent: { velocity: { x: 0, y: ending === "momentum" ? 0.5 : 0 } } });
+  if (ending === "momentum") {
+    view.onMomentumScrollBegin();
+    view.onMomentumScrollEnd();
+  }
+  view = harness.render();
+  expect(harness.liveButton()).toBeUndefined();
+  props.buffer = { ...props.buffer, screen: rows(400), outputRevision: 2 };
+  view = harness.render();
+  view.onScroll(scrollEvent(contentHeight(100) - 600, contentHeight(400)));
+  harness.render();
+  expect(harness.liveButton()).toBeUndefined();
+  expect(harness.renderedKeys()).toContain("400");
+});

@@ -21,6 +21,14 @@ export function installConnectionRegistry(next: ConnectionRegistry): void {
   registry = next;
 }
 
+export type ControlFailureReporter = (method: Method, error: unknown, local: boolean) => void;
+let reportFailure: ControlFailureReporter | undefined;
+
+/** Observes every failed control request; the caller still receives the error. */
+export function installControlFailureReporter(reporter: ControlFailureReporter): void {
+  reportFailure = reporter;
+}
+
 export async function connectionConfig(
   profileId = currentConnectionProfileId(),
 ): Promise<DesktopConnectionConfig | undefined> {
@@ -38,6 +46,19 @@ export async function controlCall<M extends Method>(
 }
 
 export async function controlCallFor<M extends Method>(
+  profileId: string,
+  method: M,
+  ...args: CallArgs<M>
+): Promise<ResultFor<M>> {
+  try {
+    return await sendControlCall(profileId, method, ...args);
+  } catch (error) {
+    reportFailure?.(method, error, profileId === LOCAL_CONNECTION_PROFILE_ID);
+    throw error;
+  }
+}
+
+async function sendControlCall<M extends Method>(
   profileId: string,
   method: M,
   ...args: CallArgs<M>

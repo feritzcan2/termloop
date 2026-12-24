@@ -2,7 +2,7 @@
   "expo": {
     "name": "TermLoop",
     "slug": "termloop-mobile",
-    "version": "2.0.1",
+    "version": "2.0.2",
     "icon": "./assets/icon.png",
     "orientation": "portrait",
     "scheme": "termloop",
@@ -20,7 +20,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "ai.termloop.mobile",
-      "buildNumber": "20261125094104",
+      "buildNumber": "20261223221039",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSSupportsLiveActivities": true,

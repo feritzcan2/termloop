@@ -114,6 +114,7 @@ export class TerminalSessionState {
           ...emptyTerminalBuffer(),
           stream: this.buffer.stream,
           nextLineId: this.buffer.nextLineId,
+          displayRevision: (this.buffer.displayRevision ?? 0) + 1,
           ...(this.buffer.outputRevision === undefined ? {} : {
             continuityNotice: "Earlier output could not be matched. Showing the available recent output.",
           }),

@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9ce728a593d658897b26180b6eff968be5ee76bd2bb9a8d9ae908ffc57a240e7";
+    "sha256:e3c978111847c081aaa80949ddaaf2d48c72ed82bc0c486fdf25560576be7dcd";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -4652,6 +4652,8 @@ pub enum SessionResumeFailureReason {
     LaunchReserved,
     #[serde(rename = "runtimeConflict")]
     RuntimeConflict,
+    #[serde(rename = "runningInBackground")]
+    RunningInBackground,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -6447,6 +6449,11 @@ pub struct AgentStatusDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub attention_acknowledged_at_epoch_ms: Option<u64>,
+    #[serde(
+        rename = "lastActivityAtEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub last_activity_at_epoch_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub plan: Option<AgentPlanDto>,
     #[serde(
@@ -24605,6 +24612,7 @@ fn validate_session_resume_failure_reason(value: &Value) -> bool {
             "cwdUnavailable",
             "launchReserved",
             "runtimeConflict",
+            "runningInBackground",
         ]
         .contains(&text)
     })
@@ -29807,6 +29815,12 @@ fn validate_agent_status_dto(value: &Value) -> bool {
                             && (number.as_u64().is_some_and(|number| number >= 0_u64))
                     }) || field.is_null())
                 })
+            && object.get("lastActivityAtEpochMs").is_none_or(|field| {
+                (field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                }) || field.is_null())
+            })
             && object
                 .get("plan")
                 .is_none_or(|field| (validate_agent_plan_dto(field) || field.is_null()))
@@ -29828,6 +29842,7 @@ fn validate_agent_status_dto(value: &Value) -> bool {
                     "source",
                     "observedAtEpochMs",
                     "attentionAcknowledgedAtEpochMs",
+                    "lastActivityAtEpochMs",
                     "plan",
                     "generatedInputDelivery",
                     "pendingWakes",

@@ -77,6 +77,12 @@ describe("Session presentation projections", () => {
       retryable: true,
     }))).toBe("Retry");
     expect(sessionResumeActionLabel(session({ lifecycle_state: "exited" }))).toBeUndefined();
+    expect(sessionResumeActionLabel(session({
+      kind: "Agent",
+      lifecycle_state: "resumeFailed",
+      resume_failure_reason: "runningInBackground",
+      retryable: true,
+    }))).toBe("Attach");
   });
 
   it("terminates a retryable ownership failure before closing its descriptor", () => {

@@ -24,7 +24,7 @@ function memoryStorage(initial: string | null = null): Storage {
 
 describe("all Projects view memory", () => {
   it("starts closed, grouped by Project with every group open and the quiet states folded", () => {
-    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({ open: false, groupBy: "project", collapsedSections: ["resting", "older", "stopped"], collapsedProjectIds: [] });
+    expect(readAllProjectsViewMemory(memoryStorage())).toEqual({ open: false, groupBy: "project", collapsedSections: ["resting", "lastWeek", "older", "stopped"], collapsedProjectIds: [] });
   });
 
   it("restores the grouping by state and its folded state headings, apart from the Project folds", () => {
@@ -39,7 +39,7 @@ describe("all Projects view memory", () => {
       open: true,
       groupBy: "state",
       collapsedProjectIds: ["project-a"],
-      collapsedSections: ["resting", "older", "actionNeeded"],
+      collapsedSections: ["resting", "lastWeek", "older", "actionNeeded"],
     });
     expect(setAllProjectsGrouping(memory, "state")).toBe(memory);
   });
@@ -52,7 +52,7 @@ describe("all Projects view memory", () => {
     memory = toggleAllProjectsGroup(memory, "project-a");
     writeAllProjectsViewMemory(memory, storage);
 
-    expect(readAllProjectsViewMemory(storage)).toEqual({ open: true, groupBy: "project", collapsedSections: ["resting", "older", "stopped"], collapsedProjectIds: ["project-b"] });
+    expect(readAllProjectsViewMemory(storage)).toEqual({ open: true, groupBy: "project", collapsedSections: ["resting", "lastWeek", "older", "stopped"], collapsedProjectIds: ["project-b"] });
   });
 
   it("ignores malformed memory", () => {

@@ -9,6 +9,7 @@ import {
   type DaemonChild,
 } from "../src/main/daemon-lifecycle.js";
 import { bundledDaemonServerPath } from "../src/platform/daemon-runtime.js";
+import type { BundledDaemonExit } from "../src/platform/telemetry-failures.js";
 
 const FAST_LIMITS: BundledDaemonLimits = {
   readyPollMs: 1,
@@ -20,12 +21,12 @@ const FAST_LIMITS: BundledDaemonLimits = {
 
 type FakeChild = {
   child: DaemonChild;
-  exit(code: number | null): void;
+  exit(code: number | null, signal?: string | null): void;
   terminated(): boolean;
 };
 
 function fakeChild(): FakeChild {
-  const listeners: Array<(code: number | null) => void> = [];
+  const listeners: Array<(code: number | null, signal: string | null) => void> = [];
   let exited = false;
   let exitCode: number | null = null;
   let terminated = false;
@@ -33,18 +34,18 @@ function fakeChild(): FakeChild {
     child: {
       pid: 4242,
       onExit(listener) {
-        if (exited) listener(exitCode);
+        if (exited) listener(exitCode, null);
         else listeners.push(listener);
       },
       terminate() {
         terminated = true;
       },
     },
-    exit(code) {
+    exit(code, signal = null) {
       if (exited) return;
       exited = true;
       exitCode = code;
-      for (const listener of listeners.splice(0)) listener(code);
+      for (const listener of listeners.splice(0)) listener(code, signal);
     },
     terminated: () => terminated,
   };
@@ -53,11 +54,15 @@ function fakeChild(): FakeChild {
 function makeDeps(overrides: Partial<BundledDaemonDeps> = {}): BundledDaemonDeps & {
   spawned: FakeChild[];
   shutdownRequests: () => number;
+  exits: BundledDaemonExit[];
 } {
   const spawned: FakeChild[] = [];
   let shutdownRequests = 0;
+  const exits: BundledDaemonExit[] = [];
   return {
     spawned,
+    exits,
+    reportExit: (exit) => { exits.push(exit); },
     shutdownRequests: () => shutdownRequests,
     probeDaemonAlive: async () => false,
     spawnDaemon: () => {
@@ -178,6 +183,7 @@ describe("BundledDaemonSupervisor", () => {
     await supervisor.start();
     expect(supervisor.state).toBe("external");
     expect(deps.spawned).toHaveLength(1);
+    expect(deps.exits).toEqual([]);
   });
 
   it("retries a crashing daemon with bounded attempts and then degrades", async () => {
@@ -199,6 +205,8 @@ describe("BundledDaemonSupervisor", () => {
     expect(deps.spawned).toHaveLength(FAST_LIMITS.maxSpawnAttempts);
     // Backoff grows between failed attempts.
     expect(delays).toEqual([FAST_LIMITS.backoffMs, FAST_LIMITS.backoffMs * 2]);
+    // One report for the whole failed start, not one per attempt.
+    expect(deps.exits).toEqual([{ phase: "startup", code: 1, signal: null }]);
   });
 
   it("terminates a child that never becomes ready before retrying", async () => {
@@ -226,9 +234,10 @@ describe("BundledDaemonSupervisor", () => {
     expect(supervisor.state).toBe("running");
 
     alive = false;
-    deps.spawned[0]?.exit(1);
+    deps.spawned[0]?.exit(null, "SIGSEGV");
     await vi.waitFor(() => expect(deps.spawned).toHaveLength(2));
     await vi.waitFor(() => expect(supervisor.state).toBe("running"));
+    expect(deps.exits).toEqual([{ phase: "running", code: null, signal: "SIGSEGV" }]);
   });
 
   it("stops via the control-plane shutdown and never kills a daemon that exits", async () => {
@@ -254,6 +263,7 @@ describe("BundledDaemonSupervisor", () => {
     await supervisor.stop();
     expect(supervisor.state).toBe("stopped");
     expect(deps.spawned[0]?.terminated()).toBe(false);
+    expect(deps.exits).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(deps.spawned).toHaveLength(1);
   });

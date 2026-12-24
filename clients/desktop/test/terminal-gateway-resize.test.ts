@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import { ACCESS_PROTOCOL_IDENTITY, CONTRACT_IDENTITY } from "@termloop/contract/current";
 import {
-  KIND_ATTACH, KIND_FOCUS, KIND_RESIZE, KIND_RESIZE_OWNERSHIP,
+  KIND_ATTACH, KIND_FOCUS, KIND_OUTPUT, KIND_RESIZE, KIND_RESIZE_OWNERSHIP,
   decodeFrame, encodeFrame,
 } from "../src/utility/terminal-frame.js";
 
@@ -95,6 +95,10 @@ async function gateway(kind: "local" | "remote", openingMessages: object[] = [])
     frames,
     grid: () => grid,
     send: (data: object) => port.emit("message", { data }),
+    port,
+    push: (kind: number, payload: Uint8Array) => {
+      for (const client of server.clients) client.send(encodeFrame(sessionId, 1, 0n, kind, payload));
+    },
     loseOwnership: () => { owner = false; grid = { rows: 48, cols: 160 }; },
     disconnect: () => {
       owner = false;
@@ -140,6 +144,24 @@ describe("terminal gateway resize ownership", () => {
     expect(client.grid()).toEqual({ rows: 48, cols: 160 });
     client.send({ type: "focus" });
     await vi.waitFor(() => expect(client.grid()).toEqual({ rows: 39, cols: 100 }));
+  });
+
+  it("keeps the newest grid a queue overflow dropped ahead of the output after the gap", async () => {
+    const client = await gateway("remote");
+    client.push(KIND_RESIZE, new Uint8Array([0, 40, 0, 120]));
+    for (let index = 0; index < 5; index += 1) client.push(KIND_OUTPUT, new Uint8Array(1024 * 1024).fill(index));
+    const frames = () => client.port.postMessage.mock.calls.map(([message]) => message as { type: string; kind?: number; data?: ArrayBuffer });
+    // Ownership bypasses the queue, so once it arrives every earlier frame is queued.
+    client.push(KIND_RESIZE_OWNERSHIP, new Uint8Array([0]));
+    await vi.waitFor(() => expect(frames().filter((message) => message.type === "resizeOwnership")).toHaveLength(2));
+    client.send({ type: "credit", bytes: 4 * 1024 * 1024 });
+    await vi.waitFor(() => expect(frames().filter((message) => message.type === "frame")).toHaveLength(4));
+    // The restored grid spends its own credit, so the newest output waits for more.
+    const delivered = frames().filter((message) => message.type === "gap" || message.type === "frame");
+    expect(delivered[0]).toEqual({ type: "gap" });
+    expect(delivered[1]).toMatchObject({ type: "frame", kind: KIND_RESIZE });
+    expect([...new Uint8Array(delivered[1]!.data!)]).toEqual([0, 40, 0, 120]);
+    expect(delivered.slice(2).map((message) => new Uint8Array(message.data!)[0])).toEqual([1, 2, 3]);
   });
 
   it("does not invent a grid when focus arrives before the first measurement", async () => {

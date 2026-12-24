@@ -244,6 +244,7 @@ impl Store {
                 session_id: session.id.clone(),
                 readiness: AgentConversationReadiness::Unconfirmed,
                 resume_after_restart: false,
+                last_activity_at_epoch_ms: None,
             });
         self.state.sessions.push(session.clone());
         let configuration = self

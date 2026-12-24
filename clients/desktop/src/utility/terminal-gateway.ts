@@ -53,6 +53,8 @@ type Attachment = {
   queuedBytes: number;
   queue: QueuedFrame[];
   gapPending: boolean;
+  /** The newest grid frame dropped with a gap; the renderer still needs it. */
+  droppedGrid: QueuedFrame | undefined;
   attached: boolean;
   receipts: InputReceiptLedger;
   attachRetryMs: number;
@@ -122,6 +124,7 @@ function addAttachment(sessionId: string, runtimeEpoch: number, port: Electron.M
     queuedBytes: 0,
     queue: [],
     gapPending: false,
+    droppedGrid: undefined,
     attached: false,
     receipts: new InputReceiptLedger((bytes, confirmed, waiting) => {
       port.postMessage({ type: "inputCredit", bytes });
@@ -460,6 +463,7 @@ function enqueue(attachment: Attachment, frame: QueuedFrame): void {
     const dropped = attachment.queue.shift()!;
     attachment.queuedBytes -= dropped.bytes;
     attachment.gapPending = true;
+    if (dropped.kind === KIND_RESIZE) attachment.droppedGrid = dropped;
   }
   if (frame.bytes > MAX_QUEUED_BYTES) {
     attachment.gapPending = true;
@@ -474,6 +478,13 @@ function flush(attachment: Attachment): void {
   if (attachment.gapPending && attachment.credit > 0) {
     attachment.port.postMessage({ type: "gap" });
     attachment.gapPending = false;
+    // Output after the gap was laid out at this grid or a later one still queued.
+    const grid = attachment.droppedGrid;
+    attachment.droppedGrid = undefined;
+    if (grid) {
+      attachment.queue.unshift(grid);
+      attachment.queuedBytes += grid.bytes;
+    }
   }
   while (attachment.queue.length > 0) {
     const frame = attachment.queue[0]!;

@@ -762,14 +762,17 @@ pub(in crate::app) async fn dispatch(
         "control",
         role,
         operation.clone(),
-        dispatch_inner(
+        // Every handler's state lives in this one future. Boxed, each caller
+        // that polls or moves it copies a pointer instead of the whole future;
+        // unoptimized builds otherwise overflow a worker's default stack.
+        Box::pin(dispatch_inner(
             request,
             state,
             scope,
             origin,
             &account_owner,
             remote_credential.map(|remote| remote.device_id.as_str()),
-        ),
+        )),
     )
     .await;
     record_operation_duration("control", role, &operation, started.elapsed());
@@ -2116,6 +2119,21 @@ async fn dispatch_inner(
                 entity_scopes: None,
             });
         }
+        // A missing CLI or an unusable worktree is refused by the preview, before
+        // the launch owner that logs its own failures is ever reached.
+        if let Err(error) = &result
+            && matches!(
+                request.method.as_str(),
+                "session.previewAgent" | "quickAction.preview" | "task.previewAgent"
+            )
+        {
+            tracing::warn!(
+                %error,
+                method = %request.method,
+                task_id = requested_task_id.as_deref().unwrap_or_default(),
+                "agent launch preview refused"
+            );
+        }
         match result {
             Ok(result) if protocol::validate_method_result(&request.method, &result) => {
                 ControlResponse {
@@ -2674,5 +2692,27 @@ async fn dispatch_inner(
         subscription,
         project_demands: response.ok.then_some(requested_project_demands).flatten(),
         post_response: response.ok.then_some(post_response).flatten(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Inspects the future's type without constructing AppState or polling it.
+    fn future_size<F: Future>(_: impl FnOnce(ControlRequest, &'static AppState) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+
+    #[test]
+    fn dispatch_future_leaves_room_on_the_default_worker_stack() {
+        const MAX_DISPATCH_FUTURE_BYTES: usize = 4 * 1024;
+        let size = future_size(|request, state| {
+            dispatch(request, state, ConnectionOrigin::LocalEpoch, None)
+        });
+        assert!(
+            size <= MAX_DISPATCH_FUTURE_BYTES,
+            "dispatch future occupies {size} bytes; keep dispatch_inner boxed"
+        );
     }
 }

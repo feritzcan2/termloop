@@ -8339,7 +8339,8 @@
         "ptySpawnFailed",
         "cwdUnavailable",
         "launchReserved",
-        "runtimeConflict"
+        "runtimeConflict",
+        "runningInBackground"
       ]
     },
     "agentStatus": {
@@ -12345,6 +12346,14 @@
           "x-rust-type": "u64"
         },
         "attentionAcknowledgedAtEpochMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "lastActivityAtEpochMs": {
           "type": [
             "integer",
             "null"

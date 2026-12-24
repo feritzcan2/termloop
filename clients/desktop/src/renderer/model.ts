@@ -91,8 +91,10 @@ export function sessionDismissCommand(session: Session): "terminate" | "close" |
 /// The daemon's `retryable` projection means an explicit retry is available.
 /// Use one verb for both a clean exit and a failed prior attempt: from the
 /// user's perspective both replace the stopped provider inside this Session.
-export function sessionResumeActionLabel(session: Session): "Retry" | undefined {
+/// A conversation its provider still runs in the background is opened instead.
+export function sessionResumeActionLabel(session: Session): "Retry" | "Attach" | undefined {
   if (!session.retryable) return undefined;
+  if (session.resume_failure_reason === "runningInBackground") return "Attach";
   return "Retry";
 }
 

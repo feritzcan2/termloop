@@ -49,7 +49,7 @@ pub use relocation::{
 };
 pub use resume::{
     AgentResumeCandidate, AgentResumePlan, AgentResumePlanOutcome, AgentResumePreparationError,
-    AgentResumeReapError, AgentResumeTargetValidation,
+    AgentResumeReapError, AgentResumeTargetValidation, BackgroundConversationProbe,
 };
 pub use resume_failure::{
     AgentResumeCompletion, AgentResumeFailureOutcome, AgentResumeFailurePlan,
@@ -205,6 +205,7 @@ pub(crate) struct AgentResumePreviewTicket {
     observation_token: Option<String>,
     mcp_token: Option<String>,
     managed_worktree_trust: bool,
+    attaches_background: bool,
 }
 
 impl AgentResumePreviewTicket {

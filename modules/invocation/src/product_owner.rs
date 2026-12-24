@@ -169,7 +169,9 @@ fn continues(conversation: &AgentConversationLaunch<'_>) -> bool {
     match conversation {
         AgentConversationLaunch::WithAccount { conversation, .. } => continues(conversation),
         AgentConversationLaunch::Resume { .. } => true,
-        AgentConversationLaunch::Fresh { .. } | AgentConversationLaunch::Fork { .. } => false,
+        AgentConversationLaunch::Fresh { .. }
+        | AgentConversationLaunch::Fork { .. }
+        | AgentConversationLaunch::Attach { .. } => false,
     }
 }
 

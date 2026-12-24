@@ -46,7 +46,7 @@ pub(super) use project_clone::clone_github_project;
 pub(super) use prompt_improvement::{
     launch_assistant_prompt_improver, preview_assistant_prompt_improver,
 };
-pub(in crate::app) use session::reconcile_agent_resumes_after_start;
+pub(in crate::app) use session::{backfill_agent_activity, reconcile_agent_resumes_after_start};
 pub(super) use session::{
     close_session, fork_agent_session, launch_agent_creator, launch_agent_session,
     launch_quick_action, launch_run_configuration_improver, launch_workflow_creator,

@@ -93,6 +93,7 @@ pub enum GitFailureKind {
     Io,
     MalformedOutput,
     LockContention,
+    DiskFull,
     InvalidConfiguration,
     UnsupportedRepository,
     CorruptRepository,
@@ -288,6 +289,10 @@ pub(crate) fn repository_failure(
 fn classify_stderr(stderr: &[u8]) -> GitFailureKind {
     if contains(stderr, b"index.lock") {
         GitFailureKind::LockContention
+    } else if contains(stderr, b"No space left on device")
+        || contains(stderr, b"Disk quota exceeded")
+    {
+        GitFailureKind::DiskFull
     } else if contains(stderr, b"bad config line") {
         GitFailureKind::InvalidConfiguration
     } else if contains(stderr, b"unsupported repository extension")
@@ -312,6 +317,20 @@ pub(crate) fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_classified_without_retaining_the_path() {
+        let error = command_failure(
+            GitOperation::AddWorktree,
+            CommandTermination::Exited { code: 128 },
+            b"fatal: could not create directory of '/private/secret': No space left on device",
+        );
+        assert_eq!(
+            error.to_string(),
+            "Git operation addWorktree failed (DiskFull)"
+        );
+        assert!(!format!("{error:?}").contains("secret"));
+    }
 
     #[test]
     fn command_errors_never_retain_raw_stderr() {

@@ -306,6 +306,10 @@ pub enum CoreError {
     CorruptRepository,
     #[error("repository format is unsupported")]
     UnsupportedRepository,
+    /// Git refused one step for a reason no other variant names. Both fields are
+    /// `gitio` classifications, never Git's own output.
+    #[error("Git operation {operation} failed ({failure})")]
+    GitOperationFailed { operation: String, failure: String },
     #[error("Source Control request was refused: {reason:?}")]
     SourceControlRefused { reason: SourceControlRefusal },
     #[error("store failed: {0}")]

@@ -77,8 +77,21 @@ fn initial_helper_selection_matches_manifest_and_provider_arguments() {
                 };
                 assert_eq!(reasoning_arg.unwrap()[1], expected);
             }
-            let delimiter = args.iter().position(|arg| arg == "--").unwrap();
-            assert_eq!(args[delimiter + 1], launch.delivered_prompt().unwrap());
+            let delivered = launch.delivered_prompt().unwrap();
+            if manifest.transport.kind == "terminalInput" {
+                // A Windows `.cmd` shim cannot carry the multi-line prompt in
+                // argv, so it is submitted as the first terminal input instead.
+                assert!(!args.iter().any(|arg| arg == "--"));
+                let submitted = launch.initial_input_sequence().unwrap().concat();
+                assert!(
+                    String::from_utf8_lossy(&submitted).contains(delivered),
+                    "{provider} terminal submission misses the delivered prompt"
+                );
+            } else {
+                let delimiter = args.iter().position(|arg| arg == "--").unwrap();
+                assert_eq!(args[delimiter + 1], delivered);
+                assert!(launch.initial_input().is_none());
+            }
             assert!(
                 launch
                     .delivered_prompt()

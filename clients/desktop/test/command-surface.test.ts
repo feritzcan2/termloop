@@ -126,6 +126,31 @@ describe("keyboard command surface", () => {
     expect(nativeShellCommandId("newTerminal")).toBe("newTerminal");
   });
 
+  it("selects All Projects with the key left of 1 on ANSI and Apple ISO keyboards", () => {
+    expect(matchesShellShortcut(key("mac", "Backquote"), "allProjects", "mac")).toBe(true);
+    expect(matchesShellShortcut(key("mac", "IntlBackslash"), "allProjects", "mac")).toBe(true);
+    expect(matchesShellShortcut(key("windows", "Backquote"), "allProjects", "windows")).toBe(true);
+    // Off macOS IntlBackslash is the key beside the left Shift.
+    expect(matchesShellShortcut(key("windows", "IntlBackslash"), "allProjects", "windows")).toBe(false);
+    expect(matchesShellShortcut(key("mac", "Backquote", { shiftKey: true }), "allProjects", "mac")).toBe(false);
+    expect(matchesShellShortcut(key("mac", "Backquote", { altKey: true }), "allProjects", "mac")).toBe(false);
+    expect(matchesShellShortcut({ ...key("mac", "Backquote"), ctrlKey: true }, "allProjects", "mac")).toBe(false);
+    expect(projectShortcutIndex(key("mac", "Backquote"), "mac")).toBeUndefined();
+    expect(shortcutLabel("allProjects", "mac")).toBe("⌘`");
+    expect(shortcutLabel("allProjects", "linux")).toBe("Ctrl+`");
+    expect(nativeShellCommandId("allProjects")).toBe("allProjects");
+  });
+
+  it("opens agent search with Cmd+O on macOS and Ctrl+Shift+O elsewhere, leaving Cmd+K to clear the terminal", () => {
+    expect(matchesShellShortcut(key("mac", "KeyO"), "searchAgents", "mac")).toBe(true);
+    expect(matchesShellShortcut(key("mac", "KeyK"), "searchAgents", "mac")).toBe(false);
+    expect(matchesShellShortcut(key("linux", "KeyO"), "searchAgents", "linux")).toBe(false);
+    expect(matchesShellShortcut(key("linux", "KeyO", { shiftKey: true }), "searchAgents", "linux")).toBe(true);
+    expect(shortcutLabel("searchAgents", "mac")).toBe("⌘O");
+    expect(shortcutLabel("searchAgents", "windows")).toBe("Ctrl+Shift+O");
+    expect(nativeShellCommandId("searchAgents")).toBe("searchAgents");
+  });
+
   it("leaves digit chords the legacy app did not own to the terminal", () => {
     expect(projectShortcutIndex(key("mac", "Digit0"), "mac")).toBeUndefined();
     expect(projectShortcutIndex(key("mac", "Digit1", { altKey: true }), "mac")).toBeUndefined();

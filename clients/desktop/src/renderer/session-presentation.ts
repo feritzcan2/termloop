@@ -18,6 +18,7 @@ export { sessionIsImprover } from "./model.js";
 export type SessionStateId =
   | "resuming"
   | "retryable"
+  | "runningInBackground"
   | "resumeFailed"
   | "stale"
   | "processExited"
@@ -55,6 +56,7 @@ export type SessionState = {
 const sessionStatePresentation: Record<SessionStateId, Omit<SessionState, "id">> = {
   resuming: { tone: "busy", label: "Resuming", summary: "Resuming its existing conversation." },
   retryable: { tone: "blocked", label: "Retry available", summary: "Its conversation could not resume, and a retry is available." },
+  runningInBackground: { tone: "attention", label: "Running in background", summary: "Claude is still running this conversation in the background." },
   resumeFailed: { tone: "blocked", label: "Resume failed", summary: "Its conversation could not resume." },
   stale: { tone: "quiet", label: "Stale", summary: "Its terminal needs reopening." },
   processExited: { tone: "blocked", label: "Exited", summary: "Its process exited." },
@@ -343,6 +345,7 @@ export function generatedInputDeliveryPresentation(
 
 export function sessionState(session: Session, status: AgentStatus | undefined, reviewReady: boolean): SessionState {
   if (session.lifecycle_state === "resuming") return stateOf("resuming");
+  if (session.lifecycle_state === "resumeFailed" && session.resume_failure_reason === "runningInBackground") return stateOf("runningInBackground");
   if (session.lifecycle_state === "resumeFailed") return stateOf(session.retryable ? "retryable" : "resumeFailed");
   if (session.lifecycle_state === "stale") return stateOf("stale");
   if (session.lifecycle_state === "exited") return stateOf("processExited");
@@ -400,11 +403,21 @@ export function agentGroupActivityPriority(
 
 export const AGENT_RECENT_ACTIVITY_WINDOW_MS = 10 * 60 * 1_000;
 
-/// The live observation is the freshest daemon-owned activity signal. A
-/// structured plan is durable; callers may additionally compare the returned
-/// value with their bounded client-local memory after an app restart.
-export function agentLastKnownActivityAtEpochMs(status: AgentStatus | undefined): number {
-  return Math.max(status?.observedAtEpochMs ?? 0, status?.plan?.updatedAtEpochMs ?? 0);
+/// When the Agent was last used. The daemon records that durably, apart from
+/// the status observation, which is also renewed whenever a restart resumes the
+/// Agent. `null` means it has no record. A daemon too old to send the field
+/// leaves only the observation, the durable plan, and what this client
+/// remembers from before a restart.
+export function agentLastKnownActivityAtEpochMs(
+  status: AgentStatus | undefined,
+  rememberedActivityAtEpochMs = 0,
+): number {
+  if (status?.lastActivityAtEpochMs !== undefined) return status.lastActivityAtEpochMs ?? 0;
+  return Math.max(
+    status?.observedAtEpochMs ?? 0,
+    status?.plan?.updatedAtEpochMs ?? 0,
+    rememberedActivityAtEpochMs,
+  );
 }
 
 /// A currently working/resuming Agent remains active even when its last status
@@ -426,13 +439,33 @@ export function agentActivityIsOlder(
   /// A missing/unknown observation is not evidence of inactivity. It is most
   /// often the short window between launch and the first provider status.
   if (!status || status.status === "unknown") return false;
-  const observedAtEpochMs = Math.max(
-    agentLastKnownActivityAtEpochMs(status),
-    rememberedActivityAtEpochMs,
-  );
-  return observedAtEpochMs === undefined
-    || (nowEpochMs >= observedAtEpochMs
-      && nowEpochMs - observedAtEpochMs > AGENT_RECENT_ACTIVITY_WINDOW_MS);
+  const lastActivityAtEpochMs = agentLastKnownActivityAtEpochMs(status, rememberedActivityAtEpochMs);
+  return nowEpochMs - lastActivityAtEpochMs > AGENT_RECENT_ACTIVITY_WINDOW_MS;
+}
+
+/// How long ago an Agent was last active, by local calendar day, so yesterday
+/// evening's work is not "today" the next morning. An Agent with no known
+/// activity counts as older.
+export function agentActivityRecency(
+  lastActivityAtEpochMs: number,
+  nowEpochMs: number,
+): "earlierToday" | "lastWeek" | "older" {
+  const dayStart = new Date(nowEpochMs);
+  dayStart.setHours(0, 0, 0, 0);
+  if (lastActivityAtEpochMs >= dayStart.getTime()) return "earlierToday";
+  dayStart.setDate(dayStart.getDate() - 7);
+  return lastActivityAtEpochMs >= dayStart.getTime() ? "lastWeek" : "older";
+}
+
+/// A row's compact age: "now", "25m", "3h", "2d". Nothing when the last
+/// activity is unknown.
+export function agentActivityAge(lastActivityAtEpochMs: number, nowEpochMs: number): string | undefined {
+  if (lastActivityAtEpochMs <= 0) return undefined;
+  const minutes = Math.floor((nowEpochMs - lastActivityAtEpochMs) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / (24 * 60))}d`;
 }
 
 /// The presence dot's tooltip, and the only place the status *source* is stated.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipboardKeyDecision } from "@termloop/terminal-surface/clipboard";
+import { clipboardKeyDecision, osc52ClipboardText } from "@termloop/terminal-surface/clipboard";
 
 function chord(overrides: Partial<{
   type: string;
@@ -98,5 +98,23 @@ describe("explicit clipboard chords", () => {
       false,
     );
     expect(decision).toEqual({ handled: true, action: "paste" });
+  });
+});
+
+describe("OSC 52 clipboard writes", () => {
+  const encode = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+
+  it("decodes a UTF-8 payload for any selection target", () => {
+    expect(osc52ClipboardText(`c;${encode("seçili metin")}`)).toBe("seçili metin");
+    expect(osc52ClipboardText(`;${encode("default target")}`)).toBe("default target");
+    expect(osc52ClipboardText(`ps;${encode("multi\nline")}`)).toBe("multi\nline");
+  });
+
+  it("refuses clipboard reads, clears, and malformed payloads", () => {
+    expect(osc52ClipboardText("c;?")).toBeNull();
+    expect(osc52ClipboardText("c;")).toBeNull();
+    expect(osc52ClipboardText(encode("no selector"))).toBeNull();
+    expect(osc52ClipboardText("c;not base64!")).toBeNull();
+    expect(osc52ClipboardText(`c;${btoa("\xff\xfe")}`)).toBeNull();
   });
 });

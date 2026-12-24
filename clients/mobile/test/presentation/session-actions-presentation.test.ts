@@ -99,6 +99,15 @@ describe("mobile Session actions", () => {
       kind: "retry",
       label: "Retry",
     });
+    expect(sessionActionPresentation({
+      ...source,
+      lifecycle_state: "resumeFailed",
+      resume_failure_reason: "runningInBackground",
+      retryable: true,
+    }, [source], fixtureTasks, fixtureAgentCapabilities).recovery).toMatchObject({
+      kind: "retry",
+      label: "Attach",
+    });
   });
 
   it("maps one close intent to terminate-then-close or direct descriptor removal", () => {

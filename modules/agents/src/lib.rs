@@ -5,6 +5,7 @@ mod claude_profile;
 pub use account_context::AgentAccountContext;
 
 mod catalog;
+mod claude_background;
 mod claude_live_status;
 mod claude_transcript;
 mod codex_history;
@@ -14,9 +15,11 @@ mod codex_settings;
 mod conversation;
 mod opencode;
 mod pending_wakes;
+pub use claude_background::claude_conversation_runs_in_background;
 pub use conversation::{
     ConversationMessage, ConversationPage, bridge_agent_conversation,
-    claude_conversation_transcript_exists, read_agent_conversation,
+    claude_conversation_transcript_exists, last_agent_conversation_activity,
+    read_agent_conversation,
 };
 pub use opencode::opencode_uses_server_configuration;
 pub use pending_wakes::{

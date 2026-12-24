@@ -14,7 +14,7 @@ use termloop_store::{BeginProvisioningOutcome, ProvisioningCommit};
 use uuid::Uuid;
 
 use super::git_mapping::{
-    local_branch_ref, map_git_fetch_error, map_git_mutation_error, map_git_observation_error,
+    local_branch_ref, map_git_fetch_error, map_git_mutation_error, map_git_provisioning_error,
     map_repository_input_error, path_entry_is_absent, path_string, provisioning_failure_kind,
     worktree_registered_at,
 };
@@ -84,7 +84,7 @@ pub struct ObservedTaskWorktreeProvisioningDismissal {
 
 impl TaskWorktreeProvisioningPlan {
     pub fn observe(self) -> Result<ObservedTaskWorktreeProvisioning, CoreError> {
-        let runner = GitRunner::discover().map_err(map_git_observation_error)?;
+        let runner = GitRunner::discover().map_err(map_git_provisioning_error)?;
         let observed = observe_provisioning_spec(
             &runner,
             &self.params,
@@ -117,13 +117,13 @@ impl TaskWorktreeProvisioningStep {
 
 impl TaskWorktreeProvisioningDismissPlan {
     pub fn observe(self) -> Result<ObservedTaskWorktreeProvisioningDismissal, CoreError> {
-        let runner = GitRunner::discover().map_err(map_git_observation_error)?;
+        let runner = GitRunner::discover().map_err(map_git_provisioning_error)?;
         let operation_id = self.operation.operation_id.clone();
         let destination = Path::new(&self.operation.spec.destination_path);
         if !path_entry_is_absent(destination)
             || runner
                 .list_worktrees(Path::new(&self.operation.spec.repository_root))
-                .map_err(map_git_observation_error)?
+                .map_err(map_git_provisioning_error)?
                 .iter()
                 .any(|worktree| worktree_registered_at(worktree, destination))
         {
@@ -135,7 +135,7 @@ impl TaskWorktreeProvisioningDismissPlan {
             let reference = local_branch_ref(&self.operation.spec.branch_name)?;
             if runner
                 .resolve_ref(Path::new(&self.operation.spec.repository_root), &reference)
-                .map_err(map_git_observation_error)?
+                .map_err(map_git_provisioning_error)?
                 .is_some()
             {
                 return Err(CoreError::WorktreeRecoveryAttention { operation_id });
@@ -714,11 +714,11 @@ fn execute_provisioning_step(
                     .as_bytes()
                     .to_vec(),
             )
-            .map_err(map_git_observation_error)?;
+            .map_err(map_git_provisioning_error)?;
             let marker = provisioning_marker(&operation.operation_id)?;
             let facts = runner
                 .ref_recovery_facts(repository, &target_ref)
-                .map_err(map_git_observation_error)?;
+                .map_err(map_git_provisioning_error)?;
             if facts.current_oid.is_none() {
                 runner
                     .create_branch_ref(repository, &target_ref, &expected, &marker)
@@ -744,11 +744,11 @@ fn execute_provisioning_step(
                         .as_bytes()
                         .to_vec(),
                 )
-                .map_err(map_git_observation_error)?;
+                .map_err(map_git_provisioning_error)?;
                 let marker = provisioning_marker(&operation.operation_id)?;
                 let facts = runner
                     .ref_recovery_facts(repository, &target_ref)
-                    .map_err(map_git_observation_error)?;
+                    .map_err(map_git_provisioning_error)?;
                 if !operation.created_branch_ref
                     || !exact_creation_marker(&facts, &expected, &marker)
                 {
@@ -759,7 +759,7 @@ fn execute_provisioning_step(
             }
             let worktrees = runner
                 .list_worktrees(repository)
-                .map_err(map_git_observation_error)?;
+                .map_err(map_git_provisioning_error)?;
             let registered = worktrees
                 .iter()
                 .any(|worktree| worktree_registered_at(worktree, destination));
@@ -780,7 +780,7 @@ fn execute_provisioning_step(
         }
         let worktrees = runner
             .list_worktrees(repository)
-            .map_err(map_git_observation_error)?;
+            .map_err(map_git_provisioning_error)?;
         let worktree = worktrees
             .iter()
             .find(|worktree| worktree_registered_at(worktree, destination))
@@ -856,7 +856,7 @@ pub(super) fn observe_provisioning_spec(
     }
     let worktrees = runner
         .list_worktrees(&identity.resolved_path)
-        .map_err(map_git_observation_error)?;
+        .map_err(map_git_provisioning_error)?;
     let mut main_records = worktrees.iter().filter(|worktree| worktree.is_main);
     let main = main_records
         .next()
@@ -995,7 +995,7 @@ pub(super) fn observe_provisioning_spec(
                     .as_bytes()
                     .to_vec(),
             )
-            .map_err(map_git_observation_error)?;
+            .map_err(map_git_provisioning_error)?;
             prior.base_oid.clone()
         } else {
             // A fresh `create` always starts from the remote's current tip,
@@ -1019,7 +1019,7 @@ pub(super) fn observe_provisioning_spec(
                 })?;
             let oid = runner
                 .resolve_ref(&identity.resolved_path, &reference)
-                .map_err(map_git_observation_error)?
+                .map_err(map_git_provisioning_error)?
                 .ok_or(CoreError::BranchNotFound)?;
             let string = String::from_utf8(oid.as_bytes().to_vec())
                 .map_err(|_| CoreError::RepositoryUnavailable)?;
@@ -1028,7 +1028,7 @@ pub(super) fn observe_provisioning_spec(
     } else {
         if runner
             .resolve_ref(&identity.resolved_path, &target_ref)
-            .map_err(map_git_observation_error)?
+            .map_err(map_git_provisioning_error)?
             .is_none()
         {
             return Err(CoreError::BranchNotFound);
@@ -1040,7 +1040,7 @@ pub(super) fn observe_provisioning_spec(
         && prior.is_none()
         && runner
             .resolve_ref(&identity.resolved_path, &target_ref)
-            .map_err(map_git_observation_error)?
+            .map_err(map_git_provisioning_error)?
             .is_some()
     {
         return Err(CoreError::WorktreePathConflict);
@@ -1110,10 +1110,10 @@ fn rollback_created_ref(
             .as_bytes()
             .to_vec(),
     )
-    .map_err(map_git_observation_error)?;
+    .map_err(map_git_provisioning_error)?;
     let facts = runner
         .ref_recovery_facts(repository, reference)
-        .map_err(map_git_observation_error)?;
+        .map_err(map_git_provisioning_error)?;
     if !exact_creation_marker(&facts, &expected, marker) {
         return Err(CoreError::WorktreeRecoveryAttention {
             operation_id: operation.operation_id.clone(),

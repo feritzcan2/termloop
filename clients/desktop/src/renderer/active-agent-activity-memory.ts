@@ -5,7 +5,8 @@ export type ActiveAgentActivityMemory = Readonly<
   Record<string, Readonly<Record<string, number>>>
 >;
 
-const ACTIVE_AGENT_ACTIVITY_KEY = "termloop.activeAgentActivity.v1";
+/// v1 also remembered the moment a restart resumed an Agent, so it is not read.
+const ACTIVE_AGENT_ACTIVITY_KEY = "termloop.activeAgentActivity.v2";
 const MAX_PROJECT_AGENT_ACTIVITIES = 512;
 
 function validEpochMs(value: unknown): value is number {
@@ -68,6 +69,26 @@ export function updateActiveAgentActivityMemory(
   const next = { ...memory } as Record<string, Readonly<Record<string, number>>>;
   if (Object.keys(boundedProject).length > 0) next[projectId] = boundedProject;
   else delete next[projectId];
+  return next;
+}
+
+/// Records every Project the Sessions belong to, so an Agent's last activity is
+/// known after a restart even when its Project was never selected.
+export function updateAllProjectsActivityMemory(
+  memory: ActiveAgentActivityMemory,
+  sessions: readonly Session[],
+  statuses: readonly AgentStatus[],
+): ActiveAgentActivityMemory {
+  const sessionsByProjectId = new Map<string, Session[]>();
+  for (const session of sessions) {
+    const projectSessions = sessionsByProjectId.get(session.project_id);
+    if (projectSessions) projectSessions.push(session);
+    else sessionsByProjectId.set(session.project_id, [session]);
+  }
+  let next = memory;
+  for (const [projectId, projectSessions] of sessionsByProjectId) {
+    next = updateActiveAgentActivityMemory(next, projectId, projectSessions, statuses);
+  }
   return next;
 }
 

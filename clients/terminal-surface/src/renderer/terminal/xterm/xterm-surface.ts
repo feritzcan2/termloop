@@ -4,7 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import "./ghostty-font.css";
 import type { TerminalBufferProbe, TerminalSurface } from "../surface.js";
-import { clipboardKeyDecision } from "./clipboard.js";
+import { clipboardKeyDecision, osc52ClipboardText } from "./clipboard.js";
 import { sgrWheelReports, wheelToArrowLines } from "./wheel.js";
 import type { AppearanceTheme } from "../surface.js";
 
@@ -82,6 +82,8 @@ export class XtermSurface implements TerminalSurface {
   #opened = false;
   #resizeObserver: ResizeObserver | undefined;
   #wheelRemainder = 0;
+  #pinnedGrid: { rows: number; cols: number } | undefined;
+  readonly #onResize: (rows: number, cols: number) => void;
 
   constructor(
     onInput: (data: string) => void,
@@ -185,8 +187,15 @@ export class XtermSurface implements TerminalSurface {
       }
       return false;
     });
+    this.#terminal.parser.registerOscHandler(52, (data) => {
+      const text = osc52ClipboardText(data);
+      if (text !== null) void navigator.clipboard.writeText(text).catch(() => {});
+      return true;
+    });
     this.#terminal.onData(onInput);
-    this.#terminal.onResize(({ rows, cols }) => onResize(rows, cols));
+    this.#onResize = onResize;
+    // A pinned grid is the PTY's own, so echoing it back would claim it as the pane's.
+    this.#terminal.onResize(({ rows, cols }) => { if (!this.#pinnedGrid) onResize(rows, cols); });
     this.#terminal.attachCustomWheelEventHandler((event) => {
       // Only the alternate screen needs help: xterm's own wheel forwarding
       // quantises to roughly one step per ~100px and drops sub-line trackpad
@@ -289,6 +298,25 @@ export class XtermSurface implements TerminalSurface {
   scrollToBottom(): void { this.#terminal.scrollToBottom(); }
   paste(text: string): void { this.#terminal.paste(text); }
 
+  pinGrid(grid: { rows: number; cols: number } | undefined): void {
+    if (grid) {
+      this.#pinnedGrid = grid;
+      if (this.#terminal.rows !== grid.rows || this.#terminal.cols !== grid.cols) {
+        this.#terminal.resize(grid.cols, grid.rows);
+      }
+      return;
+    }
+    if (!this.#pinnedGrid) return;
+    const pinned = this.#pinnedGrid;
+    this.#pinnedGrid = undefined;
+    this.#fitIfVisible();
+    // Fitting to the pinned size changes nothing and fires no resize event, yet the
+    // pool still holds the pane grid from before the pin.
+    if (this.#terminal.rows === pinned.rows && this.#terminal.cols === pinned.cols) {
+      this.#onResize(this.#terminal.rows, this.#terminal.cols);
+    }
+  }
+
   write(data: Uint8Array, callback: () => void): void {
     this.#terminal.write(data, callback);
   }
@@ -324,7 +352,7 @@ export class XtermSurface implements TerminalSurface {
   }
 
   #fitIfVisible(): void {
-    if (this.#host.isConnected && this.#host.clientWidth > 0 && this.#host.clientHeight > 0) {
+    if (!this.#pinnedGrid && this.#host.isConnected && this.#host.clientWidth > 0 && this.#host.clientHeight > 0) {
       this.#fit.fit();
     }
   }

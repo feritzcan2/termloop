@@ -21,7 +21,7 @@ export type SessionCoordinationActions = {
 
 export type SessionRecoveryAction = {
   kind: "repairAndRetry" | "retry";
-  label: "Fix" | "Retry";
+  label: "Fix" | "Retry" | "Attach";
   detail: string;
 };
 
@@ -80,6 +80,13 @@ function sessionRecoveryAction(session: SessionDto): SessionRecoveryAction | und
       kind: "repairAndRetry",
       label: "Fix",
       detail: "Repair provider history and retry this Agent",
+    };
+  }
+  if (session.retryable && session.resume_failure_reason === "runningInBackground") {
+    return {
+      kind: "retry",
+      label: "Attach",
+      detail: "Open the conversation Claude is running in the background",
     };
   }
   return session.retryable ? {
