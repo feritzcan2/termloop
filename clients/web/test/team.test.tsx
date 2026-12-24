@@ -263,10 +263,10 @@ describe("the outside tools", () => {
 describe("the dashboard around it", () => {
   const state: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "reported", identity: ADMIN } };
 
-  it("leads to every server page, and edits only for a full-scope connection", () => {
+  it("leads to the agents and the server, and edits only for a full-scope connection", () => {
     const source = { getState: () => state, subscribe: () => () => {}, team: PORT };
     const menu = renderToStaticMarkup(createElement(App, { source }));
-    for (const view of ["teamAgents", "teamMembers", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
+    for (const view of ["teamAgents", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
     for (const view of ["teamTools", "teamRuntimes"] as const) expect(page({ view: "teamAgents" }, false)).toContain(`href="${routeHref({ view })}"`);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=new-agent");
     expect(page({ view: "teamAgents" }, true)).toContain("ask=new-agent");

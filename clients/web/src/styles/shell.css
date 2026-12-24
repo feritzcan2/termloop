@@ -8,9 +8,10 @@
 /* ---------- Menu ---------- */
 .menu { grid-area: menu; display: flex; flex-direction: column; width: var(--menu-width); min-height: 0; background: var(--app-shell); border-right: 1px solid var(--border); }
 .menu[hidden] { display: none; }
-.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: .7143rem .5714rem; }
+.side-nav { display: flex; flex-direction: column; gap: .7143rem; flex: 1; min-height: 0; overflow-y: auto; padding: .7143rem .5714rem; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.nav-section { margin: 1.5714rem .6429rem .4286rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--faint-foreground); }
+/* What all Projects share stands at the bottom, apart from the Project. */
+.nav-shared { margin-top: auto; padding-top: .7143rem; border-top: 1px solid var(--border); }
 .nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
 .nav-item { display: flex; align-items: center; gap: .7143rem; height: var(--row-height); padding: 0 .5714rem; border: 1px solid transparent; border-radius: var(--radius-lg); color: var(--muted-foreground); font-size: var(--text-label); }
 .nav-item svg { flex: none; width: 1.2143rem; height: 1.2143rem; }
@@ -101,6 +102,12 @@ main > * { flex: none; }
 .crumbs a, .crumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .crumbs a:hover { color: var(--foreground); text-decoration: none; }
 .crumbs [aria-current="page"] { color: var(--foreground); font-weight: var(--weight-medium); }
+.tabs { display: flex; align-self: stretch; gap: 1.2857rem; min-width: 0; margin-left: .1429rem; overflow-x: auto; scrollbar-width: none; }
+.tabs a { position: relative; flex: none; display: flex; align-items: center; gap: .4286rem; color: var(--muted-foreground); }
+.tabs a:hover { color: var(--foreground); text-decoration: none; }
+.tabs a[aria-current] { color: var(--foreground); font-weight: var(--weight-medium); box-shadow: inset 0 -2px var(--foreground); }
+.tabs a:focus-visible { outline-offset: -2px; }
+.tabs .status-dot { background: var(--status-waiting); }
 .page-tools { display: flex; align-items: center; justify-content: flex-end; gap: .5714rem; min-width: 0; margin-left: auto; }
 
 /* ---------- Narrow: the switch on top, the Project's pages below, the menu a drawer ---------- */
@@ -123,7 +130,7 @@ main > * { flex: none; }
   .bottom-bar svg { width: 1.2857rem; height: 1.2857rem; }
   .bottom-bar .status-dot { position: absolute; top: .4286rem; left: calc(50% + .7143rem); }
   .page-head { padding-left: var(--page-gutter); }
-  .crumbs { margin-left: 0; }
+  .crumbs, .tabs { margin-left: 0; }
   .page-tools { gap: .2857rem; }
   .page-tools .button.quiet { padding: 0 .3571rem; }
   .crumbs li:not(:last-child, :nth-last-child(2)) { display: none; }

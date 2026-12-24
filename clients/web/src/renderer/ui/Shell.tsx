@@ -10,12 +10,12 @@ import { Glyph, type GlyphName } from "./icons.js";
 import { needWords, NeedsDot, ProjectSwitch } from "./ProjectSwitch.js";
 
 /** The rows of the menu. The route decides which one is open. */
-export type Place = "overview" | "changes" | "requests" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "slack" | "members" | "health" | "docker";
+export type Place = "overview" | "changes" | "requests" | "workflow" | "developers" | "runs" | "settings" | "agents" | "server";
 
 /** The row a page belongs to; null for one that has none. */
 export function placeOf(route: Route): Place | null {
   switch (route.view) {
-    case "overview": case "workflow": case "developers": case "requests": case "github": case "slack": case "health": case "docker":
+    case "overview": case "workflow": case "developers": case "requests":
       return route.view;
     case "board": case "change":
       return "changes";
@@ -27,8 +27,8 @@ export function placeOf(route: Route): Place | null {
       return "settings";
     case "teamAgents": case "teamAgent": case "teamTools": case "teamRuntimes":
       return "agents";
-    case "teamMembers":
-      return "members";
+    case "github": case "slack": case "teamMembers": case "health": case "docker":
+      return "server";
     case "addProject":
       return null;
   }
@@ -47,8 +47,8 @@ type Row = Readonly<{
   /** The words say what the number counts, to a screen reader and on hover. */
   count?: Readonly<{ value: number; words: string }> | undefined;
   needs?: number;
-  /** Something is wrong there; the label says what. */
-  warns?: boolean;
+  /** What is wrong there. */
+  warning?: string;
 }>;
 
 /** What there is to see of the chosen Project, or of all of them. */
@@ -70,21 +70,23 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
   ];
 }
 
-const SERVER_ROWS: readonly Row[] = [
-  { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }), glyph: "agent" },
-  { place: "github", label: "GitHub", href: routeHref({ view: "github" }), glyph: "branch" },
-  { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }), glyph: "person" },
-  { place: "health", label: "Health", href: routeHref({ view: "health" }), glyph: "health" },
-];
+type ServerTab = Readonly<{ label: string; href: string; current: boolean; /** What is wrong there, or null. */ warning: string | null }>;
 
-/** Its label says what is wrong while Docker is too small. */
-function dockerRow(warning: string | null): Row {
-  return { place: "docker", label: warning ?? "Docker", href: routeHref({ view: "docker" }), glyph: "container", warns: warning !== null };
+/** The pages about the server, as tabs of one. Docker is there once it is
+    known, which it never is to a viewer. */
+function serverTabs(route: Route, docker: string | null | undefined): readonly ServerTab[] {
+  const tab = (label: string, view: "github" | "slack" | "teamMembers" | "health" | "docker", warning: string | null = null): ServerTab => ({ label, href: routeHref({ view }), current: route.view === view, warning });
+  return [tab("GitHub", "github"), tab("Slack", "slack"), tab("Members", "teamMembers"), tab("Health", "health"), ...docker === undefined ? [] : [tab("Docker", "docker", docker)]];
 }
 
-const INTEGRATION_ROWS: readonly Row[] = [
-  { place: "slack", label: "Slack", href: routeHref({ view: "slack" }), glyph: "channel" },
-];
+/** What all Projects share. The server's row leads to what is wrong there. */
+function sharedRows(tabs: readonly ServerTab[]): readonly Row[] {
+  const wrong = tabs.find((tab) => tab.warning);
+  return [
+    { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }), glyph: "agent" },
+    { place: "server", label: "Server", href: (wrong ?? tabs[0]!).href, glyph: "server", ...(wrong ? { warning: wrong.warning! } : {}) },
+  ];
+}
 
 type MenuControl = Readonly<{
   open: boolean;
@@ -95,6 +97,8 @@ type MenuControl = Readonly<{
   warning: string | null;
   /** The Project the page is about, while the switch that says it is hidden. */
   project: Readonly<{ label: string; href: string }> | null;
+  /** On a page about the server, all of those pages. */
+  tabs: readonly ServerTab[] | null;
 }>;
 const MenuContext = createContext<MenuControl | null>(null);
 const MENU_ID = "main-menu";
@@ -122,6 +126,14 @@ export function MenuToggle() {
   </>;
 }
 
+/** The pages about the server, on each of them in place of its name. */
+export function useServerTabs(): ReactNode {
+  const tabs = useContext(MenuContext)?.tabs;
+  return tabs ? <nav className="tabs" aria-label="Server">
+    {tabs.map((tab) => <a key={tab.href} href={tab.href} aria-current={tab.current ? "page" : undefined} title={tab.warning ?? undefined}>{tab.label}{tab.warning ? <span className="status-dot"><span className="visually-hidden">: {tab.warning}</span></span> : null}</a>)}
+  </nav> : null;
+}
+
 function readOpen(): boolean {
   try {
     return window.localStorage.getItem(MENU_KEY) !== "closed";
@@ -146,9 +158,12 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
   useEffect(() => { if (narrow && open) menuRef.current?.querySelector<HTMLElement>("a")?.focus(); }, [narrow, open]);
 
   const chosenName = routeProject(route) === projectId ? model?.projects.find((project) => project.projectId === projectId)?.name : undefined;
+  const place = placeOf(route);
+  const tabs = useMemo(() => serverTabs(route, props.docker), [route, props.docker]);
   const control = useMemo<MenuControl>(() => ({
     open,
     narrow,
+    tabs: place === "server" ? tabs : null,
     warning: props.docker ?? null,
     toggle: () => {
       if (narrow) { setDrawerRoute(open ? null : routeKey); return; }
@@ -160,10 +175,9 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
       }
     },
     project: open || chosenName === undefined ? null : { label: chosenName, href: routeHref(homeRoute(projectId)) },
-  }), [open, narrow, routeKey, chosenName, projectId, props.docker]);
+  }), [open, narrow, routeKey, chosenName, projectId, props.docker, place, tabs]);
 
   const rows = projectRows(state, model, projectId);
-  const place = placeOf(route);
   const current = (row: Row) => row.place !== place ? undefined : BELOW.includes(route.view) ? "true" as const : "page" as const;
   const projectSwitch = model
     ? <ProjectSwitch model={model} chosen={projectId} route={route} canAdd={props.canAddProject} touch={narrow} />
@@ -184,10 +198,8 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
         {narrow ? null : projectSwitch}
         <nav className="side-nav" aria-label="Pages">
           <ul className="nav-list">{rows.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
-          <h2 className="nav-section">Server</h2>
-          <ul className="nav-list">{[...SERVER_ROWS, ...props.docker === undefined ? [] : [dockerRow(props.docker)]].map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
-          <h2 className="nav-section">Integrations</h2>
-          <ul className="nav-list">{INTEGRATION_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
+          <h2 className="visually-hidden">For all Projects</h2>
+          <ul className="nav-list nav-shared">{sharedRows(tabs).map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
         </nav>
         {narrow ? null : account}
       </aside>
@@ -205,7 +217,7 @@ function NavRow({ row, current }: { row: Row; current: "page" | "true" | undefin
     <Glyph name={row.glyph} />
     <span className="nav-label">{row.label}</span>
     <NeedsDot count={row.needs ?? 0} />
-    {row.warns ? <span className="status-dot" /> : null}
+    {row.warning ? <span className="status-dot" title={row.warning}><span className="visually-hidden">: {row.warning}</span></span> : null}
     {row.count ? <span className="nav-count" title={row.count.words}><span aria-hidden="true">{row.count.value}</span><span className="visually-hidden">, {row.count.words}</span></span> : null}
   </a></li>;
 }
