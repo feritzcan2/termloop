@@ -47,25 +47,13 @@ function SlackState(props: { status: SlackStatus; projects: readonly TeamsProjec
 }
 
 function ConnectSlack(props: { status: SlackStatus; port: SlackPort; connected: boolean; onStatus: (status: SlackStatus) => void }) {
-  const create = slackUrl(props.status.createAppUrl);
-  return <ol className="slack-steps">
-    <li>
-      <p>{create ? <a href={create} target="_blank" rel="noopener noreferrer nofollow">Create the app in Slack</a> : "Create an app in Slack"} and choose your workspace. Its settings are filled in.</p>
-    </li>
-    <li>
-      <p>Install the app to the workspace. Then, under "Basic Information", generate an app-level token with the scope <code className="setup-command">connections:write</code>.</p>
-    </li>
-    <li>
-      <p>Paste both keys.</p>
-      <SlackKeys port={props.port} connected={props.connected} onStatus={props.onStatus} />
-    </li>
-  </ol>;
+  return <SlackKeys port={props.port} connected={props.connected} onStatus={props.onStatus} guide={{ create: slackUrl(props.status.createAppUrl) }} />;
 }
 
 /** Sends both keys to the server. The fields are uncontrolled and emptied the
     moment they are read, so a key stays in no state, address or storage of
-    this page. */
-function SlackKeys(props: { port: SlackPort; connected: boolean; onStatus: (status: SlackStatus) => void }) {
+    this page. With a guide each field stands at the step that makes its key. */
+function SlackKeys(props: { port: SlackPort; connected: boolean; onStatus: (status: SlackStatus) => void; guide?: Readonly<{ create: string | null }> }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bot = useRef<HTMLInputElement>(null);
@@ -86,17 +74,50 @@ function SlackKeys(props: { port: SlackPort; connected: boolean; onStatus: (stat
     else setError(result.message);
   };
   const field = { type: "password", maxLength: SLACK_LIMITS.key + 1, autoComplete: "off", autoCapitalize: "none", spellCheck: false, disabled: busy, "aria-describedby": `${id}-hint${error ? ` ${id}-error` : ""}` } as const;
-  return <form className="access-form team-form slack-keys" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+  const botField = <>
     <label htmlFor={`${id}-bot`}>Bot token</label>
     <input ref={bot} id={`${id}-bot`} placeholder="xoxb-" {...field} />
-    <p className="field-hint">In Slack: "OAuth &amp; Permissions", Bot User OAuth Token.</p>
+  </>;
+  const appField = <>
     <label htmlFor={`${id}-app`}>App-level token</label>
     <input ref={app} id={`${id}-app`} placeholder="xapp-" {...field} />
+  </>;
+  const send = <>
     <p id={`${id}-hint`} className="field-hint">Both are stored only on this server and never shown again.</p>
     {error ? <p id={`${id}-error`} className="access-error" role="alert">{error}</p> : null}
     <div className="access-actions">
       <button type="submit" className="button primary" disabled={!props.connected || busy} aria-busy={busy || undefined}>{busy ? "Checking with Slack…" : "Connect Slack"}</button>
     </div>
+  </>;
+  const { guide } = props;
+  return <form className={`access-form team-form ${guide ? "slack-guide" : "slack-keys"}`} onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+    {guide ? <ol className="slack-steps">
+      <li>
+        <h4>Create the app</h4>
+        <p>{guide.create ? <a href={guide.create} target="_blank" rel="noopener noreferrer nofollow">Open Slack's page for a new app</a> : "Open Slack's page for a new app"}, choose your workspace and press <b>Next</b>, then <b>Create</b>. Its settings are filled in; leave them as they are.</p>
+      </li>
+      <li>
+        <h4>Install it and copy the first key</h4>
+        <p>In the menu on the left of the app's page open <b>OAuth &amp; Permissions</b>. Press <b>Install to</b> your workspace, then <b>Allow</b>. Back on that page, copy the <b>Bot User OAuth Token</b>.</p>
+        <p className="field-hint">If Slack asks you to request approval, an admin of your workspace has to approve the app first.</p>
+        {botField}
+      </li>
+      <li>
+        <h4>Create the second key</h4>
+        <p>In the same menu open <b>Basic Information</b> and go down to <b>App-Level Tokens</b>. Press <b>Generate Token and Scopes</b>, give it any name, add the scope <code className="setup-command">connections:write</code> and press <b>Generate</b>. Copy the token.</p>
+        {appField}
+      </li>
+      <li>
+        <h4>Connect</h4>
+        {send}
+      </li>
+    </ol> : <>
+      {botField}
+      <p className="field-hint">In Slack: "OAuth &amp; Permissions", Bot User OAuth Token.</p>
+      {appField}
+      <p className="field-hint">In Slack: "Basic Information", App-Level Tokens.</p>
+      {send}
+    </>}
   </form>;
 }
 
@@ -124,6 +145,7 @@ function Connection(props: { status: SlackStatus; port: SlackPort; admin: boolea
     </div>
     {status.connectedAtEpochMs === undefined ? null : <p className="field-hint">Connected since {formatTimestamp(status.connectedAtEpochMs)}</p>}
     {problem ? <p className="access-notice" role="status">{problem.text}</p> : null}
+    {admin && status.state === "connected" && !status.links.length ? <p className="access-notice">Next: add a channel to a Project below. Then write {botMention(status)} and your idea in that channel.</p> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
     {!admin ? <p className="field-hint">Only an admin can change the Slack connection.</p> : <>
       {replacing ? <SlackKeys port={port} connected={connected} onStatus={replaced} /> : null}

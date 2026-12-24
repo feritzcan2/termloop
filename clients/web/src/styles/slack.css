@@ -1,6 +1,12 @@
 /* ---------- The Slack connection and its channels ---------- */
 .settings-loading { padding-top: var(--space-5); }
-.slack-steps { margin: 0; padding-left: 1.4286rem; display: grid; gap: .8571rem; }
+.slack-steps { margin: 0; padding-left: 1.4286rem; display: grid; gap: 1.4286rem; }
+.slack-steps > li > * + * { margin-top: .4286rem; }
+.slack-steps h4 { font-size: var(--text-label); font-weight: var(--weight-medium); }
+.slack-steps b { font-weight: var(--weight-medium); }
+.slack-steps label { display: block; margin-top: .8571rem; }
+.slack-steps input { width: 100%; }
+.slack-guide { max-width: 44rem; }
 .slack-keys { margin-top: .8571rem; }
 .settings-page .slack-keys + .access-actions { margin-top: 1.7143rem; }
 .slack-projects, .slack-links, .slack-people { list-style: none; margin: 0; padding: 0; }
