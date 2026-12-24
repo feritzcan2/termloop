@@ -1,6 +1,6 @@
 /* ---------- Agents, members, runtimes ---------- */
-.agent-row { display: grid; grid-template-columns: 1rem minmax(9rem, 1.1fr) minmax(0, 2fr) minmax(0, 1.8fr) minmax(0, 1.2fr) 7rem; align-items: center; gap: 0 1rem; }
-.agent-row > svg, .member-row > svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.agent-row { display: grid; grid-template-columns: 1.4286rem minmax(9rem, 1.1fr) minmax(0, 2fr) minmax(0, 1.8fr) minmax(0, 1.2fr) 7rem; align-items: center; gap: 0 1rem; }
+.member-row > svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .agent-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--weight-medium); }
 .agent-row-name a { color: var(--foreground); }
 .agent-permission { font-size: var(--text-caption); color: var(--muted-foreground); text-align: right; }
@@ -51,11 +51,11 @@ details[open].tool-service { padding-bottom: .8rem; }
 .act-again { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .7rem; margin-top: .4rem; }
 
 @media (max-width: 1100px) {
-  .agent-row { grid-template-columns: 1rem minmax(0, 1fr) minmax(0, 1fr) 7rem; }
+  .agent-row { grid-template-columns: 1.4286rem minmax(0, 1fr) minmax(0, 1fr) 7rem; }
   .agent-row > .row-fact:nth-child(3), .agent-row > .row-fact:nth-child(5) { display: none; }
 }
 @media (max-width: 760px) {
-  .agent-row { grid-template-columns: 1rem minmax(0, 1fr) auto; row-gap: .1429rem; padding-block: .5714rem; }
+  .agent-row { grid-template-columns: 1.4286rem minmax(0, 1fr) auto; row-gap: .1429rem; padding-block: .5714rem; }
   .agent-row > .row-fact:nth-child(4) { grid-row: 2; grid-column: 2 / -1; }
   .team-runs li { grid-template-columns: minmax(0, 1fr); gap: .3rem; }
   .tool-service-head { grid-template-columns: minmax(0, 1fr) auto; padding-block: .4rem; }

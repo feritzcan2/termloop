@@ -49,14 +49,16 @@ async function show(options: Shown = {}) {
 }
 
 const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
-const cards = () => [...host.querySelectorAll<HTMLElement>("article.line-card")];
+const cards = () => [...host.querySelectorAll<HTMLElement>("article.line-card:not(.line-act)")];
 const names = () => lines().map((line) => line.querySelector("h3")!.textContent);
 const said = (value: Element | null | undefined) => value?.textContent ?? "";
 /** A line's event, and with it what a change has to do to get there. */
 const event = (at: number) => lines()[at]!.querySelector<HTMLElement>(".line-event")!;
 const start = () => event(0).querySelector("button")!;
-/** Everything told beside a step: where a no leads and what happens then. */
-const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-beside > *")].map(said);
+/** The way down from a step: its arrows, cards and where it ends. */
+const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-exits > *")].map(said);
+/** The steps and what is done after an answer, as they follow in a line. */
+const along = (at: number) => [...lines()[at]!.querySelectorAll(".line-cell")].map((cell) => [said(cell.querySelector(".line-arrow")), said(cell.querySelector("h4"))]);
 const answers = () => cards().map((card) => [...card.querySelectorAll(".line-counts li")].map(said).join(", "));
 /** What stands beside the lines, if anything. */
 const side = () => host.querySelector<HTMLElement>(".workflow-side");
@@ -83,10 +85,14 @@ describe("the lines", () => {
     expect(told[0]).toContain("If yes: Merged to main. If no: Code Fixer pushes a commit and the question is asked again. If it is still no: posts a comment on the pull request, then Stopped, needs a person.");
     expect(told[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
     expect(told[2]).toContain("If yes: Done. If no: PR review.");
-    expect(beside(0)).toEqual(["no: Code Fixer tries a fix, else it stops", "on no: comment on the pull request1 posted"]);
+    expect(beside(0)).toEqual(["no", "Fix itCode FixerElse it stops", "", "Comment on the pull requestTermLoop1 posted"]);
     // A merge that is only waited for has no other way.
-    expect(beside(1)).toEqual(["on yes: comment on the pull request1 not posted", "on yes: Tell Dana in ChatDefault agent1 unclear, 1 done"]);
-    expect(beside(2)).toEqual(["no: back to PR review"]);
+    expect(beside(1)).toEqual([]);
+    expect(beside(2)).toEqual(["no", "Back to PR review"]);
+    // What follows a yes stands in the line, before the next step.
+    expect(along(0).map(([word]) => word)).toEqual(["", "yes", "yes", "", ""]);
+    expect(along(0).slice(2, 4).map(([, title]) => title)).toEqual(["Comment on the pull request", "Tell Dana in Chat"]);
+    expect([...host.querySelectorAll(".line-steps > .line-cell > .line-act .line-act-state")].map(said)).toEqual(["1 not posted", "1 unclear, 1 done"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
 
@@ -150,15 +156,16 @@ describe("the lines", () => {
     store.stop();
   });
 
-  it("tells what an agent does after an answer in a line, never as a step", async () => {
+  it("draws what an agent does as a card in the line, without a question of its own", async () => {
     await show({ project: project("proj-checkout") });
     expect(cards()).toHaveLength(1);
-    expect(said(event(1).querySelector(".line-act"))).toContain("Tell Dana in ChatDefault agent");
+    expect(said(lines()[1]!.querySelector(".line-cell > .line-act"))).toContain("Tell Dana in ChatDefault agent");
+    expect(host.querySelector(".line-act .line-counts")).toBeNull();
     await openEvent(1);
     // Everything the drawing does not say.
     for (const text of ["TermLoop looks every 10 minutes", "Find Dana Kaya in Chat", "Chat: find_person, send_message", "It waits and is asked again"]) expect(side()!.textContent).toContain(text);
     expect(said(event(2))).toContain("in a second PR");
-    expect(said(event(2).querySelector(".line-exit"))).toBe("no: if it differs from the first pull request, waits for you");
+    expect(said(event(2).querySelector(".line-exits"))).toBe("noIf it differs from the first pull request, waits for you");
     await openEvent(2);
     for (const text of ["otherwise an agent compares the two. This check is built in.", "Work is missingIt waits for you.", "The agent cannot tellIt waits for you."]) expect(side()!.textContent).toContain(text);
   });
@@ -328,7 +335,7 @@ describe("a proposal", () => {
     expect(cards().map((card) => said(card.querySelector(".mark-word")))).toEqual(["", "+Added", "", "", ""]);
     expect(cards()[1]!.className).toContain("is-added");
     // What is new as a whole is not called changed in part.
-    expect(beside(1)[0]).toBe('no: Test Writer tries "Write missing tests", then it is asked again');
+    expect(beside(1)).toEqual(["no", "Write missing testsTest WriterThen it is asked again"]);
     expect(button("Add a step")).toBeUndefined();
     // Everything it would change is open without a click.
     expect(side()!.getAttribute("aria-label")).toBe("All changes");

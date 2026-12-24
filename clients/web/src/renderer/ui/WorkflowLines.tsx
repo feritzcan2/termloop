@@ -64,6 +64,7 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
   const answerOf = (stepId: string): CardAnswer | null => change && changeAnswer(change, stepId, standing(stepId));
   /** Whether what leads to a place was gone along. */
   const walked = (index: number) => started && state?.state !== "notFollowed" && (!change || index === 0 || answerOf(cards[index - 1]!.step.id)!.yes);
+  const begun = event?.actions.filter((action) => action.answer === "yes") ?? [];
   const releases = change || line.branch === null ? [] : props.flow?.releases.get(line.branch) ?? [];
   return <section className={`line${started ? "" : " off"}`} aria-labelledby={id}>
     <div className="line-event">
@@ -77,16 +78,31 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
       {state && change ? <Since note={lineNote(change, state, line.start === null ? undefined : standing(line.start))} at={state.state === "notStarted" ? null : state.startedAtEpochMs} now={props.now} />
         : <Reached count={props.counts.reached[at] ?? 0} off={props.counts.off[at] ?? 0} ahead={line.start === null ? undefined : props.counts.steps.get(line.start)} />}
       {releases.map((release) => <p key={release.number}>{carried(release)}</p>)}
-      {event ? <Beside {...props} event asked={event} /> : null}
+      {event ? <Exits {...props} asked={event} answer={line.start === null ? null : answerOf(line.start)} /> : null}
     </div>
-    {cards.length ? <ol className="line-steps" aria-label={`Steps once ${line.event}`}>
-      {cards.map((card, index) => <li key={card.step.id} className="line-cell">
-        <Arrow word={index ? "yes" : ""} on={walked(index)} gap={index > 0 && !cards[index - 1]!.goesOn && cards[index - 1]!.mark !== "removed"} />
-        <div>
-          <Card {...props} card={card} answer={answerOf(card.step.id)} />
-          <Beside {...props} asked={card} />
-        </div>
+    {cards.length || begun.length ? <ol className="line-steps" aria-label={`Steps once ${line.event}`}>
+      {begun.map((action, index) => <li key={`act:${index}`} className="line-cell">
+        <Arrow word="" on={walked(0)} />
+        <Act {...props} stepId={line.start!} action={action} />
       </li>)}
+      {cards.map((card, index) => {
+        const answer = answerOf(card.step.id);
+        const before = cards[index - 1];
+        const after = card.actions.filter((action) => action.answer === "yes");
+        return <Fragment key={card.step.id}>
+          <li className="line-cell">
+            <Arrow word={before && !before.actions.some((action) => action.answer === "yes") ? "yes" : ""} on={walked(index)} gap={before !== undefined && !before.goesOn && before.mark !== "removed"} />
+            <div>
+              <Card {...props} card={card} answer={answer} />
+              <Exits {...props} asked={card} answer={answer} />
+            </div>
+          </li>
+          {after.map((action, at) => <li key={at} className="line-cell">
+            <Arrow word={at ? "" : "yes"} on={started && (!answer || answer.yes)} />
+            <Act {...props} stepId={card.step.id} action={action} />
+          </li>)}
+        </Fragment>;
+      })}
     </ol> : <p className="line-empty">{props.onAdd ? <button type="button" onClick={() => props.onAdd!(lineRequest(line))}>Add a step<span className="visually-hidden"> once {line.event}</span></button> : "No steps"}</p>}
   </section>;
 }
@@ -120,8 +136,8 @@ function carried({ number, draft, complete, carries, unlisted }: FlowRelease): s
   return `Release PR #${number}: ${draft ? "draft, " : ""}${complete ? "" : "at least "}${count} ${count === 1 ? "change" : "changes"}, ${carries.filter((change) => change.ready).length} ready`;
 }
 
-function Arrow(props: { word: string; /** Gone along, or, for all changes, the way they go. */ on: boolean; /** A yes does not lead here. */ gap: boolean }) {
-  return <span className={`line-arrow${props.on && !props.gap ? "" : " off"}${props.gap ? " gap" : ""}`}>{props.word && !props.gap ? <span>{props.word}</span> : null}</span>;
+function Arrow(props: { word: string; /** Gone along, or, for all changes, the way they go. */ on: boolean; /** A yes does not lead here. */ gap?: boolean; /** Under a card, for the way that leaves the line. */ down?: boolean }) {
+  return <span className={`line-arrow${props.on && !props.gap ? "" : " off"}${props.gap ? " gap" : ""}${props.down ? " down" : ""}`}>{props.word && !props.gap ? <span>{props.word}</span> : null}</span>;
 }
 
 function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all changes. */ answer: CardAnswer | null; pointing: Pointing }>) {
@@ -164,24 +180,45 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
   return tools.length ? <>, uses {tools.map((tool, index) => <span key={index} className="line-tool" title={tool.detail}>{index ? ", " : ""}{tool.mark && tool.mark !== "service" && tool.mark !== "commands" ? <Mark mark={tool.mark} /> : null}{tool.mark === "commands" ? "commands" : tool.mark ? tool.name : `${tool.name} more`}</span>)}</> : null;
 }
 
-/** What a step does beside its yes: where a no leads, and what is done after
-    either answer, each a branch that nothing goes on from. */
-function Beside(props: LinesProps & Readonly<{ /** Of what starts the line. */ event?: boolean; asked: Pick<CardView, "step" | "exits" | "actions">; pointing: Pointing }>) {
-  const { asked: { step, exits, actions }, pointing, change } = props;
-  if (!exits.length && !actions.length) return null;
-  const came = (action: SideAction): readonly AnswerPart[] => {
-    if (!change) return props.counts.actions.get(actionKey(step.id, action)) ?? [];
-    const run = change.steps.find((value) => value.milestoneId === step.id)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
-    return run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? run.label }] : [];
-  };
-  return <div className={`line-beside${actions.length ? " branches" : ""}`}>
-    {exits.map((exit) => <p key={exit.answer} className="line-exit">
-      {exit.answer}: {exit.text}{exit.to ? <> <button
-        type="button" onMouseEnter={() => pointing.point(exit.to!.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(exit.to!.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(exit.to!.id)}
-      >{exit.to.title}</button></> : null}{exit.fresh ? <> <MarkWord mark="changed" /></> : null}
-    </p>)}
-    {actions.map((action, index) => <Act key={index} action={action} on={props.event ? "" : `on ${action.answer}`} came={came(action)} onOpen={() => props.onSelect(step.id)} />)}
+/** The way of a no, and of a yes that does not go on along the line: down from
+    the step, with the same arrows and cards. */
+function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "exits" | "actions">; /** Null for all changes. */ answer: CardAnswer | null; pointing: Pointing }>) {
+  const { asked: { step, exits, actions }, answer } = props;
+  const taken = (which: ExitWords["answer"]) => !answer || answer[which];
+  const fixing = exits.filter((exit) => exit.fixer);
+  const done = actions.filter((action) => action.answer === "no");
+  const plain = exits.filter((exit) => !exit.fixer);
+  if (!exits.length && !done.length) return null;
+  return <div className="line-exits">
+    {fixing.map((exit) => <Fragment key="fixer">
+      <Arrow down word={exit.answer} on={taken(exit.answer)} />
+      <article className="line-card line-act">
+        <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(step.id)}>{exit.fixer!.job}</button></h4>
+        <p className="line-who"><Face kind="named" name={exit.fixer!.name} /><span>{exit.fixer!.name}</span></p>
+        <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
+      </article>
+    </Fragment>)}
+    {done.map((action, index) => <Fragment key={index}>
+      <Arrow down word={index || fixing.length ? "" : "no"} on={taken("no")} />
+      <Act {...props} stepId={step.id} action={action} />
+    </Fragment>)}
+    {plain.map((exit) => <Fragment key={exit.answer}>
+      <Arrow down word={exit.answer === "no" && done.length ? "" : exit.answer} on={taken(exit.answer)} />
+      <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
+    </Fragment>)}
   </div>;
+}
+
+/** Where a way ends, in words. */
+function Leads({ exit, pointing }: { exit: ExitWords; pointing: Pointing }) {
+  const { to } = exit;
+  return <>
+    {exit.text.charAt(0).toUpperCase() + exit.text.slice(1)}
+    {to ? <> <button
+      type="button" onMouseEnter={() => pointing.point(to.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(to.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(to.id)}
+    >{to.title}</button></> : null}
+    {exit.fresh ? <> <MarkWord mark="changed" /></> : null}
+  </>;
 }
 
 /** The service it goes to, else who does it. */
@@ -191,17 +228,20 @@ function ActMark({ action }: { action: SideAction }) {
   return action.kind === "comment" ? <span className="face plain"><Glyph name="comment" /></span> : <Face kind={action.who === "Default agent" ? "agent" : "named"} name={action.who} />;
 }
 
-/** One side action, smaller than a step, and what came of it. */
-function Act(props: { action: SideAction; /** The answer it follows; empty for an event. */ on: string; came: readonly AnswerPart[]; onOpen: () => void }) {
-  const { action, on, came } = props;
-  return <div className={`line-act${action.mark ? ` is-${action.mark}` : ""}`}>
-    <div className="line-act-card">
-      {action.mark ? <MarkWord mark={action.mark} /> : null}
-      <div className="line-act-head"><ActMark action={action} /><span>{on ? <>{on}: </> : null}<button type="button" className="stretched line-act-name" onClick={props.onOpen}>{action.title}</button></span></div>
-      {action.who || action.effect || action.tools.length ? <p>{[action.who, action.effect].filter(Boolean).join(", ")}<Uses tools={action.tools} beside={`${action.title} ${action.who}`} /></p> : null}
-      {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
-    </div>
-  </div>;
+/** What is done after an answer: a card like a step's, without a yes or no of
+    its own. */
+function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction }>) {
+  const { stepId, action, change } = props;
+  const run = change?.steps.find((value) => value.milestoneId === stepId)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
+  const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
+    : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? run.label }] : [];
+  const who = action.who || "TermLoop";
+  return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
+    {action.mark ? <MarkWord mark={action.mark} /> : null}
+    <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(stepId)}>{action.title}</button></h4>
+    <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span></p>
+    {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
+  </article>;
 }
 
 /** Above the rows: which change they tell about. */

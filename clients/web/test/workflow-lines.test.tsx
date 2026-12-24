@@ -251,7 +251,7 @@ describe("the page", () => {
 
   it("draws a proposal in the rows, and keeps the lines a proposal does not mention", async () => {
     await show(ORDERS, { port: talk({ proposal: fixtureProposal(ORDERS.playbook) }) });
-    expect(lines().map((line) => line.querySelectorAll("article").length)).toEqual([3, 1, 0]);
+    expect(lines().map((line) => line.querySelectorAll("article:not(.line-act)").length)).toEqual([3, 1, 0]);
     expect(all(".lines .mark-word")).toEqual(["+Added"]);
     expect(host.querySelector(".lines-head")).toBeNull();
     const billing = project("proj-billing");

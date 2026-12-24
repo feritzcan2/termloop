@@ -10,9 +10,9 @@ import { agentDecides, agentName, type NamedAgents } from "./workflow-facts.js";
 import { firstStep, workflowLines, type WorkflowLine } from "./workflow-lines.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
-/** Where an answer leads, as a line under a card. `to` is the step it names,
-    so it can be pointed at. */
-export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
+/** Where an answer leads. `to` is the step it names, so it can be pointed at;
+    `fixer` tries first, and the rest is what follows when that fails. */
+export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; fixer: Readonly<{ name: string; job: string }> | null; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
 
 type Asked = Readonly<{
   step: PlaybookMilestoneDto;
@@ -90,7 +90,7 @@ function named(steps: readonly PlaybookMilestoneDto[], target: Extract<ExitTarge
 }
 
 function yesWords(steps: readonly PlaybookMilestoneDto[], target: ExitTarget, fresh: boolean): ExitWords {
-  const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "yes", text, to, fresh });
+  const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "yes", text, fixer: null, to, fresh });
   return target.kind === "step" ? said("goes to", named(steps, target)) : target.kind === "missing" ? said("leads to a step that was removed") : said(target.kind === "lineDone" ? "ends this line" : "the change is done");
 }
 
@@ -98,17 +98,17 @@ function yesWords(steps: readonly PlaybookMilestoneDto[], target: ExitTarget, fr
 function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, path: ChangePath, fresh: boolean): readonly ExitWords[] {
   const step = steps[index]!;
   const target = noTarget(steps, index);
-  const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "no", text, to, fresh });
+  const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "no", text, fixer: null, to, fresh });
   if (laterBranch(step, path) !== null) return [said(target.kind === "stay" ? "if it differs from the first pull request, waits for you" : "if it differs from the first pull request,", target.kind === "step" ? named(steps, target) : null)];
   const merge = awaitedBranch(step) !== null;
-  const fixer = fixerOf(step, agents);
-  const job = cleanLine(step.fixerJob?.name, 80);
-  const tries = fixer === null ? null : `${fixer} tries ${job ? `"${job}"` : "a fix"}`;
+  const name = fixerOf(step, agents);
+  const fixer = name === null ? null : { name, job: cleanLine(step.fixerJob?.name, 80) || "Fix it" };
+  const fixed = (text: string, to: ExitWords["to"] = null): ExitWords => ({ ...said(text, to), fixer });
   switch (target.kind) {
     // Asking again later is no way of its own; the details tell when.
-    case "stay": return merge || !tries ? [] : [said(`${tries}, then it is asked again`)];
-    case "stopped": return [said(tries ? `${tries}, else it stops` : "stops")];
+    case "stay": return merge || !fixer ? [] : [fixed("then it is asked again")];
+    case "stopped": return [fixed(fixer ? "else it stops" : "stops")];
     case "missing": return [said("leads to a step that was removed")];
-    default: return target.kind === "step" ? [said(`${tries ? `${tries}, else ` : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];
+    default: return target.kind === "step" ? [fixed(`${fixer ? "else " : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];
   }
 }

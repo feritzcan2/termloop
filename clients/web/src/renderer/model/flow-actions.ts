@@ -5,8 +5,8 @@ import { agentName, type NamedAgents } from "./workflow-facts.js";
 import { actionName, stepActions } from "./workflow-actions.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
-/** What a step does after an answer, as a branch under it. Nothing goes on
-    from it. */
+/** What a step has done after an answer, drawn as a card on that answer's
+    way. What comes next does not depend on it. */
 export type SideAction = Readonly<{
   kind: PlaybookStepActionDto["kind"];
   answer: PlaybookStepAnswer;
@@ -24,7 +24,7 @@ type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "too
 /** How each kind is told. A new kind needs one entry here; one without an
     entry shows only its name. */
 const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto) => Told>>> = {
-  comment: () => ({ title: "comment on the pull request" }),
+  comment: () => ({ title: "Comment on the pull request" }),
   agent: (action) => ({ title: actionName(action), tools: serviceTools(action.tools ?? []) }),
   pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR" }),
 };
