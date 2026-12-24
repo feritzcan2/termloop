@@ -25,7 +25,7 @@ export type ActionRunView = Readonly<{
   note: string;
   /** What the acting agent said about it, its own words. */
   message: string;
-  /** What it waits for or failed on is the Project's run environment. */
+  /** What it waits for or failed on is the Project's environment. */
   remedy: WaitRemedy | null;
   /** It could not be done, or nobody knows whether it was. */
   error: boolean;
@@ -99,7 +99,7 @@ const REASONS: Record<PlaybookActionReason, string> = {
   noReport: "Its agent ended without saying whether it did it, so it may have happened.",
   timedOut: "Its agent took too long and was stopped, so it may have happened.",
   serverStopped: "The server stopped while the agent was at work, so it may have happened.",
-  runEnvironmentOff: "This Project has no run environment turned on. An admin sets it up in the Project's settings.",
+  runEnvironmentOff: "Agents cannot write or test code in this Project yet.",
   branchNotTracked: "The Project does not follow the branch it would go to.",
   agentCannotWrite: "Its agent may not write code. Ask the assistant to change that, or to name another agent.",
   tooManyAtOnce: "Another pull request is being written. It starts when that one is ready.",

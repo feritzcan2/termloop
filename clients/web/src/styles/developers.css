@@ -4,6 +4,7 @@
 .developer-rows { border-top: 1px solid var(--border); }
 .developer-row { display: grid; grid-template-columns: minmax(9rem, 23rem) 17rem minmax(0, 1fr) 4.5rem; align-items: center; gap: 0 1rem; }
 .developer-who { min-width: 0; overflow-wrap: anywhere; }
+.developer-new { color: var(--focus); font-size: var(--text-caption); font-weight: var(--weight-medium); }
 .developer-error { margin: 0 var(--page-gutter) .5714rem; }
 .everyone-off { padding: .8571rem var(--page-gutter); border-bottom: 1px solid var(--border); }
 

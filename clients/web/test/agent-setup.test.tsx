@@ -11,7 +11,7 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixtureAgents } from "../src/renderer/transport/fixture/fixture-setup.js";
 import { fixtureTeam } from "../src/renderer/transport/fixture/fixture-team.js";
 import { SetupProgress } from "../src/renderer/ui/AgentSetup.js";
-import { AgentCheckRow } from "../src/renderer/ui/readiness.js";
+import { AgentRow } from "../src/renderer/ui/SetUpRow.js";
 import { TeamView } from "../src/renderer/ui/Team.js";
 import { ManualTimers } from "./fake-access-server.js";
 
@@ -291,14 +291,15 @@ describe("the sign-in page's address", () => {
   });
 });
 
-describe("where else a program is not ready", () => {
-  const row = (agentId: string, statuses: readonly AgentAuthStatusDto[] | null) => renderToStaticMarkup(createElement(AgentCheckRow, { agent: fixtureAgents(statuses).find((agent) => agent.agentId === agentId)! }));
+describe("the row of the one program a server needs", () => {
+  const row = (statuses: readonly AgentAuthStatusDto[] | null) => renderToStaticMarkup(createElement(AgentRow, { agents: fixtureAgents(statuses), controls: null }));
 
-  it("leads an admin to the Runtimes page and leaves others the command", () => {
-    const signedOut = row("claude", [status()]);
-    expect(signedOut).toContain('Sign it in on the <a href="#/runtimes">Runtimes page</a>');
-    expect(signedOut).not.toContain("termloopctl");
-    expect(row("codex", null)).toContain("termloopctl agent install --agent codex");
-    expect(row("claude", [status({ installed: false, installSupported: false })])).toContain("Install Node.js with npm");
+  it("is ready with any program that can run, and folds the command otherwise", () => {
+    expect(row([status({ authState: "signedIn" })])).toMatch(/set-up-row ready.*Claude Code.*Signed in/);
+    expect(row(null)).toContain("Installed");
+    const signedOut = row([status()]);
+    expect(signedOut).toContain("Installed, not signed in.");
+    expect(signedOut).toMatch(/<details>.*termloopctl agent login --agent claude/);
+    expect(row([status({ busy: true, authState: "signedIn" })])).not.toContain("set-up-row ready");
   });
 });

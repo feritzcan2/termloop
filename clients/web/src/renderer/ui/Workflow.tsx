@@ -25,7 +25,7 @@ import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
 import { EveryoneOff } from "./Developers.js";
 import { Glyph } from "./icons.js";
-import type { RunEnvironmentAccess } from "./RunEnvironment.js";
+import type { RunEnvironmentAccess } from "./EnvironmentState.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import type { ActAgain, CheckAgain } from "./TryAgain.js";
@@ -78,9 +78,9 @@ function useWorkflowReads(project: TeamsProjectSnapshot, access: WorkflowAccess)
   return { jobs, conversation, show };
 }
 
-/** What the Project's run environment allows, or null while that is not
+/** What the Project's environment allows, or null while that is not
     known. */
-function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined): Readonly<{ enabled: boolean; attempts: number | null }> | null {
+function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined, changed: unknown): Readonly<{ enabled: boolean; attempts: number | null }> | null {
   const [known, setKnown] = useState<Readonly<{ enabled: boolean; attempts: number | null }> | null>(null);
   const port = access?.connected ? access.port : null;
   useEffect(() => {
@@ -88,7 +88,8 @@ function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefi
     let current = true;
     void port.read(projectId).then((result) => { if (current && result.ok) setKnown({ enabled: result.value.configuration.enabled, attempts: result.value.configuration.fixerAttemptsMax ?? null }); });
     return () => { current = false; };
-  }, [port, projectId]);
+    // The server may have prepared it meanwhile.
+  }, [port, projectId, changed]);
   return known;
 }
 
@@ -171,7 +172,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const step = details?.kind === "step" ? found(details.id) : undefined;
   const selected = step?.steps[step.index];
 
-  const environment = useEnvironment(project.id, props.runEnvironment);
+  const environment = useEnvironment(project.id, props.runEnvironment, props.project);
   // A proposal says anew how changes go on.
   const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);

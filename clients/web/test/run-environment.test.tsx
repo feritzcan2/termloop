@@ -1,231 +1,354 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
-import { TermLoopControlError, type PlaybookEvaluationDto } from "@termloop/contract/current";
+// @vitest-environment jsdom
+import { act, createElement, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TermLoopControlError, type PlaybookEvaluationDto, type ProjectEnvironmentAutomationDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
+import { stepActionRuns } from "../src/renderer/model/action-model.js";
 import { projectBoard } from "../src/renderer/model/board-model.js";
+import { environmentState } from "../src/renderer/model/environment-state.js";
+import { environmentUse } from "../src/renderer/model/workflow-proposal.js";
 import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
-import { runEnvironmentDraft, runEnvironmentOf, type RunEnvironmentStatus } from "../src/renderer/state/run-environment.js";
+import { ProjectionStore } from "../src/renderer/state/projection-store.js";
+import { parseRoute, routeHref } from "../src/renderer/state/route.js";
+import { agentRules, agentRulesDraft, agentRulesOf, type RunEnvironmentPort, type RunEnvironmentStatus } from "../src/renderer/state/run-environment.js";
 import { daemonRunEnvironment, runEnvironmentAllowed } from "../src/renderer/transport/daemon/run-environment.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { FIXTURE_RUNTIME, fixtureCache, fixtureEnvironment, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
-import { RunEnvironmentSettings } from "../src/renderer/ui/RunEnvironment.js";
+import { fixtureHeldRequest, fixtureRequestFlows, fixtureRequestsPort } from "../src/renderer/transport/fixture/fixture-requests.js";
+import { FIXTURE_RUNTIME, fixtureEnvironment, fixturePrepared, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
+import { createFixtureTransport, type FixtureTransportOptions } from "../src/renderer/transport/fixture/fixture-transport.js";
+import { fixtureBuildProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { App } from "../src/renderer/ui/App.js";
+import { RequestPage } from "../src/renderer/ui/Request.js";
+import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 import { ControlFailure } from "./fake-access-server.js";
 
-const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { deviceId: "a".repeat(32), deviceName: "Ayşe" } };
+const NOW = Date.UTC(2026, 11, 24, 12, 0);
+const SNAPSHOT = demoSnapshot(NOW);
+const project = (id: string) => SNAPSHOT.projects.find((value) => value.project.id === id)!;
+const ADMIN: ConnectionIdentity = { origin: "device", scope: "full", device: { deviceId: "a".repeat(32), deviceName: "Dana" } };
 const VIEWER: ConnectionIdentity = { origin: "device", scope: "readOnly", device: { deviceId: "b".repeat(32), deviceName: "Laptop" } };
 const SAVED = fixtureEnvironment("proj-payments");
-const CACHE = fixtureCache("proj-payments", Date.UTC(2026, 11, 22));
-const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, cache: CACHE };
+const RULES = agentRules(SAVED);
+const of = (id: string) => environmentState(fixturePrepared(id, NOW))!;
 
-function render(status: RunEnvironmentStatus, admin: boolean): string {
-  return renderToStaticMarkup(createElement(RunEnvironmentSettings, { status, access: { port: fixtureRunEnvironment(admin), admin, connected: true }, onSaved: () => {}, onChanged: async () => {} }));
-}
-
-function port(identity: ConnectionIdentity, answer: (method: string) => unknown) {
-  const sent: { method: string; params: unknown }[] = [];
-  const connection = {
-    scope: identity.scope,
-    call: async (method: string, params: unknown) => {
-      sent.push({ method, params });
-      const value = answer(method);
-      if (value instanceof ControlFailure) throw new TermLoopControlError(value.message, value.code, undefined);
-      return value;
-    },
-  } as unknown as ControlConnection;
-  return { environment: daemonRunEnvironment(() => ({ connection, identity })), sent };
-}
-
-describe("the run environment section", () => {
-  it("gives an admin the form, with what each choice means", () => {
-    const html = render(READY, true);
-    expect(html).toContain("<form");
-    expect(html).toContain("node:22-bookworm");
-    expect(html).toContain("This server can run containers (Docker).");
-    expect(html).toContain("Commands can reach the internet and this server&#x27;s network.");
-    expect(html).toContain("Saving it here downloads nothing");
-    expect(html).toContain("Save run environment");
+describe("the words of an environment", () => {
+  it("say every state in one line, over the Project only while something is missing", () => {
+    const lines = ["storefront", "ledger", "mobile", "catalog", "checkout", "orders", "payments", "billing", "search", "mailer"].map((id) => { const { line, open, working } = of(`proj-${id}`); return [line, open, working]; });
+    expect(lines).toEqual([
+      ["Preparing: waiting for its turn", true, true],
+      ["Preparing: installing packages", true, true],
+      ["Setup agent is fixing this: the server does not know Java 25 (pom.xml)", true, true],
+      ["Not prepared yet: the server cannot read the repository", true, false],
+      ["Agents can write code here, but not test it.", true, false],
+      ["Agents cannot write or test code here.", true, false],
+      ["Agents build and test this Project on the server.", false, false],
+      ["The repository has only documents, so there is nothing to build or test.", false, false],
+      ["Set up by hand. The server leaves it as it is.", false, false],
+      ["Turned off. Agents only read code here.", false, false],
+    ]);
+    expect(environmentState({})).toBeNull();
   });
 
-  it("shows a viewer the same settings without a form", () => {
-    const html = render(READY, false);
-    expect(html).not.toMatch(/<form|<input|<button/);
-    expect(html).toContain("node:22-bookworm");
-    expect(html).toContain("npm ci --offline");
-    expect(html).toContain("600 seconds per command, 1800 per run");
-    expect(render({ ...READY, configuration: { ...SAVED, enabled: false } }, false)).toContain("Off.");
+  it("follow another try while agents already have a place to write", () => {
+    const { automation } = fixturePrepared("proj-checkout", NOW);
+    expect(environmentState({ automation: { ...automation!, canRetry: false }, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: [], source: "recipe" } })).toMatchObject({ line: "Preparing: installing the tools", why: null, again: null });
+    expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
   });
 
-  it("says that the disk budget is watched and not a quota", () => {
-    for (const admin of [true, false]) {
-      expect(render(READY, admin)).toContain("not a hard quota");
-      expect(render({ ...READY, configuration: { ...SAVED, workspaceStorage: "memory", warmUpCommands: [] } }, admin)).not.toContain("not a hard quota");
-    }
-    expect(render(READY, true)).toContain("Disk per run and for the cache (MB)");
+  it("name what was tried, but not an agent that was never there", () => {
+    expect(of("proj-orders").attempts.map(({ words }) => words)).toEqual(["The usual way: the packages could not be downloaded", "Basic tools only: the tools could not be installed"]);
+    const unknown: ProjectEnvironmentAutomationDto = { state: "general", explanation: "x", attempts: [{ source: "recipe", failure: "notRecognised", detail: "node 0.10 (package.json)" }, { source: "agent", failure: "agentUnavailable" }], canRetry: true };
+    expect(environmentState({ automation: unknown })!.attempts).toEqual([{ words: "The usual way: the server does not know node 0.10 (package.json)", output: null }]);
+    // What failed on the way to the one that is on is over; what failed after it is not.
+    expect(environmentState({ automation: { ...unknown, state: "ready", level: "recipe" } })!.attempts).toHaveLength(1);
+    const made: ProjectEnvironmentAutomationDto = { state: "ready", level: "agent", explanation: "x", attempts: [{ source: "recipe", failure: "buildFailed" }], canRetry: true };
+    expect(environmentState({ automation: made })!.attempts).toEqual([]);
   });
 
-  it("says what an allow-list promises and what the server lacks for one", () => {
-    const configuration = { ...SAVED, network: "allowList" as const, allowedHosts: ["registry.npmjs.org"], warmUpNetwork: "none" as const };
-    const lacking = (state: "proxyImageMissing" | "unsupported"): RunEnvironmentStatus => ({ ...READY, configuration, runtime: { ...FIXTURE_RUNTIME, allowList: { proxyImage: "acme/squid:1", state } } });
-    for (const admin of [true, false]) {
-      const html = render({ ...READY, configuration }, admin);
-      expect(html).toContain("registry.npmjs.org");
-      expect(html).toContain("can still send data to any address on an allowed host");
-      expect(html).not.toContain("Runs with allowed hosts wait");
-      expect(render(lacking("proxyImageMissing"), admin)).toContain("until an admin pulls acme/squid:1 there");
-      expect(render(lacking("unsupported"), admin)).toContain("Docker 28 or newer");
-    }
-    expect(render({ ...READY, configuration }, true)).toContain("-Dhttps.proxyHost=termloop-proxy");
+  it("outlast what a newer server says, and strip what could mislead", () => {
+    const next = { state: "resting", explanation: "Rests\u202e now", attempts: [], canRetry: true } as unknown as ProjectEnvironmentAutomationDto;
+    expect(environmentState({ automation: next })).toMatchObject({ line: "Rests now", open: false });
+    expect(environmentState({ automation: { ...next, state: "waiting", waitingFor: "moon" as "disk" } })!.line).toBe("Not prepared yet: the server cannot begin");
+    expect(environmentState({ automation: { ...next, state: "waiting", waitingFor: "disk" } })!.docker).toBe(true);
   });
 
-  it("shows the cache to everyone and lets only an admin warm it", () => {
-    const failed: RunEnvironmentStatus = { ...READY, cache: { ...CACHE, lastWarmUp: { ...CACHE.lastWarmUp!, outcome: "commandFailed", commands: [{ command: "npm ci", outcome: "exited", exitCode: 7, output: "<b>no\u202e network" }] } } };
-    for (const admin of [true, false]) {
-      expect(render(READY, admin)).toContain("main (3f2a9c4)");
-      const html = render(failed, admin);
-      expect(html).toContain("Runs still read the earlier cache");
-      expect(html).toContain("failed with exit code 7");
-      expect(html).toContain("&lt;b&gt;no network");
-      expect(html.includes("Warm the cache now")).toBe(admin);
-      expect(render({ ...READY, cache: { branches: ["main"], warmingSinceEpochMs: 1 } }, admin)).toContain("Runs use the earlier one until it succeeds");
-      expect(render({ ...READY, cache: { branches: ["main"] } }, admin)).toContain("Not warmed yet");
-      expect(render({ ...READY, configuration: { ...SAVED, warmUpCommands: [] } }, admin)).not.toContain("Dependency cache");
-    }
-    for (const tool of ["npm ci --cache", "--store-dir", "NUGET_PACKAGES", "maven.repo.local", "GRADLE_RO_DEP_CACHE"]) expect(render(READY, true)).toContain(tool);
+  it("have a link that leads to the section", () => {
+    const route = { view: "projectSettings", projectId: "p", section: "runEnvironment" } as const;
+    expect(routeHref(route)).toBe("#/projects/p/settings/run-environment");
+    expect(parseRoute("#/projects/p/settings/run-environment")).toEqual(route);
   });
 
-  it("says why the server cannot run containers", () => {
-    for (const admin of [true, false]) {
-      expect(render({ ...READY, runtime: { program: "podman", state: "programMissing" } }, admin)).toContain("podman is not installed");
-      const html = render({ ...READY, runtime: { program: "docker", state: "engineNotAnswering" } }, admin);
-      expect(html).toContain("Docker is not running.");
-      expect(html).toContain("On. Agents that write code or run tests wait. Those that only read go on.");
-      expect(html.includes("See Docker")).toBe(admin);
-    }
+  it("warn only about what a proposal adds", () => {
+    const { playbook } = project("proj-payments");
+    const agents = SNAPSHOT.teamAgents!.agents;
+    const steps = playbook!.milestones as unknown as NonNullable<NonNullable<Parameters<typeof environmentUse>[0]["workflow"]>["steps"]>;
+    const workflow = (change: object) => ({ workflow: { name: "W", steps: steps.map((step, index) => index ? step : { ...step, ...change }) } }) as unknown as Parameters<typeof environmentUse>[0];
+    const plain = { ...playbook!, milestones: playbook!.milestones.map((step, index) => index ? step : { ...step, fixerTeamAgentId: undefined, teamAgentId: undefined }) } as unknown as NonNullable<typeof playbook>;
+    const runner = agents.find((agent) => agent.permission === "run")!;
+    expect(environmentUse(workflow({}), playbook, agents, null)).toBeNull();
+    expect(environmentUse(workflow({ fixerTeamAgentId: "agent-code-fixer", teamAgentId: undefined }), plain, agents, null)).toBe("write");
+    expect(environmentUse(workflow({ fixerTeamAgentId: undefined, teamAgentId: runner.id }), plain, agents, null)).toBe("run");
   });
 });
 
-describe("a run environment draft", () => {
-  it("round-trips and drops empty setup lines", () => {
-    const draft = runEnvironmentDraft(SAVED);
-    expect(runEnvironmentOf("proj-payments", draft)).toEqual({ ok: true, value: SAVED });
-    expect(runEnvironmentOf("proj-payments", { ...draft, setupCommands: "\n make deps \n\n" })).toMatchObject({ ok: true, value: { setupCommands: ["make deps"] } });
+describe("the pages", () => {
+  let host: HTMLElement;
+  let root: Root;
+  let store: ProjectionStore | null;
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.body.appendChild(document.createElement("div"));
+    root = createRoot(host);
+    store = null;
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+    store?.stop();
+    window.location.hash = "";
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const settle = async () => { for (let index = 0; index < 4; index += 1) await pass(300); };
+  const open = async (hash: string, scenario: "admin" | "viewer" = "admin", port: Partial<RunEnvironmentPort> = {}, docker?: FixtureTransportOptions["docker"]) => {
+    window.location.hash = hash;
+    if (!store) {
+      const transport = createFixtureTransport({ scenario, advanceAfterMs: null, ...(docker ? { docker } : {}) });
+      store = new ProjectionStore({ ...transport, runEnvironment: { ...transport.runEnvironment!, ...port } });
+      store.start();
+      await act(async () => root.render(createElement(App, { key: scenario, source: store! })));
+    } else await act(async () => { window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    await settle();
+  };
+  const line = () => host.querySelector<HTMLElement>(".environment-line");
+  const section = () => host.querySelector<HTMLElement>("#run-environment")!;
+  const button = (within: HTMLElement, text: string) => [...within.querySelectorAll("button")].find((value) => value.textContent === text);
+  const press = async (within: HTMLElement, text: string) => { await act(async () => button(within, text)!.click()); await settle(); };
+
+  it("say over a Project what is missing, and nothing once it is ready", async () => {
+    await open("#/projects/proj-ledger");
+    expect(line()!.textContent).toBe("Preparing: installing packages");
+    await open("#/projects/proj-checkout/workflow");
+    expect(line()!.querySelector("[role=status]")!.textContent).toBe("Agents can write code here, but not test it. Why?");
+    for (const id of ["payments", "billing", "search", "mailer"]) { await open(`#/projects/proj-${id}`); expect(line(), id).toBeNull(); }
+    // Its own section says it there.
+    await open("#/projects/proj-checkout/settings");
+    expect(line()).toBeNull();
   });
 
-  it("carries what fixers may do only when the server knows it", () => {
-    const draft = runEnvironmentDraft(SAVED);
-    expect(runEnvironmentOf("p", { ...draft, protectedPaths: " deploy/** \n\n", fixerAttemptsMax: "0" })).toMatchObject({ value: { protectedPaths: ["deploy/**"], fixerAttemptsMax: 0 } });
-    const { protectedPaths: _paths, fixerAttemptsMax: _attempts, workspaceStorage: _storage, diskMb: _disk, warmUpCommands: _commands, warmUpNetwork: _network, warmUpBranch: _branch, cacheCopy: _copy, allowedHosts: _hosts, warmUpAllowedHosts: _warmUpHosts, ...older } = SAVED;
-    const kept = runEnvironmentOf(SAVED.projectId, runEnvironmentDraft(older));
-    expect(kept).toEqual({ ok: true, value: older });
-    expect(render({ ...READY, configuration: older }, true)).not.toMatch(/Fix attempts|Warm|Allowed hosts/);
-    for (const admin of [true, false]) expect(render(READY, admin)).toContain("**/CLAUDE.md");
+  it("unfold the reason, and begin anew", async () => {
+    await open("#/projects/proj-orders");
+    const why = button(line()!, "Why?")!;
+    const told = host.querySelector<HTMLElement>(`[id="${why.getAttribute("aria-controls")}"]`)!;
+    expect([why.getAttribute("aria-expanded"), told.hidden]).toEqual(["false", true]);
+    await press(line()!, "Why?");
+    expect([why.getAttribute("aria-expanded"), told.hidden]).toEqual(["true", false]);
+    expect(told.textContent).toContain("because the tools could not be installed.");
+    expect(told.querySelectorAll("li details")).toHaveLength(2);
+    expect(told.textContent).toContain("ERR_PNPM_FETCH_404");
+    await press(line()!, "Try again");
+    expect(line()!.textContent).toBe("Preparing: installing the tools");
+    await pass(20_000);
+    expect(line()).toBeNull();
   });
 
-  it("names allowed hosts in lower case", () => {
-    const draft = runEnvironmentDraft(SAVED);
-    expect(runEnvironmentOf("p", { ...draft, network: "allowList", allowedHosts: " Registry.NPMJS.org \n*.nuget.org\nnexus" })).toMatchObject({ value: { network: "allowList", allowedHosts: ["registry.npmjs.org", "*.nuget.org", "nexus"] } });
+  it("give a viewer the reason, without output or button", async () => {
+    await open("#/projects/proj-orders", "viewer");
+    await press(line()!, "Why?");
+    expect(line()!.textContent).toContain("The usual way: the packages could not be downloaded");
+    expect(line()!.textContent).not.toContain("ERR_PNPM");
+    expect(line()!.querySelectorAll("button")).toHaveLength(1);
+    await open("#/projects/proj-orders/settings/run-environment");
+    expect(document.activeElement).toBe(section());
+    expect(host.querySelectorAll(".settings-page :is(button, form, textarea)")).toHaveLength(0);
+    expect(host.querySelector("#agent-rules")!.textContent).toContain("**/CLAUDE.md");
   });
 
-  it("copies the cache only for a run on disk", () => {
-    const draft = runEnvironmentDraft(SAVED);
-    expect(runEnvironmentOf("p", draft)).toMatchObject({ value: { cacheCopy: true } });
-    expect(runEnvironmentOf("p", { ...draft, workspaceStorage: "memory" })).toMatchObject({ value: { cacheCopy: false } });
+  it("say Docker is down only once to an admin", async () => {
+    const waiting: RunEnvironmentStatus = { configuration: fixtureEnvironment("proj-orders"), runtime: FIXTURE_RUNTIME, automation: { state: "waiting", waitingFor: "docker", explanation: "x", attempts: [], canRetry: true } };
+    const show = async (scenario: "admin" | "viewer") => {
+      store?.stop();
+      store = null;
+      await open("#/projects/proj-orders", scenario, { read: async () => ({ ok: true, value: waiting }) }, "stopped");
+    };
+    await show("admin");
+    expect(host.querySelector(".trouble-banner")!.textContent).toContain("Docker");
+    expect(line()).toBeNull();
+    await show("viewer");
+    expect(line()!.textContent).toBe("Not prepared yet: Docker does not answer");
   });
 
-  it("is refused outside the server's bounds", () => {
-    const draft = runEnvironmentDraft(SAVED);
-    for (const broken of [
-      { image: " " }, { memoryMb: "255" }, { memoryMb: "1e4" }, { cpus: "0" }, { cpus: "1.5" }, { commandTimeoutSeconds: "" }, { totalSeconds: "7201" },
-      { commandTimeoutSeconds: "900", totalSeconds: "600" }, { setupCommands: "true\n".repeat(11) }, { setupCommands: "ş".repeat(501) }, { network: "allowList" }, { warmUpAllowedHosts: "" }, { allowedHosts: "a.example\n".repeat(51) },
-      { allowedHosts: "https://a.example" }, { allowedHosts: "a.example:443" }, { allowedHosts: "*.com" }, { allowedHosts: "a.example/x" }, { allowedHosts: "*" }, { warmUpCommands: "true\n".repeat(11) }, { warmUpCommands: "ş".repeat(501) },
-      { diskMb: "1023" }, { diskMb: "524289" }, { diskMb: "" }, { fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) },
-    ] as const) expect(runEnvironmentOf("p", { ...draft, ...broken }).ok, JSON.stringify(broken).slice(0, 80)).toBe(false);
+  it("say every state in the settings, with no form for the environment", async () => {
+    for (const [id, said, again] of [
+      ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "wrong or expired", "Replace password"],
+      ["billing", "only documents", undefined], ["search", "Set up by hand.", undefined], ["mailer", "Turned off.", undefined], ["catalog", "Not prepared yet", "Try again"],
+      ["infra", "Packages come from pkgs.acme.example.", "Add password"], ["checkout", "own build did not work", "Try again"], ["ledger", "Preparing: installing packages", undefined],
+    ] as const) {
+      await open(`#/projects/proj-${id}/settings`);
+      expect(section().textContent, id).toContain(said);
+      expect(section().querySelector("button")?.textContent, id).toBe(again);
+      expect(host.textContent).not.toMatch(/Container image|Setup commands|Memory \(MB\)|run environment/i);
+    }
+    await open("#/projects/proj-payments/settings");
+    await press(section(), "Prepare again");
+    expect(section().textContent).toContain("Preparing: installing the tools");
+  });
+
+  it("say when the server does not begin anew", async () => {
+    const retry = vi.fn<RunEnvironmentPort["retry"]>(async () => ({ ok: true, value: { accepted: false, refusal: "alreadyRunning" } }));
+    await open("#/projects/proj-checkout/settings", "admin", { retry });
+    await press(section(), "Try again");
+    expect(retry).toHaveBeenCalledWith("proj-checkout");
+    expect(section().querySelector("[role=alert]")!.textContent).toBe("The server is preparing it already.");
+    retry.mockResolvedValue({ ok: true, value: { accepted: true } });
+    await press(section(), "Try again");
+    expect(section().textContent).toContain("The server begins anew.");
+  });
+
+  it("keep the protected paths and fix attempts", async () => {
+    await open("#/projects/proj-payments/settings");
+    const rules = host.querySelector<HTMLElement>("#agent-rules")!;
+    const save = () => button(rules, "Save")!;
+    expect(rules.querySelector("textarea")!.value).toBe(".github/**\n**/CLAUDE.md");
+    expect(save().disabled).toBe(true);
+    const type = (field: HTMLInputElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await type(rules.querySelector("input")!, "9");
+    await press(rules, "Save");
+    expect(rules.querySelector("[role=alert]")!.textContent).toBe("Fix attempts: write a whole number from 0 to 5.");
+    await type(rules.querySelector("input")!, "0");
+    await press(rules, "Save");
+    expect(rules.textContent).toContain("Saved.");
+    expect(save().disabled).toBe(true);
+    // Saving would undo what is under way.
+    await open("#/projects/proj-ledger/settings");
+    await type(host.querySelector<HTMLInputElement>("#agent-rules input")!, "1");
+    expect(button(host.querySelector<HTMLElement>("#agent-rules")!, "Save")!.disabled).toBe(true);
+  });
+
+  const why = () => [...host.querySelectorAll("main a, .proposal a, a")].find((value) => value.textContent === "Why?")?.getAttribute("href");
+  const render = async (element: ReactElement) => { await act(async () => root.render(element)); await settle(); };
+
+  it("lead there from a request that cannot be built", async () => {
+    const held = fixtureHeldRequest(NOW);
+    for (const admin of [true, false]) {
+      await render(createElement(RequestPage, { key: String(admin), project: project("proj-catalog"), requestId: held.id, access: { port: fixtureRequestsPort(admin, () => NOW), slack: null, admin, connected: true }, changed: 0, now: NOW }));
+      expect(host.textContent).toContain("Agents cannot write or test code in this Project yet.");
+      expect(why()).toBe("#/projects/proj-catalog/settings/run-environment");
+    }
+  });
+
+  it("say it on the Build card and before a proposal is applied", async () => {
+    const show = (projectId: string, on: boolean) => {
+      const flows = fixtureRequestFlows();
+      const workflow = fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => project(projectId).playbook, putPlaybook: () => {}, putAgents: () => {}, flows, now: () => NOW });
+      return render(createElement(WorkflowView, {
+        key: projectId, project: project(projectId), agents: SNAPSHOT.teamAgents!.agents, now: NOW,
+        access: { port: { ...workflow, assistant: async () => ({ ok: true as const, value: { projectId, messages: [], proposal: fixtureBuildProposal(on) } }) }, admin: true, connected: true },
+        requests: { port: fixtureRequestsPort(true, () => NOW, flows), slack: null, admin: true, connected: true }, runEnvironment: { port: fixtureRunEnvironment(true), admin: true, connected: true },
+      }));
+    };
+    await show("proj-storefront", true);
+    expect(host.querySelector(".proposal-attention")!.textContent).toContain("It cannot start until agents can write code in this Project. Why?");
+    expect(why()).toBe("#/projects/proj-storefront/settings/run-environment");
+    await show("proj-payments", true);
+    expect(host.querySelector(".proposal-attention")?.textContent ?? "").not.toContain("It cannot start until");
+    await show("proj-catalog", false);
+    expect([...host.querySelectorAll(".line-card")].find((card) => card.querySelector("h4")?.textContent === "Build")!.querySelector(".line-answer a[href$='run-environment']")).not.toBeNull();
   });
 });
 
-describe("saving a run environment", () => {
-  const got = { stateRevision: 7, ...READY };
-
-  it("sends the whole configuration against the revision just read", async () => {
-    const next = { ...SAVED, network: "open" as const };
-    const { environment, sent } = port(ADMIN, (method) => method === "project.runEnvironmentGet" ? got : { stateRevision: 8, configuration: next });
-    expect(await environment.save(SAVED, next)).toEqual({ ok: true, value: next });
-    expect(sent[1]).toEqual({ method: "project.runEnvironmentSet", params: { expectedRevision: 7, configuration: next } });
+describe("an agent's rules", () => {
+  it("round-trip, and carry only what the server knows", () => {
+    expect(agentRulesOf(agentRulesDraft(RULES))).toEqual({ ok: true, value: RULES });
+    expect(agentRulesOf({ protectedPaths: " deploy/** \n\n", fixerAttemptsMax: null })).toEqual({ ok: true, value: { protectedPaths: ["deploy/**"] } });
   });
 
-  it("never overwrites what someone else saved meanwhile", async () => {
-    const { environment, sent } = port(ADMIN, () => ({ ...got, configuration: { ...SAVED, cpus: 8 } }));
-    expect(await environment.save(SAVED, { ...SAVED, cpus: 4 })).toMatchObject({ ok: false, message: expect.stringContaining("Nothing was saved") });
-    expect(sent.map((entry) => entry.method)).toEqual(["project.runEnvironmentGet"]);
+  it("are refused outside the server's bounds", () => {
+    for (const broken of [{ fixerAttemptsMax: "6" }, { fixerAttemptsMax: "" }, { fixerAttemptsMax: "1.5" }, { protectedPaths: "a\n".repeat(101) }, { protectedPaths: "ş".repeat(101) }]) expect(agentRulesOf({ ...agentRulesDraft(RULES), ...broken }).ok, JSON.stringify(broken).slice(0, 60)).toBe(false);
+  });
+});
+
+describe("the port", () => {
+  function port(identity: ConnectionIdentity, answer: (method: string) => unknown) {
+    const sent: { method: string; params: unknown }[] = [];
+    const connection = {
+      scope: identity.scope,
+      call: async (method: string, params: unknown) => {
+        sent.push({ method, params });
+        const value = answer(method);
+        if (value instanceof ControlFailure) throw new TermLoopControlError(value.message, value.code, undefined);
+        return value;
+      },
+    } as unknown as ControlConnection;
+    return { environment: daemonRunEnvironment(() => ({ connection, identity })), sent };
+  }
+  const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, ...fixturePrepared("proj-ledger", NOW) };
+  const got = { stateRevision: 7, cache: { branches: [] }, ...READY };
+
+  it("saves only the rules, so that the server still looks after its environment", async () => {
+    const next = { ...RULES, fixerAttemptsMax: 0 };
+    const { environment, sent } = port(ADMIN, (method) => method === "project.runEnvironmentGet" ? got : { stateRevision: 8, configuration: { ...SAVED, ...next } });
+    expect(await environment.saveRules(SAVED.projectId, RULES, next)).toMatchObject({ ok: true, value: next });
+    // Any setting that may be left out is, and the server keeps its own.
+    const { workspaceStorage: _storage, diskMb: _disk, ...required } = SAVED;
+    expect(sent[1]).toEqual({ method: "project.runEnvironmentSet", params: { expectedRevision: 7, configuration: { ...required, ...next } } });
+  });
+
+  it("never overwrites rules someone else saved, and minds nothing else", async () => {
+    const changed = (configuration: object) => port(ADMIN, () => ({ ...got, configuration: { ...SAVED, ...configuration } }));
+    const theirs = changed({ fixerAttemptsMax: 5 });
+    expect(await theirs.environment.saveRules("p", RULES, RULES)).toMatchObject({ ok: false, message: expect.stringContaining("Nothing was saved") });
+    expect(theirs.sent).toHaveLength(1);
+    expect((await changed({ image: "termloop-env/node:other" }).environment.saveRules("p", RULES, RULES)).ok).toBe(true);
   });
 
   it("lets a viewer read and sends none of its writes", async () => {
     const { environment, sent } = port(VIEWER, () => got);
-    expect(await environment.read("proj-payments")).toEqual({ ok: true, value: READY });
+    expect(await environment.read("p")).toEqual({ ok: true, value: READY });
     sent.length = 0;
-    expect((await environment.save(SAVED, SAVED)).ok).toBe(false);
+    for (const result of [environment.saveRules("p", RULES, RULES), environment.retry("p")]) expect((await result).ok).toBe(false);
     expect(sent).toEqual([]);
-    expect(runEnvironmentAllowed("project.runEnvironmentSet", "full", ADMIN)).toBe(true);
-    expect(runEnvironmentAllowed("project.runEnvironmentSet", "readOnly", ADMIN)).toBe(false);
-    expect(runEnvironmentAllowed("project.runEnvironmentSet", "full", null)).toBe(false);
+    for (const method of ["project.runEnvironmentSet", "project.runEnvironmentRetry"]) {
+      expect(runEnvironmentAllowed(method, "full", ADMIN)).toBe(true);
+      expect(runEnvironmentAllowed(method, "readOnly", ADMIN)).toBe(false);
+      expect(runEnvironmentAllowed(method, "full", null)).toBe(false);
+    }
     expect(runEnvironmentAllowed("project.delete", "full", ADMIN)).toBe(false);
   });
 
-  it("sends a setup only for an admin, and passes on how it stands", async () => {
-    const setUp = { state: "running", step: "cache", startedAtEpochMs: 1, tools: [] };
-    expect(await port(VIEWER, () => ({ ...got, setUp })).environment.read("p")).toMatchObject({ value: { setUp } });
-    const { environment, sent } = port(ADMIN, () => ({ accepted: false, refusal: "proposalChanged" }));
-    await environment.detect("p");
-    expect(await environment.setUp("p", "a1")).toEqual({ ok: true, value: { accepted: false, refusal: "proposalChanged" } });
-    await environment.cancelSetUp("p");
-    expect(sent).toEqual([
-      { method: "project.runEnvironmentDetect", params: { projectId: "p" } },
-      { method: "project.runEnvironmentSetUp", params: { projectId: "p", proposalHash: "a1" } },
-      { method: "project.runEnvironmentSetUpCancel", params: { projectId: "p" } },
-    ]);
-    const viewer = port(VIEWER, () => ({ accepted: true }));
-    for (const result of [viewer.environment.detect("p"), viewer.environment.setUp("p", "a1"), viewer.environment.cancelSetUp("p")]) expect((await result).ok).toBe(false);
-    expect(viewer.sent).toEqual([]);
-    // A server from before says so by not knowing the method.
-    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.detect("p")).toEqual({ ok: true, value: null });
-  });
-
-  it("warms the cache for an admin and says why the server did not", async () => {
-    const started = port(ADMIN, () => ({ started: true }));
-    expect(await started.environment.warmCache("p")).toEqual({ ok: true, value: null });
-    expect(started.sent).toEqual([{ method: "project.runCacheWarm", params: { projectId: "p" } }]);
-    expect(await port(ADMIN, () => ({ started: false, reason: "branchNotTracked" })).environment.warmCache("p")).toMatchObject({ ok: false, message: expect.stringContaining("does not track the branch") });
-    const viewer = port(VIEWER, () => ({ started: true }));
-    expect((await viewer.environment.warmCache("p")).ok).toBe(false);
-    expect(viewer.sent).toEqual([]);
-    expect(runEnvironmentAllowed("project.runCacheWarm", "readOnly", ADMIN)).toBe(false);
-  });
-
-  it("says when the server is older or refuses", async () => {
-    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.read("p")).toMatchObject({ message: expect.stringContaining("older version") });
-    expect(await port(ADMIN, () => new ControlFailure("capabilityDenied", "no")).environment.save(SAVED, SAVED)).toMatchObject({ message: "The server does not allow this device to do that." });
+  it("begins anew, and says when the server is older or refuses", async () => {
+    const { environment, sent } = port(ADMIN, () => ({ accepted: true }));
+    expect(await environment.retry("p")).toEqual({ ok: true, value: { accepted: true } });
+    expect(sent).toEqual([{ method: "project.runEnvironmentRetry", params: { projectId: "p" } }]);
+    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.retry("p")).toMatchObject({ message: expect.stringContaining("older version") });
+    expect(await port(ADMIN, () => new ControlFailure("capabilityDenied", "no")).environment.retry("p")).toMatchObject({ message: "The server does not allow this device to do that." });
   });
 });
 
-describe("a step waiting for its run environment", () => {
+describe("what waits for it", () => {
   it("shows a readable reason on the board", () => {
-    const project = demoSnapshot(Date.UTC(2026, 11, 22)).projects.find((value) => value.project.id === "proj-payments")!;
-    const evaluations = project.runtime!.evaluations;
+    const payments = project("proj-payments");
+    const evaluations = payments.runtime!.evaluations;
     const at = evaluations.findIndex((value) => value.taskId === "task-webhook");
-    const texts = (["runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"] as const).map((reason) => {
-      const waiting = { ...(evaluations[at] ?? evaluations[0]!), reason } as PlaybookEvaluationDto;
-      const board = projectBoard({ ...project, runtime: { ...project.runtime!, evaluations: [waiting] } });
-      return JSON.stringify(board);
-    });
-    expect(texts[0]).toContain("no run environment turned on");
-    expect(texts[1]).toContain("cannot run containers now");
-    expect(texts[2]).toContain("image is not on the server");
-    expect(texts[3]).toContain("could not be started");
-    expect(texts[4]).toContain("more disk than the run environment allows");
-    expect(texts[5]).toContain("must warm it again");
-    expect(texts[6]).toContain("Docker 28 or newer");
-    expect(texts[7]).toContain("proxy image its allowed hosts need");
-    expect(texts[8]).toContain("proxy for its allowed hosts could not be started");
+    const text = (reason: string) => JSON.stringify(projectBoard({ ...payments, runtime: { ...payments.runtime!, evaluations: [{ ...(evaluations[at] ?? evaluations[0]!), reason } as PlaybookEvaluationDto] } }));
+    for (const [reason, said] of [
+      ["runEnvironmentMissing", "this Project is not ready for that"], ["containerRuntimeUnavailable", "cannot run containers now"], ["runImageMissing", "tools are not on the server"], ["runContainerFailed", "could not be started"],
+      ["runDiskLimit", "more disk than a job may use"], ["runCacheMissing", "packages are gone"], ["runNetworkUnavailable", "Docker 28 or newer"], ["runProxyImageMissing", "proxy image its allowed hosts need"], ["runProxyFailed", "proxy for its allowed hosts could not be started"],
+    ] as const) expect(text(reason)).toContain(said);
+  });
+
+  it("knows where each action's wait is explained", () => {
+    const payments = project("proj-payments");
+    const run = { id: "r1", taskId: "t", milestoneId: "m", milestoneTitle: "M", answer: "no", createdAtEpochMs: NOW };
+    const view = (value: object) => stepActionRuns("m", "t", { ...payments, runtime: { ...payments.runtime!, actionRuns: [{ ...run, ...value }] } } as unknown as typeof payments, null)[0]!.remedy;
+    expect(view({ kind: "pullRequest", state: "waiting", waitReason: "runEnvironmentMissing" })).toBe("runEnvironment");
+    expect(view({ kind: "pullRequest", state: "failed", reason: "runEnvironmentOff" })).toBe("runEnvironment");
+    expect(view({ kind: "pullRequest", state: "waiting", waitReason: "engineMemory" })).toBe("docker");
+    expect(view({ kind: "comment", state: "failed", reason: "permissionDenied" })).toBeNull();
   });
 });

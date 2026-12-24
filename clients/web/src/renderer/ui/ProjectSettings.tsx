@@ -3,10 +3,12 @@ import type { TaskSourcePullRequestDto, TeamAgentDto } from "@termloop/contract/
 import { formatAgo } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
 import { PUBLISH_RESULTS_HINT, type ProjectSettingsPort } from "../state/project-settings.js";
+import { setUpProject, type ProjectSetupPort } from "../state/project-setup.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { PageHead } from "./parts.js";
-import { RunEnvironmentSection, type RunEnvironmentAccess } from "./RunEnvironment.js";
+import { AgentRulesSection } from "./AgentRules.js";
+import { EnvironmentSection, useRunEnvironment, type RunEnvironmentAccess } from "./EnvironmentState.js";
 import { StepAgentsSection } from "./StepAgents.js";
 
 /** Present only for a session the server reported as full scope. */
@@ -22,11 +24,15 @@ const PUBLICATION_FAILURES: Record<NonNullable<NonNullable<TaskSourcePullRequest
   malformedResponse: "GitHub's answer could not be read",
 };
 
+const NO_ENVIRONMENT: RunEnvironmentAccess = { port: null, admin: false, connected: false };
+
 /** One Project's settings. Everyone sees them; `edit` lets an admin change
     them. */
-export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; /** The section the link here named. */ openAt?: "runEnvironment" | undefined; now: number }) {
-  const [environmentSaves, setEnvironmentSaves] = useState(0);
+export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; /** Present for an admin. */ setup?: ProjectSetupPort | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; /** The section the link here named. */ openAt?: "runEnvironment" | undefined; /** Moves with every change on the server. */ changed?: number; now: number }) {
   const { project } = props.project;
+  const access = props.runEnvironment ?? NO_ENVIRONMENT;
+  const { state: read, again } = useRunEnvironment(project.id, access, props.changed);
+  const environment = read.kind === "ready" ? read.value : null;
   const sources = props.project.pullRequestSources;
   return <>
     <PageHead crumbs={[{ label: "Project settings" }]} />
@@ -34,14 +40,32 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
       <h2 className="visually-hidden">Project settings</h2>
       <section className="detail-section">
         <h3 className="section-title">Pull requests</h3>
-        {sources.length === 0
+        {props.setup && !props.project.playbook ? <FinishSetUp key={project.id} projectId={project.id} followed={sources.length > 0} setup={props.setup} connected={props.edit?.connected ?? false} /> : null}
+        {sources.length === 0 && props.setup && !props.project.playbook ? null : sources.length === 0
           ? <p className="quiet">This Project follows no pull requests yet. On the server: <code className="setup-command">termloopctl source create --project {project.id} --branch &lt;branch&gt;</code></p>
           : sources.map((source) => <PublishSetting key={source.id} source={source} named={sources.length > 1} edit={props.edit} now={props.now} />)}
         {props.edit ? null : <p className="field-hint">Only an admin can change these settings.</p>}
       </section>
-      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
-      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} opened={props.openAt === "runEnvironment"} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
+      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} environment={environment} github={props.github} />
+      {access.port ? <EnvironmentSection projectId={project.id} access={access} status={read} opened={props.openAt === "runEnvironment"} onChanged={again} /> : null}
+      {environment ? <AgentRulesSection configuration={environment.configuration} port={access.admin ? access.port : null} ready={access.connected && environment.setUp?.state !== "running"} onSaved={again} /> : null}
     </div>
+  </>;
+}
+
+/** For a Project whose setup stopped halfway. */
+function FinishSetUp(props: { projectId: string; followed: boolean; setup: ProjectSetupPort; connected: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const finish = () => {
+    setBusy(true);
+    setError(null);
+    void setUpProject(props.setup, props.projectId).then((result) => { setBusy(false); if (!result.ok) setError(result.message); });
+  };
+  return <>
+    <p>{props.followed ? "This Project has no workflow yet." : "This Project follows no pull requests yet."}</p>
+    <div className="access-actions"><button type="button" className="button" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={finish}>{busy ? "Setting up…" : "Finish setting up"}</button></div>
+    {error ? <p className="access-error" role="alert">{error}</p> : null}
   </>;
 }
 
@@ -80,8 +104,7 @@ function publicationState(source: TaskSourcePullRequestDto, publish: boolean, no
   return publication?.lastPublishedAtEpochMs ? `On. Last written ${formatAgo(publication.lastPublishedAtEpochMs, now)}.` : "On. Nothing written yet.";
 }
 
-/** The checkbox itself, the same here and in "Add project". */
-export function PublishResultsOption(props: { checked: boolean; disabled: boolean; describedBy?: string; onChange: (checked: boolean) => void }) {
+function PublishResultsOption(props: { checked: boolean; disabled: boolean; describedBy?: string; onChange: (checked: boolean) => void }) {
   return <label className="setup-option setup-template">
     <input type="checkbox" checked={props.checked} disabled={props.disabled} aria-describedby={props.describedBy} onChange={(event) => props.onChange(event.target.checked)} />
     <span><strong>Publish results on the pull request</strong><span className="field-hint">{PUBLISH_RESULTS_HINT}</span></span>

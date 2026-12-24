@@ -16,7 +16,6 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixtureActProposal, fixtureCommentProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
-import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
 import type { TryStep } from "../src/renderer/ui/TryStep.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
@@ -289,8 +288,8 @@ describe("the lines", () => {
     expect([...side()!.querySelectorAll(".step-exits dd")].map((exit) => exit.textContent)).toEqual(["It goes on to Merged to main.", "Code Fixer fixes the problem and pushes a commit, then the question is asked again. If that does not help, a comment is posted on the pull request, then it stops and waits for you."]);
     for (const text of ["What Code Fixer is toldResolve what", "Comments if not fixed{{step}} answered {{answer}}.", "A change comes to one step 3 times"]) expect(side()!.textContent).toContain(text);
     // Its agent may run commands, and this Project has no run environment.
-    expect(side()!.querySelector(".step-note")!.textContent).toBe("Cannot run tests here");
-    expect(side()!.querySelector(".step-how")!.textContent).toContain("This agent runs no tests or other commands here, because the Project has no run environment turned on.");
+    expect(side()!.querySelector(".step-note")!.textContent).toBe("Cannot run tests here Why?");
+    expect(side()!.querySelector(".step-how")!.textContent).toContain("This agent runs no tests here, because the Project is not ready for them.");
     expect(forms()).toBe(0);
     await open(1);
     expect(side()!.querySelector(".step-note")).toBeNull();
@@ -702,23 +701,5 @@ describe("in the dashboard", () => {
     expect(did().textContent).toContain("WaitingTell Dana in Chat");
     expect(did().querySelector("button")).toBeNull();
     store.stop();
-  });
-});
-
-describe("after a Project was added", () => {
-  it("looks at its history only by the button, and then goes to its workflow", async () => {
-    const asked: string[] = [];
-    let ok = false;
-    const port = { findChangePath: async (projectId: string) => { asked.push(projectId); return ok ? { ok: true, value: { projectId, messages: [] } } : { ok: false, message: "No agent program on the server can answer. See Runtimes." }; } } as unknown as WorkflowPort;
-    window.location.hash = "#/add-project";
-    await act(async () => root.render(createElement(FindAfterSetup, { projectId: "p1", port, connected: true, branches: ["development", "master"] })));
-    expect(asked).toEqual([]);
-    await press(button("Find out how changes reach master"));
-    expect(host.querySelector("[role=alert]")!.textContent).toContain("See Runtimes");
-    expect(window.location.hash).toBe("#/add-project");
-    ok = true;
-    await press(button("Find out how changes reach master"));
-    expect(asked).toEqual(["p1", "p1"]);
-    expect(window.location.hash).toBe("#/projects/p1/workflow");
   });
 });

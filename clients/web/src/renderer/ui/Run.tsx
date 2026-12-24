@@ -12,7 +12,7 @@ import { Mark } from "./FlowMark.js";
 import { StatusIcon } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
 import type { RunsAccess } from "./Runs.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 
 const runsCrumb = (projectId: string): Crumb => ({ label: "Runs", href: routeHref(runsRoute(projectId)) });
 
@@ -60,7 +60,7 @@ export function RunDetail(props: { run: RunDetailView; actions?: ReactNode }) {
         {run.said || run.why || run.criteria.length ? <section className="detail-section" aria-labelledby="run-answer">
           <h3 id="run-answer" className="section-title">{run.kind === "check" ? "The answer" : "What came of it"}</h3>
           {run.said ? <p className="run-text">{run.said}</p> : null}
-          {run.why ? <p className={`run-text${run.said ? " quiet" : ""}`}>{run.why}<SetUpEnvironment projectId={projectId} remedy={run.remedy} /></p> : null}
+          {run.why ? <p className={`run-text${run.said ? " quiet" : ""}`}>{run.why}<WaitRemedyLink projectId={projectId} remedy={run.remedy} /></p> : null}
           {run.criteria.length ? <ul className="run-criteria" aria-label="What it checked">
             {run.criteria.map((value, index) => <li key={index}>
               <StatusIcon tone={value.tone} />

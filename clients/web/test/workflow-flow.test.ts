@@ -138,7 +138,7 @@ describe("the words on it", () => {
     expect(names(answeringTools(agent("run"), false))).toEqual([]);
     const many = foldedTools(answeringTools(agent("run", "mcp__Logs__a", "mcp__Logs__b", "mcp__Wiki__a", "mcp__Mail__a"), true));
     expect(names(many)).toEqual(["Logs", "Wiki", "+2"]);
-    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; Runs commands in the Project's run environment" });
+    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; Builds and tests the Project" });
   });
 
   it("offers nothing about an open pull request once it is merged", () => {

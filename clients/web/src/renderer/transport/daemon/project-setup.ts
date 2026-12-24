@@ -3,14 +3,12 @@ import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
 import {
-  originBranches,
+  defaultBranches,
   type ProjectSetupPort,
-  type SetupFinished,
   type SetupPlan,
   type SetupResult,
 } from "../../state/project-setup.js";
 import { agentChoices, githubCheck } from "../../state/server-readiness.js";
-import { updatePublishResults } from "./project-settings.js";
 
 /** Every control method "Add project" sends, kept apart from the
     dashboard's reads and its one decision write so neither list widens
@@ -25,7 +23,6 @@ export const PROJECT_SETUP_METHODS = [
   "project.listLocalBranches",
   "taskSource.list",
   "taskSource.pullRequestCreate",
-  "taskSource.pullRequestUpdate",
   "playbook.template",
   "playbook.get",
   "playbook.update",
@@ -58,12 +55,16 @@ function setupCalls(connection: ControlConnection, identity: ConnectionIdentity 
   };
 }
 
-/** The pull-request source "Add project" creates, with the CLI's defaults. */
+/** The pull-request source "Add project" creates. Results stay in the
+    dashboard and agents start on nobody's pull requests until an admin says
+    otherwise. */
 const SOURCE_DEFAULTS = {
   name: "Pull requests",
   importPolicy: "autoAdd",
   autoImportActiveTaskLimit: 5,
   refreshIntervalSeconds: 300,
+  publishVerdicts: false,
+  onlyEnabledDevelopers: true,
 } as const;
 
 /** What a refused call means for the admin. The daemon's own message for
@@ -104,22 +105,22 @@ export function daemonProjectSetup(
     return setupCalls(live.connection, live.identity);
   };
   return {
-    readiness: () => attempt("Reading the server's setup", async () => {
+    readiness: (cached = false) => attempt("Reading the server's setup", async () => {
       const client = calls();
       const [integrations, github, capabilities, auth] = await Promise.all([
-        settled(() => client.call("integration.statusList", { refresh: true })),
+        settled(() => client.call("integration.statusList", { refresh: !cached })),
         settled(() => client.call("githubApp.status", {})),
         client.call("agent.capabilityList", {}),
         settled(() => client.call("agent.authStatusList", {})),
       ]);
-      return { github: githubCheck(integrations?.integrations ?? null, github), agents: agentChoices(capabilities, auth) };
+      return { github: githubCheck(integrations?.integrations ?? null, github), agents: agentChoices(capabilities, auth), githubStatus: github };
     }),
     cloneRepository: (repository) => attempt("Adding the repository", async () => {
       const project = await calls().call("project.cloneGitHubRepository", { repository });
       onChanged();
       return project;
     }),
-    remoteBranches: (projectId) => attempt("Reading the branches", async () => originBranches(await calls().call("project.listLocalBranches", { projectId }))),
+    defaultBranches: (projectId) => attempt("Reading the branches", async () => defaultBranches(await calls().call("project.listLocalBranches", { projectId }))),
     finish: (plan) => attempt("Applying the setup", async () => {
       try {
         return await finishSetup(calls(), plan);
@@ -130,24 +131,18 @@ export function daemonProjectSetup(
   };
 }
 
-/** Creates the pull-request source (one the Project already has only takes
-    the choice whether to publish results),
-    applies the template as the Project's Playbook and sets the default agent,
-    each through the same operations the CLI uses. Safe to run again after
-    a partial failure. */
-async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFinished> {
+/** Creates the pull-request source unless the Project has one, applies the
+    review template as its Playbook and sets the default agent, each through
+    the same operations the CLI uses. */
+async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<null> {
   const { projectId } = plan;
-  const trackedBranches = [...plan.trackedBranches];
   const sources = await client.call("taskSource.list", { projectId });
-  let sourceCreated = false;
   const existing = sources.pullRequestSources?.find((source) => source.projectId === projectId);
-  if (existing) {
-    await updatePublishResults((method, params) => client.call(method, params), existing, plan.publishResults, sources.stateRevision);
-  } else {
-    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, publishVerdicts: plan.publishResults, onlyEnabledDevelopers: true, expectedRevision: sources.stateRevision });
-    sourceCreated = true;
+  const trackedBranches = [...existing?.trackedBranches ?? plan.trackedBranches];
+  if (!existing) {
+    await client.call("taskSource.pullRequestCreate", { projectId, trackedBranches, ...SOURCE_DEFAULTS, expectedRevision: sources.stateRevision });
   }
-  const template = await client.call("playbook.template", { template: plan.template, trackedBranches });
+  const template = await client.call("playbook.template", { template: "reviewAndMerges", trackedBranches });
   const current = await client.call("playbook.get", { projectId });
   await client.call("playbook.update", {
     projectId,
@@ -160,7 +155,7 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
   });
   const capabilities = await client.call("agent.capabilityList", {});
   const agent = capabilities.find((entry) => entry.agent_id === plan.agentId);
-  const model = plan.model && agent?.models.includes(plan.model) ? plan.model : agent?.models[0];
+  const model = agent?.models[0];
   if (!agent || !model) throw new TermLoopControlError(`the server no longer offers ${plan.agentId}`, "notFound", undefined);
   const automation = await client.call("project.taskAutomationGet", { projectId });
   await client.call("project.taskAutomationSet", {
@@ -176,6 +171,6 @@ async function finishSetup(client: SetupCalls, plan: SetupPlan): Promise<SetupFi
     kickoffMessage: automation.configuration.kickoffMessage,
     expectedRevision: automation.stateRevision,
   });
-  return { sourceCreated, developersStartOff: existing ? existing.onlyEnabledDevelopers ?? false : true, pipelineName: template.activePipelineName, branches: existing?.trackedBranches ?? trackedBranches };
+  return null;
 }
 

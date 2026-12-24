@@ -8,6 +8,7 @@ import type { DockerPort } from "../state/docker.js";
 import type { HealthSpan } from "../state/health.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { DockerChat } from "./DockerChat.js";
+import { DockerLimits } from "./DockerLimits.js";
 import { Resize, ResizeProgress } from "./DockerResize.js";
 import { SpanChoice } from "./Health.js";
 import { MeasureChart } from "./HealthChart.js";
@@ -54,6 +55,8 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
   const { read: { span, engine }, snapshot } = props;
   const { resize, nowEpochMs: now } = engine;
   const [all, setAll] = useState(false);
+  const [limiting, setLimiting] = useState(false);
+  const changeLimits = engine.limits ? () => setLimiting(true) : null;
   const down = dockerDown(engine.capacity.runtime) !== null;
   const failed = down ? lastResize(resize, now) : null;
   const { headline, others, advice, steps, aside } = dockerFinding(engine.capacity, snapshot, now, resize?.currentMb);
@@ -64,8 +67,8 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
   return <>
     <section className="docker-finding" aria-labelledby="docker-finding">
       {resize?.change ? <ResizeProgress change={resize.change} port={props.port} connected={props.connected} now={now} onChanged={props.onChanged} /> : <>
-        <h3 id="docker-finding">{dockerWarning(engine.capacity) ? <span className="status-dot" /> : null}<Said reason={headline} /></h3>
-        {others.map((reason) => <p key={reason.text}><Said reason={reason} /></p>)}
+        <h3 id="docker-finding">{dockerWarning(engine.capacity) ? <span className="status-dot" /> : null}<Said reason={headline} onLimits={changeLimits} /></h3>
+        {others.map((reason) => <p key={reason.text}><Said reason={reason} onLimits={changeLimits} /></p>)}
         {advice ? <p className="docker-advice">{advice}</p> : null}
         {down ? <>
           {failed?.failed ? <p className="access-notice" role="status">{failed.text}</p> : null}
@@ -84,6 +87,7 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
         {memory.chart ? <MeasureChart row={{ name: "Memory in use", unit: "memory", leaking: false }} chart={memory.chart} /> : null}
       </div>
     </section>
+    {engine.limits ? <DockerLimits limits={engine.limits} port={props.port} connected={props.connected} editing={limiting} onEditing={setLimiting} onChanged={props.onChanged} /> : null}
     {projects.length ? <section aria-labelledby="docker-projects">
       <header className="group-head"><h3 id="docker-projects">What the heaviest command needs</h3></header>
       <ul className="rows">{projects.map((row) => <ProjectNeeds key={row.projectId} row={row} />)}</ul>
@@ -101,21 +105,20 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
 }
 
 function ByHand({ steps }: { steps: readonly DockerStep[] }) {
-  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}{step.link ? <> <a className="set-up-link" href={step.link.href} target="_blank" rel="noopener noreferrer">{step.link.label}</a></> : null}
+  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}{step.link ? <> <a className="remedy-link" href={step.link.href} target="_blank" rel="noopener noreferrer">{step.link.label}</a></> : null}
     {step.tools ? <dl>{step.tools.map(({ tool, command, words }) => <div key={tool}><dt>{tool}</dt><dd>{command ? <code className="setup-command">{command}</code> : words}</dd></div>)}</dl> : null}
   </li>)}</ol>;
 }
 
-function Said({ reason }: { reason: DockerReason }) {
-  return <span>{reason.text}{reason.fix ? <> <a className="set-up-link" href={reason.fix.href}>{reason.fix.label}</a></> : null}</span>;
+function Said({ reason, onLimits }: { reason: DockerReason; onLimits: (() => void) | null }) {
+  return <span>{reason.text}{reason.byLimits && onLimits ? <> <button type="button" className="link-button remedy-link" onClick={onLimits}>Change the limit</button></> : null}</span>;
 }
 
 function ProjectNeeds({ row }: { row: DockerProjectRow }) {
   return <li className="need-row">
-    <h4><a href={row.href}>{row.name}</a></h4>
-    <p className="need-size">{row.needs}</p>
+    <h4>{row.name}</h4>
+    <p className={`need-size${row.low ? " low" : ""}`}>{row.needs}</p>
     <p className="need-basis">{row.basis}</p>
-    <p className={`need-limit${row.low ? " low" : ""}`}>{row.limit}</p>
   </li>;
 }
 

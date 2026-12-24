@@ -34,6 +34,12 @@ describe("the menu", () => {
     expect(tabs({ view: "teamAgents" }, null)).toBeUndefined();
   });
 
+  it("shows the passwords for packages only where they can be seen", () => {
+    const html = (packages: boolean) => renderToStaticMarkup(createElement(Shell, { state: STATE, route: { view: "packages" }, projectId: null, account: undefined, packages, canAddProject: false, children: createElement(PageHead, { crumbs: [{ label: "Packages" }] }) }));
+    expect(html(true)).toContain('href="#/packages" aria-current="page"');
+    expect(html(false)).not.toContain("#/packages");
+  });
+
   it("leads from Server to what is wrong there", () => {
     const at = (docker: string | null) => renderToStaticMarkup(createElement(Shell, { state: STATE, route: { view: "overview" }, projectId: null, account: undefined, docker, canAddProject: false, children: null }));
     expect(at(null)).toMatch(/href="#\/github"><svg.*?Server<\/span><\/a>/);
@@ -62,6 +68,7 @@ describe("the menu", () => {
     ["#/team/runtimes", null, ["true", "Agents"]],
     ["#/github", null, ["page", "Server"]],
     ["#/slack", null, ["page", "Server"]],
+    ["#/packages", null, ["page", "Server"]],
     ["#/team/members", null, ["page", "Server"]],
     ["#/add-project", null, null],
   ])("marks where %s belongs", (hash, projectId, row) => {

@@ -6,6 +6,7 @@ import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectionState } from "../state/projection-store.js";
+import type { PackageRegistryPort } from "../state/package-registries.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { DevelopersPort } from "../state/developers.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
@@ -33,6 +34,7 @@ export type ProjectionSource = Readonly<{
   developers?: DevelopersPort | undefined;
   /** Reads and changes run environments; absent when the source cannot. */
   runEnvironment?: RunEnvironmentPort | undefined;
+  registries?: PackageRegistryPort | undefined;
   /** Lists every agent's runs; absent when the source cannot. */
   runs?: RunsPort | undefined;
   /** Reads what the server uses; absent when the source cannot. */

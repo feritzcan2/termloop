@@ -1,64 +1,108 @@
-import type { ContainerRuntimeDto, ContainerRuntimeState, ProjectRunCacheDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
-import { fixtureEnvironmentSetup } from "./fixture-environment-setup.js";
-import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
+import type { ContainerRuntimeDto, ContainerRuntimeState, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
+import type { RunEnvironmentPort, RunEnvironmentResult, RunEnvironmentStatus } from "../../state/run-environment.js";
+
+const ON = ["proj-payments", "proj-checkout", "proj-billing", "proj-infra", "proj-search", "proj-notify"];
 
 export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto {
-  const enabled = projectId === "proj-payments" || projectId === "proj-checkout";
+  const enabled = ON.includes(projectId);
   return {
-    projectId, enabled, image: enabled ? "node:22-bookworm" : "", network: "none", memoryMb: 4_096, cpus: 2,
+    projectId, enabled, image: enabled ? "termloop-env/node:4f1c9a" : "", network: "none", memoryMb: 4_096, cpus: 2,
     commandTimeoutSeconds: 600, totalSeconds: 1_800, setupCommands: enabled ? ["npm ci --offline"] : [],
-    protectedPaths: [".github/**", "**/CLAUDE.md"], fixerAttemptsMax: 2,
-    workspaceStorage: enabled ? "disk" : "memory", diskMb: 20_480,
-    warmUpCommands: enabled ? ["npm ci --cache /cache/npm"] : [], warmUpNetwork: enabled ? "allowList" : "none", warmUpBranch: "", cacheCopy: enabled,
-    allowedHosts: [], warmUpAllowedHosts: enabled ? ["registry.npmjs.org"] : [],
+    protectedPaths: [".github/**", "**/CLAUDE.md"], fixerAttemptsMax: 2, workspaceStorage: enabled ? "disk" : "memory", diskMb: 20_480,
   };
 }
 
 export const FIXTURE_RUNTIME: ContainerRuntimeDto = { program: "docker", state: "available", allowList: { proxyImage: "ubuntu/squid:7.2-26.04_stable", state: "available" } };
 
-export function fixtureCache(projectId: string, now: number): ProjectRunCacheDto {
-  if (projectId !== "proj-payments") return { branches: ["main"] };
-  const at = now - 3 * 3_600_000;
-  return {
-    branches: ["main", "release/2.0"],
-    current: { branch: "main", commit: "3f2a9c41d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0", warmedAtEpochMs: at },
-    lastWarmUp: {
-      branch: "main", commit: "3f2a9c41d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0", startedAtEpochMs: at - 42_000, finishedAtEpochMs: at, outcome: "succeeded",
-      commands: [{ command: "npm ci --cache /cache/npm", outcome: "exited", exitCode: 0, output: "added 412 packages in 38s" }],
-    },
-  };
+type Prepared = Pick<RunEnvironmentStatus, "automation" | "setUp">;
+
+const automation = (state: ProjectEnvironmentAutomationDto["state"], explanation: string, more: Partial<ProjectEnvironmentAutomationDto> = {}): Prepared => ({ automation: { state, explanation, attempts: [], canRetry: state !== "manual" && state !== "off", ...more } });
+
+const NO_AGENT: ProjectEnvironmentAttemptDto = { source: "agent", failure: "agentUnavailable" };
+const READY = automation("ready", "Agents build and test this Project on the server.", { level: "recipe" });
+
+function settingUp(step: ProjectRunEnvironmentSetUpDto["step"], startedAtEpochMs: number, source: ProjectRunEnvironmentSetUpDto["source"] = "recipe", attempts: ProjectEnvironmentAttemptDto[] = []): Prepared {
+  return { ...automation("settingUp", "The server is preparing the environment.", { canRetry: false, attempts }), setUp: { state: "running", step, startedAtEpochMs, tools: [], ...(source ? { source } : {}) } };
 }
 
-function withoutOutput({ output: _output, build, ...setUp }: ProjectRunEnvironmentSetUpDto): ProjectRunEnvironmentSetUpDto {
-  return { ...setUp, ...(build ? { build: { command: build.command, outcome: build.outcome } } : {}) };
+/** How far the server is with each demo Project: every state there is. */
+export function fixturePrepared(projectId: string, now: number): Prepared {
+  switch (projectId) {
+    case "proj-storefront": return automation("queued", "The server prepares the environment as soon as it is this Project's turn.");
+    case "proj-ledger": return settingUp("cache", now - 6 * 60_000);
+    case "proj-mobile": return settingUp("trial", now - 9 * 60_000, "agent", [{ source: "recipe", failure: "notRecognised", detail: "Java 25 (pom.xml)" }]);
+    case "proj-catalog": return automation("waiting", "The server cannot read the repository right now.", { waitingFor: "repository" });
+    case "proj-checkout": return automation("general", "Agents can change code here but not build or test it, because the Project's own build did not work there.", {
+      level: "general",
+      attempts: [{ source: "recipe", step: "trial", failure: "buildFailed", output: "src/ledger.ts(41,7): error TS2322: Type 'string' is not assignable to type 'number'.\nELIFECYCLE Command failed with exit code 2." }, NO_AGENT],
+    });
+    case "proj-infra": return automation("general", "Agents can change code here but not build or test it, because its packages need a password.", {
+      level: "general", waitingFor: "registryPassword", registry: { host: "pkgs.acme.example", kind: "nuget", reason: "missing" },
+      attempts: [{ source: "recipe", step: "cache", failure: "registryPasswordNeeded", detail: "pkgs.acme.example" }, NO_AGENT],
+    });
+    case "proj-orders": return automation("failed", "The server could not prepare an environment, because the tools could not be installed.", {
+      attempts: [
+        { source: "recipe", step: "cache", failure: "cacheFailed", output: "ERR_PNPM_FETCH_404  GET https://registry.npmjs.org/@acme%2Fledger: Not Found - 404" }, NO_AGENT,
+        { source: "general", step: "image", failure: "imageFailed", output: "E: Failed to fetch http://deb.debian.org/debian/pool/main/g/git/git_2.39.5_amd64.deb" },
+      ],
+    });
+    case "proj-notify": return automation("ready", "Agents build and test here with the packages from before. New ones cannot be downloaded.", {
+      level: "recipe", canRetry: false, waitingFor: "registryPassword", registry: { host: "pkgs.dev.azure.com", kind: "nuget", reason: "rejected" },
+    });
+    case "proj-billing": return automation("nothingToBuild", "The repository has only documents, so there is nothing to build or test.", { level: "nothingToBuild" });
+    case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.");
+    case "proj-mailer": return automation("off", "An admin turned the environment off.");
+    default: return READY;
+  }
 }
+
+/** Only an admin is sent what a command printed. */
+function shownTo(admin: boolean, prepared: Prepared): Prepared {
+  if (admin || !prepared.automation) return prepared;
+  return { ...prepared, automation: { ...prepared.automation, attempts: prepared.automation.attempts.map(({ output: _output, ...attempt }) => attempt) } };
+}
+
+const STEPS = ["image", "cache", "trial"] as const;
 
 /** Run environments in memory, on a server whose container engine answers
-    unless `state` says otherwise. */
-export function fixtureRunEnvironment(admin: boolean, setUpStepMs = 5_000, state: ContainerRuntimeState = "available"): RunEnvironmentPort {
+    unless `state` says otherwise. One that is prepared anew, or whose Project
+    was just added, is ready some steps later; so is one whose registry was
+    given its password at `givenAt`. */
+export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: ContainerRuntimeState = "available", givenAt?: (host: string) => number | undefined): RunEnvironmentPort {
   const saved = new Map<string, ProjectRunEnvironmentDto>();
-  const warming = new Map<string, number>();
+  const begun = new Map<string, number>();
   const settle = <T>(value: RunEnvironmentResult<T>) => new Promise<RunEnvironmentResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   const environment = (projectId: string) => saved.get(projectId) ?? fixtureEnvironment(projectId);
-  const setups = fixtureEnvironmentSetup({ admin, stepMs: setUpStepMs, environment, save: (value) => saved.set(value.projectId, value), settle });
+  const refused = { ok: false, message: "This device can only view, so it cannot change settings." } as const;
+  const prepared = (projectId: string): Prepared => {
+    const now = Date.now();
+    if (projectId.startsWith("fixture-added-") && !begun.has(projectId)) begun.set(projectId, now);
+    const known = fixturePrepared(projectId, now);
+    const registry = known.automation?.registry;
+    const since = begun.get(projectId) ?? (registry && givenAt?.(registry.host));
+    if (since === undefined) return known;
+    const step = STEPS[Math.floor((now - since) / stepMs)];
+    if (step) return settingUp(step, since);
+    saved.set(projectId, { ...environment(projectId), enabled: true, image: "termloop-env/node:4f1c9a" });
+    return READY;
+  };
   return {
-    ...setups.port,
     read: (projectId) => {
-      const setUp = setups.of(projectId);
-      const since = warming.get(projectId);
-      const still = since !== undefined && Date.now() - since < 4_000;
-      const cache = { ...fixtureCache(projectId, Date.now()), ...(still ? { warmingSinceEpochMs: since } : {}) };
-      return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, cache, ...(setUp ? { setUp: admin ? setUp : withoutOutput(setUp) } : {}) } });
+      const now = shownTo(admin, prepared(projectId));
+      return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, ...now } });
     },
-    warmCache: (projectId) => {
-      if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot warm the cache." });
-      warming.set(projectId, Date.now());
-      return settle({ ok: true, value: null });
+    retry: (projectId) => {
+      if (!admin) return settle(refused);
+      const { automation: now } = prepared(projectId);
+      if (!now?.canRetry) return settle({ ok: true, value: { accepted: false, refusal: now?.state === "settingUp" ? "alreadyRunning" : "notManaged" } });
+      begun.set(projectId, Date.now());
+      return settle({ ok: true, value: { accepted: true } });
     },
-    save: (_base, next) => {
-      if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot change settings." });
-      saved.set(next.projectId, next);
-      return settle({ ok: true, value: next });
+    saveRules: (projectId, _base, next) => {
+      if (!admin) return settle(refused);
+      const value = { ...environment(projectId), ...next };
+      saved.set(projectId, value);
+      return settle({ ok: true, value });
     },
   };
 }

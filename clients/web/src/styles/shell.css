@@ -22,6 +22,7 @@
 .nav-item[aria-current] .nav-count { color: var(--muted-foreground); }
 .nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-lg); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-added { flex: none; min-width: 1.2857rem; padding: 0 .3571rem; border-radius: var(--radius-full); background: var(--brand); color: var(--brand-foreground); font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: 1.2857rem; text-align: center; font-variant-numeric: tabular-nums; }
 :is(.nav-item, .switch-button, .bottom-bar) .status-dot { background: var(--status-waiting); }
 
 /* ---------- Project switch ---------- */
@@ -83,6 +84,12 @@ main { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: auto;
 main > * { flex: none; }
 .stale-banner, .limited-banner { padding: .5rem var(--page-gutter); background: var(--surface); border-bottom: 1px solid var(--border); }
 .stale-banner { color: var(--warning-text); }
+.trouble-banner { display: flex; align-items: center; justify-content: space-between; gap: .4286rem 1rem; padding: .5rem var(--page-gutter); color: var(--warning-text); background: var(--surface); border-bottom: 1px solid var(--border); }
+.trouble-banner > .button { flex: none; }
+.environment-line { padding: .5rem var(--page-gutter); color: var(--muted-foreground); background: var(--surface); border-bottom: 1px solid var(--border); }
+.environment-line .link-button:has(+ .link-button) { margin-right: .5714rem; }
+.environment-line > div { max-width: 46rem; margin-top: .4286rem; }
+.environment-line > div > * + * { margin-top: .5714rem; }
 .limited-banner { color: var(--muted-foreground); }
 
 /* The bar at the top: where you are on the left, the page's actions right. */
@@ -128,6 +135,7 @@ main > * { flex: none; }
   .bottom-bar a:hover { text-decoration: none; }
   .bottom-bar a[aria-current] { background: var(--surface-selected); color: var(--foreground); }
   .bottom-bar svg { width: 1.2857rem; height: 1.2857rem; }
+  .bottom-bar .nav-added { position: absolute; top: .1429rem; left: calc(50% + .4286rem); }
   .bottom-bar .status-dot { position: absolute; top: .4286rem; left: calc(50% + .7143rem); }
   .page-head { padding-left: var(--page-gutter); }
   .crumbs, .tabs { margin-left: 0; }

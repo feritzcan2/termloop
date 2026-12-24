@@ -15,7 +15,7 @@ export type AgentSetupControls = Readonly<{
 }>;
 
 /** One program on the Runtimes page, with what an admin can do about it. */
-export function ProgramRow(props: { agent: SetupAgent; setup: ProgramSetup; controls: AgentSetupControls }) {
+export function ProgramRow(props: { agent: SetupAgent; setup: ProgramSetup; controls: AgentSetupControls; /** Another row to put it in. */ row?: (parts: Readonly<{ button: ReactNode; progress: ReactNode; working: boolean; failed: boolean }>) => ReactNode }) {
   const { agent, setup, controls } = props;
   const { connected } = controls;
   const ended = useRef(controls.onEnded);
@@ -45,27 +45,23 @@ export function ProgramRow(props: { agent: SetupAgent; setup: ProgramSetup; cont
   const working = state.kind === "starting" || state.kind === "running";
   const again = state.kind === "ended" && state.outcome !== "succeeded" && state.outcome !== "cancelled" && state.action === action;
   const verb = action === "install" ? "Install" : "Sign in";
-  return <CheckRow
-    check={agent.check}
-    fix={action ? null : undefined}
-    action={action && !working && !setup.blocked ? <button
-      type="button" className="button setup-small" disabled={!connected || controls.checking}
-      aria-label={again ? `Try again: ${verb.toLowerCase()} ${agent.label}` : `${verb} ${agent.label}`}
-      onClick={() => { pressed.current = true; void flow.start(action); }}
-    >{again ? "Try again" : verb}</button> : null}
-  >
-    <div ref={box} className="agent-setup" tabIndex={-1} role="group" aria-label={`Setting up ${agent.label}`}>
-      <SetupProgress
-        label={agent.label} state={state} blocked={working ? null : setup.blocked} connected={connected} field={field}
-        onSubmit={(code) => { pressed.current = true; return flow.submit(code); }}
-        onCancel={() => { pressed.current = true; void flow.cancel(); }}
-      />
-    </div>
-  </CheckRow>;
+  const button = action && !working && !setup.blocked ? <button
+    type="button" className={`button ${props.row ? "primary" : "setup-small"}`} disabled={!connected || controls.checking}
+    aria-label={again ? `Try again: ${verb.toLowerCase()} ${agent.label}` : `${verb} ${agent.label}`}
+    onClick={() => { pressed.current = true; void flow.start(action); }}
+  >{again ? "Try again" : verb}</button> : null;
+  const progress = <div ref={box} className="agent-setup" tabIndex={-1} role="group" aria-label={`Setting up ${agent.label}`}>
+    <SetupProgress
+      label={agent.label} state={state} blocked={working ? null : setup.blocked} connected={connected} field={field}
+      onSubmit={(code) => { pressed.current = true; return flow.submit(code); }}
+      onCancel={() => { pressed.current = true; void flow.cancel(); }}
+    />
+  </div>;
+  return props.row ? props.row({ button, progress, working, failed: again }) : <CheckRow check={agent.check} fix={action ? null : undefined} action={button}>{progress}</CheckRow>;
 }
 
 /** What is going on now, in one line. */
-function progress(label: string, state: AgentSetupState): string {
+function progressWords(label: string, state: AgentSetupState): string {
   if (state.kind === "idle") return "";
   if (state.kind === "ended") return state.outcome === "succeeded" || state.outcome === "cancelled" ? state.message : "";
   if (state.kind === "running" && state.sending === "cancel") return "Cancelling…";
@@ -83,7 +79,7 @@ export function SetupProgress(props: { label: string; state: AgentSetupState; bl
   const failed = state.kind === "ended" && (state.outcome === "failed" || state.outcome === "expired") && !props.blocked;
   return <>
     {/* Stays in place, so a screen reader hears each change. */}
-    <p role="status" className="quiet">{props.blocked ?? progress(label, state)}</p>
+    <p role="status" className="quiet">{props.blocked ?? progressWords(label, state)}</p>
     {failed ? <p className="access-error" role="alert">{state.message}</p> : null}
     {running?.operation.acceptsCode && running.sending !== "cancel"
       ? <CodeForm label={label} page={httpsUrl(running.operation.verificationUrl)} busy={running.sending === "code"} problem={running.problem} connected={connected} field={props.field} cancel={cancel} onSubmit={props.onSubmit} />

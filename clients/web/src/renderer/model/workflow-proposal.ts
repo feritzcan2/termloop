@@ -203,7 +203,7 @@ function times(count: number): string {
 }
 
 const PULL_REQUEST_NEEDS: Record<PlaybookPullRequestNeed, string> = {
-  runEnvironment: "a run environment that is turned on",
+  runEnvironment: "a prepared environment",
   githubConnection: "a GitHub App or access token that may write",
 };
 
@@ -238,7 +238,7 @@ export function proposalAttention(proposal: WorkflowProposalDto, playbook: Playb
   return told;
 }
 
-/** What a proposal adds that wants the run environment: "write" where nothing
+/** What a proposal adds that wants a prepared environment: "write" where nothing
     starts without it, "run" where agents would only read. Null when it adds
     neither, so what stood there before is not warned about again. */
 export function environmentUse(content: WorkflowProposalContentDto, playbook: PlaybookDto | null, agents: readonly Pick<TeamAgentDto, "id" | "permission">[], build: ProposedBuild | null): "write" | "run" | null {

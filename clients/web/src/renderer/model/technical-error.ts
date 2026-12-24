@@ -34,12 +34,12 @@ const STUCK_FALLBACKS: ReadonlySet<PlaybookDeterministicFallbackReason> = new Se
 /** What keeps a step's agent from starting. */
 const WAIT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto["reason"]>, string>> = {
   outsideToolNotAllowed: "its agent uses an outside tool that is not allowed on this server",
-  runEnvironmentMissing: "its agent runs commands, and this Project has no run environment turned on",
+  runEnvironmentMissing: "its agent runs commands, and this Project is not ready for that",
   containerRuntimeUnavailable: "the server cannot run containers now",
-  runImageMissing: "the run environment's image is not on the server",
+  runImageMissing: "the Project's tools are not on the server",
   runContainerFailed: "the container for its commands could not be started",
-  runDiskLimit: "its run used more disk than the run environment allows and was stopped; an admin can raise the limit in the Project's settings",
-  runCacheMissing: "the dependency cache is gone from the server's container engine; an admin must warm it again in the Project's settings",
+  runDiskLimit: "its run used more disk than a job may use and was stopped; an admin can raise that on the Docker page",
+  runCacheMissing: "the Project's packages are gone from the server; an admin prepares it again in the Project's settings",
   runNetworkUnavailable: "the server's container engine cannot limit its run to the allowed hosts; it needs Docker 28 or newer",
   runProxyImageMissing: "the proxy image its allowed hosts need is not on the server; an admin must pull it",
   runProxyFailed: "the proxy for its allowed hosts could not be started",
@@ -54,7 +54,7 @@ function noAccessTo(reference: string | null | undefined): string {
 export function technicalErrorOf(progress: PlaybookStepProgressDto | undefined, evaluation: PlaybookEvaluationDto | undefined): TechnicalError | null {
   const told = (message: string, cause = message): TechnicalError => ({ message, cause });
   const reported = progress?.verdict === "passed" ? undefined : progress?.technicalError;
-  const missing = evaluation?.reason === "runEnvironmentMissing" ? { remedy: "runEnvironment" as const } : {};
+  const missing = evaluation?.reason === "runEnvironmentMissing" || evaluation?.reason === "runCacheMissing" ? { remedy: "runEnvironment" as const } : {};
   if (reported) return { ...missing, ...told(cleanText(reported.message, 600) || "no reason was given", reported.needs ? noAccessTo(reported.needs) : cleanLine(reported.message, 600) || "no reason was given") };
   const waits = evaluation?.reason ? WAIT_REASONS[evaluation.reason] : undefined;
   if (waits) return { ...missing, ...told(waits) };

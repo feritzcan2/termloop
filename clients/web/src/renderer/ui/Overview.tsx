@@ -4,16 +4,15 @@ import { ChangeRow } from "./Board.js";
 import { PageHead, StatePanel } from "./parts.js";
 import type { CheckAgain } from "./TryAgain.js";
 
-export function OverviewView(props: { overview: Overview; now: number; canAdd?: boolean; onCheckAgain?: CheckAgain | null }) {
+export function OverviewView(props: { overview: Overview; now: number; /** Somebody else has to set the server up. */ viewer?: boolean; onCheckAgain?: CheckAgain | null }) {
   const { overview, now } = props;
   const crumbs = [{ label: "Overview" }];
   if (overview.projects.length === 0) {
     return <>
       <PageHead crumbs={crumbs} />
-      <div className="page-body"><StatePanel title="No Projects on this server yet">
+      <div className="page-body">{props.viewer ? <StatePanel title="An admin has to finish setting up this server." /> : <StatePanel title="No Projects on this server yet">
         <p>Pull requests of the Projects you add appear here.</p>
-        {props.canAdd ? <a className="button primary" href={routeHref({ view: "addProject" })}>Add project</a> : null}
-      </StatePanel></div>
+      </StatePanel>}</div>
     </>;
   }
   return <div className="overview">

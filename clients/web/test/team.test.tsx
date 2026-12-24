@@ -20,7 +20,6 @@ import { fixtureAgents } from "../src/renderer/transport/fixture/fixture-setup.j
 import { FIXTURE_OUTSIDE_TOOLS } from "../src/renderer/transport/fixture/fixture-team.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
-import { TemplateAgents } from "../src/renderer/ui/AddProject.js";
 import { App, teamAccessFor } from "../src/renderer/ui/App.js";
 import { RuntimesList, TeamView } from "../src/renderer/ui/Team.js";
 import { ToolLists } from "../src/renderer/ui/TeamTools.js";
@@ -276,16 +275,6 @@ describe("the dashboard around it", () => {
     expect(teamAccessFor(source, state)).toMatchObject({ admin: true, connected: true });
     expect(teamAccessFor(source, { ...state, identity: { kind: "reported", identity: VIEWER } }).admin).toBe(false);
     expect(teamAccessFor(source, { ...state, identity: { kind: "unreported" } }).admin).toBe(false);
-  });
-
-  it("shows which agents a new Project's template uses and whether they can run", () => {
-    const agents = SNAPSHOT.teamAgents!.agents;
-    const render = (runtimes: Parameters<typeof TemplateAgents>[0]["runtimes"]) => renderToStaticMarkup(createElement(TemplateAgents, { template: "reviewMergesAndEnvironmentChecks", teamAgents: agents, runtimes }));
-    expect(render(fixtureAgents())).toContain("Environment Verifier");
-    expect(render(fixtureAgents())).not.toContain("is not ready");
-    expect(render(agentChoices([], null))).toContain("Claude is not ready on this server");
-    // The reviewer may run commands; without a run environment it reads.
-    expect(render(fixtureAgents()).match(/It only reads until this Project has a run environment\./g)).toHaveLength(1);
   });
 
   it("never says evaluator on the new pages", () => {

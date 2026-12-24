@@ -6,11 +6,12 @@ import { fixtureAgentSetup, type FixturePrograms } from "./fixture-agent-setup.j
 import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
 import { setDeveloperContact, switchDeveloper } from "./fixture-developers.js";
-import { fixtureGitHubApp } from "./fixture-github.js";
+import { fixtureGitHubApp, type FixtureGitHub } from "./fixture-github.js";
 import { fixtureRequestFlows, fixtureRequestsPort } from "./fixture-requests.js";
 import { fixtureCapacity, fixtureDocker, type FixtureDocker } from "./fixture-docker.js";
 import { fixtureHealthPort, type FixtureHealth } from "./fixture-health.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
+import { fixturePackageRegistries, type FixtureRegistries } from "./fixture-package-registries.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureSlack } from "./fixture-slack.js";
@@ -30,10 +31,12 @@ import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixtu
     - `loading`: never delivers a snapshot.
     - `admin`: the demo data, signed in as a full-scope device that can
       decide by hand, add Projects, change settings, turn developers on and off, and ask the assistant; all apply in memory.
-    - `viewer`: the demo data, signed in as a read-only device. */
-export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer";
+    - `viewer`: the demo data, signed in as a read-only device.
+    - `new`: a server without Projects, for an admin to set up.
+    - `newViewer`: the same for a read-only device. */
+export type FixtureScenario = "demo" | "empty" | "error" | "stale" | "loading" | "admin" | "viewer" | "new" | "newViewer";
 
-const SCENARIOS: readonly FixtureScenario[] = ["empty", "error", "stale", "loading", "admin", "viewer"];
+const SCENARIOS: readonly FixtureScenario[] = ["empty", "error", "stale", "loading", "admin", "viewer", "new", "newViewer"];
 
 export function parseFixtureScenario(value: string | null): FixtureScenario {
   return SCENARIOS.find((scenario) => scenario === value) ?? "demo";
@@ -46,6 +49,8 @@ export type FixtureTransportOptions = Readonly<{
   health?: FixtureHealth;
   docker?: FixtureDocker;
   programs?: FixturePrograms;
+  github?: FixtureGitHub;
+  registries?: FixtureRegistries;
   /** Injected clock and timers so tests run instantly and deterministically. */
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
@@ -62,6 +67,8 @@ export type FixtureTransportOptions = Readonly<{
     `TeamsTransport` seam the daemon transport will implement. */
 export function createFixtureTransport(options: FixtureTransportOptions = {}): TeamsTransport {
   const scenario = options.scenario ?? "demo";
+  const admin = scenario === "admin" || scenario === "new";
+  const viewer = scenario === "viewer" || scenario === "newViewer";
   const now = options.now ?? Date.now;
   const setTimer = options.setTimer ?? ((callback: () => void, delayMs: number) => setTimeout(callback, delayMs));
   const clearTimer = options.clearTimer ?? ((handle: unknown) => clearTimeout(handle as ReturnType<typeof setTimeout>));
@@ -90,9 +97,10 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     current = { ...current, projects: known ? current.projects.map((value) => value.project.id === project.project.id ? project : value) : [...current.projects, project] };
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   };
-  const github = fixtureGitHubApp(scenario === "admin");
-  const agentSetup = fixtureAgentSetup({ admin: scenario === "admin", now, programs: options.programs });
-  const setup = fixtureProjectSetup(putProject, now, github, agentSetup.agents);
+  const registries = fixturePackageRegistries(now, options.registries);
+  const github = fixtureGitHubApp(admin, options.github);
+  const agentSetup = fixtureAgentSetup({ admin: admin, now, programs: options.programs });
+  const setup = fixtureProjectSetup(putProject, now, github, agentSetup.agents, (options.github ?? "connected") === "connected");
   const playbookOf = (projectId: string) => current?.projects.find((value) => value.project.id === projectId)?.playbook ?? null;
   /** The Playbook as saved: the next revision, listed at once. */
   const putPlaybook = (edited: PlaybookDto) => {
@@ -140,7 +148,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   };
 
   const team = fixtureTeam({
-    admin: scenario === "admin",
+    admin: admin,
     now,
     agentSetup,
     checkAgain: (projectId, taskId, milestoneId) => {
@@ -180,11 +188,11 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   });
 
   const flows = fixtureRequestFlows();
-  const work = fixtureAgentWork(scenario === "admin", (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
+  const work = fixtureAgentWork(admin, (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
 
   return {
-    ...(scenario === "admin" ? { decide, setup, settings, developers } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin", undefined, fixtureCapacity(options.docker ?? "ok", now()).runtime), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), docker: fixtureDocker(options.docker ?? "ok", now, options.answerAfterMs), work, slack: fixtureSlack(scenario === "admin", now), requests: fixtureRequestsPort(scenario === "admin", now, flows), workflow: fixtureWorkflow({ flows, admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(admin ? { decide, setup, settings, developers, registries } : {}),
+    ...(admin || viewer ? { team, github, runEnvironment: fixtureRunEnvironment(admin, undefined, fixtureCapacity(options.docker ?? "ok", now()).runtime, registries.givenAt), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), docker: fixtureDocker(options.docker ?? "ok", now, options.answerAfterMs), work, slack: fixtureSlack(admin, now), requests: fixtureRequestsPort(admin, now, flows), workflow: fixtureWorkflow({ flows, admin: admin, actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);
@@ -207,11 +215,13 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
           later(latencyMs * 2, () => listener({ kind: "unavailable", message: "Lost the connection to the server.", retrying: true }));
           break;
         case "admin":
-        case "viewer": {
-          const device = scenario === "admin" ? FIXTURE_ADMIN : VIEWER;
+        case "viewer":
+        case "new":
+        case "newViewer": {
+          const device = admin ? FIXTURE_ADMIN : VIEWER;
           later(latencyMs, () => {
-            listener({ kind: "identity", identity: { kind: "reported", identity: { origin: "device", scope: scenario === "admin" ? "full" : "readOnly", device: { deviceId: device.deviceId, deviceName: device.deviceName } } } });
-            current = demoSnapshot(now());
+            listener({ kind: "identity", identity: { kind: "reported", identity: { origin: "device", scope: admin ? "full" : "readOnly", device: { deviceId: device.deviceId, deviceName: device.deviceName } } } });
+            current = scenario === "admin" || scenario === "viewer" ? demoSnapshot(now()) : emptySnapshot(now());
             listener({ kind: "snapshot", snapshot: current });
           });
           break;

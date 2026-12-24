@@ -12,7 +12,7 @@ import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from 
 import { routeHref } from "../state/route.js";
 import { StatusIcon } from "./icons.js";
 import type { Loaded } from "./parts.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { StepActions } from "./StepActions.js";
 import { StepChanges } from "./StepChanges.js";
 import { TryAgain, type ActAgain } from "./TryAgain.js";
@@ -72,7 +72,7 @@ export function StepPanel(props: Readonly<{
   const [trying, setTrying] = useState(false);
   return <div className="step-panel">
     <p className="step-byline">{stepByline(step, agents, props.path)}</p>
-    {props.readingOnly ? <p className="step-note"><StatusIcon tone="error" /><span>Cannot run tests here<SetUpEnvironment projectId={props.projectId} /></span></p> : null}
+    {props.readingOnly ? <p className="step-note"><StatusIcon tone="error" /><span>Cannot run tests here<WaitRemedyLink projectId={props.projectId} /></span></p> : null}
     {props.followed && !listed ? <section className="step-followed">
       <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>{props.followed.answer.parts.length ? `: ${props.followed.answer.parts.map((part) => part.text).join(", ")}` : null}</h4>
       {props.followed.answer.reason ? <p className="quiet">{props.followed.answer.reason}</p> : null}
