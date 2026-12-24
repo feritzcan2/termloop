@@ -18,6 +18,7 @@ mod private_snapshot;
 mod process;
 mod process_directory;
 mod process_tree;
+mod resource_usage;
 mod runtime;
 mod secure_credentials;
 mod shared_entries;
@@ -105,6 +106,10 @@ pub use process::{
 };
 pub use process_directory::process_working_directory;
 pub use process_tree::{ProcessTreeGuard, SignalDelivery, attach_process_tree_guard};
+pub use resource_usage::{
+    RunningProcess, available_memory_bytes, boot_identity, directory_disk_usage, free_disk_bytes,
+    own_open_file_count, process_environment_value, process_memory_bytes, running_processes,
+};
 pub use runtime::{
     MonotonicDeadline, current_epoch_ms, default_shell, generate_capability_token,
     generate_opaque_id, generate_opaque_runtime_token, generate_runtime_epoch, generate_uuid_v4,

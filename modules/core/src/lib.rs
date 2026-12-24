@@ -12,6 +12,7 @@ mod outside_tools;
 pub mod project;
 mod project_run_environment;
 mod run_configuration;
+mod server_health;
 mod settings_improvement;
 mod skills;
 mod source_control;
@@ -84,8 +85,10 @@ pub use runtime::playbook_fixer::{
     ChangeSubmissionRefusal, FixerPreparation, PreparedFixer, PushedChange, SubmissionFailure,
     sweep_fixer_commits,
 };
+pub use runtime::server_activity::ServerActivity;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::workflow_assistant::WorkflowAssistantEffects;
+pub use server_health::{ServerHealth, ServerHealthSpan};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,

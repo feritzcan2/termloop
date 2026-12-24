@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AgentWorkPort } from "../state/agent-work.js";
+import type { HealthPort } from "../state/health.js";
 import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
 import type { GitHubAppPort } from "../state/github-app.js";
@@ -31,6 +32,8 @@ export type ProjectionSource = Readonly<{
   runEnvironment?: RunEnvironmentPort | undefined;
   /** Lists every agent's runs; absent when the source cannot. */
   runs?: RunsPort | undefined;
+  /** Reads what the server uses; absent when the source cannot. */
+  health?: HealthPort | undefined;
   /** Asks agents for work; absent when the source cannot. */
   work?: AgentWorkPort | undefined;
   /** Reads and edits for the agent, member and runtime pages; absent when the source cannot. */

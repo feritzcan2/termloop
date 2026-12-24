@@ -19,6 +19,7 @@ pub mod cache;
 pub(crate) mod changed_files;
 mod disk;
 pub mod proxy;
+pub(crate) mod remaining;
 mod removal;
 
 use super::run_commands::{
@@ -55,7 +56,7 @@ const KILL_TIMEOUT: Duration = Duration::from_secs(15);
 const ANSWER_MAX_BYTES: usize = 64 * 1_024;
 
 const NAME_PREFIX: &str = "termloop-run-";
-const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
+pub(crate) const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 
 /// Copies the commit. `.git` only points at a folder on the server. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
