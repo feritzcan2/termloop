@@ -49,8 +49,16 @@ const choices = () => [...host.querySelectorAll<HTMLAnchorElement>(".switch-menu
 const choice = (name: string) => choices().find((link) => link.querySelector(".nav-label")!.textContent === name)!;
 const rows = () => [...host.querySelectorAll(".side-nav .nav-label")].map((row) => row.textContent);
 const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
-const click = (target: HTMLElement) => act(async () => { target.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
-const go = (hash: string) => act(async () => { window.location.hash = hash; await new Promise((resolve) => setTimeout(resolve, 20)); });
+/** Does it and, when it changed the address, waits until the page was told. */
+const settled = (change: () => void) => act(async () => {
+  const before = window.location.href;
+  const told = new Promise<void>((resolve) => window.addEventListener("hashchange", () => resolve(), { once: true }));
+  change();
+  if (window.location.href !== before) await told;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+const click = (target: HTMLElement) => settled(() => target.click());
+const go = (hash: string) => settled(() => { window.location.hash = hash; });
 const choose = async (name: string) => { await click(button()); await click(choice(name)); };
 
 beforeEach(() => {
