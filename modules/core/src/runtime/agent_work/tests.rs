@@ -225,6 +225,7 @@ fn a_request_runs_from_the_base_branch_and_ends_as_a_pull_request() {
     assert!(plan.headless);
     assert_eq!(plan.permission, "plan");
     let prompt = plan.launch.delivered_prompt().unwrap();
+    assert!(prompt.contains(crate::runtime::playbook_evaluation::workspace::tests::FAKE_RULES));
     assert!(prompt.contains(r#""instructions":"Add it.\nTest it.""#));
     assert!(prompt.contains("Prefer small diffs."));
     let arguments = plan.launch.args().join(" ");

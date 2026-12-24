@@ -60,6 +60,7 @@ pub struct AgentWorkContext {
     pub checkout_commit: String,
     pub team_agent: PlaybookEvaluatorTeamAgent,
     pub run_environment: PlaybookEvaluatorRunEnvironment,
+    pub repository_rules: RepositoryRules,
     /// As for an evaluator: whether the server's own `gh` login may be used.
     pub github_cli: bool,
     /// Project configuration.
@@ -184,6 +185,7 @@ pub fn agent_work_headless(
             team_agent: &context.team_agent,
             job: None,
             sections,
+            repository_rules: &context.repository_rules,
             command_timeout_seconds: context.run_environment.command_timeout_seconds,
             label: "Agent work",
         },

@@ -163,6 +163,7 @@ pub fn playbook_fixer_headless(
             team_agent,
             job: context.job.as_ref(),
             sections: Vec::new(),
+            repository_rules: &context.task.repository_rules,
             command_timeout_seconds: environment.command_timeout_seconds,
             label: "Task Playbook fix",
         },
@@ -190,8 +191,9 @@ pub(super) struct ChangePrompt<'a> {
     pub(super) review_feedback: Option<&'a PlaybookReviewFeedback>,
     pub(super) team_agent: &'a PlaybookEvaluatorTeamAgent,
     pub(super) job: Option<&'a termloop_domain::PlaybookStepFixerJob>,
-    /// What only this launch says, after everything else, in this order.
+    /// What only this launch says, in this order; only the rules follow it.
     pub(super) sections: Vec<(&'static PromptTemplate, Vec<(&'static str, String)>)>,
+    pub(super) repository_rules: &'a RepositoryRules,
     pub(super) command_timeout_seconds: u32,
     pub(super) label: &'static str,
 }
@@ -268,6 +270,16 @@ pub(super) fn unattended_change_launch(
             .collect::<Vec<_>>();
         delivered.push_str("\n\n");
         delivered.push_str(bind_ordered(template.body(), &borrowed)?.trim());
+        bindings.extend(
+            values
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value)),
+        );
+        source.push_str(&format!(" + resources/prompts/{}.md", template.id));
+    }
+    if let Some((template, values)) =
+        repository_rules::append_repository_rules(prompt.repository_rules, &mut delivered)?
+    {
         bindings.extend(
             values
                 .into_iter()

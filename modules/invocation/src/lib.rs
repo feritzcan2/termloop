@@ -51,6 +51,7 @@ pub use workflow_assistant::{
 };
 mod project_workflow;
 mod pull_request;
+mod repository_rules;
 mod review_feedback;
 mod run_environment;
 mod team_agent;
@@ -68,6 +69,10 @@ pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
 pub use pull_request::{PLAYBOOK_PULL_REQUEST_DESCRIPTION_MAX_BYTES, PlaybookPullRequest};
+pub use repository_rules::{
+    REPOSITORY_RULES_FILE_MAX_BYTES, REPOSITORY_RULES_PROMPT_MAX_BYTES,
+    REPOSITORY_RULES_TOTAL_MAX_BYTES, RepositoryRuleFile, RepositoryRules,
+};
 pub use review_feedback::{
     PLAYBOOK_REVIEW_FEEDBACK_BLOCK_MAX_BYTES, PLAYBOOK_REVIEW_FEEDBACK_TEXT_MAX_BYTES,
     PlaybookReviewFeedback, PlaybookReviewFeedbackItem, PlaybookReviewFeedbackKind,
@@ -365,6 +370,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
         outside_evidence::PLAYBOOK_EVALUATOR_OUTSIDE_TOOLS_TEMPLATE,
+        repository_rules::REPOSITORY_RULES_TEMPLATE,
+        repository_rules::REPOSITORY_RULES_UNREAD_TEMPLATE,
         review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
         pull_request::PLAYBOOK_PULL_REQUEST_TEMPLATE,
         pull_request::PLAYBOOK_GITHUB_CLI_TEMPLATE,

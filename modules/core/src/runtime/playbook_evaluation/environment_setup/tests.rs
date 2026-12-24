@@ -379,6 +379,7 @@ impl EvaluationWorkspaceProvider for Repository {
             commit: COMMIT.into(),
             base_commit: None,
             compared_base_commit: None,
+            rules_commit: None,
         })
     }
 

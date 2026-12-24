@@ -223,6 +223,8 @@ pub struct PlaybookEvaluatorTaskContext {
     /// turned on. It changes what the run is told, never what it may do. Only
     /// the headless launch carries it, and never together with a container.
     pub reading_only: bool,
+    /// The repository's own rules. Only a headless launch carries them.
+    pub repository_rules: RepositoryRules,
 }
 
 /// The checkout prepared for one unattended evaluation. The commits are
@@ -408,6 +410,8 @@ pub fn playbook_evaluator_headless(
         delivered.push_str("\n\n");
         delivered.push_str(reading_only_template.body().trim());
     }
+    let rules =
+        repository_rules::append_repository_rules(&context.repository_rules, &mut delivered)?;
     let mut resolved = resolve_headless_manifest(
         agent_id,
         cwd,
@@ -449,6 +453,9 @@ pub fn playbook_evaluator_headless(
             reading_only_template.id
         ));
     }
+    if let Some((template, _)) = &rules {
+        source.push_str(&format!(" + resources/prompts/{}.md", template.id));
+    }
     resolved.positional_message(&delivered, source, "Task Playbook evaluation")?;
     resolved.set_bindings(bindings);
     resolved.add_binding("contextTemplateRef", context_template.id);
@@ -477,6 +484,9 @@ pub fn playbook_evaluator_headless(
             "readingOnlyTemplateVersion",
             reading_only_template.version.to_string(),
         );
+    }
+    for (name, value) in rules.into_iter().flat_map(|(_, bindings)| bindings) {
+        resolved.add_binding(name, value);
     }
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())

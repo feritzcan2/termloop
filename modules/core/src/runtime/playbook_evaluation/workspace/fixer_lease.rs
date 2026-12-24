@@ -146,6 +146,7 @@ impl CoreRuntime {
             feedback: None,
             request,
             run: None,
+            gives_rules: false,
         })
     }
 
@@ -207,6 +208,7 @@ impl CoreRuntime {
                 environment,
                 cache,
             }),
+            gives_rules: true,
         })
     }
 

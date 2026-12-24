@@ -373,6 +373,7 @@ impl CoreRuntime {
                 commit,
                 tracked_branches,
                 merged_as: None,
+                target_branch: None,
                 known_bases: Vec::new(),
             },
             volume,

@@ -221,6 +221,7 @@ fn a_blocked_verdict_starts_one_run_with_the_judges_finding() {
     assert!(plan.headless);
     assert_eq!(plan.permission, "plan");
     let prompt = plan.launch.delivered_prompt().unwrap();
+    assert!(prompt.contains(crate::runtime::playbook_evaluation::workspace::tests::FAKE_RULES));
     assert!(prompt.contains(r#""evidence":"Login accepts an empty password""#));
     assert!(prompt.contains("Tests pass") && !prompt.contains("Builds"));
     assert!(prompt.contains("Prefer the smallest diff."));

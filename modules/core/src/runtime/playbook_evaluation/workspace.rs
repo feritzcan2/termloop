@@ -95,6 +95,8 @@ pub struct EvaluationWorkspaceRequest {
     /// The branches the pull request's source tracks: where the change
     /// started from.
     pub tracked_branches: Vec<String>,
+    /// The branch the pull request goes to, when it could be read.
+    pub target_branch: Option<String>,
     /// The commit the pull request itself already merged as, when it has.
     pub merged_as: Option<String>,
     /// Where GitHub says each pull request of a comparison begins, by number:
@@ -112,6 +114,9 @@ pub struct EvaluationWorkspace {
     pub base_commit: Option<String>,
     /// The same for the pull request a comparison compares with.
     pub compared_base_commit: Option<String>,
+    /// Where the repository's own rules are read: a commit of the target
+    /// branch, never one only the pull request has. `None` when unknown.
+    pub rules_commit: Option<String>,
 }
 
 /// A workspace ready for its evaluator, with what CI reported for its commit.
@@ -121,6 +126,7 @@ pub struct PreparedEvaluation {
     pub ci_results: termloop_invocation::PlaybookEvaluatorCiResults,
     /// What the pull request says about itself.
     pub pull_request: termloop_invocation::PlaybookPullRequest,
+    pub repository_rules: termloop_invocation::RepositoryRules,
     /// Whether the agent may use the server's own `gh` login.
     pub github_cli: bool,
     /// What reviewers still ask for. Read only for a watched step.
@@ -232,6 +238,16 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
     /// Blocking: Git, but not the network.
     fn source_size(&self, _project_folder: &std::path::Path, _commit: &str) -> Option<SourceSize> {
         None
+    }
+
+    /// The repository's own rules at the workspace's `rules_commit`. Blocking:
+    /// Git, but not the network. It cannot fail a preparation.
+    fn repository_rules(
+        &self,
+        _project_folder: &std::path::Path,
+        _workspace: &EvaluationWorkspace,
+    ) -> termloop_invocation::RepositoryRules {
+        termloop_invocation::RepositoryRules::Unavailable
     }
 
     /// The run is over and its process gone. Called under the core lock, so
@@ -394,6 +410,8 @@ pub struct EvaluationWorkspacePlan {
     feedback: Option<WatchedFeedbackPlan>,
     request: EvaluationWorkspaceRequest,
     run: Option<RunContainerPlan>,
+    /// Whether its agent is given the repository's own rules.
+    gives_rules: bool,
 }
 
 /// The container a leased run gets.
@@ -425,7 +443,18 @@ impl EvaluationWorkspacePlan {
             },
         );
         self.request.known_bases = facts.bases;
+        if let termloop_invocation::PlaybookPullRequest::Read { base_branch, .. } =
+            &facts.pull_request
+        {
+            self.request.target_branch = Some(base_branch.clone());
+        }
         let workspace = self.provider.prepare(&self.request)?;
+        let repository_rules = if self.gives_rules {
+            self.provider
+                .repository_rules(&self.request.project_folder, &workspace)
+        } else {
+            termloop_invocation::RepositoryRules::None
+        };
         // Before CI: a check that turns red in between may bring the Task back
         // once more, but is never taken as known to a run nobody told.
         let watched_read = self.feedback.as_ref().map(|plan| {
@@ -456,6 +485,7 @@ impl EvaluationWorkspacePlan {
             workspace,
             ci_results,
             pull_request: facts.pull_request,
+            repository_rules,
             github_cli: facts.github_cli,
             watched_read,
             run,
@@ -658,6 +688,7 @@ impl CoreRuntime {
                     .filter(|_| change_comparison::pair_of(&claim.result).is_none()),
                 request,
                 run,
+                gives_rules: true,
             },
         )))
     }
@@ -964,6 +995,7 @@ impl CoreRuntime {
                 })
                 .map(|source| source.tracked_branches.clone())
                 .unwrap_or_default(),
+            target_branch: None,
             merged_as: self
                 .store
                 .task_landings()

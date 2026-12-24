@@ -23,6 +23,7 @@ fn context() -> AgentWorkContext {
             commands_max: 40,
             setup: vec![],
         },
+        repository_rules: RepositoryRules::None,
         github_cli: false,
         protected_paths: vec![".github/**".into()],
         files_max: 100,
@@ -165,4 +166,33 @@ fn an_approved_definition_is_quoted_whole_and_ends_no_block() {
         ..approved
     });
     assert!(launch("claude", "plan", &empty).is_err());
+}
+
+#[test]
+fn the_repositorys_own_rules_come_last_and_the_preview_shows_them() {
+    let rules = RepositoryRules::Read {
+        commit: "c".repeat(40),
+        files: vec![RepositoryRuleFile {
+            paths: vec!["CLAUDE.md".into()],
+            text: "Payments API: amounts are integers.".into(),
+        }],
+        left_out: vec![],
+        more: false,
+    };
+    for agent in ["claude", "codex"] {
+        let plain = launch(agent, "plan", &context()).unwrap();
+        let told = AgentWorkContext {
+            repository_rules: rules.clone(),
+            ..context()
+        };
+        let launch = launch(agent, "plan", &told).unwrap();
+        let prompt = launch.delivered_prompt().unwrap();
+        let added = prompt
+            .strip_prefix(plain.delivered_prompt().unwrap())
+            .unwrap();
+        assert!(added.contains("Payments API: amounts are integers."));
+        assert_eq!(launch.args().last().unwrap(), prompt);
+        let manifest = format!("{:?}", launch.inspectable_manifest());
+        assert!(manifest.contains("builtin.agent.repository-rules.md"));
+    }
 }

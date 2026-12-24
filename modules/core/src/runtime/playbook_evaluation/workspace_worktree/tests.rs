@@ -65,7 +65,7 @@ impl Fixture {
             .join(format!("termloop-evaluation-{}", slot + 1))
     }
 
-    fn request(&self, commit: EvaluationCommit) -> EvaluationWorkspaceRequest {
+    pub(crate) fn request(&self, commit: EvaluationCommit) -> EvaluationWorkspaceRequest {
         EvaluationWorkspaceRequest {
             run_id: "run".into(),
             project_id: "project-1".into(),
@@ -76,6 +76,7 @@ impl Fixture {
             commit,
             tracked_branches: vec!["main".into()],
             merged_as: None,
+            target_branch: None,
             known_bases: Vec::new(),
         }
     }

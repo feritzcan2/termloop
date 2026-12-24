@@ -12,6 +12,9 @@ use termloop_domain::{
     PlaybookDeterministicCheckKind, PlaybookEvaluationOutcome, PlaybookStepProgress,
 };
 
+/// What the fake read as the repository's own rules.
+pub(crate) const FAKE_RULES: &str = "Payments API: amounts are integers.";
+
 /// Hands out the Project folder's sibling directory instead of running Git.
 pub(crate) struct FakeWorkspaces {
     directory: PathBuf,
@@ -39,7 +42,24 @@ impl EvaluationWorkspaceProvider for FakeWorkspaces {
             commit: commit.unwrap_or_else(|| HEAD_A.to_owned()),
             base_commit: None,
             compared_base_commit: None,
+            rules_commit: None,
         })
+    }
+
+    fn repository_rules(
+        &self,
+        _: &std::path::Path,
+        workspace: &EvaluationWorkspace,
+    ) -> termloop_invocation::RepositoryRules {
+        termloop_invocation::RepositoryRules::Read {
+            commit: workspace.commit.clone(),
+            files: vec![termloop_invocation::RepositoryRuleFile {
+                paths: vec!["CLAUDE.md".into()],
+                text: FAKE_RULES.into(),
+            }],
+            left_out: vec![],
+            more: false,
+        }
     }
 
     fn release(&self, run_id: &str) {

@@ -27,6 +27,7 @@ fn context() -> PlaybookFixerContext {
                 outside_tools: vec![],
             }),
             reading_only: false,
+            repository_rules: RepositoryRules::None,
             run_environment: Some(PlaybookEvaluatorRunEnvironment {
                 network: termloop_domain::RunNetwork::None,
                 memory_mb: 2_048,
@@ -239,4 +240,37 @@ fn a_fixer_reads_the_pull_request_from_its_prompt_and_gets_gh_only_with_the_serv
     assert!(offered(&context));
     context.task.github_cli = false;
     assert!(!offered(&context));
+}
+
+#[test]
+fn a_fixer_is_told_the_repositorys_own_rules_after_everything_else() {
+    let mut told = context();
+    told.task.repository_rules = RepositoryRules::Read {
+        commit: "c".repeat(40),
+        files: vec![RepositoryRuleFile {
+            paths: vec!["AGENTS.md".into(), "api/AGENTS.md".into()],
+            text: "Payments API: amounts are integers.".into(),
+        }],
+        left_out: vec!["api/CLAUDE.md".into()],
+        more: false,
+    };
+    let mut unread = context();
+    unread.task.repository_rules = RepositoryRules::Unavailable;
+    for agent in ["claude", "codex"] {
+        let plain = launch(agent, "plan", &context()).unwrap();
+        let plain = plain.delivered_prompt().unwrap();
+        for (context, says) in [
+            (
+                &told,
+                r#"{"files":["AGENTS.md","api/AGENTS.md"],"text":"Payments API: amounts are integers."}"#,
+            ),
+            (&told, r#"- Not shown, or cut: "api/CLAUDE.md". If"#),
+            (&unread, "could not read the repository's own rules"),
+        ] {
+            let launch = launch(agent, "plan", context).unwrap();
+            let prompt = launch.delivered_prompt().unwrap();
+            assert!(prompt.strip_prefix(plain).unwrap().contains(says));
+            assert_eq!(launch.args().last().unwrap(), prompt);
+        }
+    }
 }

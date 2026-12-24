@@ -23,6 +23,7 @@ use termloop_providers::{
 };
 
 use super::environment_setup::files::{self, SourceSize};
+use super::repository_rules;
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure as Failure,
     EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
@@ -124,6 +125,7 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
             commit,
             base,
             compared_base,
+            rules,
         } = source.resolve(request)?;
         place(&runner, &repository, &slot, &commit)?;
         // A Project may be a folder inside its repository.
@@ -149,7 +151,16 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
             commit: commit.as_hex().to_owned(),
             base_commit: base.map(|base| base.as_hex().to_owned()),
             compared_base_commit: compared_base.map(|base| base.as_hex().to_owned()),
+            rules_commit: rules.map(|commit| commit.as_hex().to_owned()),
         })
+    }
+
+    fn repository_rules(
+        &self,
+        project_folder: &Path,
+        workspace: &EvaluationWorkspace,
+    ) -> termloop_invocation::RepositoryRules {
+        repository_rules::read(project_folder, workspace)
     }
 
     fn source_size(&self, project_folder: &Path, commit: &str) -> Option<SourceSize> {
@@ -289,6 +300,19 @@ struct Resolved {
     commit: ObjectId,
     base: Option<ObjectId>,
     compared_base: Option<ObjectId>,
+    /// Where the repository's own rules are read.
+    rules: Option<ObjectId>,
+}
+
+/// What the tracked branches say about where a pull request starts.
+#[derive(Default)]
+struct ChangeStart {
+    base: Option<ObjectId>,
+    /// A commit of the target branch that does not hold the change: its
+    /// newest, or the one the change starts from. Whatever only the pull
+    /// request has must never get here, so what GitHub names as its base does
+    /// not: its author chooses that branch.
+    rules: Option<ObjectId>,
 }
 
 impl CommitSource<'_> {
@@ -336,15 +360,17 @@ impl CommitSource<'_> {
                     .transpose()
                     .map_err(failure)?;
                 let commit = self.available(head.as_deref(), fetch, &target)?;
-                let base = self.pull_request_base(
+                let start = self.pull_request_start(
                     &request.tracked_branches,
+                    request.target_branch.as_deref(),
                     request.merged_as.as_deref(),
                     &commit,
                 );
                 Ok(Resolved {
                     commit,
-                    base,
+                    base: start.base,
                     compared_base: None,
+                    rules: start.rules,
                 })
             }
             // Both changes are held here, so the agent can read each of them
@@ -359,25 +385,30 @@ impl CommitSource<'_> {
                     &self.private_ref("compared")?,
                 )?;
                 let compared_base = self
-                    .pull_request_base(
+                    .pull_request_start(
                         &request.tracked_branches,
+                        None,
                         request.merged_as.as_deref(),
                         &first,
                     )
+                    .base
                     .or_else(|| self.known_base(request, pair.first_number, &first));
                 let commit =
                     self.pull_request_head(pair.second_number, &pair.second_head_oid, &target)?;
-                let base = self
-                    .pull_request_base(
-                        std::slice::from_ref(&pair.target_branch),
-                        second_merged_as.as_deref(),
-                        &commit,
-                    )
+                let start = self.pull_request_start(
+                    std::slice::from_ref(&pair.target_branch),
+                    Some(&pair.target_branch),
+                    second_merged_as.as_deref(),
+                    &commit,
+                );
+                let base = start
+                    .base
                     .or_else(|| self.known_base(request, pair.second_number, &commit));
                 Ok(Resolved {
                     commit,
                     base,
                     compared_base,
+                    rules: start.rules,
                 })
             }
             EvaluationCommit::Landed {
@@ -403,6 +434,7 @@ impl CommitSource<'_> {
                     })
                 });
                 Ok(Resolved {
+                    rules: Some(landed.clone()),
                     commit: landed,
                     base,
                     compared_base: None,
@@ -476,27 +508,28 @@ impl CommitSource<'_> {
     /// Where the pull request's change starts. Best effort, from branches
     /// fetched just now: a stale one would show other people's changes as
     /// part of this one, so after a failed fetch it stays unknown.
-    fn pull_request_base(
+    fn pull_request_start(
         &self,
         tracked_branches: &[String],
+        target_branch: Option<&str>,
         merged_as: Option<&str>,
         head: &ObjectId,
-    ) -> Option<ObjectId> {
+    ) -> ChangeStart {
         let destinations = tracked_branches
             .iter()
             .enumerate()
             .filter_map(|(index, branch)| {
                 let destination = self.private_ref(&format!("branch-{index}")).ok()?;
                 let fetch = PrivateFetch::branch(branch, destination.clone()).ok()?;
-                Some((fetch, destination))
+                Some((fetch, destination, branch.as_str()))
             })
             .collect::<Vec<_>>();
         if destinations.is_empty() {
-            return None;
+            return ChangeStart::default();
         }
         let fetches = destinations
             .iter()
-            .map(|(fetch, _)| fetch.clone())
+            .map(|(fetch, ..)| fetch.clone())
             .collect::<Vec<_>>();
         let fetch = |fetches: &[PrivateFetch]| {
             self.fetch(|runner| {
@@ -509,28 +542,54 @@ impl CommitSource<'_> {
             // One tracked branch does not exist; use the others.
             Err(GitError::RemoteRefMissing) => destinations
                 .into_iter()
-                .filter(|(one, _)| fetch(std::slice::from_ref(one)).is_ok())
+                .filter(|(one, ..)| fetch(std::slice::from_ref(one)).is_ok())
                 .collect(),
-            Err(_) => return None,
+            Err(_) => return ChangeStart::default(),
         };
         // Once merged, the branch holds the change itself; compare with the
         // branch as it was right before.
         let merged = merged_as
             .and_then(|oid| ObjectId::from_hex(oid.as_bytes().to_vec()).ok())
             .and_then(|oid| self.runner.first_parent(self.repository, &oid).ok()?);
+        let tips = fetched
+            .iter()
+            .filter_map(|(_, reference, branch)| {
+                let tip = self.runner.resolve_ref(self.repository, reference).ok()??;
+                Some((*branch, tip))
+            })
+            .collect::<Vec<_>>();
         let branches = match merged {
             Some(before) => vec![before],
-            None => fetched
-                .iter()
-                .filter_map(|(_, reference)| {
-                    self.runner.resolve_ref(self.repository, reference).ok()?
-                })
-                .collect(),
+            None => tips.iter().map(|(_, tip)| tip.clone()).collect(),
         };
-        self.runner
+        let base = self
+            .runner
             .nearest_merge_base(self.repository, head, &branches)
-            .ok()?
-            .filter(|base| base != head)
+            .ok()
+            .flatten()
+            .filter(|base| base != head);
+        let lacks = |commit: &str, contained: &str| {
+            self.runner
+                .commit_contains(self.repository, commit, contained)
+                .is_ok_and(|contains| contains == Some(false))
+        };
+        let rules = match merged_as {
+            // The branch holds the change now. A change that landed as its own
+            // commits also has the one before its last in it.
+            Some(merged_as) => base.clone().filter(|_| lacks(head.as_hex(), merged_as)),
+            None => {
+                let target = match (target_branch, tracked_branches) {
+                    (Some(target), _) => tips.iter().find(|(branch, _)| *branch == target),
+                    (None, [_]) => tips.first(),
+                    (None, _) => None,
+                };
+                target
+                    .map(|(_, tip)| tip.clone())
+                    .filter(|tip| lacks(tip.as_hex(), head.as_hex()))
+                    .or_else(|| base.clone())
+            }
+        };
+        ChangeStart { base, rules }
     }
 
     /// The same from the commit GitHub names for the pull request, for a

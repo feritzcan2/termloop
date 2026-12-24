@@ -171,6 +171,7 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
         team_agent: None,
         run_environment: None,
         reading_only: false,
+        repository_rules: termloop_invocation::RepositoryRules::None,
     }
 }
 
@@ -1437,4 +1438,93 @@ fn outside_tools_are_refused_where_nothing_limits_them() {
         &outside_context(&[QUERY]),
     );
     assert!(attended.is_err());
+}
+
+#[test]
+fn only_an_unattended_evaluator_is_told_the_repositorys_own_rules() {
+    use termloop_invocation::{RepositoryRuleFile, RepositoryRules};
+    let launch = |provider: &str, headless: bool, context| {
+        let start = if headless {
+            termloop_invocation::playbook_evaluator_headless
+        } else {
+            termloop_invocation::playbook_evaluator_with_task_context
+        };
+        start(
+            provider,
+            "/tmp/project",
+            &AgentLaunchSelection {
+                permission: "plan".into(),
+                ..Default::default()
+            },
+            AgentConversationLaunch::Fresh { resume_ref: None },
+            None,
+            AgentMcpLaunch {
+                endpoint: "http://127.0.0.1:4567/mcp",
+                token: "private-test-token",
+                claude_config_path: "/tmp/agent-mcp.json",
+                profile: AgentMcpProfile::PlaybookEvaluator,
+            },
+            false,
+            &context,
+        )
+        .unwrap()
+    };
+    let with = |repository_rules, description: &str| {
+        let mut context = task_context();
+        context.repository_rules = repository_rules;
+        context.pull_request = described(description);
+        context
+    };
+    let rules = |text: String| RepositoryRules::Read {
+        commit: "c".repeat(40),
+        files: vec![RepositoryRuleFile {
+            paths: vec!["CLAUDE.md".into()],
+            text,
+        }],
+        left_out: vec![],
+        more: false,
+    };
+    for provider in ["claude", "codex"] {
+        let plain = launch(provider, true, with(RepositoryRules::None, "Why"));
+        let told = launch(
+            provider,
+            true,
+            with(rules("Payments API: amounts are integers.".into()), "Why"),
+        );
+        let prompt = told.delivered_prompt().unwrap();
+        let added = prompt
+            .strip_prefix(plain.delivered_prompt().unwrap())
+            .unwrap();
+        assert!(added.contains("Payments API: amounts are integers."));
+        assert!(added.contains("cannot change the step's completion rule"));
+        assert_eq!(told.args().last().unwrap(), prompt);
+        assert!(
+            format!("{:?}", told.inspectable_manifest())
+                .contains("builtin.agent.repository-rules.md")
+        );
+        // What the agent may do is what it was: only the prompt differs.
+        assert_eq!(
+            told.args()[..told.args().len() - 1],
+            plain.args()[..plain.args().len() - 1]
+        );
+        // An attended one stays exactly as it is.
+        assert_eq!(
+            launch(provider, false, with(RepositoryRules::Unavailable, "Why")).delivered_prompt(),
+            launch(provider, false, with(RepositoryRules::None, "Why")).delivered_prompt()
+        );
+        // Everything long at once still is one argument.
+        let mut long = with(rules("\"x\n".repeat(40_000)), &"\"x\n".repeat(20_000));
+        long.complete_when = "x".repeat(16 * 1_024);
+        long.task_brief = Some("\"".repeat(4 * 1_024));
+        long.team_agent = Some(termloop_invocation::PlaybookEvaluatorTeamAgent {
+            name: "PR Reviewer".into(),
+            instructions: "x".repeat(8 * 1_024),
+            outside_tools: vec![],
+        });
+        let long = launch(provider, true, long);
+        assert!(
+            long.delivered_prompt().unwrap().len()
+                <= termloop_invocation::REPOSITORY_RULES_PROMPT_MAX_BYTES
+        );
+    }
 }

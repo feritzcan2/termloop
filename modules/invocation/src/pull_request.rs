@@ -48,7 +48,7 @@ pub enum PlaybookPullRequest {
 /// The beginning of `text` without control and invisible characters other
 /// than line breaks, at most `max_bytes` long as JSON text, and whether
 /// anything was cut off.
-fn clean_head(text: &str, max_bytes: usize) -> (String, bool) {
+pub(super) fn clean_head(text: &str, max_bytes: usize) -> (String, bool) {
     let text = text.replace("\r\n", "\n");
     let mut used = 0;
     let mut kept = String::new();

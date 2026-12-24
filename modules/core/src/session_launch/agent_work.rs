@@ -47,6 +47,7 @@ impl CoreRuntime {
                 outside_tools: Vec::new(),
             },
             run_environment: run.container.evaluator_context(&run.setup),
+            repository_rules: prepared.repository_rules.clone(),
             github_cli: prepared.github_cli,
             protected_paths,
             files_max: CHANGE_FILES_MAX,

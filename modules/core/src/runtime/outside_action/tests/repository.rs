@@ -161,6 +161,7 @@ impl EvaluationWorkspaceProvider for Place {
             commit: commit.clone(),
             base_commit: None,
             compared_base_commit: None,
+            rules_commit: None,
         })
     }
 

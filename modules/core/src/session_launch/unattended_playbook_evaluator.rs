@@ -212,6 +212,7 @@ impl CoreRuntime {
             team_agent: None,
             run_environment: None,
             reading_only: false,
+            repository_rules: prepared.repository_rules.clone(),
         })
     }
 }
@@ -402,6 +403,7 @@ mod tests {
                 .any(|pair| pair == ["--sandbox", "read-only"])
         );
         assert!(prompt.contains("You run once, non-interactively"));
+        assert!(prompt.contains(crate::runtime::playbook_evaluation::workspace::tests::FAKE_RULES));
         let record = &runtime.store.playbook_evaluations()[0];
         assert!(record.source_session_id.is_none());
         assert_eq!(record.task_id, "pr-task");

@@ -269,6 +269,7 @@ impl CoreRuntime {
                         },
                         tracked_branches: vec![branch.clone()],
                         merged_as: None,
+                        target_branch: None,
                         known_bases: Vec::new(),
                     }),
                     branch,

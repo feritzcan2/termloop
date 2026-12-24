@@ -33,6 +33,16 @@ pub struct TreeFiles {
     pub truncated: bool,
 }
 
+/// One regular file of a commit, found by its exact path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitFile {
+    /// From the root of the repository.
+    pub path: String,
+    /// Two files with the same one have the same content.
+    pub blob: ObjectId,
+    pub bytes: usize,
+}
+
 struct Entry {
     path: String,
     is_folder: bool,
@@ -108,26 +118,118 @@ impl GitRunner {
         let runner = self
             .clone()
             .with_limits(TREE_FILES_DEADLINE, WHOLE_LISTING_MAX_BYTES);
-        let listed = runner.execute_with_environment(
+        let listed = runner.read_held(
             GitOperation::ReadPreImage,
             folder,
-            ["ls-tree", "-r", "-z", "-l", commit.as_hex()],
-            &[("GIT_NO_LAZY_FETCH", "1")],
-            TREE_FILES_DEADLINE,
+            ["ls-tree", "-r", "-z", "-l", commit.as_hex()].map(OsString::from),
         )?;
-        if !listed.success() {
-            return Err(crate::error::command_failure(
-                GitOperation::ReadPreImage,
-                listed.termination,
-                &listed.stderr,
-            ));
-        }
-        for record in records(&listed.stdout) {
+        for record in records(&listed) {
             if let Some(file) = entry(record)?.filter(|entry| !entry.is_folder) {
                 visit(&file.path, file.size);
             }
         }
         Ok(())
+    }
+
+    /// Which of these exact `paths`, counted from the root of the repository
+    /// that holds `folder`, are regular files of `commit`. A link, a
+    /// submodule, and anything behind one is no such file. Nothing is fetched.
+    pub fn commit_files(
+        &self,
+        folder: &Path,
+        commit: &ObjectId,
+        paths: &[String],
+    ) -> Result<Vec<CommitFile>, GitError> {
+        if paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut arguments = ["ls-tree", "--full-tree", "-z", "-l", commit.as_hex(), "--"]
+            .map(OsString::from)
+            .to_vec();
+        arguments.extend(
+            paths
+                .iter()
+                .map(|path| OsString::from(format!(":(literal){path}"))),
+        );
+        let listed = self.read_held(GitOperation::ReadPreImage, folder, arguments)?;
+        let mut files = Vec::new();
+        for record in records(&listed) {
+            if let Some(file) = entry(record)?.filter(|entry| !entry.is_folder) {
+                files.push(CommitFile {
+                    path: file.path,
+                    blob: file.oid,
+                    bytes: file.size,
+                });
+            }
+        }
+        Ok(files)
+    }
+
+    /// The whole content of such a file; more than the runner's output limit
+    /// is refused. Nothing is fetched.
+    pub fn commit_file_content(
+        &self,
+        folder: &Path,
+        file: &CommitFile,
+    ) -> Result<Vec<u8>, GitError> {
+        self.read_held(
+            GitOperation::ReadPreImage,
+            folder,
+            ["cat-file", "blob", file.blob.as_hex()].map(OsString::from),
+        )
+    }
+
+    /// Every path that differs between two commits, from the root of the
+    /// repository; a renamed file is there under both its names. Nothing is
+    /// fetched.
+    pub fn changed_paths(
+        &self,
+        folder: &Path,
+        before: &ObjectId,
+        after: &ObjectId,
+    ) -> Result<Vec<Vec<u8>>, GitError> {
+        let listed = self.read_held(
+            GitOperation::CommitChanges,
+            folder,
+            [
+                "diff-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                "--no-renames",
+                before.as_hex(),
+                after.as_hex(),
+                "--",
+            ]
+            .map(OsString::from),
+        )?;
+        Ok(records(&listed).map(<[u8]>::to_vec).collect())
+    }
+
+    /// Runs a read that uses only what the repository holds: a partial clone
+    /// that lacks an object fails instead of fetching it.
+    fn read_held(
+        &self,
+        operation: GitOperation,
+        folder: &Path,
+        arguments: impl IntoIterator<Item = OsString>,
+    ) -> Result<Vec<u8>, GitError> {
+        let read = self.execute_with_environment(
+            operation,
+            folder,
+            arguments,
+            &[("GIT_NO_LAZY_FETCH", "1")],
+            TREE_FILES_DEADLINE,
+        )?;
+        if read.success() {
+            Ok(read.stdout)
+        } else {
+            Err(crate::error::command_failure(
+                operation,
+                read.termination,
+                &read.stderr,
+            ))
+        }
     }
 
     /// The entries of the root, or of all `folders`.
@@ -273,6 +375,64 @@ mod tests {
         );
         let few = read(&root, TreeFileLimits { files: 1, ..LIMITS });
         assert!(few.truncated && few.files.len() == 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn exact_files_and_changed_paths_come_from_the_commits_alone() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-exact-{}",
+            termloop_platform::generate_opaque_id()
+        ));
+        std::fs::create_dir_all(root.join("a/[x]")).unwrap();
+        std::fs::create_dir_all(root.join("folder")).unwrap();
+        let runner = GitRunner::discover().unwrap();
+        test_support::initialize_repository(&runner, &root).unwrap();
+        for file in ["rules", "a/rules", "a/[x]/rules", "a/x", "folder/inner"] {
+            std::fs::write(root.join(file), "same").unwrap();
+        }
+        let head = || match runner.inspect_repository(&root).unwrap().head {
+            HeadState::Attached { oid, .. } => oid,
+            _ => panic!("a commit"),
+        };
+        test_support::commit_all(&runner, &root, "one").unwrap();
+        let before = head();
+        std::fs::rename(root.join("a/x"), root.join("a/[x]/y")).unwrap();
+        std::fs::write(root.join("rules"), "changed").unwrap();
+        test_support::commit_all(&runner, &root, "two").unwrap();
+        let after = head();
+        // A folder inside the repository changes nothing about the paths.
+        let inside = root.join("a");
+        let paths = ["rules", "a/rules", "a/[x]/rules", "a/none", "folder"].map(str::to_owned);
+        let files = runner.commit_files(&inside, &before, &paths).unwrap();
+        let mut found = files
+            .iter()
+            .map(|file| (file.path.as_str(), file.bytes))
+            .collect::<Vec<_>>();
+        found.sort_unstable();
+        assert_eq!(found, [("a/[x]/rules", 4), ("a/rules", 4), ("rules", 4)]);
+        assert!(files.iter().all(|file| file.blob == files[0].blob));
+        assert_eq!(
+            runner.commit_file_content(&inside, &files[0]).unwrap(),
+            b"same"
+        );
+        assert!(
+            runner
+                .clone()
+                .with_limits(TREE_FILES_DEADLINE, 3)
+                .commit_file_content(&inside, &files[0])
+                .is_err()
+        );
+        assert!(
+            runner
+                .commit_files(&inside, &before, &[])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            runner.changed_paths(&inside, &before, &after).unwrap(),
+            [&b"a/[x]/y"[..], b"a/x", b"rules"]
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -77,7 +77,7 @@ pub use source_control::{
     SOURCE_CONTROL_COMMIT_DEADLINE, SOURCE_CONTROL_INDEX_DEADLINE, SOURCE_CONTROL_NETWORK_DEADLINE,
     SOURCE_CONTROL_STATUS_DEADLINE, SourceControlStatusObservation, SourceControlUpstream,
 };
-pub use tree_files::{TreeFileLimits, TreeFiles};
+pub use tree_files::{CommitFile, TreeFileLimits, TreeFiles};
 pub use worktree::{GitText, RegisteredPathState, WorktreeCheckout, WorktreeFacts, WorktreeMarker};
 pub use worktree_branches::{
     WORKTREE_BRANCH_REFLOG_ENTRY_LIMIT, WorktreeBranchEvidence, WorktreeBranchObservation,
