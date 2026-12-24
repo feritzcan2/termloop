@@ -105,13 +105,13 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
 }
 
 function ByHand({ steps }: { steps: readonly DockerStep[] }) {
-  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}{step.link ? <> <a className="set-up-link" href={step.link.href} target="_blank" rel="noopener noreferrer">{step.link.label}</a></> : null}
+  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}{step.link ? <> <a className="remedy-link" href={step.link.href} target="_blank" rel="noopener noreferrer">{step.link.label}</a></> : null}
     {step.tools ? <dl>{step.tools.map(({ tool, command, words }) => <div key={tool}><dt>{tool}</dt><dd>{command ? <code className="setup-command">{command}</code> : words}</dd></div>)}</dl> : null}
   </li>)}</ol>;
 }
 
 function Said({ reason, onLimits }: { reason: DockerReason; onLimits: (() => void) | null }) {
-  return <span>{reason.text}{reason.byLimits && onLimits ? <> <button type="button" className="link-button set-up-link" onClick={onLimits}>Change the limit</button></> : null}</span>;
+  return <span>{reason.text}{reason.byLimits && onLimits ? <> <button type="button" className="link-button remedy-link" onClick={onLimits}>Change the limit</button></> : null}</span>;
 }
 
 function ProjectNeeds({ row }: { row: DockerProjectRow }) {

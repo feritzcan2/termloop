@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContainerCapacityDto, ContainerCapacityReasonDto, ContainerEngineChangeDto, ContainerEngineResizeDto, ContainerRunDto, ContainerSizingDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
-import { dockerFinding, dockerProposal, dockerQuestions, dockerRuns, dockerWarning, memoryUse, setUpSizing, sizingBasis } from "../src/renderer/model/docker-model.js";
+import { dockerFinding, dockerProposal, dockerQuestions, dockerRuns, dockerWarning, memoryUse, sizingBasis } from "../src/renderer/model/docker-model.js";
 import { otherContainersLine, resizeEnd, resizeProblem, resizeSteps, resizeTarget } from "../src/renderer/model/docker-resize.js";
 import { dockerWait, waitRemedy } from "../src/renderer/model/wait-remedy.js";
 import { formatMemory } from "../src/renderer/model/health-model.js";
@@ -66,14 +66,6 @@ describe("what is wrong, with the numbers", () => {
     expect(finding("linux")).toMatchObject({ steps: [], advice: "This computer with 8 GB cannot give it more: one heavy command fits at a time. More need a larger computer." });
     expect(finding("ok")).toMatchObject({ steps: [], advice: null });
   });
-});
-
-it("says on the setup what Docker has and what this Project needs", () => {
-  expect(setUpSizing(fixtureSizing())).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB; for four at once give it 16 GB.");
-  expect(setUpSizing(fixtureSizing({ recommendedMb: 9 * GB, runsThatFit: 2, largerComputerNeeded: true }))).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB. Give it 9 GB, the most this computer can spare: two heavy commands fit at once.");
-  expect(setUpSizing(without(fixtureSizing({ engineMemoryMb: 16 * GB }), "recommendedMb"))).toBe("Docker has 16 GB. This Project's heaviest command needs about 3.4 GB, so four heavy commands fit at once.");
-  expect(setUpSizing(without(fixtureSizing({ runsThatFit: 0, largerComputerNeeded: true }), "recommendedMb"))).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB, which does not fit, and this computer cannot give Docker more.");
-  expect(setUpSizing(without(fixtureSizing(), "recommendedMb", "engineMemoryMb", "runsThatFit"))).toBe("This Project's heaviest command needs about 3.4 GB.");
 });
 
 describe("the numbers below it", () => {
@@ -468,19 +460,16 @@ describe("in the dashboard", () => {
     expect(finding().querySelector("h3")!.textContent).toContain("Setting Docker from 8 GB to 16 GB.");
   });
 
-  it("leads to the setup of the Project", async () => {
+  it("leads to the settings of the Project", async () => {
     await open(admin("tooSmall"));
     await ask("set up");
     await answered();
-    await press("Go to the setup");
+    await press("Open the settings");
     expect(window.location.hash).toBe("#/projects/proj-checkout/settings/run-environment");
   });
 
-  it("leads from the setup and from a run that waits to the page", async () => {
-    await open(admin("tooSmall"), "#/projects/proj-catalog/settings/run-environment");
-    await settle(3_000);
-    expect(main().textContent).toContain("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB; for four at once give it 16 GB. See Docker");
-    act(() => { window.location.hash = "#/runs/proj-payments/work/run-29"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  it("leads from a run that waits to the page", async () => {
+    await open(admin("tooSmall"), "#/runs/proj-payments/work/run-29");
     await settle();
     expect(main().textContent).toContain("Docker is being given more memory. It starts after that.");
     expect(main().querySelector('a[href="#/docker"]')!.textContent).toBe("See Docker");

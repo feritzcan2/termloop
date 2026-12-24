@@ -122,16 +122,6 @@ export function dockerFinding(capacity: ContainerCapacityDto, snapshot: TeamsSna
   return { headline: first ?? { text: well, byLimits: false }, others, advice: enlarge ? sizeAdvice(enlarge, current) : null, steps: enlarge ? sizeSteps(enlarge) : [] };
 }
 
-/** The advice on a Project's setup, in one sentence or two. */
-export function setUpSizing(sizing: ContainerSizingDto): string {
-  const { engineMemoryMb: engine, recommendedMb: size, runsThatFit: fit, largerComputerNeeded: larger } = sizing;
-  const needs = `This Project's heaviest command needs about ${formatMemory(sizing.perRunMb)}`;
-  const rest = size !== undefined ? larger ? `. Give it ${formatMemory(size)}, the most this computer can spare${fit ? `: ${fitting(fit)}` : ""}.` : `; ${fit && fit > 1 ? `for ${countWord(fit)} at once ` : ""}give it ${formatMemory(size)}.`
-    : fit === undefined ? "." : fit === 0 ? ", which does not fit, and this computer cannot give Docker more."
-      : larger ? `, so ${fitting(fit)}. This computer cannot give Docker more.` : `, so ${fitting(fit)}.`;
-  return `${engine === undefined ? "" : `Docker has ${formatMemory(engine)}. `}${needs}${rest}`;
-}
-
 export type MemoryUse = Readonly<{ value: string; words: string; chart: HealthChart | null; /** What the engine has, for the key of the chart. */ limit: string | null }>;
 
 /** The memory containers used over time, against what the engine has. */
@@ -195,7 +185,7 @@ function resultOf({ kind, outcome, finishedAtEpochMs }: ContainerRunDto): Readon
   return { label: (kind === "setUp" ? SET_UPS : WARM_UPS)[outcome] ?? "Did not finish", tone: outcome === "succeeded" ? "passed" : outcome === "cancelled" || outcome === "interrupted" || outcome === "configurationChanged" ? "notRecorded" : "blocked" };
 }
 
-const KINDS: Readonly<Record<string, string>> = { cacheWarmUp: "Filling the dependency cache", setUp: "Setting up the run environment" };
+const KINDS: Readonly<Record<string, string>> = { cacheWarmUp: "Filling the dependency cache", setUp: "Preparing the Project" };
 
 /** Whole minutes from the first on. */
 const shortly = (ms: number) => (ms < 60_000 ? formatDuration : formatElapsed)(0, ms);
@@ -245,10 +235,10 @@ export function dockerProposal(proposal: ContainerProposalDto, snapshot: TeamsSn
     title, act: size === undefined ? "Apply" : `Set Docker to ${formatMemory(size)}`, does: stale ? "Docker changed since, so this can no longer be applied." : RESTARTS,
     numbers: size === undefined ? [] : [{ label: "Docker's memory", before: from === undefined ? null : formatMemory(from), after: formatMemory(size) }],
   };
-  const does = stale ? kind === "limits" ? "The limits or Docker changed since, so this can no longer be applied." : "Its run environment changed since, so this can no longer be applied."
-    : kind === "setUp" ? "Opens the Project's settings, where you start it." : kind === "warmCache" ? "Fills the dependency cache again. Nothing starts until you apply it." : "Nothing changes until you apply it.";
+  const does = stale ? kind === "limits" ? "The limits or Docker changed since, so this can no longer be applied." : "Its environment changed since, so this can no longer be applied."
+    : kind === "setUp" ? "Opens the Project's settings, which say how far it is." : kind === "warmCache" ? "Fills the dependency cache again. Nothing starts until you apply it." : "Nothing changes until you apply it.";
   return {
-    title, act: kind === "setUp" ? "Go to the setup" : "Apply", does: `${kind === "limits" ? "For every Project's jobs" : projectName(proposal.projectId, snapshot)}. ${does}`,
+    title, act: kind === "setUp" ? "Open the settings" : "Apply", does: `${kind === "limits" ? "For every Project's jobs" : projectName(proposal.projectId, snapshot)}. ${does}`,
     numbers: LIMITS.flatMap(({ key, label, words }) => limits[key] === undefined ? [] : [{ label, before: before[key] === undefined ? null : words(before[key]), after: words(limits[key]) }]),
   };
 }

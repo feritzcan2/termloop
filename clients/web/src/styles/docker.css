@@ -9,7 +9,7 @@
 .docker-finding > * + * { margin-top: .4286rem; }
 .docker-finding h3 { display: flex; gap: .7143rem; font-size: var(--text-title); font-weight: var(--weight-medium); line-height: 1.4; }
 .docker-finding h3 .status-dot { margin-top: .6857rem; background: var(--status-waiting); }
-.docker-finding h3 .set-up-link { font-size: var(--text-label); }
+.docker-finding h3 .remedy-link { font-size: var(--text-label); }
 .docker-finding > p { color: var(--muted-foreground); }
 .docker-finding > .docker-advice { margin-top: var(--space-3); color: var(--foreground); font-weight: var(--weight-medium); }
 .docker-steps { display: grid; gap: .2857rem; margin-block-end: 0; padding-left: 1.2rem; }

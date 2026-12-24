@@ -7,7 +7,8 @@ import { setUpProject, type ProjectSetupPort } from "../state/project-setup.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { PageHead } from "./parts.js";
-import { RunEnvironmentSection, type RunEnvironmentAccess } from "./RunEnvironment.js";
+import { AgentRulesSection } from "./AgentRules.js";
+import { EnvironmentSection, useRunEnvironment, type RunEnvironmentAccess } from "./EnvironmentState.js";
 import { StepAgentsSection } from "./StepAgents.js";
 
 /** Present only for a session the server reported as full scope. */
@@ -23,11 +24,15 @@ const PUBLICATION_FAILURES: Record<NonNullable<NonNullable<TaskSourcePullRequest
   malformedResponse: "GitHub's answer could not be read",
 };
 
+const NO_ENVIRONMENT: RunEnvironmentAccess = { port: null, admin: false, connected: false };
+
 /** One Project's settings. Everyone sees them; `edit` lets an admin change
     them. */
-export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; /** Present for an admin. */ setup?: ProjectSetupPort | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; /** The section the link here named. */ openAt?: "runEnvironment" | undefined; now: number }) {
-  const [environmentSaves, setEnvironmentSaves] = useState(0);
+export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; /** Present for an admin. */ setup?: ProjectSetupPort | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; /** The section the link here named. */ openAt?: "runEnvironment" | undefined; /** Moves with every change on the server. */ changed?: number; now: number }) {
   const { project } = props.project;
+  const access = props.runEnvironment ?? NO_ENVIRONMENT;
+  const { state: read, again } = useRunEnvironment(project.id, access, props.changed);
+  const environment = read.kind === "ready" ? read.value : null;
   const sources = props.project.pullRequestSources;
   return <>
     <PageHead crumbs={[{ label: "Project settings" }]} />
@@ -41,8 +46,9 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
           : sources.map((source) => <PublishSetting key={source.id} source={source} named={sources.length > 1} edit={props.edit} now={props.now} />)}
         {props.edit ? null : <p className="field-hint">Only an admin can change these settings.</p>}
       </section>
-      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
-      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} opened={props.openAt === "runEnvironment"} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
+      <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} environment={environment} github={props.github} />
+      {access.port ? <EnvironmentSection projectId={project.id} access={access} status={read} opened={props.openAt === "runEnvironment"} onChanged={again} /> : null}
+      {environment ? <AgentRulesSection configuration={environment.configuration} port={access.admin ? access.port : null} ready={access.connected && environment.setUp?.state !== "running"} onSaved={again} /> : null}
     </div>
   </>;
 }

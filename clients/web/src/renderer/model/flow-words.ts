@@ -90,7 +90,7 @@ export function stepStory(steps: Steps, index: number, agents: NamedAgents, atte
   const fixer = fixerOf(step, agents);
   const job = cleanLine(step.fixerJob?.name, 80);
   const onNo = !fixer ? `${ends}.`
-    : attempts === 0 ? `${ends}. ${fixer} would fix it, but fixing is turned off in the run environment.`
+    : attempts === 0 ? `${ends}. ${fixer} would fix it, but fixing is turned off in the Project's settings.`
     : `${fixer} ${job ? `does "${job}"` : "fixes the problem"} and pushes a commit, then the question is asked again. ${attempts === null ? "If that does not help," : `If it is still no after ${attempts} ${attempts === 1 ? "try" : "tries"},`} ${ends}.`;
   return told(`${onNo}${outside(step, "no", agents)}`);
 }

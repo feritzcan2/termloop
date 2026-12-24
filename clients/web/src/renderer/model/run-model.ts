@@ -230,7 +230,7 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({
       criterion: cleanLine(criterion, 300), evidence: cleanText(evidence, 600), ...(CRITERIA[status] ?? { label: cleanLine(status, 40), tone: "notRecorded" as const }),
     })),
-    commands: detail.readingOnly ? "Only read: the Project had no run environment" : commandsLabel(detail.commands),
+    commands: detail.readingOnly ? "Only read: the Project was not ready for tests" : commandsLabel(detail.commands),
     model: cleanLine(run.model, 80),
     provider: run.provider ? providerLabel(run.provider) : "",
     pullRequestUrl: run.pullRequestNumber === undefined ? null : githubPullRequestUrl(repository, run.pullRequestNumber),

@@ -229,8 +229,8 @@ const NO_EVALUATOR_REASONS: ReadonlySet<NonNullable<PlaybookEvaluationDto["reaso
 
 /** A step whose agent may run commands, in a Project that gives it nothing to
     run them in. A fact, not something a person has to do. */
-export const READS_ONLY_HERE = "This agent runs no tests or other commands here, because the Project has no run environment turned on. It answers from what it reads.";
-const ANSWERED_READING_ONLY = "The agent ran no tests or other commands for this answer, because the Project had no run environment turned on. It answered from what it read.";
+export const READS_ONLY_HERE = "This agent runs no tests here, because the Project is not ready for them. It answers from what it reads.";
+const ANSWERED_READING_ONLY = "The agent ran no tests for this answer, because the Project was not ready for them. It answered from what it read.";
 
 /** The server says it about the step as it is now. */
 export function readsOnlyHere(snapshot: TeamsProjectSnapshot, milestone: Pick<PlaybookMilestoneDto, "id" | "deterministicCheck">): boolean {

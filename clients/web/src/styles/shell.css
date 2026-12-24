@@ -86,6 +86,9 @@ main > * { flex: none; }
 .stale-banner { color: var(--warning-text); }
 .trouble-banner { display: flex; align-items: center; justify-content: space-between; gap: .4286rem 1rem; padding: .5rem var(--page-gutter); color: var(--warning-text); background: var(--surface); border-bottom: 1px solid var(--border); }
 .trouble-banner > .button { flex: none; }
+.environment-line { padding: .5rem var(--page-gutter); color: var(--muted-foreground); background: var(--surface); border-bottom: 1px solid var(--border); }
+.environment-line > div { max-width: 46rem; margin-top: .4286rem; }
+.environment-line > div > * + * { margin-top: .5714rem; }
 .limited-banner { color: var(--muted-foreground); }
 
 /* The bar at the top: where you are on the left, the page's actions right. */

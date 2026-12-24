@@ -4,7 +4,7 @@ import { cleanLine } from "../model/untrusted.js";
 import { proposedBuildLabel, type ProposedBuild } from "../model/request-flow.js";
 import { appliedAccess, attentionLabel, proposalAttention, proposalChanges, type environmentUse, type ProposalBase } from "../model/workflow-proposal.js";
 import { MarkWord } from "./FlowParts.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { FactList } from "./WorkflowStep.js";
 
 export type ProposalControls = Readonly<{
@@ -20,7 +20,7 @@ export type ProposalControls = Readonly<{
     may only look. */
 export function ProposalBar(props: Readonly<{
   proposal: WorkflowProposalDto; /** The one it would change. */ playbook: PlaybookDto | null; /** What it does to Build. */ build: ProposedBuild | null; controls: ProposalControls | null;
-  /** What it adds needs the run environment, which is not set up. */
+  /** What it adds needs a prepared environment, which is not there. */
   environment: ReturnType<typeof environmentUse>; projectId: string;
   /** Opens everything it would change. */
   onShow: () => void; shown: boolean; panelId: string;
@@ -36,7 +36,7 @@ export function ProposalBar(props: Readonly<{
       {proposal.movedOn ? <p className="proposal-moved" role="status">The workflow changed since this was proposed, so it cannot be applied.</p> : null}
       {attention.length || build || environment ? <ul className="proposal-attention" aria-label="Look at this before applying">
         {build ? <li><span className="status-dot" />{proposedBuildLabel(build)}</li> : null}
-        {environment ? <li><span className="status-dot" /><span>{environment === "write" ? "It cannot start until the run environment is set up." : "Its agents only read, and run no tests, until the run environment is set up."}<SetUpEnvironment projectId={props.projectId} /></span></li> : null}
+        {environment ? <li><span className="status-dot" /><span>{environment === "write" ? "It cannot start until agents can write code in this Project." : "Its agents only read, and run no tests, until this Project is ready for them."}<WaitRemedyLink projectId={props.projectId} /></span></li> : null}
         {attention.map((value, index) => <li key={index} className={value.kind}><span className="status-dot" />{attentionLabel(environment === "write" && value.needs ? { ...value, needs: value.needs.filter((need) => need !== "runEnvironment") } : value)}</li>)}
       </ul> : null}
       {allowed.length ? <div className="proposal-allows">

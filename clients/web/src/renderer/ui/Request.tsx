@@ -13,7 +13,7 @@ import { Glyph, StatusIcon } from "./icons.js";
 import { Elapsed, PageHead, StatePanel } from "./parts.js";
 import { CancelRequest, DecideDefinition } from "./RequestActions.js";
 import { requestsCrumbs, usePolled, useSlackStatus, type RequestsAccess } from "./Requests.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { waitRemedy } from "../model/wait-remedy.js";
 
 /** One request: the definition an agent wrote of it and the conversation
@@ -87,7 +87,7 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
           {request.detail ? <p className="quiet">{cleanText(request.detail, 2_000)}</p> : null}
           {props.retry}
         </div> : null}
-        {build?.waitReason && ["building", "buildHeld"].includes(requestPart(request) ?? "") ? <p className="quiet">{workWaitLabel(build.waitReason)}<SetUpEnvironment projectId={request.projectId} remedy={waitRemedy(build.waitReason)} /></p> : null}
+        {build?.waitReason && ["building", "buildHeld"].includes(requestPart(request) ?? "") ? <p className="quiet">{workWaitLabel(build.waitReason)}<WaitRemedyLink projectId={request.projectId} remedy={waitRemedy(build.waitReason)} /></p> : null}
         {build?.state === "failed" || build?.state === "cancelled" ? <div className="request-failure">
           {build.failure ? <p>{workFailureLabel(build.failure)}</p> : null}
           {props.retry}

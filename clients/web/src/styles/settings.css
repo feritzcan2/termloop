@@ -12,21 +12,19 @@
 .project-setting + .project-setting { margin-top: 1.1429rem; }
 .settings-page > .detail-section > .state-panel, .settings-page > .state-panel { margin-top: 12vh; }
 
-.settings-page .access-form > label:first-child, .settings-page .access-form .setup-selects label { margin-top: 0; }
-.settings-page .setup-selects input { max-width: 8rem; }
+.settings-page .access-form > label:first-child { margin-top: 0; }
 .settings-page .team-list { gap: 0; }
 .settings-page .team-list li { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1rem; padding: .4286rem 0; }
 .settings-page .team-list li > :first-child { color: var(--muted-foreground); }
 .settings-page details > * + * { margin-top: .4286rem; }
-.settings-page .setup-downloads { margin: .2857rem 0 0; padding-left: 1.2rem; }
-.set-up-link { white-space: nowrap; }
-/* What a setup does, one line each. */
-:is(.settings-page, .docker) .setup-steps { margin-bottom: 0; padding-left: 0; list-style: none; display: grid; gap: .5rem; }
+.remedy-link { white-space: nowrap; }
+/* What setting Docker does, one line each. */
+.docker .setup-steps { margin-bottom: 0; padding-left: 0; list-style: none; display: grid; gap: .5rem; }
 .setup-steps li { display: flex; align-items: flex-start; gap: .5714rem; color: var(--muted-foreground); }
 .setup-steps li > :is(.status-icon, .spinner) { flex: none; width: 1rem; height: 1rem; margin-top: .2143rem; }
 .setup-steps li.now, .setup-steps li.ended { color: inherit; font-weight: 600; }
 .setup-steps li span { margin-left: .5714rem; color: var(--muted-foreground); font-weight: 400; }
-.settings-page .environment-details > summary { width: fit-content; }
+.environment-attempts { list-style: none; margin: 0; padding: 0; display: grid; gap: .2857rem; }
 .settings-page ol.github-steps { margin-bottom: 0; padding-left: 1.2rem; display: grid; gap: .2857rem; }
 
 /* Readiness of the server, one line each. */

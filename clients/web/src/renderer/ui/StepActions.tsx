@@ -3,7 +3,7 @@ import type { ActionGroup, StepAction } from "../model/action-groups.js";
 import { sentWords } from "../model/developer-message.js";
 import { routeHref } from "../state/route.js";
 import { StatusIcon } from "./icons.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { RunAgain, type ActAgain } from "./TryAgain.js";
 
 const FIRST = 5;
@@ -27,7 +27,7 @@ function Actions(props: { actions: readonly StepAction[]; projectId: string; onA
       <StatusIcon tone={run.tone} />
       <div>
         <p className="step-action-what">{run.sentTo ? sentWords(run.sentTo) : run.on}</p>
-        {run.reason ? <p>{run.reason}<SetUpEnvironment projectId={projectId} remedy={run.remedy} /></p> : null}
+        {run.reason ? <p>{run.reason}<WaitRemedyLink projectId={projectId} remedy={run.remedy} /></p> : null}
         {run.message ? <p className="step-change-full">{run.message}</p> : null}
         {run.note ? <p>{run.note}</p> : null}
         <p className="step-change-links">

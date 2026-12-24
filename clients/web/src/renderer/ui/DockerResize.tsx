@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { ContainerEngineChangeDto, ContainerEngineOtherContainersDto, ContainerEngineResizeDto } from "@termloop/contract/current";
 import { RESTARTS } from "../model/docker-model.js";
-import { lastResize, otherContainersLine, resizeProblem, resizeSteps } from "../model/docker-resize.js";
+import { lastResize, otherContainersLine, resizeProblem, resizeSteps, type ResizeStep } from "../model/docker-resize.js";
 import { formatMemory } from "../model/health-model.js";
 import type { DockerPort, ResizeAnswer } from "../state/docker.js";
-import { SetUpSteps } from "./EnvironmentSetup.js";
+import { StatusIcon } from "./icons.js";
 
 type Asked = Readonly<{ port: DockerPort; connected: boolean; now: number; onChanged: () => Promise<void> }>;
 
@@ -62,10 +62,20 @@ export function ResizeProgress(props: Asked & { change: ContainerEngineChangeDto
   return <>
     <h3 id="docker-finding" role="status">Setting Docker from {formatMemory(change.fromMb)} to {formatMemory(change.toMb)}.</h3>
     <p>No new run starts until this is done. You can leave this page.</p>
-    <SetUpSteps steps={resizeSteps(change, props.now)} />
+    <ResizeSteps steps={resizeSteps(change, props.now)} />
     {change.canCancel ? <div className="access-actions"><button type="button" className="button" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={() => ask(() => port.resizeCancel(change.id))}>Call off</button></div> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
   </>;
+}
+
+const STEP_TONES = { done: "passed", ended: "blocked", next: "pending" } as const;
+const STANDINGS: Record<ResizeStep["standing"], string> = { done: "done", now: "working", ended: "stopped here", next: "" };
+
+function ResizeSteps(props: { steps: readonly ResizeStep[] }) {
+  return <ol className="setup-steps">{props.steps.map(({ label, standing }) => <li key={label} className={standing} aria-current={standing === "now" ? "step" : undefined}>
+    {standing === "now" ? <i className="spinner" aria-hidden="true" /> : <StatusIcon tone={STEP_TONES[standing]} />}
+    <div>{label}{STANDINGS[standing] ? <span>{STANDINGS[standing]}</span> : null}</div>
+  </li>)}</ol>;
 }
 
 /** Containers of others stop with Docker, so the admin agrees to exactly

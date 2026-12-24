@@ -124,7 +124,7 @@ export function fixtureRequests(now: number): readonly Request[] {
   }).sort((left, right) => right.updatedAtEpochMs - left.updatedAtEpochMs);
 }
 
-/** An approved request of a Project whose run environment is not set up. */
+/** An approved request of a Project that is not prepared yet. */
 export function fixtureHeldRequest(now: number): Request {
   const like = fixtureRequests(now).find((request) => request.id === "req-holidays")!;
   const title = "Find products by their supplier's number";

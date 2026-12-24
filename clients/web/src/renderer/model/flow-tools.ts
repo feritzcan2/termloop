@@ -39,7 +39,7 @@ export function serviceTools(names: readonly string[], whole: readonly string[] 
   return [...[...services].map(([service, tools]) => ({ mark: serviceMark(service), name: service || tools[0]!, detail: `${service ? `${service}: ` : ""}${tools.join(", ")}` })), ...whole.map((service) => ({ mark: serviceMark(service), name: serviceName(service), detail: `Everything in ${serviceName(service)}` }))];
 }
 
-const COMMANDS: FlowTool = { mark: "commands", name: "Commands", detail: "Runs commands in the Project's run environment" };
+const COMMANDS: FlowTool = { mark: "commands", name: "Commands", detail: "Builds and tests the Project" };
 
 type Known = Partial<Pick<TeamAgentDto, "permission" | "outsideTools" | "outsideServices">> | undefined;
 

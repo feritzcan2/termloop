@@ -1,6 +1,5 @@
-import type { ContainerAssistantDto, ContainerAssistantRefusal, ContainerCapacityDto, ContainerEngineGetResult, ContainerEngineLimitsDto, ContainerEngineOtherContainersDto, ContainerEngineResizeDto, ContainerEngineResizeRefusal, SharedRunLimitsDto } from "@termloop/contract/current";
+import type { ContainerAssistantDto, ContainerAssistantRefusal, ContainerCapacityDto, ContainerEngineGetResult, ContainerEngineLimitsDto, ContainerEngineOtherContainersDto, ContainerEngineResizeDto, ContainerEngineResizeRefusal, ProjectRunCacheWarmRefusal, SharedRunLimitsDto } from "@termloop/contract/current";
 import type { HealthSpan } from "./health.js";
-import { warmRefusal } from "./run-environment.js";
 
 export type DockerResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
@@ -50,6 +49,22 @@ const RESIZE_REFUSALS: Record<ContainerEngineResizeRefusal, string> = {
 /** Null for a reason this client does not know. */
 export function resizeRefusal(refusal: string | undefined): string | null {
   return refusal !== undefined && Object.hasOwn(RESIZE_REFUSALS, refusal) ? RESIZE_REFUSALS[refusal as ContainerEngineResizeRefusal] : null;
+}
+
+/** Why a Project's packages are not fetched again. */
+const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
+  runEnvironmentMissing: "The Project is not prepared yet.",
+  noWarmUpCommands: "The Project has no packages that are fetched ahead.",
+  branchNotTracked: "The Project does not follow the branch they would be fetched for.",
+  alreadyWarming: "They are being fetched already.",
+  evaluationCapacity: "Every place for a run is taken on the server. Try again when one has ended.",
+  engineMemory: "Docker has no memory free for it now. Try again when a command has ended.",
+  engineRestarting: "Docker is being given more memory now. Try again after that.",
+  containerRuntimeUnavailable: "This server cannot run containers now.",
+};
+
+function warmRefusal(reason: string | undefined): string | null {
+  return reason !== undefined && Object.hasOwn(WARM_REFUSALS, reason) ? WARM_REFUSALS[reason as ProjectRunCacheWarmRefusal] : null;
 }
 
 /** `detail` is cleaned. */

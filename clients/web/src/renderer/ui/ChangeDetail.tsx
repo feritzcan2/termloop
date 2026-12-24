@@ -16,7 +16,7 @@ import { developersHref } from "./Developers.js";
 import { needsYou } from "../model/line-changes.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { TerminalsSection } from "./TerminalPanel.js";
 import { RunAgain, TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
 import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
@@ -245,7 +245,7 @@ function StepItem(props: { projectId: string; step: StepView; index: number; sto
         {step.isCurrent ? <span className={`current-tag${props.off ? " off" : ""}`}>{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       {step.error ? <div className="step-error">
-        <p><strong>Technical error:</strong> {step.error.message}<SetUpEnvironment projectId={props.projectId} remedy={step.error.remedy ?? null} /></p>
+        <p><strong>Technical error:</strong> {step.error.message}<WaitRemedyLink projectId={props.projectId} remedy={step.error.remedy ?? null} /></p>
         {props.onTry ? <TryAgain act={props.onTry} /> : null}
       </div> : null}
       <dl className="path-facts">
@@ -264,8 +264,8 @@ function StepItem(props: { projectId: string; step: StepView; index: number; sto
       {step.decidedBy && step.state !== "notReached"
         ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
         : null}
-      {step.dockerWait ? <p className="field-hint" role="status">{step.dockerWait}<SetUpEnvironment projectId={props.projectId} remedy="docker" /></p> : null}
-      {step.readingOnly ? <p className="field-hint">{step.readingOnly}<SetUpEnvironment projectId={props.projectId} remedy={step.readingOnly === READS_ONLY_HERE ? "runEnvironment" : null} /></p> : null}
+      {step.dockerWait ? <p className="field-hint" role="status">{step.dockerWait}<WaitRemedyLink projectId={props.projectId} remedy="docker" /></p> : null}
+      {step.readingOnly ? <p className="field-hint">{step.readingOnly}<WaitRemedyLink projectId={props.projectId} remedy={step.readingOnly === READS_ONLY_HERE ? "runEnvironment" : null} /></p> : null}
       {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
       {step.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div> : null}
       {step.fixer ? <StepFixer projectId={props.projectId} fixer={step.fixer} now={now} /> : null}
@@ -302,7 +302,7 @@ function StepActionRuns(props: { projectId: string; runs: readonly ActionRunView
         <p>{run.sentTo ? sentWords(run.sentTo) : run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
         {run.note ? <p className="team-run-evidence quiet">{run.note}</p> : null}
-        {run.reason ? <p className="team-run-evidence">{run.reason}<SetUpEnvironment projectId={props.projectId} remedy={run.remedy} /></p> : null}
+        {run.reason ? <p className="team-run-evidence">{run.reason}<WaitRemedyLink projectId={props.projectId} remedy={run.remedy} /></p> : null}
         <RunAgain run={run} onActAgain={props.onActAgain} />
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />
@@ -319,7 +319,7 @@ function StepFixer(props: { projectId: string; fixer: StepFixerView; now: number
   if (fixer.fix && !listed.length && !fixer.waiting) return null;
   return <div className="step-fixer">
     <p className="field-hint">{fixer.agentName ? <><strong>{fixer.agentName}</strong> may change the pull request when this step is blocked.</> : listed.length ? "Fixes tried at this step" : "An agent may change the pull request when this step is blocked."}</p>
-    {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}<SetUpEnvironment projectId={props.projectId} remedy={fixer.remedy} /></p> : null}
+    {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}<WaitRemedyLink projectId={props.projectId} remedy={fixer.remedy} /></p> : null}
     {listed.length ? <ul className="team-runs" aria-label="Fixer runs">
       {listed.map((run) => <li key={run.key}>
         <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>

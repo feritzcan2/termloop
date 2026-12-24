@@ -2,7 +2,6 @@ import type { ContainerEngineChangeDto, ContainerEngineChangeFailure, ContainerE
 import type { StatusTone } from "../ui/icons.js";
 import { actorLabel } from "./change-model.js";
 import { formatAgo, formatDuration, formatUntil } from "./duration.js";
-import type { SetUpStep } from "./environment-setup.js";
 import { formatMemory } from "./health-model.js";
 import { cleanLine } from "./untrusted.js";
 
@@ -24,13 +23,15 @@ export function resizeProblem(resize: ContainerEngineResizeDto | undefined): str
   }
 }
 
+export type ResizeStep = Readonly<{ label: string; standing: "done" | "now" | "ended" | "next" }>;
+
 const ORDER: readonly ContainerEngineChangeStep[] = ["waitingForRuns", "stopping", "starting", "checking"];
 
 /** The steps of a change under way. */
-export function resizeSteps({ step, runsLeft, waitsUntilEpochMs, fromMb }: ContainerEngineChangeDto, now: number): readonly SetUpStep[] {
+export function resizeSteps({ step, runsLeft, waitsUntilEpochMs, fromMb }: ContainerEngineChangeDto, now: number): readonly ResizeStep[] {
   const back = step === "takingBack";
   const at = step ? ORDER.indexOf(step) : -1;
-  const standing = (first: number, last = first): SetUpStep["standing"] => at > last ? "done" : at >= first ? "now" : "next";
+  const standing = (first: number, last = first): ResizeStep["standing"] => at > last ? "done" : at >= first ? "now" : "next";
   const wait = !runsLeft || step !== "waitingForRuns" ? "Let running work finish" : `Let ${runsLeft} ${runsLeft === 1 ? "run" : "runs"} finish${waitsUntilEpochMs === undefined ? "" : `, given up ${formatUntil(waitsUntilEpochMs, now)}`}`;
   if (back) return [{ label: wait, standing: "done" }, { label: "Restart Docker", standing: "ended" }, { label: `Put ${formatMemory(fromMb)} back and start Docker again`, standing: "now" }];
   return [{ label: wait, standing: standing(0) }, { label: "Restart Docker", standing: standing(1, 2) }, { label: "Check what it has", standing: standing(3) }];

@@ -25,11 +25,11 @@ import type { PendingGitHubReturn } from "../state/github-app.js";
 import { GitHubAppView, type GitHubAppAccess } from "./GitHubApp.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js";
-import type { RunEnvironmentAccess } from "./RunEnvironment.js";
+import { EnvironmentLine, type RunEnvironmentAccess } from "./EnvironmentState.js";
 import { RequestPage } from "./Request.js";
 import { RequestsView, type RequestsAccess } from "./Requests.js";
 import { RunPage } from "./Run.js";
-import { MaySetUpEnvironment } from "./SetUpEnvironment.js";
+import { MaySeeDocker } from "./WaitRemedyLink.js";
 import { RunsView, type RunsAccess } from "./Runs.js";
 import { ServerTroubles } from "./ServerTroubles.js";
 import { SetUpView } from "./SetUp.js";
@@ -84,6 +84,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   const [capacity, onCapacity] = useDockerCapacity({ ...team, port: props.source.docker ?? null }, state.snapshot?.observedAtEpochMs);
   const setup = setupFor(props.source, state);
   const docker: DockerAccess = { ...team, port: props.source.docker ?? null, onCapacity };
+  const environment: RunEnvironmentAccess = { ...team, port: props.source.runEnvironment ?? null };
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
     <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity ? dockerWarning(capacity) : undefined} canAddProject={setup !== null}><div className="page">
@@ -91,9 +92,11 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
       {setup && state.snapshot?.projects.length ? <ServerTroubles snapshot={state.snapshot} setup={setup} connected={team.connected} route={route} runtime={capacity?.runtime} /> : null}
+      {(route.view === "board" || route.view === "workflow") && environment.port && state.snapshot?.projects.some(({ project }) => project.id === route.projectId)
+        ? <EnvironmentLine key={route.projectId} projectId={route.projectId} access={environment} changed={state.snapshot.observedAtEpochMs} dockerTold={setup !== null && dockerDown(capacity?.runtime) !== null} /> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <MaySetUpEnvironment value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setup} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} docker={docker} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySetUpEnvironment>
+        <MaySeeDocker value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setup} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={environment} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} docker={docker} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySeeDocker>
       </main>
     </div></Shell>
   </>;
@@ -237,7 +240,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} onCheckAgain={checkAgain} />;
-  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} setup={props.setup} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView key={project.project.id} changed={snapshot.observedAtEpochMs} project={project} edit={props.settings} setup={props.setup} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;
