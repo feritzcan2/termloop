@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:b6bcd9171c4dd037a1157dadab6554f1a2f5992484d69dccb713c18fb29edbd4";
+    "sha256:6bdd03b247ab7f289b901e1d113c3afd622e5b0c10a694d1a62f9ba35caace9b";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -478,6 +478,13 @@ pub const METHODS: &[&str] = &[
     "githubToken.choiceCancel",
     "githubToken.check",
     "githubToken.remove",
+    "slack.status",
+    "slack.connect",
+    "slack.disconnect",
+    "slack.channels",
+    "slack.people",
+    "slack.linkPut",
+    "slack.linkRemove",
     "integration.statusList",
     "integration.azureDevOpsTokenSet",
     "gitHost.pullRequestDiff",
@@ -584,6 +591,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "playbookJob.list",
     "workflowAssistant.get",
     "githubApp.status",
+    "slack.status",
 ];
 pub const COMPANION_METHODS: &[&str] = &[
     "system.version",
@@ -11780,6 +11788,156 @@ pub struct GitHubRepositoryListResult {
     pub more: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SlackConnectionState {
+    #[serde(rename = "notConnected")]
+    NotConnected,
+    #[serde(rename = "connecting")]
+    Connecting,
+    #[serde(rename = "connected")]
+    Connected,
+    #[serde(rename = "disconnected")]
+    Disconnected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SlackDisconnectedReason {
+    #[serde(rename = "tokenRejected")]
+    TokenRejected,
+    #[serde(rename = "scopeMissing")]
+    ScopeMissing,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "storedUnreadable")]
+    StoredUnreadable,
+    #[serde(rename = "rateLimited")]
+    RateLimited,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPersonDto {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkDto {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+    #[serde(rename = "channelName")]
+    pub channel_name: String,
+    #[serde(rename = "isPrivate")]
+    pub is_private: bool,
+    pub approvers: Vec<SlackPersonDto>,
+    #[serde(rename = "botInChannel")]
+    pub bot_in_channel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackStatusDto {
+    pub state: SlackConnectionState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<SlackDisconnectedReason>,
+    #[serde(rename = "missingScopes", skip_serializing_if = "Option::is_none")]
+    pub missing_scopes: Option<Vec<String>>,
+    #[serde(rename = "workspaceName", skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(rename = "botName", skip_serializing_if = "Option::is_none")]
+    pub bot_name: Option<String>,
+    #[serde(rename = "connectedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub connected_at_epoch_ms: Option<u64>,
+    #[serde(rename = "createAppUrl")]
+    pub create_app_url: String,
+    pub links: Vec<SlackLinkDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChangeResult {
+    pub status: SlackStatusDto,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackConnectParams {
+    #[serde(rename = "botToken")]
+    pub bot_token: String,
+    #[serde(rename = "appToken")]
+    pub app_token: String,
+}
+
+impl std::fmt::Debug for SlackConnectParams {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SlackConnectParams")
+            .field("bot_token", &"<redacted>")
+            .field("app_token", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelsParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelDto {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "isPrivate")]
+    pub is_private: bool,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelsResult {
+    pub channels: Vec<SlackChannelDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPeopleParams {
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPeopleResult {
+    pub people: Vec<SlackPersonDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkPutParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+    #[serde(rename = "approverIds")]
+    pub approver_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkRemoveParams {
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GitHubTokenSetParams {
@@ -13376,6 +13534,13 @@ pub type GithubTokenCheckParams = GitHubTokenCheckParams;
 pub type GithubTokenCheckResult = GitHubTokenResult;
 pub type GithubTokenRemoveParams = GitHubTokenRemoveParams;
 pub type GithubTokenRemoveResult = GitHubTokenRemoveResult;
+pub type SlackStatusParams = EmptyParams;
+pub type SlackStatusResult = SlackStatusDto;
+pub type SlackConnectResult = SlackChangeResult;
+pub type SlackDisconnectParams = EmptyParams;
+pub type SlackDisconnectResult = SlackChangeResult;
+pub type SlackLinkPutResult = SlackChangeResult;
+pub type SlackLinkRemoveResult = SlackChangeResult;
 pub type AgentLibraryGetParams = EmptyParams;
 pub type AgentLibraryGetResult = AgentLibraryResult;
 pub type AgentForkSettingsGetParams = EmptyParams;
@@ -14216,6 +14381,13 @@ fn validate_method(value: &Value) -> bool {
             "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
+            "slack.status",
+            "slack.connect",
+            "slack.disconnect",
+            "slack.channels",
+            "slack.people",
+            "slack.linkPut",
+            "slack.linkRemove",
             "integration.statusList",
             "integration.azureDevOpsTokenSet",
             "gitHost.pullRequestDiff",
@@ -43660,6 +43832,404 @@ fn validate_github_repository_list_result(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_slack_connection_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        ["notConnected", "connecting", "connected", "disconnected"].contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_disconnected_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "tokenRejected",
+            "scopeMissing",
+            "unreachable",
+            "storedUnreadable",
+            "rateLimited",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_person_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .keys()
+            .all(|key| ["id", "name"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object.get("channelName").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .get("isPrivate")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("approvers").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20 && items.iter().all(|item| validate_slack_person_dto(item))
+                })
+            })
+            && object
+                .get("botInChannel")
+                .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "channelId",
+                    "channelName",
+                    "isPrivate",
+                    "approvers",
+                    "botInChannel",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_status_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("state")
+            .is_some_and(|field| validate_slack_connection_state(field))
+            && object
+                .get("reason")
+                .is_none_or(|field| validate_slack_disconnected_reason(field))
+            && object.get("missingScopes").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 64
+                            })
+                        })
+                })
+            })
+            && object.get("workspaceName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 200)
+            })
+            && object.get("botName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 200)
+            })
+            && object.get("connectedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("createAppUrl").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+            })
+            && object.get("links").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 1000 && items.iter().all(|item| validate_slack_link_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "state",
+                    "reason",
+                    "missingScopes",
+                    "workspaceName",
+                    "botName",
+                    "connectedAtEpochMs",
+                    "createAppUrl",
+                    "links",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_change_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("status")
+            .is_some_and(|field| validate_slack_status_dto(field))
+            && object.keys().all(|key| ["status"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_connect_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("botToken").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object.get("appToken").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object
+            .keys()
+            .all(|key| ["botToken", "appToken"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channels_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("query").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 80)
+        }) && object.keys().all(|key| ["query"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channel_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .get("isPrivate")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("projectId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object
+                .keys()
+                .all(|key| ["id", "name", "isPrivate", "projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channels_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channels").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 200 && items.iter().all(|item| validate_slack_channel_dto(item))
+            })
+        }) && object
+            .get("truncated")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["channels", "truncated"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_people_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object
+            .keys()
+            .all(|key| ["channelId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_people_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("people").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 200 && items.iter().all(|item| validate_slack_person_dto(item))
+            })
+        }) && object
+            .get("truncated")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["people", "truncated"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_put_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object.get("approverIds").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 20
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 32
+                        })
+                    })
+            })
+        }) && object
+            .keys()
+            .all(|key| ["projectId", "channelId", "approverIds"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_remove_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 32)
+        }) && object
+            .keys()
+            .all(|key| ["channelId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_github_token_set_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("repository").is_some_and(|field| {
@@ -48905,6 +49475,34 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<GithubTokenRemoveParams>(params.clone()).is_ok()
                 && validate_github_token_remove_params(params)
         }
+        "slack.status" => {
+            serde_json::from_value::<SlackStatusParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "slack.connect" => {
+            serde_json::from_value::<SlackConnectParams>(params.clone()).is_ok()
+                && validate_slack_connect_params(params)
+        }
+        "slack.disconnect" => {
+            serde_json::from_value::<SlackDisconnectParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "slack.channels" => {
+            serde_json::from_value::<SlackChannelsParams>(params.clone()).is_ok()
+                && validate_slack_channels_params(params)
+        }
+        "slack.people" => {
+            serde_json::from_value::<SlackPeopleParams>(params.clone()).is_ok()
+                && validate_slack_people_params(params)
+        }
+        "slack.linkPut" => {
+            serde_json::from_value::<SlackLinkPutParams>(params.clone()).is_ok()
+                && validate_slack_link_put_params(params)
+        }
+        "slack.linkRemove" => {
+            serde_json::from_value::<SlackLinkRemoveParams>(params.clone()).is_ok()
+                && validate_slack_link_remove_params(params)
+        }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListParams>(params.clone()).is_ok()
                 && validate_integration_status_list_params(params)
@@ -50042,6 +50640,34 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "githubToken.remove" => {
             serde_json::from_value::<GithubTokenRemoveResult>(result.clone()).is_ok()
                 && validate_github_token_remove_result(result)
+        }
+        "slack.status" => {
+            serde_json::from_value::<SlackStatusResult>(result.clone()).is_ok()
+                && validate_slack_status_dto(result)
+        }
+        "slack.connect" => {
+            serde_json::from_value::<SlackConnectResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.disconnect" => {
+            serde_json::from_value::<SlackDisconnectResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.channels" => {
+            serde_json::from_value::<SlackChannelsResult>(result.clone()).is_ok()
+                && validate_slack_channels_result(result)
+        }
+        "slack.people" => {
+            serde_json::from_value::<SlackPeopleResult>(result.clone()).is_ok()
+                && validate_slack_people_result(result)
+        }
+        "slack.linkPut" => {
+            serde_json::from_value::<SlackLinkPutResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.linkRemove" => {
+            serde_json::from_value::<SlackLinkRemoveResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
         }
         "integration.statusList" => {
             serde_json::from_value::<IntegrationStatusListResult>(result.clone()).is_ok()

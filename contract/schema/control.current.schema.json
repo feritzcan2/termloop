@@ -42,7 +42,8 @@
       "agentRun.get",
       "playbookJob.list",
       "workflowAssistant.get",
-      "githubApp.status"
+      "githubApp.status",
+      "slack.status"
     ],
     "control.hook": [
       "agent.observe"
@@ -1652,6 +1653,34 @@
         "$ref": "#/$defs/githubTokenRemoveResult"
       }
     },
+    "slack.status": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/slackStatusDto" }
+    },
+    "slack.connect": {
+      "params": { "$ref": "#/$defs/slackConnectParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.disconnect": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.channels": {
+      "params": { "$ref": "#/$defs/slackChannelsParams" },
+      "result": { "$ref": "#/$defs/slackChannelsResult" }
+    },
+    "slack.people": {
+      "params": { "$ref": "#/$defs/slackPeopleParams" },
+      "result": { "$ref": "#/$defs/slackPeopleResult" }
+    },
+    "slack.linkPut": {
+      "params": { "$ref": "#/$defs/slackLinkPutParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.linkRemove": {
+      "params": { "$ref": "#/$defs/slackLinkRemoveParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
     "integration.statusList": {
       "params": {
         "$ref": "#/$defs/integrationStatusListParams"
@@ -2863,6 +2892,13 @@
         "githubToken.choiceCancel",
         "githubToken.check",
         "githubToken.remove",
+        "slack.status",
+        "slack.connect",
+        "slack.disconnect",
+        "slack.channels",
+        "slack.people",
+        "slack.linkPut",
+        "slack.linkRemove",
         "integration.statusList",
         "integration.azureDevOpsTokenSet",
         "gitHost.pullRequestDiff",
@@ -23262,6 +23298,217 @@
           "type": "boolean",
           "description": "true: the list was cut."
         }
+      }
+    },
+    "slackConnectionState": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackConnectionState",
+      "type": "string",
+      "enum": ["notConnected", "connecting", "connected", "disconnected"]
+    },
+    "slackDisconnectedReason": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackDisconnectedReason",
+      "type": "string",
+      "enum": ["tokenRejected", "scopeMissing", "unreachable", "storedUnreadable", "rateLimited"]
+    },
+    "slackPersonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPersonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 }
+      }
+    },
+    "slackLinkDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkDto",
+      "description": "A Slack channel in which people can ask for work in one Project.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "channelId", "channelName", "isPrivate", "approvers", "botInChannel"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isPrivate": { "type": "boolean" },
+        "approvers": {
+          "description": "Who may approve a definition in Slack. Empty: only an admin on the dashboard.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/slackPersonDto" }
+        },
+        "botInChannel": {
+          "description": "false: Slack said the bot is not in the channel any more; invite it again.",
+          "type": "boolean"
+        }
+      }
+    },
+    "slackStatusDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackStatusDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "createAppUrl", "links"],
+      "properties": {
+        "state": { "$ref": "#/$defs/slackConnectionState" },
+        "reason": { "$ref": "#/$defs/slackDisconnectedReason" },
+        "missingScopes": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "workspaceName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "botName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "connectedAtEpochMs": {
+          "description": "When an admin connected this workspace; a renewed connection does not change it.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "createAppUrl": {
+          "description": "Slack's page that creates the app with everything filled in. It holds no secret.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/slackLinkDto" }
+        }
+      }
+    },
+    "slackChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChangeResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/slackStatusDto" }
+      }
+    },
+    "slackConnectParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackConnectParams",
+      "description": "Checks both keys with Slack and stores them in place of any earlier ones. Nothing is stored when a check fails.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["botToken", "appToken"],
+      "properties": {
+        "botToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "x-secret": true,
+          "description": "Write only: no answer, event, or log ever holds it."
+        },
+        "appToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "x-secret": true,
+          "description": "Write only: no answer, event, or log ever holds it."
+        }
+      }
+    },
+    "slackChannelsParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelsParams",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "query": { "type": "string", "maxLength": 80 }
+      }
+    },
+    "slackChannelDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "isPrivate"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "isPrivate": { "type": "boolean" },
+        "projectId": {
+          "description": "The Project the channel is linked to already.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "slackChannelsResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelsResult",
+      "description": "Only channels the bot was invited to.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channels", "truncated"],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/slackChannelDto" }
+        },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "slackPeopleParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPeopleParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channelId"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 32 }
+      }
+    },
+    "slackPeopleResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPeopleResult",
+      "description": "Human full members of the workspace in that channel; no guests and nobody of another organization.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["people", "truncated"],
+      "properties": {
+        "people": {
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/slackPersonDto" }
+        },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "slackLinkPutParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkPutParams",
+      "description": "Links a channel to a Project, or changes who may approve in a channel that is linked to it already.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "channelId", "approverIds"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "approverIds": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+        }
+      }
+    },
+    "slackLinkRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkRemoveParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channelId"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 32 }
       }
     },
     "githubTokenSetParams": {

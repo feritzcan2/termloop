@@ -176,6 +176,7 @@ mod repair;
 mod run_configuration;
 mod session;
 mod session_admission;
+mod slack_link;
 mod task_branch;
 mod task_source;
 mod team_agent;

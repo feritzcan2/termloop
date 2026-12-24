@@ -1994,6 +1994,15 @@ async fn dispatch_inner(
             | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
             }
+            "slack.status"
+            | "slack.connect"
+            | "slack.disconnect"
+            | "slack.channels"
+            | "slack.people"
+            | "slack.linkPut"
+            | "slack.linkRemove" => {
+                super::handlers::slack(&request.method, request.params, state).await
+            }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await
             }

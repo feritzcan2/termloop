@@ -28,6 +28,7 @@ mod project_task_automation;
 mod run_configuration;
 mod session;
 mod session_admission;
+pub(crate) mod slack_link;
 mod steward;
 mod task;
 pub(crate) mod task_branch;

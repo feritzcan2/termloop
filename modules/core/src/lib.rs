@@ -14,6 +14,7 @@ mod project_run_environment;
 mod run_configuration;
 mod settings_improvement;
 mod skills;
+pub mod slack;
 mod source_control;
 mod task_source;
 pub use outside_tools::{
@@ -320,6 +321,7 @@ pub struct CoreRuntime {
     pub(crate) provider_cache: termloop_store::ProviderCacheHandle,
     pub(crate) github_client: Option<termloop_providers::GitHubClient>,
     pub(crate) github_app: github_app::GitHubAppSetup,
+    pub(crate) slack: slack::SlackConnection,
     pub(crate) azure_devops_client: Option<termloop_providers::AzureDevOpsClient>,
     azure_devops_credential: termloop_providers::AzureDevOpsCredential,
     pub(crate) git_host_local_facts: companion_integrations::GitHostLocalFactsCache,
@@ -844,6 +846,7 @@ impl CoreRuntime {
             provider_cache,
             github_client: None,
             github_app: github_app::GitHubAppSetup::default(),
+            slack: slack::SlackConnection::default(),
             azure_devops_client: None,
             azure_devops_credential: termloop_providers::AzureDevOpsCredential::default(),
             git_host_local_facts: companion_integrations::GitHostLocalFactsCache::default(),

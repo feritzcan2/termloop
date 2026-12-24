@@ -206,6 +206,9 @@ impl Store {
             .project_change_histories
             .retain(|record| record.project_id != project_id);
         self.state
+            .slack_links
+            .retain(|link| link.project_id != project_id);
+        self.state
             .project_task_automation_configurations
             .retain(|configuration| configuration.project_id != project_id);
         self.state

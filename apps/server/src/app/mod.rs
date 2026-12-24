@@ -46,6 +46,7 @@ mod playbook_run_command;
 mod playbook_watch;
 mod runtime_health;
 mod shell_history;
+mod slack;
 mod steward_change;
 mod steward_presence;
 mod steward_project_agent_start;
@@ -497,6 +498,11 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = core.configure_github_tokens(&state_directory) {
         tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
     }
+    if let Err(error) =
+        core.configure_slack(&state_directory, termloop_core::slack::SlackApi::default())
+    {
+        tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
+    }
     core.configure_evaluation_workspaces(Arc::new(
         termloop_core::EvaluationWorktrees::new(&state_directory)
             .with_github(core.github_app_connection()),
@@ -621,6 +627,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(reconcile_terminal_activity(state.clone()));
     tokio::spawn(reconcile_claude_interrupts(state.clone()));
     tokio::spawn(keep_awake::supervise(state.clone()));
+    tokio::spawn(slack::run(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
     tokio::spawn(control::run_task_source_deadlines(state.clone()));

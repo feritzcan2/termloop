@@ -1,8 +1,8 @@
 use serde_json::json;
 use termloop_contract::current::{
     COMPANION_METHODS, CONTRACT_IDENTITY, ControlRequest, GitHubTokenDiscoverParams,
-    GitHubTokenListing, GitHubTokenSetParams, METHODS, READ_ONLY_METHODS, validate_method_params,
-    validate_method_result,
+    GitHubTokenListing, GitHubTokenSetParams, METHODS, READ_ONLY_METHODS, SlackConnectParams,
+    validate_method_params, validate_method_result,
 };
 
 fn github_status() -> serde_json::Value {
@@ -149,5 +149,49 @@ fn a_github_token_is_write_only_admin_only_and_never_printed() {
     assert!(!validate_method_result(
         "githubToken.set",
         &json!({ "token": leaking })
+    ));
+}
+
+#[test]
+fn slack_keys_are_write_only_admin_only_and_never_printed() {
+    assert!(READ_ONLY_METHODS.contains(&"slack.status"));
+    for method in [
+        "slack.connect",
+        "slack.disconnect",
+        "slack.channels",
+        "slack.people",
+        "slack.linkPut",
+        "slack.linkRemove",
+    ] {
+        assert!(METHODS.contains(&method));
+        assert!(!READ_ONLY_METHODS.contains(&method));
+        assert!(!COMPANION_METHODS.contains(&method));
+    }
+    let params = json!({ "botToken": "xoxb-invented", "appToken": "xapp-invented" });
+    assert!(validate_method_params("slack.connect", &params));
+    let typed: SlackConnectParams = serde_json::from_value(params).unwrap();
+    assert!(!format!("{typed:?}").contains("invented"));
+
+    let status = json!({
+        "state": "disconnected", "reason": "scopeMissing", "missingScopes": ["users:read"],
+        "workspaceName": "Acme", "botName": "termloop", "connectedAtEpochMs": 1,
+        "createAppUrl": "https://api.slack.com/apps",
+        "links": [{
+            "projectId": "p1", "channelId": "C1", "channelName": "payments",
+            "isPrivate": true, "botInChannel": false,
+            "approvers": [{ "id": "U1", "name": "Dana" }],
+        }],
+    });
+    assert!(validate_method_result("slack.status", &status));
+    assert!(validate_method_result(
+        "slack.linkPut",
+        &json!({ "status": status })
+    ));
+    let mut leaking = status;
+    leaking["botToken"] = "xoxb-invented".into();
+    assert!(!validate_method_result("slack.status", &leaking));
+    assert!(!validate_method_params(
+        "slack.linkPut",
+        &json!({ "projectId": "p1", "channelId": "C1", "approverIds": vec!["U1"; 21] })
     ));
 }

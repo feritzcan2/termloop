@@ -22,6 +22,7 @@ mod pull_request_verdict_comment;
 mod pull_request_verdicts;
 mod pull_request_watch;
 mod repository_pull_requests;
+pub mod slack;
 mod stored_token_reads;
 mod tracked_branch_pull_requests;
 

@@ -1268,6 +1268,27 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Everyone paired sees whether Slack is connected and which channels
+        // are linked; only an admin device changes either or lists people.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "slack.status"));
+        for method in [
+            "slack.connect",
+            "slack.disconnect",
+            "slack.channels",
+            "slack.people",
+            "slack.linkPut",
+            "slack.linkRemove",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         assert!(!read_only_method("task.create"));
         assert!(!read_only_method("task.bindBranch"));
         assert!(!read_only_method("task.provisionWorktree"));

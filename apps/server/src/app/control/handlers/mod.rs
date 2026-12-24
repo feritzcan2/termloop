@@ -8,6 +8,7 @@ mod prompt_improvement;
 mod session;
 mod settings_improvement;
 mod skills;
+mod slack;
 mod source_control;
 mod steward;
 mod task_close;
@@ -68,6 +69,7 @@ pub(super) use skills::{
     create_skill_definition, create_skill_package, get_skill_catalog, get_skill_definition,
     get_skill_package, save_skill_definition, set_skill_deployment,
 };
+pub(super) use slack::slack;
 pub(super) use steward::{delete_steward_configuration, set_steward_configuration};
 pub(in crate::app) use steward::{launch_current_steward, schedule_current_steward};
 pub(in crate::app) use task_close::{

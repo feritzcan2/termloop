@@ -210,8 +210,14 @@ pub use playbook_watching::{
 };
 mod project_developers;
 mod pull_request_verdict_publication;
+mod slack_link;
 mod task_change_pull_request;
 mod task_landing;
+pub use slack_link::{
+    SLACK_APPROVERS_MAX, SLACK_CHANNELS_PER_PROJECT_MAX, SLACK_LINKS_MAX, SLACK_NAME_MAX_CHARS,
+    SlackApprover, SlackLink, SlackLinkRefusal, SlackLinks, valid_slack_id,
+};
+
 mod task_source;
 pub use playbook::{
     MINUTES_PER_DAY, PLAYBOOK_APPROVER_MAX_BYTES, PLAYBOOK_BASE_BRANCH_MAX_BYTES,

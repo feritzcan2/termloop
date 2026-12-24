@@ -110,7 +110,7 @@ pub use runtime::{
     generate_opaque_id, generate_opaque_runtime_token, generate_runtime_epoch, generate_uuid_v4,
     posix_hook_command, powershell_or_posix_hook_command, reserve_loopback_port, shell_command,
     shell_command_with_setup_marker, terminate_for_unrecoverable_runtime_stall,
-    wait_for_daemon_shutdown_signal,
+    wait_for_daemon_shutdown_signal, with_jitter,
 };
 pub use secure_credentials::{
     NativeSecureCredentialStore, PersistentSecureCredentialStore, SecureCredentialError,
