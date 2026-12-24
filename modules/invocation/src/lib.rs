@@ -5,7 +5,9 @@ mod agent_restart;
 mod agent_work;
 mod assistant;
 mod ci_results;
+mod developer_message;
 mod jira_task;
+pub use developer_message::{CommitAuthorFacts, MessageRecipient};
 mod outside_action;
 mod outside_evidence;
 mod personal_agent;
@@ -356,6 +358,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
         outside_action::OUTSIDE_ACTION_TEMPLATE,
+        developer_message::DEVELOPER_MESSAGE_TEMPLATE,
         outside_action::OUTSIDE_TOOL_READING_TEMPLATE,
         agent_work::AGENT_WORK_TEMPLATE,
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,

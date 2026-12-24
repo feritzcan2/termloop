@@ -380,6 +380,7 @@ impl CoreRuntime {
                 waits: action.pull_request().is_some_and(|action| action.waits),
                 work: None,
                 pull_request: None,
+                sent_to: None,
             })
             .filter(|run| {
                 run.kind != PlaybookStepActionKind::PullRequest
@@ -686,6 +687,9 @@ impl CoreRuntime {
                 }
                 if let Some(message) = &run.message {
                     row["message"] = serde_json::json!(message);
+                }
+                if let Some(sent_to) = &run.sent_to {
+                    row["sentTo"] = serde_json::json!(sent_to);
                 }
                 if run.kind == PlaybookStepActionKind::PullRequest {
                     self.project_pull_request_run(run, &mut row);

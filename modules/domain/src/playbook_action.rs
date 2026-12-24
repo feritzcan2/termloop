@@ -9,8 +9,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PlaybookActionPullRequest, PlaybookActionWork, PlaybookAgentAction, PlaybookPullRequestAction,
-    PlaybookStepAnswer,
+    PlaybookActionPullRequest, PlaybookActionSentTo, PlaybookActionWork, PlaybookAgentAction,
+    PlaybookPullRequestAction, PlaybookStepAnswer,
 };
 
 pub const PLAYBOOK_ACTION_COMMENT_MAX_BYTES: usize = 2 * 1024;
@@ -302,6 +302,9 @@ pub struct PlaybookActionRun {
     pub work: Option<PlaybookActionWork>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<PlaybookActionPullRequest>,
+    /// The developer an agent wrote to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_to: Option<PlaybookActionSentTo>,
 }
 
 impl PlaybookActionRun {
@@ -346,6 +349,7 @@ impl PlaybookActionRun {
             finished_at_epoch_ms: None,
             message: None,
             work: None,
+            sent_to: None,
             ..self.clone()
         })
     }
@@ -362,6 +366,7 @@ impl PlaybookActionRun {
             message: next.message.clone(),
             work: next.work.clone(),
             pull_request: next.pull_request.clone(),
+            sent_to: next.sent_to.clone(),
             ..self.clone()
         } == *next
     }
@@ -398,6 +403,11 @@ impl PlaybookActionRun {
                 }
             }
             && self.pull_requests_are_valid()
+            && self.sent_to.as_ref().is_none_or(|sent_to| {
+                self.kind == PlaybookStepActionKind::Agent
+                    && self.state == PlaybookActionState::Done
+                    && sent_to.is_valid()
+            })
             && match self.state {
                 PlaybookActionState::Waiting => true,
                 // One that opens a pull request says why there is none.
@@ -469,6 +479,7 @@ mod tests {
             waits: false,
             work: None,
             pull_request: None,
+            sent_to: None,
         }
     }
 
@@ -491,6 +502,20 @@ mod tests {
         assert_eq!((again.state, again.attempts), (Waiting, 0));
         assert_eq!(agent(Done).run_again(), None);
         assert_eq!(agent(Running).run_again(), None);
+    }
+
+    #[test]
+    fn only_a_message_that_was_sent_names_whom_it_reached() {
+        let to = |state| PlaybookActionRun {
+            sent_to: Some(PlaybookActionSentTo {
+                login: "dana".into(),
+                name: "Dana Kaya".into(),
+                service: "Chat".into(),
+            }),
+            ..run(PlaybookStepActionKind::Agent, state)
+        };
+        assert!(to(PlaybookActionState::Done).is_valid());
+        assert!(!to(PlaybookActionState::Unclear).is_valid());
     }
 
     #[test]

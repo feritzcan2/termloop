@@ -1134,3 +1134,27 @@ fn a_failed_count_says_why_and_asks_no_agent() {
     talk.find_path();
     assert_eq!(talk.runtime().plan_due_change_counts().len(), 1);
 }
+
+#[test]
+fn a_message_to_the_developer_is_proposed_without_a_name() {
+    const SEND: &str = "mcp__claude_ai_Chat__send_message";
+    let mut talk = Talk::asked("When it reached development, tell the developer");
+    talk.runtime()
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [SEND], "expectedRevision": 0}),
+        )
+        .unwrap();
+    talk.read();
+    let mut steps = talk.kept_steps();
+    steps[0]["onYesActions"] = json!([{
+        "kind": "agent", "name": "Message the developer",
+        "instructions": "Say that it arrived.", "tools": ["recipient: developer", SEND],
+    }]);
+    let answer = talk.propose(json!({"title": "Tell them", "workflow": {"steps": steps}}));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    let action = talk.playbook()["milestones"][0]["onYesActions"][0].clone();
+    assert_eq!(action["recipient"], "developer");
+    assert_eq!(action["tools"], json!([SEND]));
+}

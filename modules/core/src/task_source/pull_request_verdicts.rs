@@ -475,7 +475,7 @@ fn comment_evaluator(evaluator: PlaybookStepEvaluator) -> VerdictCommentEvaluato
 
 /// `(owner/name, number)` of a pull-request link whose URL, external id, and
 /// source all agree.
-pub(super) fn link_pull_request(link: &IssueLink) -> Option<(GitHubRepository, u64)> {
+pub(crate) fn link_pull_request(link: &IssueLink) -> Option<(GitHubRepository, u64)> {
     let url = link.url.as_deref()?;
     let repository = GitHubRepository::from_slug(github_pull_request_repository(url)?)?;
     let external_id = link.external_id.as_deref()?;

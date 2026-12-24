@@ -2,6 +2,7 @@ import type { PlaybookActionReason, PlaybookActionRunDto } from "@termloop/contr
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
 import { actionName } from "./workflow-actions.js";
+import { sentTo, type SentTo } from "./developer-message.js";
 import { workWaitLabel } from "./work-model.js";
 import { cleanLine, cleanText, httpsUrl, shortCommit } from "./untrusted.js";
 
@@ -30,6 +31,8 @@ export type ActionRunView = Readonly<{
   pullRequest: OpenedPullRequest | null;
   /** The ones an agent that works on GitHub opened. */
   pullRequests: readonly Readonly<{ number: number; url: string | null }>[];
+  /** The developer it wrote to, once it did. */
+  sentTo: SentTo | null;
   atEpochMs: number;
 }>;
 
@@ -179,9 +182,10 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         : run.state !== "waiting" ? "" : opens ? "An agent starts on it soon." : acts ? "An agent does it soon." : "It is posted soon.";
       const ended = run.state === "failed" || run.state === "unclear";
       const state = run.state === "failed" && run.reason && OVERTAKEN.has(run.reason) ? NOT_DONE : (acts ? ACTING : STATES)[run.state] ?? { label: cleanLine(run.state, 40), tone: "notRecorded" as const };
+      const to = sentTo(run);
       return {
         key: run.id ?? `${index}:${run.createdAtEpochMs}`,
-        label: state.label,
+        label: to ? "Sent" : state.label,
         tone: state.tone,
         kind: run.kind,
         answer: run.answer,
@@ -196,6 +200,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         commentUrl: pullRequestUrl && run.commentId ? `${pullRequestUrl}#issuecomment-${run.commentId}` : null,
         pullRequest: openedPullRequest(run),
         pullRequests: (run.pullRequests ?? []).map(({ number, url }) => ({ number, url: httpsUrl(url) })),
+        sentTo: to,
         atEpochMs: run.finishedAtEpochMs ?? run.createdAtEpochMs,
       };
     });

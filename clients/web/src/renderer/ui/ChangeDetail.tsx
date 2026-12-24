@@ -3,6 +3,7 @@ import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
 import { MATCH_WORDS, personHasTo, sameChangeWords, type LaterPullRequest } from "../model/later-pull-request.js";
+import { sentWords } from "../model/developer-message.js";
 import { BELONG_TOGETHER, type ActionRunView } from "../model/action-model.js";
 import type { FixerRunView, StepFixerView } from "../model/fixer-model.js";
 import { formatAgo, formatTimestamp, formatUntil } from "../model/duration.js";
@@ -293,7 +294,7 @@ function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; on
     {props.runs.map((run) => <li key={run.key}>
       <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
       <div className="team-run-main">
-        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
+        <p>{run.sentTo ? sentWords(run.sentTo) : run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
         {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
         {run.repeatId && props.onActAgain ? <TryAgain act={() => props.onActAgain!(run.repeatId!)} warning={run.mayRepeat ? "TermLoop does not repeat it by itself. If it did happen, trying again does it twice." : undefined} /> : null}

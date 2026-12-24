@@ -7,4 +7,7 @@ import type { SetupResult } from "./project-setup.js";
 export interface DevelopersPort {
   /** Answers with the whole list as it is then. */
   setEnabled(projectId: string, login: string, enabled: boolean): Promise<SetupResult<DeveloperListResult>>;
+  /** Who a developer is in one service; without a name that is forgotten.
+      Answers like `setEnabled`. */
+  setContact(projectId: string, login: string, service: string, name: string | null): Promise<SetupResult<DeveloperListResult>>;
 }

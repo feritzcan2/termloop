@@ -1,6 +1,5 @@
 import type { PlaybookTaskLineDto } from "@termloop/contract/current";
 import type { AnswerSpec, ChangeSpec, MilestoneSpec, ProjectSpec } from "./fixture-builders.js";
-import { FIXTURE_FIND, FIXTURE_SEND } from "./fixture-team.js";
 
 /** Projects whose workflow is several lines that start by themselves, and
     every state a change can have on one. */
@@ -28,7 +27,7 @@ function orders(now: number): ProjectSpec {
     },
     {
       id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" },
-      onYesActions: [{ kind: "agent", jobId: "tell-team", name: "Message the team", instructions: "Tell the team channel that the change reached development.", tools: [FIXTURE_FIND, FIXTURE_SEND] }],
+      onYesActions: [{ kind: "agent", name: "Message the developer", instructions: "Say that the change reached development, with its link.", recipient: "developer", tools: ["mcp__claude_ai_Slack__find_user", "mcp__claude_ai_Slack__send_message"] }],
     },
     {
       id: "works-dev", title: "Works on development?", teamAgentId: "environment-verifier", completeWhen: "The change is live on the development environment and does what its pull request says.",
@@ -37,8 +36,8 @@ function orders(now: number): ProjectSpec {
     { id: "on-master", title: "On master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
   ];
   const pull = (number: number, headBranch: string, author: string) => ({ owner: "acme", repository: "orders-api", number, headBranch, baseBranch: "development", author });
-  const told = (at: number): NonNullable<ChangeSpec["actionRuns"]> => [{
-    id: `tell-${at}`, milestoneId: "merged-dev", milestoneTitle: "Merged to development", kind: "agent", answer: "yes", name: "Message the team", headCommit: oid(17), state: "done", message: "Sent one message to the team.", createdAtEpochMs: at, finishedAtEpochMs: at + M,
+  const told = (at: number, login: string, name: string): NonNullable<ChangeSpec["actionRuns"]> => [{
+    id: `tell-${at}`, milestoneId: "merged-dev", milestoneTitle: "Merged to development", kind: "agent", answer: "yes", name: "Message the developer", headCommit: oid(17), state: "done", message: "Told them that it reached development.", sentTo: { login, name, service: "Slack" }, createdAtEpochMs: at, finishedAtEpochMs: at + M,
   }];
   const reached = (branch: string, seed: number, ago: number, number: number) => ({ branch, commit_oid: oid(seed), pull_request_number: number, landed_at_epoch_ms: now - ago });
   const changes: ChangeSpec[] = [
@@ -46,7 +45,7 @@ function orders(now: number): ProjectSpec {
       taskId: "task-orders-limit", title: "Limit order size per customer", createdAtEpochMs: now - 3 * D, at: "works-dev", evaluating: true,
       pullRequest: pull(312, "feat/ORD-88-order-limit", "mira-k"), landings: [reached("development", 21, 14 * M, 312)],
       answers: { "pr-review": answered("blocked", "The limit is read once at start, so a changed limit needs a restart. Nothing tests a customer without a limit.", now - 5 * H, { pullRequestNumber: 312 }) },
-      actionRuns: told(now - 13 * M),
+      actionRuns: told(now - 13 * M, "mira-k", "Mira Koch"),
       lines: on(starts, now, [["stopped", 3 * D, "pr-review"], ["at", 14 * M, "works-dev"], ["notStarted"]]),
       stopped: { milestoneId: "pr-review", milestoneTitle: "PR review", reason: "stepAnsweredNo", evidence: "The limit is read once at start, so a changed limit needs a restart.", stoppedAtEpochMs: now - 5 * H },
     },
@@ -60,7 +59,7 @@ function orders(now: number): ProjectSpec {
       },
       actionRuns: [
         { id: "repair-301", milestoneId: "works-dev", milestoneTitle: "Works on development?", kind: "pullRequest", answer: "no", name: "Repair it", headCommit: oid(22), state: "done", waits: true, holds: true, createdAtEpochMs: now - 5 * D, finishedAtEpochMs: now - 5 * D + H, pullRequest: { number: 308, url: "https://github.com/acme/orders-api/pull/308", baseBranch: "development", state: "closedUnmerged", shared: false } },
-        ...told(now - 6 * D),
+        ...told(now - 6 * D, "devon", "Devon Reyes"),
       ],
       lines: on(starts, now, [["done", 9 * D], ["at", 6 * D, "works-dev"], ["done", 2 * D]]),
     },
@@ -76,12 +75,13 @@ function orders(now: number): ProjectSpec {
         "release-note": answered("passed", "Not visible to users, so no note is needed.", now - 5 * D + H),
         "works-dev": answered("passed", "The list of open orders answers in 40 ms instead of 900 ms.", now - 4 * D + 2 * H),
       },
-      actionRuns: told(now - 4 * D), lines: on(starts, now, [["done", 6 * D], ["done", 4 * D], ["done", D]]),
+      actionRuns: told(now - 4 * D, "devon", "Devon Reyes"), lines: on(starts, now, [["done", 6 * D], ["done", 4 * D], ["done", D]]),
     },
     {
       taskId: "task-orders-currency", title: "Store the currency with each line", createdAtEpochMs: now - 30 * D, at: "done",
       pullRequest: pull(266, "feat/ORD-40-currency", "mira-k"), landings: [reached("development", 26, 20 * D, 266)],
       answers: { "pr-review": answered("passed", "Reads well. Old rows keep the shop's currency.", now - 21 * D), "release-note": answered("passed", "Named in docs/releases/may.md.", now - 21 * D + H) },
+      actionRuns: [{ id: "tell-266", milestoneId: "merged-dev", milestoneTitle: "Merged to development", kind: "agent", answer: "yes", name: "Message the developer", headCommit: oid(26), state: "failed", reason: "agentReportedFailure", message: "Could not find mira-k in Slack", createdAtEpochMs: now - 20 * D, finishedAtEpochMs: now - 20 * D + M }],
       lines: on(starts, now, [["done", 30 * D], ["notFollowed", 20 * D], ["notStarted"]]),
     },
     {
@@ -92,7 +92,13 @@ function orders(now: number): ProjectSpec {
       lines: on(starts, now, [["at", 2 * D, "release-note"], ["notStarted"], ["notStarted"]]),
     },
   ];
-  return { id: "proj-orders", name: "Orders API", folder: "/srv/termloop/repos/orders-api", pipelineName: "Pull request to production", trackedBranches: ["development", "master"], changePath: "releasePullRequest", independentLines: true, milestones, changes };
+  return { id: "proj-orders", name: "Orders API", folder: "/srv/termloop/repos/orders-api", pipelineName: "Pull request to production", trackedBranches: ["development", "master"], changePath: "releasePullRequest", independentLines: true, milestones, changes,
+    everyone: true, developers: [
+      { login: "mira-k", bot: false, enabled: true, lastPullRequestAtEpochMs: now - 3 * D, contacts: [{ service: "Slack", name: "Mira Koch", source: "found" }] },
+      { login: "devon", bot: false, enabled: true, lastPullRequestAtEpochMs: now - 6 * D, contacts: [{ service: "Slack", name: "Devon Reyes", source: "admin" }] },
+      { login: "lea", bot: false, enabled: true, lastPullRequestAtEpochMs: now - 2 * D },
+    ],
+  };
 }
 
 /** One branch, and nothing after it. */

@@ -1800,6 +1800,10 @@
       "params": { "$ref": "#/$defs/developerSetEnabledParams" },
       "result": { "$ref": "#/$defs/developerListResult" }
     },
+    "developer.contactSet": {
+      "params": { "$ref": "#/$defs/developerContactSetParams" },
+      "result": { "$ref": "#/$defs/developerListResult" }
+    },
     "agentWork.start": {
       "params": { "$ref": "#/$defs/agentWorkStartParams" },
       "result": { "$ref": "#/$defs/agentWorkStartResult" }
@@ -2892,6 +2896,7 @@
         "playbook.checkAgain",
         "developer.list",
         "developer.setEnabled",
+        "developer.contactSet",
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
@@ -4757,6 +4762,38 @@
         "enabled": { "type": "boolean" }
       }
     },
+    "developerContactSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperContactSetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "login", "service"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "login": { "description": "A login from developer.list; its case does not matter.", "type": "string", "minLength": 1, "maxLength": 100 },
+        "service": { "description": "The service by the name people use, such as Slack.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "description": "Who they are there, never a mail address. Absent: what is known of them in this service is forgotten.", "type": "string", "minLength": 1, "maxLength": 120 }
+      }
+    },
+    "developerContactSource": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperContactSource",
+      "description": "found: an agent that wrote to them found them. admin: an admin named them, and no agent changes that.",
+      "type": "string",
+      "enum": ["found", "admin"]
+    },
+    "developerContactDto": {
+      "x-codegen": true,
+      "x-codegen-name": "DeveloperContactDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["service", "name", "source"],
+      "properties": {
+        "service": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "description": "Untrusted text.", "type": "string", "minLength": 1, "maxLength": 120 },
+        "source": { "$ref": "#/$defs/developerContactSource" }
+      }
+    },
     "developerDto": {
       "x-codegen": true,
       "x-codegen-name": "DeveloperDto",
@@ -4768,7 +4805,8 @@
         "bot": { "type": "boolean" },
         "enabled": { "type": "boolean" },
         "openPullRequests": { "type": "integer", "minimum": 0 },
-        "lastPullRequestAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+        "lastPullRequestAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "contacts": { "description": "Who they are in the services agents write with, one for each. Absent when nothing is known.", "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/developerContactDto" } }
       }
     },
     "developerListResult": {
@@ -19416,7 +19454,27 @@
         "waits": { "description": "Present exactly for pullRequest. true: the change stays at its step after a no, or does not reach the next step's check after a yes, until that pull request landed. After a no it also says that the pull request fixes the cause: the agent looks for the cause first and opens nothing when the change did not cause it. false: the change goes on without it.", "type": "boolean" },
         "tools": { "description": "Present exactly for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Empty only with repository or outsideServices.", "type": "array", "minItems": 0, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "outsideServices": { "description": "For agent: services by the name people use, all of whose tools it may use.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
-        "repository": { "description": "Only for agent. true: the agent also gets a private checkout and bounded git and GitHub tools. Absent: it works only with its outside tools.", "type": "boolean" }
+        "repository": { "description": "Only for agent. true: the agent also gets a private checkout and bounded git and GitHub tools. Absent: it works only with its outside tools.", "type": "boolean" },
+        "recipient": { "description": "Only for agent. It writes to this person and nobody else, looked up for each pull request.", "$ref": "#/$defs/playbookActionRecipient" }
+      }
+    },
+    "playbookActionRecipient": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionRecipient",
+      "description": "developer: whoever opened the change's pull request; for one TermLoop opened, whoever opened the change it is for.",
+      "type": "string",
+      "enum": ["developer"]
+    },
+    "playbookActionSentToDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookActionSentToDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["login"],
+      "properties": {
+        "login": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "name": { "description": "Their name in the service. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 120 },
+        "service": { "type": "string", "minLength": 1, "maxLength": 80 }
       }
     },
     "playbookActionState": {
@@ -19529,6 +19587,10 @@
           "type": "array",
           "maxItems": 5,
           "items": { "$ref": "#/$defs/playbookActionOpenedPullRequestDto" }
+        },
+        "sentTo": {
+          "description": "For agent with a recipient, once its message was sent: whom it went to.",
+          "$ref": "#/$defs/playbookActionSentToDto"
         }
       }
     },

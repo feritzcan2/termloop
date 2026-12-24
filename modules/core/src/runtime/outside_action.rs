@@ -30,6 +30,10 @@ use crate::task_source::pull_request_actions::{
 };
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
+mod recipient;
+pub use recipient::CommitAuthorLookup;
+use recipient::{AuthorLookup, NotYet, RunMessage};
+
 /// The only provider that can do this for now.
 pub(crate) const PROVIDER: &str = "claude";
 /// Agents acting at the same time on one server.
@@ -46,6 +50,8 @@ pub(crate) struct OutsideActionRuntime {
     runs: HashMap<String, ActingRun>,
     /// Ended runs whose agent may still be on its way out.
     ended: Vec<ActingRun>,
+    /// By waiting run, for a message to its developer.
+    authors: HashMap<String, AuthorLookup>,
 }
 
 struct ActingRun {
@@ -56,6 +62,8 @@ struct ActingRun {
     /// Its process was started: it may have done what it was told.
     started: bool,
     directory: PathBuf,
+    /// Whom it writes to, when its action is a message to the developer.
+    message: Option<RunMessage>,
 }
 
 impl OutsideActionRuntime {
@@ -89,6 +97,7 @@ struct Ready {
     selection: AgentLaunchSelection,
     team_agent_id: Option<String>,
     context: termloop_invocation::OutsideActionContext,
+    message: Option<RunMessage>,
 }
 
 /// Removes the folders an earlier daemon left. Nothing runs in them.
@@ -120,6 +129,7 @@ impl CoreRuntime {
         now: u64,
     ) -> (Vec<(String, Box<AgentLaunchPlan>)>, bool) {
         self.forget_ended_outside_actions();
+        self.forget_commit_authors();
         let mut waiting = self
             .store
             .playbook_action_runs()
@@ -142,7 +152,7 @@ impl CoreRuntime {
                 changed |= self.keep_action_run(dropped(run, now));
                 continue;
             }
-            let ready = match self.ready_outside_action(&run) {
+            let mut ready = match self.ready_outside_action(&run) {
                 Ok(ready) => ready,
                 Err(obstacle) => {
                     let next = match obstacle {
@@ -153,6 +163,20 @@ impl CoreRuntime {
                     continue;
                 }
             };
+            match self.message_recipient(&run, &ready.context.tools) {
+                Ok(None) => {}
+                Ok(Some((recipient, message))) => {
+                    ready.context.recipient = Some(recipient);
+                    ready.message = Some(message);
+                }
+                Err(NotYet::LooksUp) => continue,
+                Err(NotYet::Never(why)) => {
+                    let mut run = given_up(run, PlaybookActionReason::AgentCouldNotStart, now);
+                    run.message = Some(why.into());
+                    changed |= self.keep_action_run(run);
+                    continue;
+                }
+            }
             if self.outside_actions.runs.len() >= RUNNING_MAX {
                 continue;
             }
@@ -218,6 +242,7 @@ impl CoreRuntime {
                 launched_at_epoch_ms: now,
                 started: false,
                 directory,
+                message: ready.message,
             },
         );
         Some(Box::new(plan))
@@ -247,6 +272,7 @@ impl CoreRuntime {
             selection,
             context,
             team_agent_id: action.team_agent_id.clone(),
+            message: None,
         })
     }
 
@@ -322,6 +348,7 @@ impl CoreRuntime {
                 .map(|opener| opener.login.clone())
                 .filter(|author| is_github_login(author)),
             tickets: outside_action_tickets(&named),
+            recipient: None,
         })
     }
 
@@ -460,10 +487,30 @@ impl CoreRuntime {
         }
         let report: Report = serde_json::from_value(report)
             .map_err(|_| CoreError::InvalidParams("report".into()))?;
-        let message = outside_action_message(&report.message)
-            .ok_or_else(|| CoreError::InvalidParams("message".into()))?;
+        // Checked first: a report that is refused leaves the run as it is.
+        let to = self
+            .outside_actions
+            .runs
+            .get(&run_id)
+            .and_then(|run| run.message.as_ref());
+        let (message, sent) = match (to, report.outcome) {
+            (Some(to), Outcome::Done) => {
+                let (message, sent_to, contact) = to.sent(&report.message)?;
+                (Some(message), Some((sent_to, contact)))
+            }
+            (Some(to), Outcome::Failed) => (to.sentence(&report.message), None),
+            (None, _) => (outside_action_message(&report.message), None),
+        };
+        let message = message.ok_or_else(|| CoreError::InvalidParams("message".into()))?;
+        let (sent_to, contact) = sent.unzip();
+        let to = self
+            .outside_actions
+            .runs
+            .get_mut(&run_id)
+            .and_then(|run| run.message.take());
         self.end_outside_action(&run_id, now, |run| {
             run.message = Some(message);
+            run.sent_to = sent_to;
             run.unconfirmed = false;
             (run.state, run.reason) = match report.outcome {
                 Outcome::Done => (PlaybookActionState::Done, None),
@@ -473,6 +520,9 @@ impl CoreRuntime {
                 ),
             };
         });
+        if let (Some(to), Some(contact)) = (to, contact) {
+            self.keep_message_contact(&run_id, &to, contact);
+        }
         Ok(json!({ "status": "accepted" }))
     }
 

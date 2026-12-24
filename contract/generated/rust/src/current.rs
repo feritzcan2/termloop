@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9b3340c0cdc3edc0ec113c0fb1ea53e03e4635b4ce53b37e77d66fbfa8fa4335";
+    "sha256:e806362357e5a4e9d03b73e702fd55d5d80e47978f2de4b732dfb9e4429f5a99";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -503,6 +503,7 @@ pub const METHODS: &[&str] = &[
     "playbook.checkAgain",
     "developer.list",
     "developer.setEnabled",
+    "developer.contactSet",
     "agentWork.start",
     "agentWork.list",
     "agentWork.cancel",
@@ -2489,6 +2490,33 @@ pub struct DeveloperSetEnabledParams {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct DeveloperContactSetParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub login: String,
+    pub service: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DeveloperContactSource {
+    #[serde(rename = "found")]
+    Found,
+    #[serde(rename = "admin")]
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct DeveloperContactDto {
+    pub service: String,
+    pub name: String,
+    pub source: DeveloperContactSource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct DeveloperDto {
     pub login: String,
     pub bot: bool,
@@ -2500,6 +2528,8 @@ pub struct DeveloperDto {
         skip_serializing_if = "Option::is_none"
     )]
     pub last_pull_request_at_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contacts: Option<Vec<DeveloperContactDto>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -9544,6 +9574,24 @@ pub struct PlaybookStepActionDto {
     pub outside_services: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<PlaybookActionRecipient>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum PlaybookActionRecipient {
+    #[serde(rename = "developer")]
+    Developer,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookActionSentToDto {
+    pub login: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -9698,6 +9746,8 @@ pub struct PlaybookActionRunDto {
     pub pull_request: Option<PlaybookActionPullRequestDto>,
     #[serde(rename = "pullRequests", skip_serializing_if = "Option::is_none")]
     pub pull_requests: Option<Vec<PlaybookActionOpenedPullRequestDto>>,
+    #[serde(rename = "sentTo", skip_serializing_if = "Option::is_none")]
+    pub sent_to: Option<PlaybookActionSentToDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13455,6 +13505,7 @@ pub type TeamAgentListParams = EmptyParams;
 pub type TeamAgentCreateResult = TeamAgentSaveResult;
 pub type TeamAgentUpdateResult = TeamAgentSaveResult;
 pub type DeveloperSetEnabledResult = DeveloperListResult;
+pub type DeveloperContactSetResult = DeveloperListResult;
 pub type WorkflowAssistantGetParams = WorkflowAssistantParams;
 pub type WorkflowAssistantSendResult = WorkflowAssistantResult;
 pub type WorkflowAssistantFindChangePathParams = WorkflowAssistantParams;
@@ -14307,6 +14358,7 @@ fn validate_method(value: &Value) -> bool {
             "playbook.checkAgain",
             "developer.list",
             "developer.setEnabled",
+            "developer.contactSet",
             "agentWork.start",
             "agentWork.list",
             "agentWork.cancel",
@@ -18472,6 +18524,82 @@ fn validate_developer_set_enabled_params(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_developer_contact_set_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("login").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("service").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object.get("name").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+        }) && object
+            .keys()
+            .all(|key| ["projectId", "login", "service", "name"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_contact_source(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["found", "admin"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_developer_contact_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("service").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+        }) && object
+            .get("source")
+            .is_some_and(|field| validate_developer_contact_source(field))
+            && object
+                .keys()
+                .all(|key| ["service", "name", "source"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_developer_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("login").is_some_and(|field| {
@@ -18494,6 +18622,14 @@ fn validate_developer_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object.get("contacts").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 5
+                        && items
+                            .iter()
+                            .all(|item| validate_developer_contact_dto(item))
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "login",
@@ -18501,6 +18637,7 @@ fn validate_developer_dto(value: &Value) -> bool {
                     "enabled",
                     "openPullRequests",
                     "lastPullRequestAtEpochMs",
+                    "contacts",
                 ]
                 .contains(&key.as_str())
             })
@@ -37565,6 +37702,9 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
             && object
                 .get("repository")
                 .is_none_or(|field| field.is_boolean())
+            && object
+                .get("recipient")
+                .is_none_or(|field| validate_playbook_action_recipient(field))
             && object.keys().all(|key| {
                 [
                     "kind",
@@ -37577,9 +37717,54 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
                     "tools",
                     "outsideServices",
                     "repository",
+                    "recipient",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_action_recipient(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["developer"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_action_sent_to_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("login").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("name").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 120)
+        }) && object.get("service").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 80)
+        }) && object
+            .keys()
+            .all(|key| ["login", "name", "service"].contains(&key.as_str()))
     })
 }
 
@@ -37808,6 +37993,9 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
                             .all(|item| validate_playbook_action_opened_pull_request_dto(item))
                 })
             })
+            && object
+                .get("sentTo")
+                .is_none_or(|field| validate_playbook_action_sent_to_dto(field))
             && object.keys().all(|key| {
                 [
                     "taskId",
@@ -37829,6 +38017,7 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
                     "waitReason",
                     "pullRequest",
                     "pullRequests",
+                    "sentTo",
                 ]
                 .contains(&key.as_str())
             })
@@ -49318,6 +49507,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<DeveloperSetEnabledParams>(params.clone()).is_ok()
                 && validate_developer_set_enabled_params(params)
         }
+        "developer.contactSet" => {
+            serde_json::from_value::<DeveloperContactSetParams>(params.clone()).is_ok()
+                && validate_developer_contact_set_params(params)
+        }
         "agentWork.start" => {
             serde_json::from_value::<AgentWorkStartParams>(params.clone()).is_ok()
                 && validate_agent_work_start_params(params)
@@ -50458,6 +50651,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         }
         "developer.setEnabled" => {
             serde_json::from_value::<DeveloperSetEnabledResult>(result.clone()).is_ok()
+                && validate_developer_list_result(result)
+        }
+        "developer.contactSet" => {
+            serde_json::from_value::<DeveloperContactSetResult>(result.clone()).is_ok()
                 && validate_developer_list_result(result)
         }
         "agentWork.start" => {

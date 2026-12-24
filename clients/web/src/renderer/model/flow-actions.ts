@@ -1,5 +1,6 @@
 import type { PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer } from "@termloop/contract/current";
 import { serviceTools, type FlowTool } from "./flow-tools.js";
+import { MESSAGE_NAME, recipientWords, toDeveloper } from "./developer-message.js";
 import { cleanLine } from "./untrusted.js";
 import { agentName, type NamedAgents } from "./workflow-facts.js";
 import { actionName, stepActions } from "./workflow-actions.js";
@@ -18,16 +19,18 @@ export type SideAction = Readonly<{
   /** What comes of it, and whether the change waits for that. */
   effect: string;
   tools: readonly FlowTool[];
+  /** Whom a message goes to and where, for one to the developer. */
+  recipient: string | null;
   mark: ChangeMark | null;
 }>;
 
-type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "tools">>;
+type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "tools" | "recipient">>;
 
 /** How each kind is told. A new kind needs one entry here; one without an
     entry shows only its name. */
 const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto) => Told>>> = {
   comment: () => ({ title: "Comment on the pull request" }),
-  agent: (action) => ({ title: actionName(action), tools: serviceTools(action.tools ?? [], action.outsideServices) }),
+  agent: (action) => toDeveloper(action) ? { title: cleanLine(action.name, 80) || MESSAGE_NAME, recipient: recipientWords(action) } : ({ title: actionName(action), tools: serviceTools(action.tools ?? [], action.outsideServices) }),
   pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR" }),
 };
 
@@ -39,7 +42,7 @@ function plain(action: PlaybookStepActionDto): Told {
 
 export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => ({
-    effect: "", tools: [], who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
+    effect: "", tools: [], recipient: null, who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
   });
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [

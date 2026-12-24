@@ -90,6 +90,9 @@ pub struct PlaybookAgentAction {
     pub team_agent_id: Option<String>,
     pub instructions: String,
     pub tools: Vec<String>,
+    /// Absent: whomever its instructions name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<crate::PlaybookActionRecipient>,
 }
 
 impl PlaybookAgentAction {
@@ -167,6 +170,7 @@ mod tests {
             team_agent_id: None,
             instructions: "Write to #releases.\nOne line.".into(),
             tools: tools.iter().map(|tool| (*tool).to_owned()).collect(),
+            recipient: None,
         }
     }
 

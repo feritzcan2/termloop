@@ -65,6 +65,7 @@ impl PlaybookJob {
                 team_agent_id: team_agent_id.clone(),
                 instructions: instructions.clone(),
                 tools: tools.clone(),
+                recipient: None,
             }),
             PlaybookJobContent::Do { .. }
             | PlaybookJobContent::Tell { .. }

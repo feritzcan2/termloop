@@ -4,8 +4,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
-    PlaybookAgentAction, PlaybookPullRequestAction, PlaybookStepAction, PlaybookStepActionKind,
-    PlaybookStepAnswer, TeamAgent,
+    PlaybookActionRecipient, PlaybookAgentAction, PlaybookPullRequestAction, PlaybookStepAction,
+    PlaybookStepActionKind, PlaybookStepAnswer, TeamAgent,
 };
 
 use crate::CoreRuntime;
@@ -54,12 +54,30 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
     })
 }
 
-fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
+/// What the assistant writes among the tools of an action for the developer:
+/// its tool has no field for a recipient.
+const TO_DEVELOPER: &str = "recipient: developer";
+
+fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
     const INCOMPLETE: &str =
         "an agent action needs the jobId of an act Job, or a name, instructions, and tools";
     if draft.text.is_some() || draft.waits.is_some() {
         return Err("an agent action has instructions and neither text nor waits".into());
     }
+    let mut recipient = None;
+    if let Some(tools) = &mut draft.tools {
+        tools.retain(|tool| {
+            let is_recipient = tool.trim() == TO_DEVELOPER;
+            if is_recipient {
+                recipient = Some(PlaybookActionRecipient::Developer);
+            }
+            !is_recipient
+        });
+    }
+    // With nothing else beside it, the tools are the Job's.
+    let own_tools = draft
+        .tools
+        .take_if(|tools| recipient.is_none() || !tools.is_empty() || draft.job_id.is_none());
     let job = draft
         .job_id
         .as_ref()
@@ -81,8 +99,8 @@ fn agent_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, 
             .instructions
             .or_else(|| job.and_then(|job| job.instructions.clone()))
             .ok_or(INCOMPLETE)?,
-        tools: draft
-            .tools
+        recipient,
+        tools: own_tools
             .or_else(|| job.and_then(|job| job.tools.clone()))
             .ok_or(INCOMPLETE)?,
         job_id: draft.job_id,

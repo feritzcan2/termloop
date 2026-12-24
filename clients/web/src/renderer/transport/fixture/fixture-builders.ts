@@ -122,6 +122,8 @@ export type ProjectSpec = Readonly<{
   publishResults?: boolean;
   /** Agents work only on the pull requests of those that are on. */
   developers?: readonly DeveloperSpec[];
+  /** Agents work for all of them, not only for those that are on. */
+  everyone?: boolean;
 }>;
 
 /** A healthy pull-request source. */
@@ -375,5 +377,5 @@ export function projectSnapshot(project: ProjectSpec, now: number): TeamsProject
       ...(change.agentAt ? [fixtureSession(project, change, "agent")] : []),
     ]),
   };
-  return project.developers ? withDevelopers(snapshot, project.developers) : snapshot;
+  return project.developers ? withDevelopers(snapshot, project.developers, project.everyone) : snapshot;
 }

@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { DeveloperDto, DeveloperListResult } from "@termloop/contract/current";
+import { contactWords } from "../model/developer-message.js";
 import { loginKey, openWords } from "../model/developer-model.js";
 import { formatAgo, formatTimestamp } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
 import type { DevelopersPort } from "../state/developers.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
+import { DeveloperContactForm, type SetContact } from "./DeveloperContact.js";
 import { PageHead, StatePanel } from "./parts.js";
 
 /** Present only for a session the server reported as full scope. */
@@ -31,9 +33,9 @@ export function DevelopersView(props: { project: TeamsProjectSnapshot; /** The s
     <PageHead crumbs={[{ label: "Developers" }]} />
     <h2 className="visually-hidden">Developers</h2>
     {props.unread ? <div className="page-body"><StatePanel title="The developers could not be read" /></div>
-      : !list?.onlyEnabled ? <div className="page-body"><StatePanel title="Works for everyone's pull requests" /></div>
+      : !list || !list.onlyEnabled && !list.developers.length ? <div className="page-body"><StatePanel title="Works for everyone's pull requests" /></div>
         : <div className="developers">
-          <p className="developers-how">Developers are added when they open a pull request and start off; turning one on starts their open pull requests. Turning one off lets running work finish.</p>
+          {!list.onlyEnabled ? <p className="developers-how">Agents work on everyone's pull requests.</p> : <p className="developers-how">Developers are added when they open a pull request and start off; turning one on starts their open pull requests. Turning one off lets running work finish.</p>}
           {list.developers.length ? <DeveloperList key={project.id} list={list} edit={props.edit} now={props.now} />
             : <StatePanel title="Nobody has opened a pull request yet" />}
         </div>}
@@ -46,7 +48,7 @@ type Sent = Readonly<{ enabled: boolean; stage: "sending" | "saved" | "passedOve
 
 function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperControls | null; now: number }) {
   const { edit } = props;
-  const { projectId, developers } = props.list;
+  const { projectId, developers, onlyEnabled } = props.list;
   const [search, setSearch] = useState("");
   const [sent, setSent] = useState<ReadonlyMap<string, Sent>>(new Map());
   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
@@ -89,28 +91,35 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
         const wanted = sent.get(key);
         return <DeveloperRow
           key={key} developer={{ ...developer, enabled: wanted?.enabled ?? developer.enabled }} busy={wanted?.stage === "sending"} error={errors.get(key) ?? null}
-          connected={edit?.connected ?? false} onSwitch={edit ? (enabled) => change(developer.login, enabled) : null} now={props.now}
+          connected={edit?.connected ?? false} onSwitch={edit && onlyEnabled ? (enabled) => change(developer.login, enabled) : null} chosen={onlyEnabled} now={props.now}
+          onContact={edit && !developer.bot ? (service, name) => edit.port.setContact(projectId, developer.login, service, name).then((result) => result.ok ? null : result.message) : null}
         />;
       })}
     </ul> : <p className="group-empty" role="status">No developer matches</p>}
   </>;
 }
 
-function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: string | null; connected: boolean; /** Null for someone who may only look. */ onSwitch: ((enabled: boolean) => void) | null; now: number }) {
+function DeveloperRow(props: { developer: DeveloperDto; busy: boolean; error: string | null; connected: boolean; /** Null for someone who may only look. */ onSwitch: ((enabled: boolean) => void) | null; /** False while agents work for everybody: then nobody is on or off. */ chosen: boolean; /** Null for someone who may only look. */ onContact: SetContact | null; now: number }) {
   const { developer, onSwitch } = props;
   const { enabled, lastPullRequestAtEpochMs: last } = developer;
   const id = useId();
+  const [editing, setEditing] = useState(false);
+  const contacts = developer.contacts ?? [];
+  const contact = contactWords(contacts);
   const word = enabled ? "On" : "Off";
   return <li>
     <div className="row developer-row">
-      <span className="developer-login"><span id={id}>{cleanLine(developer.login, 256)}</span>{developer.bot ? <span className="quiet"> bot</span> : null}</span>
+      <span className="developer-who"><span className="developer-login"><span id={id}>{cleanLine(developer.login, 256)}</span>{developer.bot ? <span className="quiet"> bot</span> : null}</span>
+        {contact || props.onContact ? <span className="developer-known">{contact ? <span className="quiet">{contact}</span> : null}{props.onContact ? <button type="button" className="link-button" aria-expanded={editing} aria-label={`${contact ? "Change" : "Add"} the contact of ${cleanLine(developer.login, 256)}`} onClick={() => setEditing(!editing)}>{contact ? "Change" : "Add contact"}</button> : null}</span> : null}
+      </span>
       <span className="row-fact" id={`${id}-open`}>{openWords(developer, onSwitch !== null && !enabled)}</span>
       <span className="row-fact developer-last">{last === undefined ? null : <>Last opened <time dateTime={new Date(last).toISOString()} title={formatTimestamp(last)}>{formatAgo(last, props.now)}</time></>}</span>
       {onSwitch ? <button
         type="button" role="switch" className="switch" aria-checked={enabled} aria-labelledby={id} aria-describedby={`${id}-open${props.error ? ` ${id}-error` : ""}`}
         aria-busy={props.busy || undefined} disabled={!props.connected} onClick={() => onSwitch(!enabled)}
-      ><span className="switch-track" aria-hidden="true" /><span aria-hidden="true">{word}</span></button> : <span className={enabled ? undefined : "quiet"}>{word}</span>}
+      ><span className="switch-track" aria-hidden="true" /><span aria-hidden="true">{word}</span></button> : !props.chosen ? <span /> : <span className={enabled ? undefined : "quiet"}>{word}</span>}
     </div>
+    {editing && props.onContact ? <DeveloperContactForm login={cleanLine(developer.login, 256)} contacts={contacts} connected={props.connected} onSet={props.onContact} onClose={() => setEditing(false)} /> : null}
     {props.error ? <p id={`${id}-error`} className="access-error developer-error" role="alert">{props.error}</p> : null}
   </li>;
 }

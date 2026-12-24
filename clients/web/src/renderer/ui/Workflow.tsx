@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PlaybookJobDto, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
+import type { PlaybookJobDto, PlaybookStepAnswer, TeamAgentDto, WorkflowAssistantDto } from "@termloop/contract/current";
 import { EXAMPLE_REQUESTS, FIRST_WORKFLOW_REQUESTS, NEW_AGENT_REQUEST, REDO_REQUEST, turnRuns } from "../model/assistant-model.js";
 import { awaitedBranch, readsOnlyHere } from "../model/change-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { asksForCount, countingNow, failedCount, type PathFacts } from "../model/change-history.js";
 import { changePathOf } from "../model/change-path.js";
+import { messagesSent } from "../model/developer-message.js";
 import { everyoneOff } from "../model/developer-model.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { jobsAfter } from "../model/flow-words.js";
@@ -26,6 +27,7 @@ import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import type { CheckAgain } from "./TryAgain.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
 import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
+import { SentMessages } from "./SentMessages.js";
 import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
 import { CountedChanges, StepPanel } from "./WorkflowStep.js";
 
@@ -88,7 +90,7 @@ const NONE: PathFacts = { history: null, mismatch: null, counting: false, failur
 
 /** What stands beside the lines: a step, how changes travel, or everything a
     proposal would change. */
-type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind this number of it. */ only?: Counted }> | Readonly<{ kind: "start" | "changes" }>;
+type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind this number of it. */ only?: Counted; /** Only the messages sent after this answer of it. */ sent?: PlaybookStepAnswer }> | Readonly<{ kind: "start" | "changes" }>;
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
@@ -183,6 +185,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const only = details?.kind === "step" ? details.only : undefined;
   const number = only && selected ? countedParts(counts.steps.get(selected.id)).find((part) => part.key === only) : undefined;
   const counted = number && { number, changes: changesCounted(all, selected!.id, number.key, standingPath) };
+  const sent = details?.kind === "step" && details.sent && selected ? messagesSent(all, selected.id, details.sent, standingPath) : [];
   const canAsk = port !== null && access.connected;
   // Known about the workflow as it is, not about an agent a proposal names.
   const standing = playbook?.milestones.find((value) => value.id === selected?.id);
@@ -205,7 +208,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p> : null}
           <WorkflowLines
             rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
-            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onStart={() => open({ kind: "start" })}
+            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onSent={(id, sent) => open({ kind: "step", id, sent })} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
           />
         </div> : <div className="workflow-none">
@@ -221,7 +224,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             <h3 tabIndex={-1}>{title}</h3>
             <button type="button" className="icon-button" aria-label="Close details" onClick={() => setDetails(null)}><Glyph name="close" /></button>
           </header>
-          {step && counted ? <CountedChanges
+          {step && sent.length ? <SentMessages messages={sent} projectId={project.id} now={now} onAll={() => setDetails({ kind: "step", id: selected!.id })} />
+          : step && counted ? <CountedChanges
             {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
             onTry={number!.key === "unchecked" && props.onCheckAgain ? (taskId) => props.onCheckAgain!({ projectId: project.id, taskId, milestoneId: selected!.id }) : null}
           /> : step ? <StepPanel

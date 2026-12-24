@@ -15,6 +15,7 @@ mod merged_pull_requests;
 mod openai_voice;
 mod pull_request_action_comment;
 mod pull_request_changes;
+mod pull_request_commit_author;
 mod pull_request_facts;
 mod pull_request_landings;
 mod pull_request_people;
@@ -52,6 +53,7 @@ pub use integration_status::{
     probe_azure_devops_cli, probe_github_cli, valid_azure_devops_personal_access_token,
 };
 
+pub use pull_request_commit_author::CommitAuthor;
 pub use pull_request_people::{MAX_PULL_REQUEST_PEOPLE, PullRequestPeople};
 
 pub use issue_key_pull_requests::{

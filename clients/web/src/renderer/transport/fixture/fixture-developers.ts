@@ -15,8 +15,9 @@ const D = 24 * H;
 export type DeveloperSpec = Readonly<Omit<DeveloperDto, "openPullRequests">>;
 
 /** The Project with `developers`: what is open and what is off follows from
-    who opened it and who is on. */
-export function withDevelopers(project: TeamsProjectSnapshot, developers: readonly DeveloperSpec[]): TeamsProjectSnapshot {
+    who opened it and who is on. With `everyone`, agents work for all of
+    them. */
+export function withDevelopers(project: TeamsProjectSnapshot, developers: readonly DeveloperSpec[], everyone = false): TeamsProjectSnapshot {
   const authorOf = new Map(project.pullRequestCandidates.map((candidate) => [candidate.taskId, loginKey(candidate.authorLogin ?? "")]));
   const enabled = new Set(developers.filter((developer) => developer.enabled).map(({ login }) => loginKey(login)));
   const open = project.tasks.filter((task) => task.status === "open");
@@ -24,6 +25,7 @@ export function withDevelopers(project: TeamsProjectSnapshot, developers: readon
     ...developer,
     openPullRequests: open.filter((task) => authorOf.get(task.id) === loginKey(developer.login) && !task.pull_request_landings?.length && !task.pull_request_closed_unmerged).length,
   })).sort((left, right) => Number(right.enabled) - Number(left.enabled) || (right.lastPullRequestAtEpochMs ?? 0) - (left.lastPullRequestAtEpochMs ?? 0));
+  if (everyone) return { ...project, developers: { projectId: project.project.id, onlyEnabled: false, developers: listed } };
   return {
     ...project,
     pullRequestSources: project.pullRequestSources.map((source) => ({ ...source, onlyEnabledDevelopers: true })),
@@ -46,6 +48,24 @@ export function switchDeveloper(project: TeamsProjectSnapshot, login: string, en
   return !next.runtime ? next : {
     ...next,
     runtime: { ...next.runtime, processingTaskIds: [...next.runtime.processingTaskIds, ...checks.map((check) => check.taskId)], evaluations: [...next.runtime.evaluations, ...checks] },
+  };
+}
+
+/** The Project once an admin said who `login` is in a service, or that it is
+    not known. */
+export function setDeveloperContact(project: TeamsProjectSnapshot, login: string, service: string, name: string | null): TeamsProjectSnapshot | null {
+  const list = project.developers;
+  if (!list?.developers.some((developer) => loginKey(developer.login) === loginKey(login))) return null;
+  return {
+    ...project,
+    developers: {
+      ...list,
+      developers: list.developers.map(({ contacts = [], ...developer }) => {
+        const next = loginKey(developer.login) !== loginKey(login) ? contacts
+          : [...contacts.filter((contact) => contact.service.toLowerCase() !== service.toLowerCase()), ...name === null ? [] : [{ service, name, source: "admin" as const }]];
+        return next.length ? { ...developer, contacts: next } : developer;
+      }),
+    },
   };
 }
 
@@ -94,7 +114,7 @@ function catalog(now: number): ProjectSpec {
   return {
     id: "proj-catalog", name: "Catalog API", folder: "/srv/termloop/repos/catalog-api", pipelineName: "Main and staging", trackedBranches: ["main"], changePath: "singleBranch", independentLines: true, milestones, changes,
     developers: [
-      person("Dana-K", 25 * M, { enabled: true }), person("devon", 2 * D, { enabled: true }), person("lea", 3 * H), person("renovate[bot]", 9 * H, { bot: true }),
+      person("Dana-K", 25 * M, { enabled: true, contacts: [{ service: "Slack", name: "Dana Kaya", source: "found" }] }), person("devon", 2 * D, { enabled: true, contacts: [{ service: "Slack", name: "Devon Reyes", source: "admin" }] }), person("lea", 3 * H), person("renovate[bot]", 9 * H, { bot: true }),
       person("mira-k", 12 * D), person("sam-o", 16 * D), person("ana-p", 21 * D), person("jo-w", 30 * D), person("kim-t", 44 * D), person("noor-b", 61 * D),
       { login: "a-contributor-with-a-really-long-login", bot: false, enabled: false },
     ],

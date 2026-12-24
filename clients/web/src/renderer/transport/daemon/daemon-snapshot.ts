@@ -11,6 +11,7 @@ import {
   type TaskSourcePullRequestCandidateDto,
   type TaskSourcePullRequestDto,
 } from "@termloop/contract/current";
+import { messagesDevelopers } from "../../model/developer-message.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot, UnavailablePart } from "../../state/teams-snapshot.js";
 
 /** Every read the dashboard sends (and the change subscription). The
@@ -111,10 +112,11 @@ async function loadPullRequests(reads: DashboardReads, unavailable: Unavailable,
   return { sources, candidates: candidateLists.flatMap((list) => list?.pullRequestCandidates ?? []) };
 }
 
-/** Read only where a source follows just the developers that are on. A server
+/** Read only where a source follows just the developers that are on, or the
+    workflow writes to them. A server
     without the list works for everyone. */
-async function loadDevelopers(reads: DashboardReads, unavailable: Unavailable, projectId: string, sources: readonly TaskSourcePullRequestDto[]): Promise<DeveloperListResult | null> {
-  if (!sources.some((source) => source.onlyEnabledDevelopers)) return null;
+async function loadDevelopers(reads: DashboardReads, unavailable: Unavailable, projectId: string, sources: readonly TaskSourcePullRequestDto[], playbook: PlaybookDto | null): Promise<DeveloperListResult | null> {
+  if (!sources.some((source) => source.onlyEnabledDevelopers) && !messagesDevelopers(playbook)) return null;
   return part(unavailable, "developer.list", projectId, () => reads.call("developer.list", { projectId }).catch((error: unknown) => {
     if (error instanceof TermLoopControlError && error.code === "methodNotFound") return null;
     throw error;
@@ -129,7 +131,7 @@ async function loadProject(reads: DashboardReads, unavailable: Unavailable, proj
     part<TaskDto[]>(unavailable, "task.list", projectId, () => loadTasks(reads, projectId), []),
     loadPullRequests(reads, unavailable, projectId),
   ]);
-  const developers = await loadDevelopers(reads, unavailable, projectId, pullRequests.sources);
+  const developers = await loadDevelopers(reads, unavailable, projectId, pullRequests.sources, playbook);
   // `changeFacts.headOid` has no daemon source yet; it stays absent and the
   // views fall back to the last reviewed commit.
   return {

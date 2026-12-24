@@ -45,6 +45,8 @@ pub struct OutsideActionContext {
     pub head_commit: String,
     pub author: Option<String>,
     pub tickets: Vec<String>,
+    /// The developer it writes to, when its action is a message to them.
+    pub recipient: Option<MessageRecipient>,
 }
 
 const EVERY_FRESH_RUN: AgentConversationLaunch<'static> =
@@ -91,7 +93,7 @@ pub fn outside_action_headless(
         .map(|tool| format!("`{tool}`"))
         .collect::<Vec<_>>()
         .join(", ");
-    let delivered = bind_ordered(
+    let mut delivered = bind_ordered(
         template.body(),
         &[
             ("instructions", context.instructions.as_str()),
@@ -101,6 +103,10 @@ pub fn outside_action_headless(
     )?
     .trim_end()
     .to_owned();
+    if let Some(recipient) = &context.recipient {
+        delivered.push_str("\n\n");
+        delivered.push_str(developer_message::recipient_part(recipient)?.trim_end());
+    }
     let external = context.tools.iter().map(String::as_str).collect::<Vec<_>>();
     // Core knows and removes such a Session by the evaluator's template.
     let base = termloop_launch::LaunchRequest {

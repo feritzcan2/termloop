@@ -1,5 +1,6 @@
 import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookPullRequestNeed, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalContentDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
+import { recipientWords, toDeveloper } from "./developer-message.js";
 import { serviceName } from "./flow-tools.js";
 import { accessLabel, READING_TOOLS_ONLY, toolParts, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
@@ -211,21 +212,22 @@ export function appliedAccess({ outsideTools = [], outsideServices = [] }: Workf
   ];
 }
 
-export type ProposalAttention = WorkflowProposalAttentionDto & Readonly<{ /** Its agent works with the repository and GitHub. */ repository?: boolean }>;
+export type ProposalAttention = WorkflowProposalAttentionDto & Readonly<{ /** Its agent works with the repository and GitHub. */ repository?: boolean; /** Whom it writes to and where, for a message to the developer. */ recipient?: string }>;
 
 /** What the server points at, and every new or changed action that works on
-    GitHub, whether or not the server points at it. */
+    GitHub or writes to the developer, whether or not the server points at it. */
 export function proposalAttention(proposal: WorkflowProposalDto, playbook: PlaybookDto | null): readonly ProposalAttention[] {
   const told: ProposalAttention[] = [...proposal.attention];
   for (const step of proposal.content.workflow?.steps ?? []) for (const answer of ["yes", "no"] as const) {
     const action = stepAgentAction(step, answer);
-    if (!action?.repository) continue;
+    if (!action?.repository && !(action && toDeveloper(action))) continue;
+    const also = { ...action.repository ? { repository: true } : {}, ...toDeveloper(action) ? { recipient: recipientWords(action) } : {} };
     const at = told.findIndex((value) => value.kind === "outsideAction" && value.milestoneId === step.id && value.answer === answer);
-    if (at >= 0) { told[at] = { ...told[at]!, repository: true }; continue; }
+    if (at >= 0) { told[at] = { ...told[at]!, ...also }; continue; }
     const before = playbook?.milestones.find((value) => value.id === step.id);
     if (before && JSON.stringify(stepAgentAction(before, answer)) === JSON.stringify(action)) continue;
     const agent = proposal.content.teamAgents?.find((value) => value.id === action.teamAgentId)?.name;
-    told.push({ kind: "outsideAction", milestoneId: step.id, milestoneTitle: step.title, answer, actionName: actionName(action), ...(agent ? { teamAgentName: agent } : {}), repository: true });
+    told.push({ kind: "outsideAction", milestoneId: step.id, milestoneTitle: step.title, answer, actionName: actionName(action), ...(agent ? { teamAgentName: agent } : {}), ...also });
   }
   return told;
 }
@@ -236,6 +238,7 @@ export function attentionLabel(attention: ProposalAttention): string {
     return `Comments in public on the pull request when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}.`;
   }
   if (attention.kind === "outsideAction") {
+    if (attention.recipient) return `Writes to ${attention.recipient}, when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}.`;
     const access = accessLabel(attention);
     return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}"${access ? ` with ${access}` : ""}.${attention.repository ? " Everyone who can see the repository sees what it does." : ""}`;
   }

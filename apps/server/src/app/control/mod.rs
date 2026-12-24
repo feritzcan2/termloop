@@ -1212,6 +1212,7 @@ mod tests {
             "agentWork.start",
             "agentWork.cancel",
             "developer.setEnabled",
+            "developer.contactSet",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [

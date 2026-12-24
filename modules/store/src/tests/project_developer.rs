@@ -123,3 +123,31 @@ fn a_change_goes_with_its_task_and_the_developers_with_their_project() {
     assert!(Store::open(&path).is_ok());
     std::fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn a_record_from_before_contacts_still_loads() {
+    let path = temp_state_path("developers-before-contacts");
+    let (mut store, authority) = with_a_change(&path);
+    let mut record = dana_with("task-1");
+    store
+        .record_project_developers(&authority, record.clone())
+        .unwrap();
+    let old = std::fs::read_to_string(&path).unwrap();
+    assert!(old.contains("Dana") && !old.contains("contacts"));
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    let contact = termloop_domain::DeveloperContact::new(
+        "Chat",
+        "Dana Kaya",
+        termloop_domain::DeveloperContactSource::Found,
+        Some("U0123"),
+    );
+    record.keep_found_contact("dana", contact.unwrap());
+    store
+        .record_project_developers(&authority, record.clone())
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.project_developers("project-1"), Some(&record));
+    std::fs::remove_file(path).unwrap();
+}

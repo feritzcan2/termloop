@@ -72,6 +72,12 @@ pub use change_history::{
     ChangeHistory, ChangeHistoryBranch, ChangeHistoryClass, ChangeHistoryExample,
     ChangeHistoryFailure, ChangeHistoryHop, ChangePathWatch, ProjectChangeHistory,
 };
+mod developer_contact;
+pub use developer_contact::{
+    CONTACT_NAME_MAX_CHARS, CONTACT_SERVICE_MAX_CHARS, CONTACTS_PER_DEVELOPER_MAX,
+    DeveloperContact, DeveloperContactSource, PlaybookActionRecipient, PlaybookActionSentTo,
+    is_github_service, message_services, same_service, without_addresses,
+};
 mod outside_action;
 pub use outside_action::{
     OUTSIDE_ACTION_INSTRUCTIONS_MAX_BYTES, OUTSIDE_ACTION_MESSAGE_MAX_BYTES,

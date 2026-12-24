@@ -9,6 +9,8 @@ use crate::companion_integrations::playbook_runtime::tests::{
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
+mod developer_message;
+
 const SEND: &str = "mcp__claude_ai_Chat__send_message";
 const FIND: &str = "mcp__claude_ai_Chat__find_user";
 const TOKEN: &str = "action-token";
@@ -26,6 +28,7 @@ fn action(instructions: &str) -> PlaybookAgentAction {
         team_agent_id: None,
         instructions: instructions.into(),
         tools: vec![SEND.into()],
+        recipient: None,
     }
 }
 
@@ -364,6 +367,7 @@ fn two_act_at_once_and_the_next_one_waits() {
                 launched_at_epoch_ms: NOW,
                 started: false,
                 directory: PathBuf::from("nowhere"),
+                message: None,
             },
         );
     }

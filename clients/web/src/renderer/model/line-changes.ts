@@ -20,19 +20,19 @@ export function actionKey(stepId: string, { kind, answer }: Pick<ActionRunView, 
 
 /** What came of the side actions of all changes, the latest run of each. */
 function actionCounts(changes: readonly ChangeView[]): LineCounts["actions"] {
-  const found = new Map<string, Map<string, { count: number; tone: ActionRunView["tone"] }>>();
+  const found = new Map<string, Map<string, { count: number; tone: ActionRunView["tone"]; sent: boolean }>>();
   for (const change of changes) for (const step of change.steps) {
     const seen = new Set<string>();
     for (const run of step.actions) {
       const key = actionKey(step.milestoneId, run);
       if (seen.has(key)) continue;
       seen.add(key);
-      const labels = found.get(key) ?? new Map<string, { count: number; tone: ActionRunView["tone"] }>();
-      labels.set(run.label, { count: (labels.get(run.label)?.count ?? 0) + 1, tone: run.tone });
+      const labels = found.get(key) ?? new Map<string, { count: number; tone: ActionRunView["tone"]; sent: boolean }>();
+      labels.set(run.label, { count: (labels.get(run.label)?.count ?? 0) + 1, tone: run.tone, sent: run.sentTo !== null });
       found.set(key, labels);
     }
   }
-  return new Map([...found].map(([key, labels]) => [key, [...labels].map(([label, { count, tone }]) => ({ ...actionPart(tone), text: `${count} ${label.toLowerCase()}${tone === "error" && count > 1 ? "s" : ""}` }))]));
+  return new Map([...found].map(([key, labels]) => [key, [...labels].map(([label, { count, tone, sent }]) => ({ ...actionPart(tone), ...sent ? { sent } : {}, text: `${count} ${label.toLowerCase()}${tone === "error" && count > 1 ? "s" : ""}` }))]));
 }
 
 /** How the state of a side action reads. */
@@ -87,7 +87,7 @@ export function lineCounts(all: readonly ChangeView[]): LineCounts {
 
 /** `ask`: a person has to do something. `run`: it runs now.
     `error`: it could not be done, and a person fixes that. */
-export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" | "error" }>;
+export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" | "error"; /** Messages, which can be listed. */ sent?: true }>;
 
 /** What a card says below its question; nothing where nobody got yet. */
 export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string; /** The way behind it was taken. */ yes: boolean; /** Its way for a no was taken. */ no: boolean }>;

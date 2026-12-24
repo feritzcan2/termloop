@@ -15,6 +15,7 @@ pub use termloop_domain::{
 
 mod change_path_watch;
 mod change_pull_requests;
+pub(crate) mod developer_contacts;
 pub(crate) mod developers;
 mod observer;
 mod projection;
@@ -50,6 +51,7 @@ pub use pull_request_actions::{
     PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan,
 };
 pub use pull_request_landing::{FollowedTaskChange, PullRequestLandingObservation};
+pub(crate) use pull_request_verdicts::link_pull_request;
 pub use pull_request_verdicts::{
     PullRequestVerdictHost, VERDICT_PUBLICATION_ATTEMPTS_MAX,
     VERDICT_PUBLICATION_WRITES_PER_PASS_MAX, VerdictPublicationFailure, VerdictPublicationOutcome,

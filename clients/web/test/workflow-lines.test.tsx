@@ -116,7 +116,7 @@ describe("one change on every line", () => {
 
   it("counts what came of each side action", () => {
     const { actions } = lineCounts(projectChanges(ORDERS));
-    expect([...actions.values()].map((parts) => parts.map((part) => part.text).join(", "))).toEqual(expect.arrayContaining(["3 done", "1 done"]));
+    expect([...actions.values()].map((parts) => parts.map((part) => part.text).join(", "))).toEqual(expect.arrayContaining(["3 sent, 1 technical error", "1 done"]));
   });
 
   it("names the changes behind every number, as many as it counts", () => {

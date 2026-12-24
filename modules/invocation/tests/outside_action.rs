@@ -17,6 +17,7 @@ fn context() -> OutsideActionContext {
         head_commit: "a".repeat(40),
         author: None,
         tickets: vec!["PEAR-7".into()],
+        recipient: None,
     }
 }
 
@@ -51,6 +52,34 @@ fn environment(launch: &LaunchPayload, name: &str) -> Option<String> {
         .entries()
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_string_lossy().into_owned())
+}
+
+#[test]
+fn a_message_to_the_developer_says_who_that_is() {
+    let mut context = context();
+    assert!(
+        !launch("claude", "plan", &context)
+            .unwrap()
+            .delivered_prompt()
+            .unwrap()
+            .contains("Whom you write to")
+    );
+    context.recipient = Some(MessageRecipient {
+        login: "dana".into(),
+        services: vec!["Chat".into()],
+        contacts: vec![],
+        commit_author: Some(CommitAuthorFacts {
+            name: Some("Dana ``` Kaya".into()),
+            address: Some("dana@acme.example".into()),
+        }),
+    });
+    let launch = launch("claude", "plan", &context).unwrap();
+    let prompt = launch.delivered_prompt().unwrap();
+    assert!(prompt.contains("Whom you write to"));
+    assert!(prompt.contains(r#""login":"dana""#) && prompt.contains("dana@acme.example"));
+    for text in [format!("{context:?}"), format!("{launch:?}")] {
+        assert!(!text.contains("acme.example"), "{text}");
+    }
 }
 
 #[test]

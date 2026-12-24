@@ -220,6 +220,7 @@ fn a_run_and_its_work_start_together_and_never_twice() {
         waits: true,
         work: None,
         pull_request: None,
+        sent_to: None,
     };
     super::super::records::playbook_action::add_runs(&mut store.state, vec![waiting.clone()]);
     let running = PlaybookActionRun {

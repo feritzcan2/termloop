@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::session_launch::AgentLaunchPlan;
-use termloop_core::{CoreError, OutsideToolReading, OutsideToolReadingFailure};
+use termloop_core::{CommitAuthorLookup, CoreError, OutsideToolReading, OutsideToolReadingFailure};
 use tokio::sync::Mutex;
 
 use super::AppState;
@@ -22,19 +22,34 @@ const SKILL_DESCRIPTION_MAX_CHARS: usize = 300;
 
 /// Ends the runs that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
+    let lookups;
     let (changed, due) = {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();
         let ended = core.end_finished_outside_actions(now);
         let (due, changed) = core.plan_due_outside_actions(now);
+        lookups = core.take_commit_author_lookups();
         (ended || changed, due)
     };
+    for lookup in lookups {
+        tokio::spawn(look_up_author(state.clone(), lookup));
+    }
     if changed {
         super::playbook_fixer::invalidate(state).await;
     }
     for (run_id, plan) in due {
         tokio::spawn(launch(state.clone(), run_id, plan));
     }
+}
+
+/// Asks GitHub how a run's developer signs commits, then lets the run start.
+async fn look_up_author(state: AppState, lookup: CommitAuthorLookup) {
+    let run_id = lookup.run_id().to_owned();
+    let author = tokio::task::spawn_blocking(move || lookup.execute())
+        .await
+        .unwrap_or_default();
+    state.core.lock().await.note_commit_author(&run_id, author);
+    state.tracker_runtime_wake.notify_one();
 }
 
 async fn launch(state: AppState, run_id: String, plan: Box<AgentLaunchPlan>) {

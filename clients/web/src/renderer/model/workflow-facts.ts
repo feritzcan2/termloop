@@ -2,6 +2,7 @@ import type { PlaybookJobDto, PlaybookJobKind, PlaybookMilestoneDto, TeamAgentDt
 import { checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { accessLabel, toolsLabel } from "./outside-tools.js";
 import { engineLabel, permissionLabel } from "./team-model.js";
+import { recipientWords, toDeveloper } from "./developer-message.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepLabel, targetLabel, yesTarget } from "./workflow-exits.js";
@@ -81,6 +82,7 @@ function actionFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agents: N
   const action = stepAgentAction(step, answer);
   if (!action) return [];
   return [
+    ...optional(toDeveloper(action), { label: `Writes on ${answer} to`, text: capitalized(recipientWords(action)) }),
     { label: `Acts outside TermLoop on ${answer}`, text: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"}: ${actionName(action)}` },
     { label: `May use on ${answer}`, text: accessLabel(action) },
     told(`Told to on ${answer}`, action.instructions),

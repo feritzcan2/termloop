@@ -1,5 +1,6 @@
 import { Fragment, useId, useRef, useState } from "react";
 import type { ChangeView } from "../model/change-model.js";
+import { sentWords } from "../model/developer-message.js";
 import { formatAgo } from "../model/duration.js";
 import type { SideAction } from "../model/flow-actions.js";
 import type { FlowTool } from "../model/flow-tools.js";
@@ -25,6 +26,8 @@ export type LinesProps = Readonly<{
   onSelect: (stepId: string) => void;
   /** Opens the changes behind one number of a step. */
   onCounted: (stepId: string, key: Counted) => void;
+  /** Opens the messages an action sent after one answer of a step. */
+  onSent: (stepId: string, answer: SideAction["answer"]) => void;
   onStart: () => void;
   /** Writes the start of a request; null for someone who may only look. */
   onAdd: ((request: string) => void) | null;
@@ -238,6 +241,7 @@ function Leads({ exit, pointing }: { exit: ExitWords; pointing: Pointing }) {
 
 /** The service it goes to, else who does it. */
 function ActMark({ action }: { action: SideAction }) {
+  if (action.recipient) return <Face kind="person" name="" />;
   const service = action.tools.find((tool) => tool.mark && tool.mark !== "service");
   if (service?.mark) return <span className="face plain"><Mark mark={service.mark} /></span>;
   return action.kind === "comment" ? <span className="face plain"><Glyph name="comment" /></span> : <Face kind={action.who === "Default agent" ? "agent" : "named"} name={action.who} />;
@@ -249,13 +253,13 @@ function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction }
   const { stepId, action, change } = props;
   const run = change?.steps.find((value) => value.milestoneId === stepId)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
   const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
-    : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? `${run.label}${run.pullRequests.length ? `, opened ${run.pullRequests.map(({ number }) => `#${number}`).join(", ")}` : ""}` }] : [];
+    : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? (run.sentTo && sentWords(run.sentTo)) ?? `${run.label}${run.pullRequests.length ? `, opened ${run.pullRequests.map(({ number }) => `#${number}`).join(", ")}` : ""}` }] : [];
   const who = action.who || "TermLoop";
   return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
     {action.mark ? <MarkWord mark={action.mark} /> : null}
     <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(stepId)}>{action.title}</button></h4>
-    <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span><ProgramMark provider={action.provider} /></p>
-    {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
+    <p className="line-who"><ActMark action={action} /><span>{action.recipient ?? who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span><ProgramMark provider={action.provider} /></p>
+    {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}{part.sent ? <button type="button" onClick={() => props.onSent(stepId, action.answer)}>{part.text}</button> : <Part part={part} />}</Fragment>)}</p> : null}
   </article>;
 }
 

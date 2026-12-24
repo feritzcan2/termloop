@@ -138,7 +138,7 @@ describe("on the pages", () => {
   });
 
   it("goes back and says why when a switch failed", async () => {
-    await open("admin", "#/projects/proj-catalog/developers", { setEnabled: async () => ({ ok: false, message: "The server refused it: try later" }) });
+    await open("admin", "#/projects/proj-catalog/developers", { ...createFixtureTransport({ scenario: "admin" }).developers!, setEnabled: async () => ({ ok: false, message: "The server refused it: try later" }) });
     act(() => button("lea").click());
     expect(button("lea").getAttribute("aria-checked")).toBe("true");
     await settle();
@@ -172,7 +172,7 @@ describe("on the pages", () => {
   });
 
   it("has no switches where agents work for everyone", async () => {
-    await open("admin", "#/projects/proj-orders/developers");
+    await open("admin", "#/projects/proj-payments/developers");
     expect(main().textContent).toContain("Works for everyone's pull requests");
     expect(main().querySelector('[role="switch"]')).toBeNull();
   });
@@ -261,10 +261,12 @@ describe("through the daemon", () => {
   }
   const refused = (code: "methodNotFound" | "capabilityDenied") => async () => { throw new TermLoopControlError("no", code, undefined); };
 
-  it("reads the list only for a Project with the flag", async () => {
+  it("reads the list only for a Project with the flag or whose workflow writes to them", async () => {
     const flagged = reads(async () => LISTED, CATALOG);
     expect((await loadDaemonSnapshot(flagged.reads, () => NOW)).projects[0]!.developers).toEqual(LISTED);
-    const plain = reads(async () => LISTED, project("proj-orders"));
+    const writes = reads(async () => LISTED, project("proj-orders"));
+    expect((await loadDaemonSnapshot(writes.reads, () => NOW)).projects[0]!.developers).toEqual(LISTED);
+    const plain = reads(async () => LISTED, project("proj-payments"));
     expect((await loadDaemonSnapshot(plain.reads, () => NOW)).projects[0]!.developers).toBeUndefined();
     expect(plain.asked).not.toContain("developer.list");
   });
@@ -287,6 +289,14 @@ describe("through the daemon", () => {
     expect(sent).toEqual([]);
     expect(await port(ADMIN).setEnabled("p", "lea", true)).toEqual({ ok: true, value: LISTED });
     expect(sent).toEqual([["developer.setEnabled", { projectId: "p", login: "lea", enabled: true }]]);
+    sent.length = 0;
+    expect(await port(VIEWER).setContact("p", "lea", "Slack", "Lea")).toMatchObject({ ok: false });
+    await port(ADMIN).setContact("p", "lea", "Slack", "Lea Moreau");
+    await port(ADMIN).setContact("p", "lea", "Slack", null);
+    expect(sent).toEqual([["developer.contactSet", { projectId: "p", login: "lea", service: "Slack", name: "Lea Moreau" }], ["developer.contactSet", { projectId: "p", login: "lea", service: "Slack" }]]);
+    reloads = 1;
+    expect(await port(ADMIN, new TermLoopControlError("older", "methodNotFound", undefined)).setContact("p", "lea", "Slack", "Lea")).toEqual({ ok: false, message: "This server is older and cannot do this yet." });
+    reloads = 1;
     expect(await port(ADMIN, new TermLoopControlError("gone", "notFound", undefined)).setEnabled("p", "x", true)).toEqual({ ok: false, message: "The server does not know this developer any more." });
     expect(reloads).toBe(2);
     expect(await daemonDevelopers(() => null, () => {}).setEnabled("p", "lea", true)).toMatchObject({ ok: false });

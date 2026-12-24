@@ -12,9 +12,9 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentWorkSource, IssueLinkProvider, PlaybookActionRun, PlaybookStepVerdict, ProjectDevelopers,
-    SeenDeveloper, TaskRecord, TaskSourceConfiguration, TaskSourceProvider, TaskStatus,
-    is_workflow_branch,
+    AgentWorkRecord, AgentWorkSource, IssueLinkProvider, PlaybookActionRun, PlaybookStepVerdict,
+    ProjectDevelopers, SeenDeveloper, TaskRecord, TaskSourceConfiguration, TaskSourceProvider,
+    TaskStatus, is_workflow_branch,
 };
 use termloop_providers::PullRequestOpener;
 
@@ -82,7 +82,7 @@ impl CoreRuntime {
     /// Whether the Project needs to know whose change this Task is and does
     /// not yet.
     pub(super) fn developer_is_missing(&self, project_id: &str, task_id: &str) -> bool {
-        self.store.only_enabled_developers(project_id)
+        self.remembers_developers(project_id)
             && self
                 .store
                 .project_developers(project_id)
@@ -97,7 +97,7 @@ impl CoreRuntime {
         merged: Vec<(String, PullRequestOpener)>,
     ) -> Result<bool, CoreError> {
         if source.provider != TaskSourceProvider::GithubPullRequests
-            || !self.store.only_enabled_developers(&source.project_id)
+            || !self.remembers_developers(&source.project_id)
         {
             return Ok(false);
         }
@@ -133,7 +133,7 @@ impl CoreRuntime {
         task_id: &str,
         facts: &TaskSourcePullRequestFacts,
     ) -> Result<bool, CoreError> {
-        if !self.store.only_enabled_developers(project_id) {
+        if !self.remembers_developers(project_id) {
             return Ok(false);
         }
         self.record_developers(
@@ -168,14 +168,12 @@ impl CoreRuntime {
             .map_err(store_error)
     }
 
-    /// `None` when that is not known: such a change stays off.
-    fn change_owner(
+    /// The work and the run a Task's pull request comes from, where TermLoop
+    /// opened it. `None` for a Task without a pull request.
+    pub(super) fn opened_here(
         &self,
-        record: &ProjectDevelopers,
         task_id: &str,
-        opener: Option<PullRequestOpener>,
-        branch: Option<&str>,
-    ) -> Option<ChangeOwner> {
+    ) -> Option<(Option<&AgentWorkRecord>, Option<&PlaybookActionRun>)> {
         let link = self.store.issue_links().iter().find(|link| {
             link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
         })?;
@@ -196,6 +194,18 @@ impl CoreRuntime {
                     .and_then(|work| work.origin.as_ref())
                     .is_some_and(|origin| origin.action_run_id == run.id)
         });
+        Some((work, run))
+    }
+
+    /// `None` when that is not known: such a change stays off.
+    fn change_owner(
+        &self,
+        record: &ProjectDevelopers,
+        task_id: &str,
+        opener: Option<PullRequestOpener>,
+        branch: Option<&str>,
+    ) -> Option<ChangeOwner> {
+        let (work, run) = self.opened_here(task_id)?;
         if let Some(run) = run {
             // The fix belongs to the developer of the change it fixes.
             let change = record.change(&run.task_id)?;
@@ -257,7 +267,7 @@ impl CoreRuntime {
         Ok(self.developers_json(project_id))
     }
 
-    fn developers_json(&self, project_id: &str) -> Value {
+    pub(super) fn developers_json(&self, project_id: &str) -> Value {
         let record = self.store.project_developers(project_id);
         // Pull requests that are neither merged nor closed.
         let over = self
@@ -306,6 +316,19 @@ impl CoreRuntime {
                 });
                 if let Some(at) = developer.last_pull_request_at_epoch_ms {
                     row["lastPullRequestAtEpochMs"] = json!(at);
+                }
+                if !developer.contacts.is_empty() {
+                    row["contacts"] = developer
+                        .contacts
+                        .iter()
+                        .map(|contact| {
+                            json!({
+                                "service": contact.service,
+                                "name": contact.name,
+                                "source": contact.source,
+                            })
+                        })
+                        .collect();
                 }
                 row
             })

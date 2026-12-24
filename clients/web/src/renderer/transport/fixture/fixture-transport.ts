@@ -4,7 +4,7 @@ import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
 import { fixtureAgentWork } from "./fixture-agent-work.js";
 import { applyFixtureDecision } from "./fixture-decide.js";
-import { switchDeveloper } from "./fixture-developers.js";
+import { setDeveloperContact, switchDeveloper } from "./fixture-developers.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
@@ -116,6 +116,14 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       await new Promise((resolve) => setTimer(() => resolve(null), latencyMs));
       const project = current?.projects.find((value) => value.project.id === projectId);
       const next = project && switchDeveloper(project, login, enabled);
+      if (!next?.developers) return { ok: false, message: "The server does not know this developer any more." };
+      putProject(next);
+      return { ok: true, value: next.developers };
+    },
+    setContact: async (projectId, login, service, name) => {
+      await new Promise((resolve) => setTimer(() => resolve(null), latencyMs));
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      const next = project && setDeveloperContact(project, login, service, name);
       if (!next?.developers) return { ok: false, message: "The server does not know this developer any more." };
       putProject(next);
       return { ok: true, value: next.developers };

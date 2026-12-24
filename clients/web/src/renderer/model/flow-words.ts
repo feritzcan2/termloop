@@ -1,6 +1,7 @@
 import type { PlaybookJobDto, PlaybookMilestoneDto, PlaybookStepAnswer } from "@termloop/contract/current";
 import { awaitedBranch, checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
+import { recipientWords, toDeveloper } from "./developer-message.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
@@ -35,6 +36,7 @@ function outside(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents:
   const action = stepAgentAction(step, answer);
   const opened = stepPullRequest(step, answer);
   const opens = opened ? ` After a ${answer}, ${agentName(opened.teamAgentId ?? "", agents)} does "${actionName(opened)}" and TermLoop opens a pull request with it; ${!opened.waits ? "the change does not wait for it" : answer === "no" ? "the change waits until it is merged, then the question is asked again" : "the change waits until it is merged"}.` : "";
+  if (action && toDeveloper(action)) return `${opens} After a ${answer}, "${actionName(action)}" goes to ${recipientWords(action)}; the change does not wait for it.`;
   return opens + (action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" ${action.repository ? "with the repository and GitHub" : "outside TermLoop"}; the change does not wait for it.` : "");
 }
 

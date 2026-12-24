@@ -73,6 +73,12 @@ fn an_agent_at_work_finishes_and_its_pull_request_belongs_to_the_changes_develop
     assert_eq!(flow.row(TASK)["pullRequest"]["number"], 9);
 
     flow.import(9, OTHER);
+    // A message about it goes to whoever opened the change it fixes.
+    let developer = flow.runtime().developer_of_change(OTHER).ok().unwrap();
+    assert_eq!(
+        (developer.login.as_str(), developer.task_id.as_str()),
+        (AUTHOR, TASK)
+    );
     let project = flow.working.run.project.clone();
     let off = flow.view()["offTaskIds"].clone();
     assert!(off.as_array().unwrap().contains(&json!(OTHER)), "{off}");
@@ -103,5 +109,6 @@ fn work_started_by_hand_is_always_on() {
     flow.working.sweep();
     flow.import(9, OTHER);
     assert!(flow.runtime().change_is_on(OTHER));
+    assert!(flow.runtime().developer_of_change(OTHER).is_err());
     assert!(!flow.runtime().change_is_on(TASK));
 }

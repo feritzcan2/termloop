@@ -4,6 +4,8 @@
 //! change that a person started by hand has none and is always on; one whose
 //! author is not known is off.
 
+use crate::{CONTACTS_PER_DEVELOPER_MAX, DeveloperContact, DeveloperContactSource};
+
 /// Most developers one Project remembers. A Project with more forgets the one
 /// that is off and was seen longest ago.
 pub const DEVELOPERS_PER_PROJECT_MAX: usize = 500;
@@ -23,6 +25,9 @@ pub struct ProjectDeveloper {
     pub switched_at_epoch_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_pull_request_at_epoch_ms: Option<u64>,
+    /// At most one for each service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub contacts: Vec<DeveloperContact>,
 }
 
 /// Whose change a Task is. Decided once, by its first pull request.
@@ -151,17 +156,70 @@ impl ProjectDevelopers {
             enabled: false,
             switched_at_epoch_ms: None,
             last_pull_request_at_epoch_ms: seen.pull_request_at_epoch_ms,
+            contacts: Vec::new(),
         });
         true
+    }
+
+    /// Remembers whom an agent found for a developer. One an admin set stays
+    /// as it is.
+    pub fn keep_found_contact(&mut self, login: &str, contact: DeveloperContact) {
+        let Some(developer) = self.developer_mut(login) else {
+            return;
+        };
+        let known = developer
+            .contacts
+            .iter()
+            .position(|known| known.is_for(&contact.service));
+        match known {
+            Some(index) if developer.contacts[index].source == DeveloperContactSource::Admin => {}
+            Some(index) => developer.contacts[index] = contact,
+            None => {
+                if developer.contacts.len() >= CONTACTS_PER_DEVELOPER_MAX {
+                    let Some(oldest) = developer
+                        .contacts
+                        .iter()
+                        .position(|known| known.source == DeveloperContactSource::Found)
+                    else {
+                        return;
+                    };
+                    developer.contacts.remove(oldest);
+                }
+                developer.contacts.push(contact);
+            }
+        }
+    }
+
+    /// Replaces what is known of a developer in `service`, or forgets it.
+    /// `None` when nobody has that login, `Some(false)` when there is no room.
+    pub fn set_contact(
+        &mut self,
+        login: &str,
+        service: &str,
+        contact: Option<DeveloperContact>,
+    ) -> Option<bool> {
+        let contacts = &mut self.developer_mut(login)?.contacts;
+        if contact.is_some()
+            && contacts.len() >= CONTACTS_PER_DEVELOPER_MAX
+            && !contacts.iter().any(|known| known.is_for(service))
+        {
+            return Some(false);
+        }
+        contacts.retain(|known| !known.is_for(service));
+        contacts.extend(contact);
+        Some(true)
+    }
+
+    fn developer_mut(&mut self, login: &str) -> Option<&mut ProjectDeveloper> {
+        self.developers
+            .iter_mut()
+            .find(|developer| developer.login.eq_ignore_ascii_case(login))
     }
 
     /// Turns one person on or off. `None` when nobody has that login,
     /// otherwise whether that changed anything.
     pub fn set_enabled(&mut self, login: &str, enabled: bool, now: u64) -> Option<bool> {
-        let developer = self
-            .developers
-            .iter_mut()
-            .find(|developer| developer.login.eq_ignore_ascii_case(login))?;
+        let developer = self.developer_mut(login)?;
         if developer.enabled == enabled {
             return Some(false);
         }
@@ -197,6 +255,7 @@ impl ProjectDevelopers {
                 .enumerate()
                 .all(|(index, developer)| {
                     valid_login(&developer.login)
+                        && contacts_are_valid(&developer.contacts)
                         && !self.developers[index + 1..]
                             .iter()
                             .any(|other| other.login.eq_ignore_ascii_case(&developer.login))
@@ -212,7 +271,17 @@ impl ProjectDevelopers {
     }
 }
 
-fn valid_login(login: &str) -> bool {
+fn contacts_are_valid(contacts: &[DeveloperContact]) -> bool {
+    contacts.len() <= CONTACTS_PER_DEVELOPER_MAX
+        && contacts.iter().enumerate().all(|(index, contact)| {
+            contact.is_valid()
+                && !contacts[..index]
+                    .iter()
+                    .any(|other| other.is_for(&contact.service))
+        })
+}
+
+pub(crate) fn valid_login(login: &str) -> bool {
     !login.is_empty()
         && login.len() <= DEVELOPER_LOGIN_MAX_BYTES
         && !login
@@ -277,6 +346,43 @@ mod tests {
         project.everyone_on_since_epoch_ms = Some(20);
         assert_eq!(project.change_on_since(false, "t1"), Some(20));
         assert_eq!(project.change_on_since(false, "t2"), Some(20));
+    }
+
+    #[test]
+    fn a_found_contact_is_kept_and_an_admins_wins() {
+        use DeveloperContactSource::{Admin, Found};
+        let contact =
+            |service: &str, name, source| DeveloperContact::new(service, name, source, None);
+        let mut project = ProjectDevelopers::new("payments");
+        project.record_change("t1", seen("dana", 5));
+        project.keep_found_contact("DANA", contact("Chat", "Dana K", Found).unwrap());
+        project.keep_found_contact("dana", contact("chat", "Dana Kaya", Found).unwrap());
+        project.keep_found_contact("octo", contact("Chat", "Octo", Found).unwrap());
+        assert_eq!(project.developer("dana").unwrap().contacts.len(), 1);
+        assert_eq!(project.developers[0].contacts[0].name, "Dana Kaya");
+        assert_eq!(
+            project.set_contact("dana", "Chat", contact("Chat", "Dana the First", Admin)),
+            Some(true)
+        );
+        project.keep_found_contact("dana", contact("Chat", "Somebody", Found).unwrap());
+        assert_eq!(project.developers[0].contacts[0].name, "Dana the First");
+        for index in 1..CONTACTS_PER_DEVELOPER_MAX {
+            let service = format!("Chat {index}");
+            project.set_contact("dana", &service, contact(&service, "Dana", Admin));
+        }
+        assert_eq!(
+            project.set_contact("dana", "One more", contact("One more", "Dana", Admin)),
+            Some(false)
+        );
+        project.keep_found_contact("dana", contact("One more", "Dana", Found).unwrap());
+        assert_eq!(
+            project.developers[0].contacts.len(),
+            CONTACTS_PER_DEVELOPER_MAX
+        );
+        assert!(project.is_valid());
+        assert_eq!(project.set_contact("dana", "chat", None), Some(true));
+        assert_eq!(project.developers[0].contacts.len(), 4);
+        assert_eq!(project.set_contact("octo", "Chat", None), None);
     }
 
     #[test]
