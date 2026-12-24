@@ -22,8 +22,8 @@
 use termloop_domain::{
     IssueLink, IssueLinkProvider, PlaybookActionReason, PlaybookActionRun, PlaybookActionState,
     PlaybookMilestone, PlaybookStepAction, PlaybookStepActionKind, PlaybookStepAnswer,
-    PlaybookStepProgress, TaskSourceProvider, github_pull_request_repository,
-    playbook_action_comment, valid_commit_oid,
+    PlaybookStepEvaluator, PlaybookStepProgress, TaskSourceProvider,
+    github_pull_request_repository, playbook_action_comment, valid_commit_oid,
 };
 use termloop_providers::{
     GitHubActor, GitHubClient, GitHubRepository, GitHubWriteFailure, ProviderFailure,
@@ -350,15 +350,9 @@ impl CoreRuntime {
         else {
             return Vec::new();
         };
-        let entry = self
-            .store
-            .playbook_for_project(project_id)
-            .and_then(|playbook| {
-                let line = playbook.line_of(&step.id)?;
-                self.store
-                    .playbook_line_route(&answer.task_id, line.key(&playbook.milestones))
-            })
-            .map_or(0, |route| route.entries_of(&step.id));
+        let entry = self.step_entry(project_id, &answer.task_id, &step.id);
+        let answered_by_agent =
+            answer.evaluator == PlaybookStepEvaluator::Routine && answer.hand_decision.is_none();
         actions
             .iter()
             .map(|action| PlaybookActionRun {
@@ -390,6 +384,8 @@ impl CoreRuntime {
                 pull_request: None,
                 sent_to: None,
                 opened: Vec::new(),
+                answered_by_agent,
+                note: None,
             })
             .filter(|run| match run.kind {
                 PlaybookStepActionKind::Comment => true,
@@ -400,6 +396,18 @@ impl CoreRuntime {
                 PlaybookStepActionKind::PullRequest => self.may_open_pull_request_for(run, step),
             })
             .collect()
+    }
+
+    /// How often exits had brought the Task into the step.
+    pub(crate) fn step_entry(&self, project_id: &str, task_id: &str, step_id: &str) -> u32 {
+        self.store
+            .playbook_for_project(project_id)
+            .and_then(|playbook| {
+                let line = playbook.line_of(step_id)?;
+                self.store
+                    .playbook_line_route(task_id, line.key(&playbook.milestones))
+            })
+            .map_or(0, |route| route.entries_of(step_id))
     }
 
     /// The next comment to post, its attempt recorded. Actions that can
@@ -697,6 +705,9 @@ impl CoreRuntime {
                 if run.kind != PlaybookStepActionKind::Comment {
                     row["id"] = serde_json::json!(run.id);
                     row["name"] = serde_json::json!(run.name);
+                }
+                if let Some(note) = &run.note {
+                    row["note"] = serde_json::json!(note);
                 }
                 if let Some(message) = &run.message {
                     row["message"] = serde_json::json!(message);

@@ -65,6 +65,9 @@ pub struct ClaudePrintPolicy<'a> {
     /// Whether the run may continue an earlier conversation. Every limit is
     /// given anew then, as on a fresh run.
     pub may_resume: bool,
+    /// Whether the run may begin with a copy of an earlier conversation, which
+    /// stays as it is. Every limit is given anew here too.
+    pub may_fork: bool,
 }
 
 impl<'a> LaunchRequest<'a> {

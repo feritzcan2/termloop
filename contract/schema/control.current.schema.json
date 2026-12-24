@@ -21791,6 +21791,7 @@
         "tools": { "description": "Only for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Absent or empty only with outsideServices or repository.", "type": "array", "minItems": 0, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "outsideServices": { "description": "For agent: services it uses as a whole, by the name people use, because their tools were not known. With it tools may be absent. A run gets their exact tools, and fails while a service is not connected.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "repository": { "description": "Only for agent. true: it also works in a private checkout of the repository, with bounded Git and GitHub tools of TermLoop, and what it does on GitHub is visible to everyone there. It never merges and never writes to a tracked or protected branch. Absent: outside tools only.", "type": "boolean" },
+        "continuesStep": { "description": "Only for agent. The step whose conversation it goes on with, so that it remembers what it found out there: its own step or an earlier one, answered by the same Team agent, which teamAgentId has to name. Absent: it starts fresh and knows only its instructions and the facts of the change. When it cannot go on it starts fresh too, and the run's note says why.", "type": "string", "minLength": 1, "maxLength": 128 },
         "recipient": { "description": "Only for agent. It writes to this person and nobody else, looked up for each pull request.", "$ref": "#/$defs/playbookActionRecipient" }
       }
     },
@@ -21914,6 +21915,7 @@
         "commentId": { "description": "GitHub's id of the posted comment.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "id": { "description": "For playbook.actionRunAgain.", "type": "string", "minLength": 1, "maxLength": 256 },
         "name": { "description": "For agent and pullRequest: what it does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "description": "For agent: what TermLoop says about how it ran, such as why it started fresh instead of going on with an earlier conversation.", "type": "string", "minLength": 1, "maxLength": 500 },
         "message": { "description": "For agent and pullRequest: the sentence its agent reported. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 },
         "waits": { "description": "For pullRequest: the change waits for it.", "type": "boolean" },
         "holds": { "description": "For pullRequest, present when true: the change is held at its step for it right now.", "type": "boolean" },

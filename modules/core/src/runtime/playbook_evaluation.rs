@@ -95,6 +95,9 @@ pub(crate) struct PlaybookEvaluation {
     pub(crate) criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
     /// What an unattended run was given to answer from.
     pub(crate) facts: Option<unchanged::AnswerFacts>,
+    /// The conversation a Team agent looks at the step in, kept once it ends
+    /// with an answer.
+    pub(crate) conversation: Option<termloop_domain::PlaybookStepConversation>,
 }
 
 #[derive(Default)]
@@ -522,6 +525,7 @@ impl CoreRuntime {
                 exit_code: None,
                 criteria: Vec::new(),
                 facts: None,
+                conversation: None,
             },
         );
         Ok(())
@@ -893,6 +897,7 @@ impl CoreRuntime {
             }
             result => result?,
         };
+        self.keep_step_conversation(check_id);
         self.playbook_evaluation.evaluations.remove(check_id);
         self.mcp_authorizer.remove(&evaluation.session_id);
         Ok(

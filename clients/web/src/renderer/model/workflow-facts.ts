@@ -3,6 +3,7 @@ import { checkLabel, deterministicCheckLabel } from "./change-model.js";
 import { accessLabel, toolsLabel } from "./outside-tools.js";
 import { engineLabel, permissionLabel } from "./team-model.js";
 import { recipientWords, toDeveloper } from "./developer-message.js";
+import { continuedStep } from "./continued-step.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepLabel, targetLabel, yesTarget } from "./workflow-exits.js";
@@ -37,7 +38,7 @@ function optional(shown: unknown, fact: Fact): Fact[] {
   return shown ? [fact] : [];
 }
 
-export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, independent = false): Fact[] {
+export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, independent = false, tracked: readonly string[] = []): Fact[] {
   const step = steps[index]!;
   const decides = agentDecides(step);
   const fixer = decides && step.fixerTeamAgentId ? agentName(step.fixerTeamAgentId, agents) : null;
@@ -56,7 +57,7 @@ export function stepFacts(steps: readonly PlaybookMilestoneDto[], index: number,
       : { label: "Told to", text: "Resolve what the answering agent reported, and nothing else" }),
     ...optional(no !== null, { label: fixer ? "Comments if not fixed" : "Comments on no", text: cleanText(no, 2_100), quoted: true }),
     { label: fixer ? "If not fixed" : "If no", text: leadsTo(steps, noTarget(steps, index)) },
-    ...actionFacts(step, "yes", agents), ...actionFacts(step, "no", agents),
+    ...(["yes", "no"] as const).flatMap((answer) => actionFacts(steps, step, answer, agents, tracked)),
     ...pullRequestFacts(step, "yes", agents), ...pullRequestFacts(step, "no", agents),
     ...optional(step.keepWatching, { label: "Keeps watching", text: "Comes back here if CI fails, a conflict appears or a reviewer objects before the merge" }),
     ...optional(rewind, { label: "May send back", text: `to ${back >= 0 ? stepLabel(steps, back) : "a step that was removed"}, when: ${cleanLine(rewind?.when, 600)}` }),
@@ -78,12 +79,14 @@ function pullRequestFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agen
 }
 
 /** What an agent does outside TermLoop after one answer. */
-function actionFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agents: NamedAgents): Fact[] {
+function actionFacts(steps: readonly PlaybookMilestoneDto[], step: PlaybookMilestoneDto, answer: "yes" | "no", agents: NamedAgents, tracked: readonly string[]): Fact[] {
   const action = stepAgentAction(step, answer);
   if (!action) return [];
+  const continues = continuedStep(action, steps, tracked);
   return [
     ...optional(toDeveloper(action), { label: `Writes on ${answer} to`, text: capitalized(recipientWords(action)) }),
     { label: `Acts outside TermLoop on ${answer}`, text: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"}: ${actionName(action)}` },
+    ...optional(continues, { label: `Its agent on ${answer}`, text: continues?.text ?? "" }),
     { label: `May use on ${answer}`, text: accessLabel(action) },
     told(`Told to on ${answer}`, action.instructions),
   ];

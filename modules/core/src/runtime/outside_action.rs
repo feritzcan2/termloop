@@ -32,6 +32,7 @@ use crate::task_source::pull_request_actions::{
 };
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
+mod continuation;
 mod recipient;
 pub use recipient::CommitAuthorLookup;
 use recipient::{AuthorLookup, NotYet, RunMessage};
@@ -188,6 +189,9 @@ impl CoreRuntime {
                 changed |= self.keep_action_run(dropped(run, now));
                 continue;
             }
+            if self.waits_for_its_conversation(&run) {
+                continue;
+            }
             let Some(tools) = self.tools_of_outside_action(&run, now) else {
                 // The server looks at the agent's account first.
                 continue;
@@ -271,6 +275,7 @@ impl CoreRuntime {
         repository: Option<Arc<RepositoryWork>>,
         now: u64,
     ) -> Option<Box<AgentLaunchPlan>> {
+        let answered = run.clone();
         let run_id = run.id.clone();
         let project_id = run.project_id.clone();
         let task_id = run.task_id.clone();
@@ -281,6 +286,7 @@ impl CoreRuntime {
             attempts: run.attempts + 1,
             last_attempt_at_epoch_ms: Some(now),
             unconfirmed: true,
+            note: None,
             ..run
         }) {
             return None;
@@ -303,10 +309,11 @@ impl CoreRuntime {
             )
             .ok()
             .flatten();
-        let Some(plan) = plan else {
+        let Some(mut plan) = plan else {
             let _ = termloop_platform::sweep_directory_files(&directory);
             return None;
         };
+        self.continue_outside_action(&answered, &mut plan);
         let (session_id, runtime_epoch) = plan.session_identity();
         self.outside_actions.runs.insert(
             run_id.clone(),
@@ -436,6 +443,7 @@ impl CoreRuntime {
             recipient: None,
             // Known once its checkout is prepared.
             repository: None,
+            earlier: None,
         })
     }
 

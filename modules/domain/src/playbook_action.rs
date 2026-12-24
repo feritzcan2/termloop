@@ -314,6 +314,13 @@ pub struct PlaybookActionRun {
     /// asked to do its action once more.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub opened: Vec<PlaybookAgentPullRequest>,
+    /// An agent gave the answer, and neither a person nor TermLoop itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub answered_by_agent: bool,
+    /// What TermLoop says about how it ran: why an agent that was to go on
+    /// with an earlier conversation started fresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 impl PlaybookActionRun {
@@ -359,6 +366,7 @@ impl PlaybookActionRun {
             message: None,
             work: None,
             sent_to: None,
+            note: None,
             ..self.clone()
         })
     }
@@ -377,6 +385,7 @@ impl PlaybookActionRun {
             pull_request: next.pull_request.clone(),
             sent_to: next.sent_to.clone(),
             opened: next.opened.clone(),
+            note: next.note.clone(),
             ..self.clone()
         } == *next
     }
@@ -402,6 +411,10 @@ impl PlaybookActionRun {
                 .message
                 .as_deref()
                 .is_none_or(|message| text(message, crate::OUTSIDE_ACTION_MESSAGE_MAX_BYTES))
+            && self
+                .note
+                .as_deref()
+                .is_none_or(|note| text(note, crate::OUTSIDE_ACTION_MESSAGE_MAX_BYTES))
             && match self.kind {
                 PlaybookStepActionKind::Comment => {
                     self.message.is_none()
@@ -497,6 +510,8 @@ mod tests {
             pull_request: None,
             sent_to: None,
             opened: Vec::new(),
+            answered_by_agent: false,
+            note: None,
         }
     }
 

@@ -27,11 +27,13 @@ function orders(now: number): ProjectSpec {
     },
     {
       id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" },
-      onYesActions: [{ kind: "agent", name: "Message the developer", instructions: "Say that the change reached development, with its link.", recipient: "developer", tools: ["mcp__claude_ai_Slack__find_user", "mcp__claude_ai_Slack__send_message"] }],
+      onYesActions: [{ kind: "agent", name: "Message the developer", teamAgentId: "pr-reviewer", continuesStep: "pr-review", instructions: "Say that the change reached development, with its link, and what you noted in the review.", recipient: "developer", tools: ["mcp__claude_ai_Slack__find_user", "mcp__claude_ai_Slack__send_message"] }],
     },
     {
       id: "works-dev", title: "Works on development?", teamAgentId: "environment-verifier", completeWhen: "The change is live on the development environment and does what its pull request says.",
       onNoActions: [{ kind: "pullRequest", jobId: "repair", name: "Repair it", teamAgentId: "agent-code-fixer", instructions: "Repair what this change broke on development.", waits: true }],
+      // The same agent as the review, but it starts fresh.
+      onYesActions: [{ kind: "agent", name: "Post a summary", teamAgentId: "pr-reviewer", instructions: "Write in #orders what this change means for the people who use the API.", tools: ["mcp__claude_ai_Slack__send_message"] }],
     },
     { id: "on-master", title: "On master", check: { kind: "changeReachedBranch", baseBranch: "master" } },
   ];

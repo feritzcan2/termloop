@@ -11,6 +11,7 @@ use crate::companion_integrations::playbook_runtime::tests::{
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
+mod continuation;
 mod developer_message;
 
 const SEND: &str = "mcp__claude_ai_Chat__send_message";
@@ -33,6 +34,7 @@ fn action(instructions: &str) -> PlaybookAgentAction {
         recipient: None,
         outside_services: vec![],
         repository: false,
+        continues_step: None,
     }
 }
 

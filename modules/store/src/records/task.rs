@@ -515,6 +515,9 @@ impl Store {
         self.state
             .playbook_action_runs
             .retain(|run| run.task_id != task_id);
+        self.state
+            .playbook_step_conversations
+            .retain(|known| known.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress
@@ -671,6 +674,9 @@ impl Store {
         self.state
             .playbook_action_runs
             .retain(|run| run.task_id != task_id);
+        self.state
+            .playbook_step_conversations
+            .retain(|known| known.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress

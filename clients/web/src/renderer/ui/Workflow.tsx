@@ -119,7 +119,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const changed = useMemo(() => ({ project: props.project, settled }), [props.project, settled]);
   const requests = useRequestFlow(props.requests, project.id, changed);
   const build = useMemo(() => proposal && proposedBuild(proposal.content, requests?.flow ?? null), [proposal, requests]);
-  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs, build }), [project.id, playbook, agents, knownJobs, build]);
+  const standingPath = useMemo(() => changePathOf(props.project), [props.project]);
+  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs, build, tracked: standingPath.tracked }), [project.id, playbook, agents, knownJobs, build, standingPath]);
   const proposed = useMemo(() => proposal ? proposedFlow(proposal, base) : null, [proposal, base]);
 
   // Everything a new proposal would change is open until something else is.
@@ -167,7 +168,6 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const selected = step?.steps[step.index];
 
   const environment = useEnvironment(project.id, props.runEnvironment);
-  const standingPath = useMemo(() => changePathOf(props.project), [props.project]);
   // A proposal says anew how changes go on.
   const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);

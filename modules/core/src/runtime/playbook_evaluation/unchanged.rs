@@ -66,7 +66,7 @@ fn answered_step(answer: &PlaybookStepProgress) -> Option<((String, String), Ans
     ))
 }
 
-fn hashed(value: &impl std::fmt::Debug) -> u64 {
+pub(crate) fn hashed(value: &impl std::fmt::Debug) -> u64 {
     let mut hasher = DefaultHasher::new();
     format!("{value:?}").hash(&mut hasher);
     hasher.finish()
