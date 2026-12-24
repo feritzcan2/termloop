@@ -69,6 +69,7 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
   const needs = model.needsPerson.length;
   return <div className="project-switch" ref={rootRef} onKeyDown={onKeyDown}>
     <button ref={buttonRef} type="button" className="switch-button" aria-expanded={open} aria-controls={open ? menuId : undefined} title={name} onClick={() => open ? close() : show()}>
+      <ProjectMark name={chosen === null ? null : name} />
       <span className="visually-hidden">Project: </span><span className="nav-label">{name}</span>
       <NeedsDot count={elsewhere} where=" in other Projects" />
       <Glyph name="chevron" />
@@ -76,7 +77,7 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
     {open ? <div id={menuId} className="switch-menu" role="group" aria-label="Choose a Project">
       {projects.length >= SEARCHED ? <input type="search" className="setup-select" aria-label="Find a Project" placeholder="Find a Project" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
       <ul className="nav-list">
-        {words ? null : <Choice href={switchHref(route, null)} name={ALL_PROJECTS} current={chosen === null} onChoose={close}>
+        {words ? null : <Choice href={switchHref(route, null)} name={ALL_PROJECTS} all current={chosen === null} onChoose={close}>
           {needs ? <span className="hot-count">{needWords(needs, "you")}</span> : null}
         </Choice>}
         {shown.map((project) => <Choice key={project.projectId} href={switchHref(route, project.projectId)} name={project.name} current={project.projectId === chosen} onChoose={close}>
@@ -89,10 +90,16 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
   </div>;
 }
 
-function Choice(props: { href: string; name: string; current: boolean; onChoose: () => void; children?: React.ReactNode }) {
+/** A Project's first letter, or the sign for all of them. */
+function ProjectMark({ name }: { name: string | null }) {
+  return <span className="project-mark" aria-hidden="true">{name === null ? <Glyph name="overview" /> : [...name.trim()][0]?.toLocaleUpperCase("en") ?? "?"}</span>;
+}
+
+function Choice(props: { href: string; name: string; all?: boolean; current: boolean; onChoose: () => void; children?: React.ReactNode }) {
   return <li><a className="nav-item" href={props.href} aria-current={props.current ? "true" : undefined} onClick={props.onChoose}>
-    <span className="switch-tick">{props.current ? <Glyph name="tick" /> : null}</span>
+    <ProjectMark name={props.all ? null : props.name} />
     <span className="nav-label" title={props.name}>{props.name}</span>
     {props.children}
+    <span className="switch-tick">{props.current ? <Glyph name="tick" /> : null}</span>
   </a></li>;
 }

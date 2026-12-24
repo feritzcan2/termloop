@@ -24,7 +24,7 @@
   --control-height: 2rem;
   --control-height-small: 1.7143rem;
   --bar-height: 3.1429rem;
-  --menu-width: 16rem;
+  --menu-width: 16.5rem;
   --space-1: .2857rem;
   --space-2: .5714rem;
   --space-3: .8571rem;
@@ -44,7 +44,7 @@
   --radius-full: 999px;
 
   /* Surfaces, from the menu up. */
-  --app-shell: #0b0b0c;
+  --app-shell: #0d0d0e;
   --page-canvas: #111112;
   --surface: #161617;
   --surface-hover: #1b1b1d;
@@ -55,6 +55,7 @@
   --border-strong: #3a3a3e;
   --surface-shadow: none;
   --page-shadow: none;
+  --menu-selected: #1d1d1f;
   --menu-shadow: 0 .6rem 1.8rem rgba(0, 0, 0, .55);
 
   /* Text. */
@@ -91,7 +92,7 @@
 
 :root[data-appearance="light"] {
   color-scheme: light;
-  --app-shell: #efeff1;
+  --app-shell: #f8f8f9;
   --page-canvas: #ffffff;
   --surface: #fafafa;
   --surface-hover: #f4f4f5;
@@ -100,6 +101,7 @@
   --border: #e9e9ec;
   --surface-border: #e2e2e6;
   --border-strong: #cdcdd3;
+  --menu-selected: #ffffff;
   --menu-shadow: 0 .6rem 1.8rem rgba(20, 20, 30, .14);
 
   --foreground: #1a1a1c;

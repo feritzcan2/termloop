@@ -39,8 +39,9 @@ type Row = Readonly<{
   place: Place;
   label: string;
   href: string;
-  /** In the bar at the bottom of a phone; the menu has only words. */
-  glyph?: GlyphName;
+  glyph: GlyphName;
+  /** Left out of the bar at the bottom of a phone. */
+  inMenuOnly?: true;
   /** The words say what the number counts, to a screen reader and on hover. */
   count?: Readonly<{ value: number; words: string }> | undefined;
   needs?: number;
@@ -60,14 +61,14 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
     { place: "workflow", label: "Workflow", href: routeHref({ view: "workflow", projectId }), glyph: "workflow" },
     { place: "developers", label: "Developers", href: routeHref({ view: "developers", projectId }), glyph: "people", count: developers?.onlyEnabled ? { value: developers.developers.length, words: `${developers.developers.length} opened a pull request` } : undefined },
     runs,
-    { place: "settings", label: "Project settings", href: routeHref({ view: "projectSettings", projectId }) },
+    { place: "settings", label: "Project settings", href: routeHref({ view: "projectSettings", projectId }), glyph: "settings", inMenuOnly: true },
   ];
 }
 
 const SERVER_ROWS: readonly Row[] = [
-  { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }) },
-  { place: "github", label: "GitHub", href: routeHref({ view: "github" }) },
-  { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }) },
+  { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }), glyph: "agent" },
+  { place: "github", label: "GitHub", href: routeHref({ view: "github" }), glyph: "branch" },
+  { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }), glyph: "person" },
 ];
 
 type MenuControl = Readonly<{
@@ -172,7 +173,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
       {narrow && open ? <div className="menu-scrim" onClick={control.toggle} /> : null}
       {props.children}
       {narrow ? <nav className="bottom-bar" aria-label="Main pages">
-        {rows.flatMap((row) => row.glyph ? [<a key={row.place} href={row.href} aria-current={current(row)}><Glyph name={row.glyph} />{row.label}<NeedsDot count={row.needs ?? 0} /></a>] : [])}
+        {rows.filter((row) => !row.inMenuOnly).map((row) => <a key={row.place} href={row.href} aria-current={current(row)}><Glyph name={row.glyph} />{row.label}<NeedsDot count={row.needs ?? 0} /></a>)}
       </nav> : null}
     </div>
   </MenuContext.Provider>;
@@ -180,6 +181,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
 
 function NavRow({ row, current }: { row: Row; current: "page" | "true" | undefined }) {
   return <li><a className="nav-item" href={row.href} aria-current={current}>
+    <Glyph name={row.glyph} />
     <span className="nav-label">{row.label}</span>
     <NeedsDot count={row.needs ?? 0} />
     {row.count ? <span className="nav-count" title={row.count.words}><span aria-hidden="true">{row.count.value}</span><span className="visually-hidden">, {row.count.words}</span></span> : null}

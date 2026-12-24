@@ -15,8 +15,8 @@ const STATE: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: nul
 function shell(route: Route, projectId: string | null): string {
   return renderToStaticMarkup(createElement(Shell, { state: STATE, route, projectId, account: undefined, canAddProject: false, children: null }));
 }
-const labels = (html: string) => [...html.matchAll(/class="nav-item"[^>]*><span class="nav-label">([^<]+)/g)].map(([, label]) => label);
-const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><span class="nav-label">([^<]+)/g)].map(([, how, label]) => [how, label]);
+const labels = (html: string) => [...html.matchAll(/class="nav-item"[^>]*><svg.*?<\/svg><span class="nav-label">([^<]+)/g)].map(([, label]) => label);
+const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><svg.*?<\/svg><span class="nav-label">([^<]+)/g)].map(([, how, label]) => [how, label]);
 
 describe("the menu", () => {
   it("lists one Project's pages, or what there is for all, above the server's", () => {
