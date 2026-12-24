@@ -104,6 +104,10 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
         )
         .unwrap();
     }
+    if matches!(plan.mcp_role, super::AgentMcpRole::ProductOwner { .. }) {
+        return super::product_owner::product_owner_launch(plan, observation, mcp.unwrap())
+            .unwrap();
+    }
     if matches!(plan.mcp_role, super::AgentMcpRole::WorkflowAssistant { .. }) {
         return super::workflow_assistant::workflow_assistant_launch(
             plan,

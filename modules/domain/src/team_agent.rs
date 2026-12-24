@@ -4,12 +4,18 @@ use serde::{Deserialize, Serialize};
 /// deleted; a new built-in needs its default definition in `invocation`.
 pub const TEAM_AGENT_PR_REVIEWER_ID: &str = "pr-reviewer";
 pub const TEAM_AGENT_ENVIRONMENT_VERIFIER_ID: &str = "environment-verifier";
-pub const BUILT_IN_TEAM_AGENT_IDS: [&str; 2] = [
+/// Talks with people about what they ask for (`request.rs`).
+pub const TEAM_AGENT_PRODUCT_OWNER_ID: &str = "product-owner";
+pub const BUILT_IN_TEAM_AGENT_IDS: [&str; 3] = [
     TEAM_AGENT_PR_REVIEWER_ID,
     TEAM_AGENT_ENVIRONMENT_VERIFIER_ID,
+    TEAM_AGENT_PRODUCT_OWNER_ID,
 ];
 
 pub const TEAM_AGENTS_MAX: usize = 50;
+/// Added ones a saved library may hold. It does not shrink with a new
+/// built-in: a server that already has this many must keep starting.
+const ADDED_TEAM_AGENTS_MAX: usize = 48;
 pub const TEAM_AGENT_NAME_MAX_CHARS: usize = 80;
 pub const TEAM_AGENT_DESCRIPTION_MAX_CHARS: usize = 240;
 pub const TEAM_AGENT_INSTRUCTIONS_MAX_BYTES: usize = 8 * 1024;
@@ -120,7 +126,7 @@ impl TeamAgentLibrary {
             .iter()
             .filter(|agent| !is_built_in_team_agent(&agent.id))
             .count()
-            <= TEAM_AGENTS_MAX - BUILT_IN_TEAM_AGENT_IDS.len()
+            <= ADDED_TEAM_AGENTS_MAX
             && self.agents.iter().enumerate().all(|(index, agent)| {
                 agent.is_valid()
                     && !self.agents[..index]
@@ -252,7 +258,7 @@ mod tests {
     fn edited_built_ins_take_no_added_agent_slot() {
         let mut library = TeamAgentLibrary {
             revision: 1,
-            agents: (0..TEAM_AGENTS_MAX - 2)
+            agents: (0..ADDED_TEAM_AGENTS_MAX)
                 .map(|index| agent(&format!("agent-{index}")))
                 .collect(),
         };

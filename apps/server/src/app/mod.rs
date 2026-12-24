@@ -44,6 +44,7 @@ mod playbook_evaluation;
 mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
+mod request;
 mod runtime_health;
 mod shell_history;
 mod slack;
@@ -238,6 +239,9 @@ fn generated_mcp_tool_catalog()
             }
             if termloop_contract::current::MCP_WORKFLOW_ASSISTANT_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::WorkflowAssistant);
+            }
+            if termloop_contract::current::MCP_PRODUCT_OWNER_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::ProductOwner);
             }
             if termloop_contract::current::MCP_OUTSIDE_ACTION_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::OutsideAction);

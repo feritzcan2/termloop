@@ -95,7 +95,9 @@ impl AgentLaunchPlan {
             || self.agent_work_context.is_some()
             || matches!(
                 self.mcp_role,
-                AgentMcpRole::WorkflowAssistant { .. } | AgentMcpRole::OutsideAction { .. }
+                AgentMcpRole::WorkflowAssistant { .. }
+                    | AgentMcpRole::ProductOwner { .. }
+                    | AgentMcpRole::OutsideAction { .. }
             )
             || self.runs_headless_playbook_evaluator()
     }

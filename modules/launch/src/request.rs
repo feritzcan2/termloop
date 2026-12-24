@@ -38,8 +38,8 @@ pub struct LaunchRequest<'a> {
     /// own configuration. Only Claude and Codex accept it.
     pub auto_compaction: Option<termloop_domain::AutoCompactionSettings>,
     /// Runs Claude once in print mode for a run nobody attends, replacing the
-    /// permission selection with exactly this policy. Claude only, fresh,
-    /// with the read-only `plan` selection.
+    /// permission selection with exactly this policy. Claude only, fresh or
+    /// resumed, with the read-only `plan` selection.
     pub claude_print: Option<ClaudePrintPolicy<'a>>,
     /// Lets a Claude print-mode run also load the services connected to its
     /// own account, beside the launch's own MCP server. What it may call of

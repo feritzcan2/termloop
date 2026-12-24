@@ -16,6 +16,7 @@ pub(crate) mod preview_tickets;
 pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
 pub(crate) mod pull_request_task;
+pub(crate) mod request;
 mod session_retirement;
 pub(crate) mod steward_change;
 pub(crate) mod workflow_pull_request;
@@ -134,6 +135,8 @@ impl CoreRuntime {
             "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),
+            "request.list" => self.list_requests(params),
+            "request.get" => self.get_request(params),
             "agentRun.list" => self.list_agent_runs(params),
             "agentRun.get" => self.get_agent_run(params),
             "agentWork.list" => self.list_agent_work(params),

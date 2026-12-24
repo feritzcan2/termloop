@@ -1959,6 +1959,10 @@ async fn dispatch_inner(
                 )
                 .await
             }
+            "request.decide" | "request.cancel" | "request.retry" => {
+                let actor = connection_actor(state, remote_device_id);
+                super::super::request::change(&request.method, request.params, actor, state).await
+            }
             "agentWork.cancel" => {
                 super::super::agent_work::cancel(request.params, state).await
             }

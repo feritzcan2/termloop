@@ -18,6 +18,7 @@ pub enum McpToolRole {
     PlaybookEvaluator,
     PlaybookFixer,
     WorkflowAssistant,
+    ProductOwner,
     OutsideAction,
 }
 
@@ -33,6 +34,7 @@ impl McpToolRole {
             Self::PlaybookEvaluator => "playbookEvaluator",
             Self::PlaybookFixer => "playbookFixer",
             Self::WorkflowAssistant => "workflowAssistant",
+            Self::ProductOwner => "productOwner",
             Self::OutsideAction => "outsideAction",
         }
     }
