@@ -209,6 +209,7 @@ impl CoreRuntime {
         let commit = EvaluationCommit::Landed {
             branch: branch.clone(),
             commit: None,
+            change: None,
         };
         pool.leases.insert(
             run_id.clone(),

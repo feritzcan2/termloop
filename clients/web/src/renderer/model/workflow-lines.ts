@@ -57,6 +57,7 @@ export function workflowLines(steps: Steps, path: Pick<ChangePath, "kind" | "tra
 /** How a change gets to a branch after the first. */
 function arrival(branch: string, { kind, tracked }: Pick<ChangePath, "kind" | "tracked">): string {
   if (kind === "pullRequestPerChange") return tracked.indexOf(branch) > 1 ? "in a later PR" : "in a second PR";
+  if (kind === "directMerge") return "merged directly";
   return kind === "releasePullRequest" ? "in a release PR" : "merged or picked";
 }
 

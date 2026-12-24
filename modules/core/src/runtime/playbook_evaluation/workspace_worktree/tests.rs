@@ -97,6 +97,7 @@ fn landed(commit: Option<&str>) -> EvaluationCommit {
     EvaluationCommit::Landed {
         branch: "main".into(),
         commit: commit.map(str::to_owned),
+        change: None,
     }
 }
 
@@ -154,6 +155,26 @@ fn a_lease_after_the_merge_stands_at_the_landed_commit_or_the_branch_tip() {
     assert_eq!(workspace.commit, tip);
     assert_eq!(workspace.base_commit, None);
     assert!(read(&workspace.directory, "later.txt").is_some());
+}
+
+#[test]
+fn a_directly_merged_branch_has_a_base_only_when_its_last_step_brought_the_change() {
+    let fixture = Fixture::new();
+    let before = fixture.commit("app.txt", "one\n");
+    let change = fixture.commit("change.txt", "landed\n");
+    let later = fixture.commit("later.txt", "later\n");
+    for (head, base) in [(&change, Some(before)), (&later, None)] {
+        let workspace = fixture
+            .pool()
+            .prepare(&fixture.request(EvaluationCommit::Landed {
+                branch: "main".into(),
+                commit: Some(head.clone()),
+                change: Some(change.clone()),
+            }))
+            .unwrap();
+        assert_eq!(workspace.commit, *head);
+        assert_eq!(workspace.base_commit, base);
+    }
 }
 
 #[test]

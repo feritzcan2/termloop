@@ -149,6 +149,7 @@ const CARRIER_LABELS: Record<LandingView["carrier"], string> = {
   own: "its own pull request",
   later: "its own later pull request",
   promotion: "a promotion pull request",
+  direct: "no pull request",
 };
 
 function LandingStop(props: { landing: LandingView; index: number; furthest: boolean; now: number }) {
@@ -162,7 +163,9 @@ function LandingStop(props: { landing: LandingView; index: number; furthest: boo
       </header>
       <dl className="path-facts">
         <div><dt>Commit</dt><dd className="mono">{landing.commit ?? "not reported"}</dd></div>
-        <div><dt>Carried by</dt><dd>#{landing.pullRequestNumber} <span className="carrier">({CARRIER_LABELS[landing.carrier]})</span></dd></div>
+        <div><dt>Carried by</dt><dd>{landing.pullRequestNumber === null
+          ? `Reached ${landing.branch} by a direct merge`
+          : <>#{landing.pullRequestNumber} <span className="carrier">({CARRIER_LABELS[landing.carrier]})</span></>}</dd></div>
         <div><dt>Arrived</dt><dd><time dateTime={new Date(landing.landedAtEpochMs).toISOString()}>{formatTimestamp(landing.landedAtEpochMs)}</time> ({formatAgo(landing.landedAtEpochMs, now)})</dd></div>
       </dl>
     </div>

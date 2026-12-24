@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
 use termloop_domain::{
-    IssueLinkProvider, PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,
+    DirectMergeAbsence, DirectMergeStart, IssueLinkProvider,
+    PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,
     TASK_LANDINGS_PER_TASK_MAX, TaskLanding,
 };
 
@@ -17,6 +18,10 @@ pub struct PullRequestLandingUpdate {
     /// `(task_id, closed_unmerged)` for pull-request links whose marker
     /// changes.
     pub closed_unmerged: Vec<(String, bool)>,
+    /// Branches whose direct merges are followed from now on.
+    pub direct_merge_starts: Vec<DirectMergeStart>,
+    /// Replaces the answer about an earlier head of the same branch.
+    pub direct_merge_absences: Vec<DirectMergeAbsence>,
 }
 
 impl Store {
@@ -26,6 +31,44 @@ impl Store {
 
     pub fn pull_request_carrier_decisions(&self) -> &[PullRequestCarrierDecision] {
         &self.state.pull_request_carrier_decisions
+    }
+
+    pub fn direct_merge_starts(&self) -> &[DirectMergeStart] {
+        &self.state.direct_merge_starts
+    }
+
+    pub fn direct_merge_absences(&self) -> &[DirectMergeAbsence] {
+        &self.state.direct_merge_absences
+    }
+
+    /// Follows direct merges of `source_id` into `branches` only. Into any
+    /// other branch they start anew when they are followed again.
+    pub fn keep_direct_merge_starts(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        source_id: &str,
+        branches: &[String],
+    ) -> Result<u64, StoreError> {
+        let kept = |start: &DirectMergeStart| {
+            start.source_id != source_id || branches.contains(&start.branch)
+        };
+        if self.state.direct_merge_starts.iter().all(kept) {
+            return Ok(self.state.revision);
+        }
+        let previous = self.state.clone();
+        self.state.direct_merge_starts.retain(kept);
+        let of_source = |task_id: &str| {
+            previous
+                .issue_links
+                .iter()
+                .any(|link| link.task_id == task_id && link.source_id.as_deref() == Some(source_id))
+        };
+        // Without a start, an answer no longer says that the change was
+        // missing when it began.
+        self.state
+            .direct_merge_absences
+            .retain(|absence| branches.contains(&absence.branch) || !of_source(&absence.task_id));
+        self.commit_or_restore(previous)
     }
 
     /// Records new landings, carrier answers, and closed markers. A landing
@@ -67,6 +110,9 @@ impl Store {
                 .retain(|decision| {
                     decision.task_id != landing.task_id || decision.base_branch != landing.branch
                 });
+            self.state.direct_merge_absences.retain(|absence| {
+                absence.task_id != landing.task_id || absence.branch != landing.branch
+            });
             // A change that landed was merged after all: it keeps no
             // closed marker.
             for link in self.state.issue_links.iter_mut().filter(|link| {
@@ -113,6 +159,29 @@ impl Store {
             self.state.pull_request_carrier_decisions.push(decision);
             changed = true;
         }
+        for start in update.direct_merge_starts {
+            let known =
+                self.state.direct_merge_starts.iter().any(|known| {
+                    known.source_id == start.source_id && known.branch == start.branch
+                });
+            if !known {
+                self.state.direct_merge_starts.push(start);
+                changed = true;
+            }
+        }
+        for absence in update.direct_merge_absences {
+            let reached = self.state.task_landings.iter().any(|landing| {
+                landing.task_id == absence.task_id && landing.branch == absence.branch
+            });
+            if reached || self.state.direct_merge_absences.contains(&absence) {
+                continue;
+            }
+            self.state
+                .direct_merge_absences
+                .retain(|known| known.task_id != absence.task_id || known.branch != absence.branch);
+            self.state.direct_merge_absences.push(absence);
+            changed = true;
+        }
         for (task_id, closed_unmerged) in update.closed_unmerged {
             let Some(link) = self.state.issue_links.iter_mut().find(|link| {
                 link.task_id == task_id && link.provider == IssueLinkProvider::PullRequest
@@ -135,8 +204,35 @@ impl Store {
             self.state = previous;
             return Ok(self.state.revision);
         }
+        if direct_merge_records_are_invalid(&self.state) {
+            self.state = previous;
+            return Err(StoreError::ConstraintViolation);
+        }
         self.commit_or_restore(previous)
     }
+}
+
+/// One start per followed branch of a source, and one answer per branch of a
+/// Task with a pull-request link.
+pub(crate) fn direct_merge_records_are_invalid(state: &CurrentState) -> bool {
+    let starts = &state.direct_merge_starts;
+    let absences = &state.direct_merge_absences;
+    starts.iter().enumerate().any(|(index, start)| {
+        !start.is_valid()
+            || !state
+                .task_source_configurations
+                .iter()
+                .any(|source| source.id == start.source_id)
+            || starts[index + 1..]
+                .iter()
+                .any(|other| other.source_id == start.source_id && other.branch == start.branch)
+    }) || absences.iter().enumerate().any(|(index, absence)| {
+        !absence.is_valid()
+            || !has_pull_request_link(state, &absence.task_id)
+            || absences[index + 1..]
+                .iter()
+                .any(|other| other.task_id == absence.task_id && other.branch == absence.branch)
+    })
 }
 
 pub(super) fn has_pull_request_link(state: &CurrentState, task_id: &str) -> bool {

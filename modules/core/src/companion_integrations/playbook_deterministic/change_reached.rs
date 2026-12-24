@@ -42,7 +42,8 @@ impl CoreRuntime {
                     .task_change_pull_requests()
                     .iter()
                     .find(|record| {
-                        record.task_id == task_id && record.number == landing.pull_request_number
+                        record.task_id == task_id
+                            && Some(record.number) == landing.pull_request_number
                     })
                     .filter(|record| !record.whole_change)
                     .and_then(|record| record.comparison.as_ref())
@@ -254,17 +255,22 @@ pub(crate) fn decide_change_reached(
         return DeterministicDecision::Fallback(Fallback::UnsupportedRepository);
     };
     match landing {
-        Some(landing) if landing.pull_request_number == own => {
-            DeterministicDecision::Passed(super::bounded_evidence(format!(
-                "PR #{own} merged into {branch} as {}.",
-                short_commit_oid(&landing.commit_oid)
-            )))
+        Some(landing) => {
+            let commit = short_commit_oid(&landing.commit_oid);
+            DeterministicDecision::Passed(super::bounded_evidence(
+                match landing.pull_request_number {
+                    Some(number) if number == own => {
+                        format!("PR #{own} merged into {branch} as {commit}.")
+                    }
+                    Some(number) => format!(
+                        "The change of PR #{own} reached {branch} as {commit} with PR #{number}."
+                    ),
+                    None => format!(
+                        "Reached {branch} by a direct merge: {commit} contains the change of PR #{own}."
+                    ),
+                },
+            ))
         }
-        Some(landing) => DeterministicDecision::Passed(super::bounded_evidence(format!(
-            "The change of PR #{own} reached {branch} as {} with PR #{}.",
-            short_commit_oid(&landing.commit_oid),
-            landing.pull_request_number
-        ))),
         None => DeterministicDecision::Waiting(super::bounded_evidence(format!(
             "The change of PR #{own} has not reached {branch} yet."
         ))),
@@ -282,8 +288,9 @@ mod tests {
             task_id: "task-1".into(),
             branch: "master".into(),
             commit_oid: OID.into(),
-            pull_request_number: number,
+            pull_request_number: Some(number),
             landed_at_epoch_ms: 1,
+            before_followed: false,
         }
     }
 
@@ -297,6 +304,16 @@ mod tests {
             decide_change_reached(Some("master"), Some(7), Some(&landing(12))),
             DeterministicDecision::Passed(
                 "The change of PR #7 reached master as abcdef0 with PR #12.".into()
+            )
+        );
+        let direct = TaskLanding {
+            pull_request_number: None,
+            ..landing(7)
+        };
+        assert_eq!(
+            decide_change_reached(Some("master"), Some(7), Some(&direct)),
+            DeterministicDecision::Passed(
+                "Reached master by a direct merge: abcdef0 contains the change of PR #7.".into()
             )
         );
         assert_eq!(

@@ -995,6 +995,7 @@ impl Fixture {
             &followed,
             &std::collections::HashSet::new(),
             0,
+            None,
         );
         let plan = self
             .runtime

@@ -75,6 +75,7 @@ impl CoreRuntime {
             EvaluationCommit::Landed {
                 branch: work.base_branch.clone(),
                 commit: None,
+                change: None,
             },
             environment,
             LeaseUse::by_run(

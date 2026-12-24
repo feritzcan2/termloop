@@ -454,6 +454,8 @@ pub enum PlaybookChangePath {
     ReleasePullRequest,
     /// Each change reaches the next branch in a pull request of its own.
     PullRequestPerChange,
+    /// People merge one tracked branch into the next without a pull request.
+    DirectMerge,
 }
 
 /// A named delivery path a Project can switch to. Its stages keep their own

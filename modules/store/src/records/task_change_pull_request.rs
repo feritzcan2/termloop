@@ -72,7 +72,7 @@ impl Store {
         }
         for (task_id, number) in update.withdrawn_landings {
             self.state.task_landings.retain(|landing| {
-                landing.task_id != task_id || landing.pull_request_number != number
+                landing.task_id != task_id || landing.pull_request_number != Some(number)
             });
         }
         if self.state.task_change_pull_requests == previous.task_change_pull_requests

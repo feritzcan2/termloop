@@ -272,8 +272,8 @@ pub use task_change_pull_request::{
     UNMATCHED_CHANGE_TASKS_MAX, UnmatchedChangePullRequest,
 };
 pub use task_landing::{
-    PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX, PullRequestCarrierDecision,
-    TASK_LANDINGS_PER_TASK_MAX, TaskLanding, short_commit_oid,
+    DirectMergeAbsence, DirectMergeStart, PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX,
+    PullRequestCarrierDecision, TASK_LANDINGS_PER_TASK_MAX, TaskLanding, short_commit_oid,
 };
 pub use task_source::{
     GITHUB_PULL_REQUEST_SITE_BASE_URL, TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,

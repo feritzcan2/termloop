@@ -65,7 +65,8 @@ fn judge(
         })
         .collect::<Vec<_>>();
     let fits = |merge: &TrackedMerge| match watch.path {
-        PlaybookChangePath::SingleBranch => false,
+        // Neither expects a pull request there.
+        PlaybookChangePath::SingleBranch | PlaybookChangePath::DirectMerge => false,
         PlaybookChangePath::ReleasePullRequest => merge.release,
         PlaybookChangePath::PullRequestPerChange => !merge.release,
     };
@@ -194,7 +195,7 @@ impl CoreRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use PlaybookChangePath::{PullRequestPerChange, ReleasePullRequest, SingleBranch};
+    use PlaybookChangePath::{DirectMerge, PullRequestPerChange, ReleasePullRequest, SingleBranch};
 
     const NOW: u64 = 1_000 * DAY_MS;
 
@@ -255,13 +256,20 @@ mod tests {
     fn a_few_pull_requests_or_a_short_time_say_nothing() {
         assert_eq!(judged(ReleasePullRequest, &many(false, 1..=7)).1, None);
         assert_eq!(judged(PullRequestPerChange, &many(true, [9, 5])).1, None);
+        // A direct merge leaves no pull request, so many of them contradict it.
+        assert!(judged(DirectMerge, &many(false, 1..=12)).1.is_some());
         // Enough of them, but only in the first days or long ago.
         assert_eq!(judged(ReleasePullRequest, &many(false, 31..=39)).1, None);
         // Merges into the first branch are how every path begins.
         let first = (1..=20)
             .map(|days| merge("development", false, days))
             .collect::<Vec<_>>();
-        for path in [SingleBranch, ReleasePullRequest, PullRequestPerChange] {
+        for path in [
+            SingleBranch,
+            ReleasePullRequest,
+            PullRequestPerChange,
+            DirectMerge,
+        ] {
             assert_eq!(judged(path, &first), (40, None));
         }
     }

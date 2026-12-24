@@ -3,7 +3,7 @@
 
 use std::sync::Mutex;
 
-use termloop_domain::TaskLanding;
+use termloop_domain::{PlaybookDeterministicCheck, PlaybookDeterministicCheckKind, TaskLanding};
 use termloop_gitio::{CommitIdentity, FetchSource, GitRunner, PushTarget, test_support};
 use termloop_providers::{
     AgentGitHubAction, AgentGitHubAnswer, AgentGitHubRequest, GitHubAppContentsAccess,
@@ -261,19 +261,26 @@ impl Repository {
 
     /// GitHub says where pull request 7 stands.
     fn observe(&mut self, landed: bool) {
+        let on_main = TaskLanding {
+            task_id: "pr-task".into(),
+            branch: "main".into(),
+            commit_oid: self.landed.clone(),
+            pull_request_number: Some(7),
+            landed_at_epoch_ms: 60_000,
+            before_followed: false,
+        };
+        self.observe_landings(if landed { vec![on_main] } else { vec![] });
+    }
+
+    fn observe_landings(&mut self, landings: Vec<TaskLanding>) {
+        let landed = !landings.is_empty();
         let root = self.actions.run.root.clone();
         let (head, now) = (self.head.clone(), if landed { 60_000 } else { 30_000 });
         let mut observation = pull_request_seven(&root, Some(&head), now);
         if landed {
             observation.candidates.clear();
             observation.landings = Some(PullRequestLandingObservation {
-                landings: vec![TaskLanding {
-                    task_id: "pr-task".into(),
-                    branch: "main".into(),
-                    commit_oid: self.landed.clone(),
-                    pull_request_number: 7,
-                    landed_at_epoch_ms: now,
-                }],
+                landings,
                 ..Default::default()
             });
         }
@@ -393,6 +400,57 @@ fn run_git(git: &GitRunner, folder: &Path, args: &[&str]) -> String {
     let output =
         test_support::git(git, folder, args).unwrap_or_else(|error| panic!("{args:?}: {error}"));
     String::from_utf8(output).unwrap().trim().to_owned()
+}
+
+#[test]
+fn after_a_direct_merge_it_gets_the_commits_the_pull_request_made() {
+    let mut repository = Repository::new(PICK);
+    let first = TaskLanding {
+        task_id: "pr-task".into(),
+        branch: "development".into(),
+        commit_oid: repository.landed.clone(),
+        pull_request_number: Some(7),
+        landed_at_epoch_ms: 50_000,
+        before_followed: false,
+    };
+    // The branch was found at a commit that is not the change.
+    let direct = TaskLanding {
+        branch: "main".into(),
+        commit_oid: "f".repeat(40),
+        pull_request_number: None,
+        landed_at_epoch_ms: 60_000,
+        ..first.clone()
+    };
+    repository.observe_landings(vec![first]);
+    // The answered step waits for that branch.
+    let runtime = repository.actions.runtime();
+    let mut playbook = runtime.store.playbook_configurations()[0].clone();
+    playbook.revision += 1;
+    playbook.milestones[0].deterministic_check = Some(PlaybookDeterministicCheck {
+        kind: PlaybookDeterministicCheckKind::ChangeReachedBranch,
+        base_branch: Some("main".into()),
+    });
+    let revision = runtime.state_revision();
+    runtime
+        .store
+        .set_playbook_configuration(&runtime.write_authority, playbook, revision)
+        .unwrap();
+    runtime
+        .store
+        .apply_pull_request_landing_update(
+            &runtime.write_authority,
+            termloop_store::PullRequestLandingUpdate {
+                landings: vec![direct],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    repository.actions.answer(PlaybookStepVerdict::Passed, NOW);
+    let (_, plan) = repository.start(NOW);
+    let context = plan.outside_action_context.as_ref().unwrap();
+    let change = context.repository.clone().unwrap().landed.unwrap();
+    assert_eq!((change.branch.as_str(), change.how), ("main", "squash"));
+    assert_eq!(change.commits, [repository.landed.as_str()]);
 }
 
 #[test]

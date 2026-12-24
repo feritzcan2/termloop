@@ -21,7 +21,7 @@ pub(crate) use exits::exit_line;
 pub(crate) use exits::tests as exit_tests;
 mod hand_decision;
 mod head_commit;
-mod lines;
+pub(crate) mod lines;
 pub(crate) use hand_decision::project as project_hand_decision;
 mod rewind;
 pub(crate) mod steward_request;

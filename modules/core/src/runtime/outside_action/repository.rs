@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use termloop_domain::{PlaybookActionReason, PlaybookActionRun};
+use termloop_domain::{PlaybookActionReason, PlaybookActionRun, TaskLanding};
 use termloop_gitio::{AgentRepository, FetchSource, GitRunner, LandingMethod, ObjectId};
 use termloop_invocation::{LandedChange, RepositoryActionFacts};
 use termloop_providers::{
@@ -60,7 +60,7 @@ impl RepositoryHost for GitHubAppConnection {
 struct Landing {
     branch: String,
     commit: String,
-    /// The pull request that brought it there.
+    /// The pull request that made `commit`.
     number: u64,
 }
 
@@ -317,16 +317,20 @@ impl CoreRuntime {
                 .ok_or(Obstacle::Wait(PlaybookActionReason::GithubNotConnected))?,
         };
         let step_branch = self.pull_request_base(subject, run);
+        // After a direct merge the commits are the ones a pull request made on
+        // an earlier branch; the very same are on this one.
         let landing = step_branch.as_ref().and_then(|branch| {
-            self.store
+            let landings = self
+                .store
                 .task_landings()
                 .iter()
-                .find(|landing| landing.task_id == run.task_id && landing.branch == *branch)
-                .map(|landing| Landing {
-                    branch: landing.branch.clone(),
-                    commit: landing.commit_oid.clone(),
-                    number: landing.pull_request_number,
-                })
+                .filter(|landing| landing.task_id == run.task_id);
+            let landing = TaskLanding::with_commits_of(landings, branch)?;
+            Some(Landing {
+                branch: branch.clone(),
+                commit: landing.commit_oid.clone(),
+                number: landing.pull_request_number?,
+            })
         });
         let wrote_change = match subject.action {
             termloop_domain::PlaybookStepAction::Agent(action) => action

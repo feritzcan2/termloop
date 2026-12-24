@@ -282,14 +282,7 @@ fn parse_merges_response(
         .get("data")
         .filter(|value| value.is_object())
         .ok_or(malformed)?;
-    if data.pointer("/rateLimit/remaining").and_then(Value::as_u64) == Some(0) {
-        let retry_after = data
-            .pointer("/rateLimit/resetAt")
-            .and_then(Value::as_str)
-            .and_then(parse_rfc3339_epoch_ms)
-            .map(|reset| {
-                now.saturating_add(reset.saturating_sub(now).clamp(60_000, 30 * 60 * 1_000))
-            });
+    if let Some(retry_after) = spent_rate_limit(data, now) {
         return Err((ProviderFailure::RateLimited, retry_after));
     }
     // An error on one followed number leaves that number unknown; any other
@@ -345,6 +338,18 @@ fn parse_merges_response(
         })
         .collect();
     Ok(TrackedBranchMerges { merged, followed })
+}
+
+/// `Some` when no request is left, with when to ask again if GitHub said so.
+pub(crate) fn spent_rate_limit(data: &Value, now: u64) -> Option<Option<u64>> {
+    (data.pointer("/rateLimit/remaining").and_then(Value::as_u64) == Some(0)).then(|| {
+        data.pointer("/rateLimit/resetAt")
+            .and_then(Value::as_str)
+            .and_then(parse_rfc3339_epoch_ms)
+            .map(|reset| {
+                now.saturating_add(reset.saturating_sub(now).clamp(60_000, 30 * 60 * 1_000))
+            })
+    })
 }
 
 fn followed_state(node: &Value) -> FollowedPullRequestState {

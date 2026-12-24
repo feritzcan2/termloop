@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod azure_pr_checks;
+mod branch_heads;
 mod change_pull_requests;
 mod claude_usage;
 mod commit_checks;
@@ -27,6 +28,7 @@ pub mod slack;
 mod stored_token_reads;
 mod tracked_branch_pull_requests;
 
+pub use branch_heads::BranchHead;
 pub use claude_usage::{
     AgentUsageWindow, AgentUsageWindowKind, ClaudeUsageError, claude_keychain_service,
     claude_oauth_usage,

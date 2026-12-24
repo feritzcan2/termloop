@@ -146,10 +146,9 @@ impl CoreRuntime {
     }
 
     fn own_landing(&self, task_id: &str, number: u64) -> Option<&TaskLanding> {
-        self.store
-            .task_landings()
-            .iter()
-            .find(|landing| landing.task_id == task_id && landing.pull_request_number == number)
+        self.store.task_landings().iter().find(|landing| {
+            landing.task_id == task_id && landing.pull_request_number == Some(number)
+        })
     }
 
     /// The Task of the source's Project that `external_id` is a later pull
@@ -323,8 +322,9 @@ impl CoreRuntime {
                     task_id: record.task_id.clone(),
                     branch: record.target_branch.clone(),
                     commit_oid: record.merge_commit_oid.clone()?,
-                    pull_request_number: record.number,
+                    pull_request_number: Some(record.number),
                     landed_at_epoch_ms: record.merged_at_epoch_ms?,
+                    before_followed: false,
                 })
             })
             .collect::<Vec<_>>();
