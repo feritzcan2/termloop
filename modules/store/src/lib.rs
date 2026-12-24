@@ -131,6 +131,12 @@ struct CurrentState {
     project_developers: Vec<termloop_domain::ProjectDevelopers>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
+    /// What is known about direct merges between tracked branches. Omitted
+    /// when empty, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    direct_merge_starts: Vec<termloop_domain::DirectMergeStart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    direct_merge_absences: Vec<termloop_domain::DirectMergeAbsence>,
     /// The later pull requests that take changes to the next branch. Omitted
     /// when empty, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -301,6 +307,8 @@ impl Default for CurrentState {
             task_landings: vec![],
             project_developers: vec![],
             pull_request_carrier_decisions: vec![],
+            direct_merge_starts: vec![],
+            direct_merge_absences: vec![],
             task_change_pull_requests: vec![],
             unmatched_change_pull_requests: vec![],
             pull_request_verdict_publications: vec![],

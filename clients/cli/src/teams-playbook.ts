@@ -121,6 +121,7 @@ export const CHANGE_PATHS: Record<PlaybookChangePath, string> = {
   singleBranch: "a change is done with its own merge",
   releasePullRequest: "a release pull request carries many changes to the next branch",
   pullRequestPerChange: "each change has its own pull request to the next branch",
+  directMerge: "one branch is merged into the next without a pull request",
 };
 
 /// Names the rules a Playbook document breaks, as far as the CLI can tell

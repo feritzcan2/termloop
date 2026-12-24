@@ -1,9 +1,12 @@
 import { validateMethodResult } from "@termloop/contract/current";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DONE_COLUMN_ID, UNPLACED_COLUMN_ID, findChange, overview, projectBoard } from "../src/renderer/model/board-model.js";
 import { projectChanges } from "../src/renderer/model/change-model.js";
 import { projectSnapshot, type ChangeSpec, type ProjectSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { ChangeDetailView } from "../src/renderer/ui/ChangeDetail.js";
 
 const NOW = Date.UTC(2026, 11, 21, 12, 0);
 const H = 3_600_000;
@@ -191,6 +194,20 @@ describe("where a change is", () => {
       ],
     })]), NOW));
     expect(view?.landings.map((landing) => landing.carrier)).toEqual(["own", "promotion"]);
+  });
+
+  it("shows a branch the change reached by a direct merge without a pull request", () => {
+    const snapshot = projectSnapshot(project([change("a", "done", {}, {
+      pullRequest: pr,
+      landings: [{ branch: "development", commit_oid: OWN, pull_request_number: 7, landed_at_epoch_ms: NOW - 5 * H }],
+    })]), NOW);
+    const direct = { branch: "master", commit_oid: PROMOTED, short_oid: "2222222", landed_at_epoch_ms: NOW - 1 * H };
+    const [view] = projectChanges({ ...snapshot, tasks: snapshot.tasks.map((task) => ({ ...task, direct_merge_landings: [direct] })) });
+    expect(view?.landings.map((landing) => landing.carrier)).toEqual(["own", "direct"]);
+    expect(view?.landings[1]?.pullRequestNumber).toBeNull();
+    expect(view?.furthestBranch).toBe("master");
+    const markup = renderToStaticMarkup(createElement(ChangeDetailView, { change: view!, now: NOW }));
+    expect(markup).toContain("<dt>Carried by</dt><dd>Reached master by a direct merge</dd>");
   });
 
   it("reports no landing and no furthest branch when the DTO carries none", () => {

@@ -68,6 +68,7 @@ export function pathSentence(path: ChangePath, branches: readonly string[]): str
   if (tracked.length < 2) return kind === null ? `This Project follows one branch, ${tracked[0]}.` : `Changes go on to a next branch, but this Project follows only ${tracked[0]}. An admin adds the next one in its settings.`;
   const later = laterBranches(path, branches);
   if (kind === null) return `How changes reach ${later} is not chosen yet.`;
+  if (kind === "directMerge") return `Changes reach ${later} by a direct merge, without a pull request.`;
   return kind === "pullRequestPerChange"
     ? `Every change goes to ${later} in a second pull request of its own. TermLoop matches the two by commits, code or ticket.`
     : `Changes reach ${later} together, in a release pull request.`;
@@ -79,6 +80,7 @@ export function pathWords(kind: PlaybookChangePath | null | undefined): string {
     case "singleBranch": return "A merge is the end";
     case "releasePullRequest": return "Together, in a release pull request";
     case "pullRequestPerChange": return "Each in a second pull request of its own";
+    case "directMerge": return "By a direct merge, without a pull request";
     default: return "Not chosen";
   }
 }

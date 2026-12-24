@@ -176,8 +176,9 @@ impl Walk {
             task_id: "pr-task".into(),
             branch: "main".into(),
             commit_oid: MERGE_ONE.into(),
-            pull_request_number: 7,
+            pull_request_number: Some(7),
             landed_at_epoch_ms: 900,
+            before_followed: false,
         };
         self.refresh(
             HEAD_A,
@@ -449,7 +450,7 @@ fn a_proven_second_pull_request_joins_the_task_and_lands_it_once_both_merged() {
     let landing = walk.landed_on_master().unwrap();
     assert_eq!(
         (landing.pull_request_number, landing.commit_oid.as_str()),
-        (8, MERGE_TWO)
+        (Some(8), MERGE_TWO)
     );
     let revision = walk.runtime.state_revision();
     walk.refresh(HEAD_A, None, Some(Default::default()));
@@ -835,7 +836,10 @@ fn differing_code_is_compared_once_by_a_fresh_read_only_agent() {
     assert!(answer.evidence.contains("PR #8"));
     assert!(answer.evidence.contains("compared aaaaaaa with ccccccc"));
     assert!(answer.evidence.contains("inlined"));
-    assert_eq!(walk.landed_on_master().unwrap().pull_request_number, 8);
+    assert_eq!(
+        walk.landed_on_master().unwrap().pull_request_number,
+        Some(8)
+    );
     let projected = walk.projected();
     let comparison = &projected["change_pull_requests"][0]["comparison"];
     assert_eq!(comparison["result"], "same");
@@ -1232,8 +1236,9 @@ fn with_independent_lines_a_branch_the_change_goes_past_is_not_started() {
         task_id: "straight".into(),
         branch: "master".into(),
         commit_oid: MERGE_ONE.into(),
-        pull_request_number: 8,
+        pull_request_number: Some(8),
         landed_at_epoch_ms: 900,
+        before_followed: false,
     };
     walk.refresh(
         HEAD_A,

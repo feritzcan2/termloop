@@ -9,6 +9,7 @@ import type {
   PlaybookWaitingOnDto,
   PlaybookWatchDto,
   TaskDto,
+  TaskDirectMergeLandingDto,
   TaskPullRequestLandingDto,
   TaskSourcePullRequestCandidateDto,
   TeamAgentDto,
@@ -111,11 +112,12 @@ export type LandingView = Readonly<{
   /** Seven-hex short commit of the merge result on that branch, or null when
       the server sent something that is not one. */
   commit: string | null;
-  pullRequestNumber: number;
+  /** Null after a direct merge: no pull request brought it here. */
+  pullRequestNumber: number | null;
   /** `own`: the Task's own pull request merged it here. `promotion`: a pull
       request between two tracked branches carried it on. `later`: one of its
-      own did. */
-  carrier: "own" | "later" | "promotion";
+      own did. `direct`: the branch before was merged into it. */
+  carrier: "own" | "later" | "promotion" | "direct";
   landedAtEpochMs: number;
 }>;
 
@@ -371,15 +373,16 @@ export function landingViews(
   landings: readonly TaskPullRequestLandingDto[] | undefined,
   ownPullRequestNumber: number | null,
   later: readonly number[] = [],
+  direct: readonly TaskDirectMergeLandingDto[] = [],
 ): LandingView[] {
-  return [...landings ?? []]
+  return [...landings ?? [], ...direct.map((landing) => ({ ...landing, pull_request_number: null }))]
     .map((landing, index) => ({ landing, index }))
     .sort((left, right) => left.landing.landed_at_epoch_ms - right.landing.landed_at_epoch_ms || left.index - right.index)
     .map(({ landing, index }) => ({
       branch: cleanLine(landing.branch, 200) || "unnamed branch",
       commit: shortCommit(landing.short_oid) ?? shortCommit(landing.commit_oid),
       pullRequestNumber: landing.pull_request_number,
-      carrier: (ownPullRequestNumber !== null ? landing.pull_request_number === ownPullRequestNumber : index === 0) ? "own" : later.includes(landing.pull_request_number) ? "later" : "promotion",
+      carrier: landing.pull_request_number === null ? "direct" : (ownPullRequestNumber !== null ? landing.pull_request_number === ownPullRequestNumber : index === 0) ? "own" : later.includes(landing.pull_request_number) ? "later" : "promotion",
       landedAtEpochMs: landing.landed_at_epoch_ms,
     }));
 }
@@ -501,7 +504,7 @@ export function changeView(
   });
 
   const current = lead && steps[lead.index];
-  const landings = landingViews(task.pull_request_landings, candidate?.number ?? null, later.map((pull) => pull.number));
+  const landings = landingViews(task.pull_request_landings, candidate?.number ?? null, later.map((pull) => pull.number), task.direct_merge_landings);
   const manualMove = snapshot.runtime?.lastManualMoves?.find((move) => move.taskId === task.id);
 
   const verdict: CurrentVerdict = closedUnmerged && !closed ? "closedUnmerged"

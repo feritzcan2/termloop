@@ -107,7 +107,8 @@ fn a_warm_up_runs_at_a_tracked_branch_and_becomes_what_runs_read() {
         plan.request.commit,
         EvaluationCommit::Landed {
             branch: branch.clone(),
-            commit: None
+            commit: None,
+            change: None,
         }
     );
     assert_eq!(plan.environment.network, RunNetwork::Open);

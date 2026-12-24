@@ -58,8 +58,9 @@ fn land(walk: &mut Walk, task_id: &str, branch: &str, at: u64) {
                     task_id: task_id.into(),
                     branch: branch.into(),
                     commit_oid: LANDED.into(),
-                    pull_request_number: 7,
+                    pull_request_number: Some(7),
                     landed_at_epoch_ms: at,
+                    before_followed: false,
                 }],
                 ..Default::default()
             },
@@ -69,7 +70,7 @@ fn land(walk: &mut Walk, task_id: &str, branch: &str, at: u64) {
 
 /// A day later everything due is asked once. Returns the steps an agent was
 /// asked, as `task step`; one without a verdict here says "not yet".
-fn day(walk: &mut Walk, verdicts: &[(&str, PlaybookStepVerdict)]) -> Vec<String> {
+pub(crate) fn day(walk: &mut Walk, verdicts: &[(&str, PlaybookStepVerdict)]) -> Vec<String> {
     walk.now += DAY_MS;
     let mut asked = Vec::new();
     let sorted = |mut asked: Vec<String>| {

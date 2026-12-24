@@ -1,7 +1,7 @@
 # Task Playbook evaluation: Task context
 
 - id: `builtin.agent.playbook-evaluator-task-context`
-- version: `7`
+- version: `8`
 
 ## This Task's context
 
@@ -50,8 +50,9 @@ commit, with nothing left over from an earlier evaluation:
 - `landedOnBranch`: the change has reached the tracked branch, and this is the
   commit it landed as there. Judge the code as it landed. The pull request
   head commit above is what was merged and may differ from it. When a later
-  pull request carried the change to this branch, the difference below also
-  holds other changes that landed with it.
+  pull request or a direct merge carried the change to this branch, the difference
+  below also holds other changes that landed with it. After a direct merge, this is
+  the branch's commit in which TermLoop found the change, and it can hold later ones.
 - `trackedBranchTip`: the change has reached the tracked branch, but TermLoop
   does not know the commit it landed as, so this is the newest commit of that
   branch, fetched just now. It can hold later, unrelated changes. Say in your

@@ -463,7 +463,7 @@ fn commit_after_landing(landing: Option<&str>) -> EvaluationCommit {
         &playbook.milestones[1].id,
         |branch| {
             assert_eq!(branch, "development");
-            landing.map(str::to_owned)
+            landing.map(|landing| (landing.to_owned(), None))
         },
         Some(HEAD_A.into()),
     );
@@ -484,14 +484,16 @@ fn a_step_after_the_merge_judges_the_landed_commit_or_the_branch_tip() {
         commit_after_landing(Some(HEAD_B)),
         EvaluationCommit::Landed {
             branch: "development".into(),
-            commit: Some(HEAD_B.into())
+            commit: Some(HEAD_B.into()),
+            change: None,
         }
     );
     assert_eq!(
         commit_after_landing(None),
         EvaluationCommit::Landed {
             branch: "development".into(),
-            commit: None
+            commit: None,
+            change: None,
         }
     );
 }

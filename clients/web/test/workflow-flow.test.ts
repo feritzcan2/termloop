@@ -41,6 +41,8 @@ describe("the way of a change", () => {
     expect(open.kind).toBeNull();
     expect(pathSentence(open, ["dev", "main"])).toBe("How changes reach main is not chosen yet.");
     expect(findLabel(open, ["dev"])).toBe("Find out how changes reach main");
+    // Chosen is chosen, also when no pull request carries the change.
+    expect(pathSentence({ ...open, kind: "directMerge" }, ["dev", "main"])).toBe("Changes reach main by a direct merge, without a pull request.");
     const one = changePathOf(project(["main"]));
     expect([pathSentence(one, ["main"]), findLabel(one, ["main"])]).toEqual(["This Project follows one branch, main.", "Find out how changes reach main"]);
     expect(findLabel(way({ tracked: [] }), [])).toBeNull();

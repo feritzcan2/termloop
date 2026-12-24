@@ -703,8 +703,9 @@ fn landing(task_id: &str, branch: &str, oid: &str, number: u64) -> termloop_doma
         task_id: task_id.into(),
         branch: branch.into(),
         commit_oid: oid.into(),
-        pull_request_number: number,
+        pull_request_number: Some(number),
         landed_at_epoch_ms: 5_000,
+        before_followed: false,
     }
 }
 
@@ -768,7 +769,7 @@ fn landings_are_recorded_once_per_branch_durably_and_idempotently() {
     let update = PullRequestLandingUpdate {
         landings: vec![landing("task-1", "main", LANDED_A, 7)],
         carrier_decisions: vec![carrier_decision("task-1", "master", 11)],
-        closed_unmerged: vec![],
+        ..Default::default()
     };
     let first = store
         .apply_pull_request_landing_update(&authority, update.clone())
@@ -828,6 +829,122 @@ fn landings_are_recorded_once_per_branch_durably_and_idempotently() {
 }
 
 #[test]
+fn direct_merges_are_kept_apart_and_go_with_their_branch_task_and_source() {
+    let path = temp_state_path("direct-merges");
+    let (mut store, authority) = store_with_project(&path);
+    store
+        .insert_task_source_configuration(&authority, pull_request_source("pr-source"))
+        .unwrap();
+    store
+        .insert_task_from_source(
+            &authority,
+            bound_task("task-1", "feature/7"),
+            pull_request_link("task-1", "pr-source", "acme/widget", 7),
+        )
+        .unwrap();
+    store
+        .apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings: vec![landing("task-1", "main", LANDED_A, 7)],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // State without a direct merge is written as it always was.
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(written.contains("pullRequestNumber"));
+    for new in ["directMerge", "beforeFollowed"] {
+        assert!(!written.contains(new), "{new}");
+    }
+
+    let start = |branch: &str, oid: &str| termloop_domain::DirectMergeStart {
+        source_id: "pr-source".into(),
+        branch: branch.into(),
+        head_oid: oid.into(),
+        committed_at_epoch_ms: 1,
+        since_epoch_ms: 2,
+    };
+    let absence = |branch: &str, oid: &str| termloop_domain::DirectMergeAbsence {
+        task_id: "task-1".into(),
+        branch: branch.into(),
+        head_oid: oid.into(),
+        asked_at_epoch_ms: 3,
+    };
+    let learn = |store: &mut Store, starts, absences, landings| {
+        store.apply_pull_request_landing_update(
+            &authority,
+            PullRequestLandingUpdate {
+                landings,
+                direct_merge_starts: starts,
+                direct_merge_absences: absences,
+                ..Default::default()
+            },
+        )
+    };
+    let first = learn(
+        &mut store,
+        vec![start("staging", LANDED_A), start("master", LANDED_A)],
+        vec![absence("staging", LANDED_A), absence("master", LANDED_A)],
+        vec![],
+    )
+    .unwrap();
+    // Known already: a start stays the first one.
+    assert_eq!(
+        learn(
+            &mut store,
+            vec![start("master", LANDED_B)],
+            vec![absence("master", LANDED_A)],
+            vec![],
+        )
+        .unwrap(),
+        first
+    );
+    // An answer about a later head replaces the one before.
+    learn(
+        &mut store,
+        vec![],
+        vec![absence("master", LANDED_B)],
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(store.direct_merge_absences().len(), 2);
+    assert!(matches!(
+        learn(
+            &mut store,
+            vec![start("other", "no-commit")],
+            vec![],
+            vec![]
+        ),
+        Err(StoreError::ConstraintViolation)
+    ));
+    // Reaching a branch retires the answers about it.
+    let direct = termloop_domain::TaskLanding {
+        pull_request_number: None,
+        before_followed: true,
+        ..landing("task-1", "staging", LANDED_B, 1)
+    };
+    learn(&mut store, vec![], vec![], vec![direct.clone()]).unwrap();
+    assert_eq!(store.direct_merge_absences(), [absence("master", LANDED_B)]);
+    drop(store);
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.task_landings()[1], direct);
+    assert_eq!(store.direct_merge_starts().len(), 2);
+    store
+        .keep_direct_merge_starts(&authority, "pr-source", &["staging".into()])
+        .unwrap();
+    assert_eq!(store.direct_merge_starts(), [start("staging", LANDED_A)]);
+    assert!(store.direct_merge_absences().is_empty());
+    store
+        .delete_task_source_configuration(&authority, "pr-source", 9)
+        .unwrap();
+    assert!(store.direct_merge_starts().is_empty());
+    drop(store);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
 fn carrier_answers_are_bounded_per_task_and_go_with_the_task() {
     let path = temp_state_path("pull-request-carrier-decisions");
     let (mut store, authority) = store_with_project(&path);
@@ -850,7 +967,7 @@ fn carrier_answers_are_bounded_per_task_and_go_with_the_task() {
                 carrier_decisions: (1..=max + 2)
                     .map(|number| carrier_decision("task-1", "master", number))
                     .collect(),
-                closed_unmerged: vec![],
+                ..Default::default()
             },
         )
         .unwrap();

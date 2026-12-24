@@ -138,8 +138,9 @@ impl Flow {
                 task_id: task.into(),
                 branch: "main".into(),
                 commit_oid: LANDED.into(),
-                pull_request_number: number,
+                pull_request_number: Some(number),
                 landed_at_epoch_ms: at,
+                before_followed: false,
             }],
             vec![],
         );

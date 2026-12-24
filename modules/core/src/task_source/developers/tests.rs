@@ -143,8 +143,9 @@ fn land(walk: &mut Walk, branch: &str) {
             task_id: TASK.into(),
             branch: branch.into(),
             commit_oid: "1".repeat(40),
-            pull_request_number: 7,
+            pull_request_number: Some(7),
             landed_at_epoch_ms: walk.now,
+            before_followed: false,
         }],
         ..Default::default()
     };

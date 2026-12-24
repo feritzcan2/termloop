@@ -16,6 +16,9 @@
 //! request would, so a verdict given for the older head stops counting and
 //! its step is checked again for the commit that actually landed.
 //!
+//! A branch that is merged into the next without a pull request is the job of
+//! `direct_merge_landing`.
+//!
 //! Everything here runs inside the source's refresh. What was decided is
 //! durable (landings and "not carried" answers), so a repeated refresh asks
 //! nothing it already knows, and a provider failure records nothing: the
@@ -25,12 +28,12 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use termloop_domain::{
-    IssueLinkProvider, PlaybookActionPullRequest, PlaybookActionPullRequestState,
-    PullRequestCarrierDecision, TaskLanding, TaskSourceConfiguration, TaskSourceProvider,
-    github_pull_request_repository, valid_commit_oid,
+    DirectMergeAbsence, DirectMergeStart, IssueLinkProvider, PlaybookActionPullRequest,
+    PlaybookActionPullRequestState, PullRequestCarrierDecision, TaskLanding,
+    TaskSourceConfiguration, TaskSourceProvider, github_pull_request_repository, valid_commit_oid,
 };
 use termloop_providers::{
-    CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
+    BranchHead, CommitComparison, FollowedPullRequestState, GitHubClient, GitHubRepository,
     MAX_FOLLOWED_PULL_REQUESTS, MergedPullRequest, ProviderFailure, PullRequestOpener,
     TrackedBranchMerges,
 };
@@ -38,6 +41,7 @@ use termloop_store::PullRequestLandingUpdate;
 
 use super::TaskSourceFailure;
 use super::change_path_watch::TrackedMerge;
+use super::direct_merge_landing::{DirectMergePlan, observe_direct_merges};
 use crate::{CoreError, CoreRuntime, store_error};
 
 /// Most containment questions one refresh asks the host.
@@ -69,7 +73,7 @@ impl FollowedTaskChange {
     fn own_landed(&self) -> bool {
         self.landings
             .iter()
-            .any(|landing| landing.pull_request_number == self.number)
+            .any(|landing| landing.pull_request_number == Some(self.number))
     }
 }
 
@@ -87,6 +91,8 @@ pub struct PullRequestLandingObservation {
     pub reopened: Vec<String>,
     /// What merged into the tracked branches lately, as it was listed.
     pub merges: Vec<TrackedMerge>,
+    pub direct_merge_starts: Vec<DirectMergeStart>,
+    pub direct_merge_absences: Vec<DirectMergeAbsence>,
     /// `(task_id, who)` opened a followed pull request that has merged.
     pub opened_by: Vec<(String, PullRequestOpener)>,
     /// The first provider failure. Whatever it left undecided is asked again
@@ -110,6 +116,15 @@ pub(crate) trait PullRequestLandingHost {
         base: &str,
         head: &str,
     ) -> Result<CommitComparison, ProviderFailure>;
+
+    /// Asked only where branches are merged directly; other hosts have none.
+    fn branch_heads(
+        &self,
+        _repository: &GitHubRepository,
+        _branches: &[String],
+    ) -> Result<Vec<BranchHead>, ProviderFailure> {
+        Err(ProviderFailure::ProviderFailure)
+    }
 }
 
 impl PullRequestLandingHost for GitHubClient {
@@ -130,6 +145,57 @@ impl PullRequestLandingHost for GitHubClient {
     ) -> Result<CommitComparison, ProviderFailure> {
         self.compare_commits(repository, base, head, PROVIDER_DEADLINE)
     }
+
+    fn branch_heads(
+        &self,
+        repository: &GitHubRepository,
+        branches: &[String],
+    ) -> Result<Vec<BranchHead>, ProviderFailure> {
+        self.branch_heads(repository, branches, PROVIDER_DEADLINE)
+    }
+}
+
+/// What one refresh knows and has learned so far.
+pub(super) struct LandingPass {
+    pub(super) observation: PullRequestLandingObservation,
+    /// By Task, what was known before this refresh included.
+    landings: HashMap<String, Vec<TaskLanding>>,
+    /// Containment questions left.
+    pub(super) budget: usize,
+    /// A Task and target branch whose earlier carrier went unanswered: nothing
+    /// later may land it first.
+    held: HashSet<(String, String)>,
+}
+
+impl LandingPass {
+    pub(super) fn landings_of(&self, task_id: &str) -> &[TaskLanding] {
+        self.landings.get(task_id).map_or(&[], Vec::as_slice)
+    }
+
+    pub(super) fn is_held(&self, task_id: &str, branch: &str) -> bool {
+        self.held
+            .iter()
+            .any(|(held, target)| held == task_id && target == branch)
+    }
+
+    fn hold(&mut self, task_id: &str, branch: &str) {
+        self.held.insert((task_id.to_owned(), branch.to_owned()));
+    }
+
+    /// One landing per branch: the first one seen stays.
+    pub(super) fn land(&mut self, landing: TaskLanding) {
+        let known = self.landings.entry(landing.task_id.clone()).or_default();
+        if !known.iter().any(|known| known.branch == landing.branch) {
+            known.push(landing.clone());
+            self.observation.landings.push(landing);
+        }
+    }
+
+    pub(super) fn fail(&mut self, failure: ProviderFailure) {
+        self.observation
+            .failure
+            .get_or_insert(super::pull_request::provider_failure(failure));
+    }
 }
 
 /// A pull request between two tracked branches promotes changes; it is never
@@ -142,7 +208,8 @@ pub(super) fn is_carrier_branch(head_branch: &str, tracked_branches: &[String]) 
 ///
 /// `open_numbers` are the pull requests this refresh saw open; they have not
 /// merged. `rotation` picks which followed pull requests are asked when more
-/// than one request's worth are waiting.
+/// than one request's worth are waiting. `direct` is given, with the time now,
+/// where branches are merged into the next without a pull request.
 pub(crate) fn observe_landings(
     host: &dyn PullRequestLandingHost,
     repository: &GitHubRepository,
@@ -150,25 +217,67 @@ pub(crate) fn observe_landings(
     followed: &[FollowedTaskChange],
     open_numbers: &HashSet<u64>,
     rotation: usize,
+    direct: Option<(&DirectMergePlan, u64)>,
 ) -> PullRequestLandingObservation {
-    let mut observation = PullRequestLandingObservation::default();
     let repository_name = format!("{}/{}", repository.owner, repository.name);
     let followed = followed
         .iter()
         .filter(|task| task.repository.eq_ignore_ascii_case(&repository_name))
         .collect::<Vec<_>>();
+    let mut pass = LandingPass {
+        observation: PullRequestLandingObservation::default(),
+        landings: followed
+            .iter()
+            .map(|task| (task.task_id.clone(), task.landings.clone()))
+            .collect(),
+        budget: MAX_CONTAINMENT_CHECKS_PER_REFRESH,
+        held: HashSet::new(),
+    };
     let waiting = followed_window(&followed, open_numbers, rotation);
-    if waiting.is_empty() && followed.iter().all(|task| task.landings.is_empty()) {
-        return observation;
+    let asked = !waiting.is_empty() || followed.iter().any(|task| !task.landings.is_empty());
+    let listed = !asked
+        || observe_carried(
+            host,
+            repository,
+            tracked_branches,
+            &followed,
+            &waiting,
+            &mut pass,
+        );
+    // Without the listing a pull request may be what brought a change there.
+    if let Some((plan, now)) = direct.filter(|_| listed) {
+        observe_direct_merges(
+            host,
+            repository,
+            tracked_branches,
+            &followed,
+            plan,
+            (rotation, now),
+            &mut pass,
+        );
     }
-    let merges = match host.merges(repository, tracked_branches, &waiting) {
+    pass.observation
+}
+
+/// Follows the changes through pull requests. `false` when what merged could
+/// not be listed.
+fn observe_carried(
+    host: &dyn PullRequestLandingHost,
+    repository: &GitHubRepository,
+    tracked_branches: &[String],
+    followed: &[&FollowedTaskChange],
+    waiting: &[u64],
+    pass: &mut LandingPass,
+) -> bool {
+    let repository_name = format!("{}/{}", repository.owner, repository.name);
+    let merges = match host.merges(repository, tracked_branches, waiting) {
         Ok(merges) => merges,
         Err(failure) => {
-            observation.failure = Some(super::pull_request::provider_failure(failure));
-            return observation;
+            pass.fail(failure);
+            return false;
         }
     };
-    observation.merges = merges
+    pass.observation.merges = merges
         .merged
         .iter()
         .map(|merged| TrackedMerge {
@@ -181,7 +290,7 @@ pub(crate) fn observe_landings(
         FollowedPullRequestState::Merged(merged) => Some(merged),
         _ => None,
     });
-    observation.opened_by = merges
+    pass.observation.opened_by = merges
         .merged
         .iter()
         .chain(merged)
@@ -192,10 +301,6 @@ pub(crate) fn observe_landings(
                 .filter_map(|task| Some((task.task_id.clone(), merged.opened_by.clone()?)))
         })
         .collect();
-    let mut landings: HashMap<&str, Vec<TaskLanding>> = followed
-        .iter()
-        .map(|task| (task.task_id.as_str(), task.landings.clone()))
-        .collect();
 
     // Rule 1: a Task's own merged pull request lands it on its base branch.
     for (number, state) in &merges.followed {
@@ -205,28 +310,17 @@ pub(crate) fn observe_landings(
                     if valid_commit_oid(&merged.head_oid)
                         && task.head_oid.as_deref() != Some(merged.head_oid.as_str())
                     {
-                        observation
+                        pass.observation
                             .merged_heads
                             .push((task.task_id.clone(), merged.head_oid.clone()));
                     }
-                    let landing = TaskLanding {
-                        task_id: task.task_id.clone(),
-                        branch: merged.base_branch.clone(),
-                        commit_oid: merged.merge_commit_oid.clone(),
-                        pull_request_number: merged.number,
-                        landed_at_epoch_ms: merged.merged_at_epoch_ms,
-                    };
-                    let known = landings.entry(task.task_id.as_str()).or_default();
-                    if !known.iter().any(|known| known.branch == landing.branch) {
-                        known.push(landing.clone());
-                        observation.landings.push(landing);
-                    }
+                    pass.land(merge_landing(task, merged));
                 }
                 FollowedPullRequestState::ClosedUnmerged if !task.closed_unmerged => {
-                    observation.closed_unmerged.push(task.task_id.clone());
+                    pass.observation.closed_unmerged.push(task.task_id.clone());
                 }
                 FollowedPullRequestState::Open if task.closed_unmerged => {
-                    observation.reopened.push(task.task_id.clone());
+                    pass.observation.reopened.push(task.task_id.clone());
                 }
                 FollowedPullRequestState::ClosedUnmerged
                 | FollowedPullRequestState::Open
@@ -243,18 +337,14 @@ pub(crate) fn observe_landings(
         .filter(|merged| carrier(merged, &repository_name, tracked_branches))
         .collect::<Vec<_>>();
     carriers.sort_by_key(|merged| (merged.merged_at_epoch_ms, merged.number));
-    let mut budget = MAX_CONTAINMENT_CHECKS_PER_REFRESH;
-    // A Task and target branch whose earlier carrier went unanswered: a
-    // later carrier must not land it first.
-    let mut held = HashSet::<(&str, &str)>::new();
     for merged in carriers {
-        for task in &followed {
+        for task in followed {
             let task_id = task.task_id.as_str();
-            let known = landings.get(task_id).map(Vec::as_slice).unwrap_or_default();
+            let known = pass.landings_of(task_id);
             if known
                 .iter()
                 .any(|landing| landing.branch == merged.base_branch)
-                || held.contains(&(task_id, merged.base_branch.as_str()))
+                || pass.is_held(task_id, &merged.base_branch)
                 || task.not_carried.iter().any(|(branch, number)| {
                     *branch == merged.base_branch && *number == merged.number
                 })
@@ -272,24 +362,18 @@ pub(crate) fn observe_landings(
             if source.landed_at_epoch_ms > merged.merged_at_epoch_ms {
                 continue;
             }
-            if budget == 0 {
-                held.insert((task_id, merged.base_branch.as_str()));
+            if pass.budget == 0 {
+                pass.hold(task_id, &merged.base_branch);
                 continue;
             }
-            budget -= 1;
-            match host.compare(repository, &source.commit_oid, &merged.head_oid) {
+            let commit = source.commit_oid.clone();
+            pass.budget -= 1;
+            match host.compare(repository, &commit, &merged.head_oid) {
                 Ok(comparison) if comparison.contains_base() => {
-                    let landing = TaskLanding {
-                        task_id: task.task_id.clone(),
-                        branch: merged.base_branch.clone(),
-                        commit_oid: merged.merge_commit_oid.clone(),
-                        pull_request_number: merged.number,
-                        landed_at_epoch_ms: merged.merged_at_epoch_ms,
-                    };
-                    landings.entry(task_id).or_default().push(landing.clone());
-                    observation.landings.push(landing);
+                    pass.land(merge_landing(task, merged));
                 }
-                Ok(_) => observation
+                Ok(_) => pass
+                    .observation
                     .carrier_decisions
                     .push(PullRequestCarrierDecision {
                         task_id: task.task_id.clone(),
@@ -297,15 +381,25 @@ pub(crate) fn observe_landings(
                         carrier_number: merged.number,
                     }),
                 Err(failure) => {
-                    observation
-                        .failure
-                        .get_or_insert(super::pull_request::provider_failure(failure));
-                    held.insert((task_id, merged.base_branch.as_str()));
+                    pass.fail(failure);
+                    pass.hold(task_id, &merged.base_branch);
                 }
             }
         }
     }
-    observation
+    true
+}
+
+/// Where the merge of a pull request put a change.
+fn merge_landing(task: &FollowedTaskChange, merged: &MergedPullRequest) -> TaskLanding {
+    TaskLanding {
+        task_id: task.task_id.clone(),
+        branch: merged.base_branch.clone(),
+        commit_oid: merged.merge_commit_oid.clone(),
+        pull_request_number: Some(merged.number),
+        landed_at_epoch_ms: merged.merged_at_epoch_ms,
+        before_followed: false,
+    }
 }
 
 /// Which of the pull requests a workflow `opened` stand differently now. One
@@ -508,6 +602,8 @@ impl CoreRuntime {
             let merged_heads = std::mem::take(&mut observation.merged_heads);
             self.apply_merged_pull_request_heads(source, merged_heads, now_epoch_ms)?;
         }
+        self.settle_direct_merge_starts(source)?;
+        let direct = self.follows_direct_merges(source);
         let linked = |task_id: &str| {
             self.store.issue_links().iter().find(|link| {
                 link.task_id == task_id
@@ -521,7 +617,17 @@ impl CoreRuntime {
                 .landings
                 .into_iter()
                 .filter(|landing| linked(&landing.task_id).is_some())
+                // The path may have changed while the host was asked.
+                .filter(|landing| direct || landing.pull_request_number.is_some())
                 .collect();
+            if direct {
+                update.direct_merge_starts = observation.direct_merge_starts;
+                update.direct_merge_absences = observation
+                    .direct_merge_absences
+                    .into_iter()
+                    .filter(|absence| linked(&absence.task_id).is_some())
+                    .collect();
+            }
             update.carrier_decisions = observation
                 .carrier_decisions
                 .into_iter()

@@ -718,21 +718,27 @@ impl CoreRuntime {
         value["branches"] = self.task_branches_json(task);
         // Optional for TermLoop Teams: where a pull-request Task's change
         // landed, oldest first, and whether its pull request was closed
-        // without merging. Absent for every other Task.
-        let landings = self.task_landings(&task.id);
-        if !landings.is_empty() {
-            value["pull_request_landings"] = landings
-                .iter()
-                .map(|landing| {
-                    json!({
-                        "branch": landing.branch,
-                        "commit_oid": landing.commit_oid,
-                        "short_oid": termloop_domain::short_commit_oid(&landing.commit_oid),
-                        "pull_request_number": landing.pull_request_number,
-                        "landed_at_epoch_ms": landing.landed_at_epoch_ms,
-                    })
-                })
-                .collect();
+        // without merging. Absent for every other Task. A landing without a
+        // pull request has a list of its own: older clients refuse one in the
+        // first list.
+        for landing in self.task_landings(&task.id) {
+            let mut row = json!({
+                "branch": landing.branch,
+                "commit_oid": landing.commit_oid,
+                "short_oid": termloop_domain::short_commit_oid(&landing.commit_oid),
+                "landed_at_epoch_ms": landing.landed_at_epoch_ms,
+            });
+            let list = match landing.pull_request_number {
+                Some(number) => {
+                    row["pull_request_number"] = json!(number);
+                    "pull_request_landings"
+                }
+                None => "direct_merge_landings",
+            };
+            match value[list].as_array_mut() {
+                Some(rows) => rows.push(row),
+                None => value[list] = json!([row]),
+            }
         }
         if self.store.issue_links().iter().any(|link| {
             link.task_id == task.id
