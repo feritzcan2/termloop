@@ -57,7 +57,7 @@ const event = (at: number) => lines()[at]!.querySelector<HTMLElement>(".line-eve
 const start = () => event(0).querySelector("button")!;
 /** The way down from a step: its arrows, cards and where it ends. */
 const beside = (at: number) => [...cards()[at]!.parentElement!.querySelectorAll(".line-exits > *")].map(said);
-/** The steps and what is done after an answer, as they follow in a line. */
+/** The steps of a line, each with the word on the arrow to it. */
 const along = (at: number) => [...lines()[at]!.querySelectorAll(".line-cell")].map((cell) => [said(cell.querySelector(".line-arrow")), said(cell.querySelector("h4"))]);
 const answers = () => cards().map((card) => [...card.querySelectorAll(".line-counts li")].map(said).join(", "));
 /** What stands beside the lines, if anything. */
@@ -89,9 +89,11 @@ describe("the lines", () => {
     // A no that leads nowhere is drawn too, and says so.
     expect(beside(1)).toEqual(["no", "Nothing is done"]);
     expect(beside(2)).toEqual(["no", "Back to PR review"]);
-    // What follows a yes stands in the line, before the next step.
-    expect(along(0).map(([word]) => word)).toEqual(["", "yes", "yes", "", ""]);
-    expect(along(0).slice(2, 4).map(([, title]) => title)).toEqual(["Comment on the pull request", "Tell Dana in Chat"]);
+    // What a yes sets off forks to the next step and what is done beside it.
+    expect(along(0).map(([word]) => word)).toEqual(["", "yes", "yes"]);
+    const fork = [...lines()[0]!.querySelectorAll(".line-cell")][2]!;
+    expect([...fork.querySelectorAll(":scope > * h4")].map(said)).toEqual(["Shipped to TestFlight", "Comment on the pull request", "Tell Dana in Chat"]);
+    expect(fork.querySelectorAll(".line-way.fork")).toHaveLength(2);
     expect([...host.querySelectorAll(".line-steps > .line-cell > .line-act .line-act-state")].map(said)).toEqual(["1 not posted", "1 unclear, 1 done"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });

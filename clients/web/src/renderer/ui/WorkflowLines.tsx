@@ -65,6 +65,17 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
   /** Whether what leads to a place was gone along. */
   const walked = (index: number) => started && state?.state !== "notFollowed" && (!change || index === 0 || answerOf(cards[index - 1]!.step.id)!.yes);
   const begun = event?.actions.filter((action) => action.answer === "yes") ?? [];
+  /** What is done beside the step at a place, both from the same start. */
+  const follows = (index: number) => index === 0 ? begun : cards[index - 1]!.actions.filter((action) => action.answer === "yes");
+  const acts = (index: number, gap = false) => follows(index).map((action, at, all) => {
+    // Without a step to go beside, the first takes its place.
+    const alone = index === cards.length && at === 0;
+    const from = index === 0 ? line.start! : cards[index - 1]!.step.id;
+    return <Fragment key={at}>
+      <Way fork={!alone} word={index && at === 0 && (alone || gap) ? "yes" : ""} on={index === 0 ? walked(0) : started && (!change || answerOf(from)!.yes)} goesDown={at < all.length - 1} />
+      <Act {...props} stepId={from} action={action} />
+    </Fragment>;
+  });
   const releases = change || line.branch === null ? [] : props.flow?.releases.get(line.branch) ?? [];
   return <section className={`line ${line.start === null ? "opens" : "merges"}${started ? "" : " off"}`} aria-labelledby={id}>
     <div className="line-event">
@@ -81,28 +92,20 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
       {event ? <Exits {...props} asked={event} answer={line.start === null ? null : answerOf(line.start)} /> : null}
     </div>
     {cards.length || begun.length ? <ol className="line-steps" aria-label={`Steps once ${line.event}`}>
-      {begun.map((action, index) => <li key={`act:${index}`} className="line-cell">
-        <Arrow word="" on={walked(0)} />
-        <Act {...props} stepId={line.start!} action={action} />
-      </li>)}
       {cards.map((card, index) => {
         const answer = answerOf(card.step.id);
         const before = cards[index - 1];
-        const after = card.actions.filter((action) => action.answer === "yes");
-        return <Fragment key={card.step.id}>
-          <li className="line-cell">
-            <Arrow word={before && !before.actions.some((action) => action.answer === "yes") ? "yes" : ""} on={walked(index)} gap={before !== undefined && !before.goesOn && before.mark !== "removed"} />
-            <div>
-              <Card {...props} card={card} answer={answer} />
-              <Exits {...props} asked={card} answer={answer} asks={card.mark !== "removed"} />
-            </div>
-          </li>
-          {after.map((action, at) => <li key={at} className="line-cell">
-            <Arrow word={at ? "" : "yes"} on={started && (!answer || answer.yes)} />
-            <Act {...props} stepId={card.step.id} action={action} />
-          </li>)}
-        </Fragment>;
+        const gap = before !== undefined && !before.goesOn && before.mark !== "removed";
+        return <li key={card.step.id} className="line-cell">
+          <Way word={before ? "yes" : ""} on={walked(index)} gap={gap} goesDown={follows(index).length > 0} />
+          <div className="line-main">
+            <Card {...props} card={card} answer={answer} />
+            <Exits {...props} asked={card} answer={answer} asks={card.mark !== "removed"} />
+          </div>
+          {acts(index, gap)}
+        </li>;
       })}
+      {follows(cards.length).length ? <li className="line-cell">{acts(cards.length)}</li> : null}
     </ol> : <p className="line-empty">{props.onAdd ? <button type="button" onClick={() => props.onAdd!(lineRequest(line))}>Add a step<span className="visually-hidden"> once {line.event}</span></button> : "No steps"}</p>}
   </section>;
 }
@@ -138,6 +141,11 @@ function carried({ number, draft, complete, carries, unlisted }: FlowRelease): s
 
 function Arrow(props: { word: string; /** Gone along, or, for all changes, the way they go. */ on: boolean; /** A yes does not lead here. */ gap?: boolean; /** Under a card, for the way that leaves the line. */ down?: boolean }) {
   return <span className={`line-arrow${props.on && !props.gap ? "" : " off"}${props.gap ? " gap" : ""}${props.down ? " down" : ""}`}>{props.word && !props.gap ? <span>{props.word}</span> : null}</span>;
+}
+
+/** The arrow to a card, and the line on down to what starts beside it. */
+function Way(props: { word: string; on: boolean; gap?: boolean; /** It turns off a line that comes from above. */ fork?: boolean; goesDown: boolean }) {
+  return <div className={`line-way${props.fork ? " fork" : ""}${props.goesDown ? " goes-down" : ""}${props.on ? "" : " off"}`}><Arrow word={props.word} on={props.on} gap={props.gap ?? false} /></div>;
 }
 
 function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all changes. */ answer: CardAnswer | null; pointing: Pointing }>) {
