@@ -315,6 +315,7 @@ fn work_that_waits_comes_after_what_runs_and_a_desktop_notes_nothing() {
         detail: None,
         commands: None,
         origin: None,
+        request: None,
         finding: None,
     };
     let runtime = &mut runs.run.runtime;

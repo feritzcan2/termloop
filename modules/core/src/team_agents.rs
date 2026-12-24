@@ -266,6 +266,14 @@ impl CoreRuntime {
                 },
             )));
         }
+        let built = self.projects_built_by(&agent.id);
+        if !writes && !built.is_empty() {
+            return Err(CoreError::InvalidParams(format!(
+                "permission: \"{}\" builds the approved requests of {}, which needs the permission to write code; choose another agent for that first",
+                agent.name,
+                built.join(", ")
+            )));
+        }
         // Saving an agent as it already is, an untouched built-in included,
         // changes nothing.
         let revision = if agents.contains(&agent) {
@@ -310,6 +318,14 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams(format!(
                 "\"{}\" still works on {named}{more}. Choose another agent for those Playbook steps first",
                 agent.name
+            )));
+        }
+        let built = self.projects_built_by(&agent.id);
+        if !built.is_empty() {
+            return Err(CoreError::InvalidParams(format!(
+                "\"{}\" still builds the approved requests of {}. Choose another agent for that first",
+                agent.name,
+                built.join(", ")
             )));
         }
         let revision = self

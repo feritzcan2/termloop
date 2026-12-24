@@ -104,6 +104,10 @@ const STATE_RULES: &[StateRule] = &[
     ("Slack links", super::records::slack_link::links_are_invalid),
     ("requests", super::records::request::records_are_invalid),
     (
+        "request flows",
+        super::records::request_flow::flows_are_invalid,
+    ),
+    (
         "project change histories",
         super::records::change_history::histories_are_invalid,
     ),

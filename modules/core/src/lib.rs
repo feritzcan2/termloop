@@ -147,6 +147,10 @@ pub use termloop_domain::RoutineActionHandling;
 pub use termloop_domain::RoutineTriggerMode;
 pub use termloop_domain::TaskBranchBinding;
 pub use termloop_domain::valid_image_reference;
+pub use termloop_domain::{
+    AgentWorkFailure, RequestAuthor, RequestBuildNews, RequestDefinition, RequestFailure,
+    RequestPerson, RequestPersonKind,
+};
 pub use termloop_domain::{AutoCompactionSettings, PlaybookEvaluatorSettings};
 pub use termloop_domain::{ImproverSessionTarget, ImproverSessionTargetKind};
 /// Re-exported so the daemon composition root can map the keep-awake
@@ -155,9 +159,6 @@ pub use termloop_domain::{KeepAwakeMode, KeepAwakePreference};
 pub use termloop_domain::{PlaybookCriterionCheck, PlaybookCriterionStatus};
 pub use termloop_domain::{PlaybookDecisionActor, PlaybookHandDecision};
 pub use termloop_domain::{PlaybookExitProblem, PlaybookExitProblemKind, PlaybookStepAnswer};
-pub use termloop_domain::{
-    RequestAuthor, RequestDefinition, RequestFailure, RequestPerson, RequestPersonKind,
-};
 pub use termloop_invocation::REPOSITORY_ACTION_TOOLS;
 pub use termloop_invocation::SettingsEntryKind;
 /// Integration status probes and the daemon-held Azure DevOps PAT handle.

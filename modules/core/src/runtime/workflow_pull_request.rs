@@ -430,6 +430,7 @@ impl CoreRuntime {
             detail: None,
             commands: None,
             origin: Some(ready.origin),
+            request: None,
             finding: None,
         };
         let running = PlaybookActionRun {

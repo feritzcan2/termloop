@@ -65,7 +65,10 @@ impl CoreRuntime {
             return match work.map(|work| work.source) {
                 // An agent opened it, and for whom is no longer known.
                 Some(
-                    AgentWorkSource::Dashboard | AgentWorkSource::Cli | AgentWorkSource::Workflow,
+                    AgentWorkSource::Dashboard
+                    | AgentWorkSource::Cli
+                    | AgentWorkSource::Workflow
+                    | AgentWorkSource::Request,
                 ) => Err(NoDeveloper::Unknown),
                 None => self.opener_of(task_id),
             };

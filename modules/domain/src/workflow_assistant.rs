@@ -131,13 +131,16 @@ pub enum WorkflowProposalState {
     Discarded,
 }
 
-/// What a proposal was made against. Applying it needs all three unchanged.
+/// What a proposal was made against. Applying it needs all of it unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowProposalBase {
     pub playbook_revision: u64,
     pub jobs_revision: u64,
     pub team_agents_revision: u64,
+    /// Zero for proposals kept before requests could be built.
+    #[serde(default)]
+    pub request_flow_revision: u64,
 }
 
 /// The newest proposal of the conversation.

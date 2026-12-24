@@ -1,9 +1,9 @@
-//! Work a person or a workflow asks a Team agent for.
+//! Work a person, a workflow, or an approved request asks a Team agent for.
 //!
-//! One operation starts it for every person, and `workflow_pull_request.rs`
-//! for a step that was answered: the request is recorded and waits
-//! its turn, in the order requests were made, with a typed reason a person can
-//! act on. When everything it needs is there it gets a workspace at the newest
+//! One operation starts it for every person, `workflow_pull_request.rs` for a
+//! step that was answered, and `request/build.rs` for an approved definition:
+//! the request is recorded and waits its turn, in the order requests were
+//! made, with a typed reason a person can act on. When everything it needs is there it gets a workspace at the newest
 //! commit of its base branch and a container of its own, exactly as a step's
 //! fixer does, and its agent starts. Only the run's own submission
 //! (`submission.rs`) can push, and only to a new branch the server names. The
@@ -676,7 +676,7 @@ impl CoreRuntime {
         let summary = clean_summary(summary).ok_or(refused(ChangeSubmissionRefusal::Summary))?;
         // It read what others can influence, and nobody looks before it is
         // public.
-        if work.origin.is_some() && may_not_be_public(&summary) {
+        if (work.origin.is_some() || work.request.is_some()) && may_not_be_public(&summary) {
             return Err(refused(ChangeSubmissionRefusal::NotForThePublic));
         }
         let submission = WorkSubmission {
@@ -704,6 +704,7 @@ impl CoreRuntime {
                 title: work.title.clone(),
                 instructions: work.instructions.clone(),
                 answered: work.origin.clone(),
+                approved: work.request.clone(),
             },
         };
         let commands = self.noted_run_commands(&run_id);

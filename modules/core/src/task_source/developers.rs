@@ -223,7 +223,7 @@ impl CoreRuntime {
             }));
         }
         match work.map(|work| work.source) {
-            Some(AgentWorkSource::Dashboard | AgentWorkSource::Cli) => {
+            Some(AgentWorkSource::Dashboard | AgentWorkSource::Cli | AgentWorkSource::Request) => {
                 return Some(ChangeOwner::ByHand);
             }
             // Which change it was for is no longer known.

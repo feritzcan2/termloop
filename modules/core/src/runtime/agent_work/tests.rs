@@ -23,7 +23,7 @@ pub(crate) const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
 
 pub(crate) struct Working {
     pub(crate) run: Run,
-    host: Arc<FakeWorkHost>,
+    pub(crate) host: Arc<FakeWorkHost>,
     pub(crate) writer: String,
 }
 
@@ -91,7 +91,7 @@ impl Working {
         self.run.runtime.handle(method, params).unwrap();
     }
 
-    fn params(&self, request: &str) -> Value {
+    pub(crate) fn params(&self, request: &str) -> Value {
         json!({
             "projectId": self.run.project,
             "requestId": request,
@@ -103,7 +103,7 @@ impl Working {
         })
     }
 
-    fn ask(&mut self, request: &str) -> String {
+    pub(crate) fn ask(&mut self, request: &str) -> String {
         let params = self.params(request);
         let answer = self.run.runtime.start_agent_work(params, ada()).unwrap();
         assert_eq!(answer["accepted"], true);
@@ -128,7 +128,7 @@ impl Working {
     }
 
     /// One pass of the server at `now`.
-    fn pass(&mut self, now: u64) -> Vec<(String, PlannedEvaluator)> {
+    pub(crate) fn pass(&mut self, now: u64) -> Vec<(String, PlannedEvaluator)> {
         let (due, _) = self.run.runtime.plan_due_agent_work(now);
         due.into_iter()
             .filter_map(|preparation| self.run.runtime.settle_agent_work(preparation.prepare()))

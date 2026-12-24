@@ -27,8 +27,10 @@ use crate::{CoreError, CoreRuntime, store_error};
 
 mod actions;
 mod grants;
+mod request_flow;
 use actions::{ActionDraft, completed_actions};
 use grants::{Grants, tools_and_services};
+use request_flow::{ProposedRequestFlow, RequestFlowDraft};
 
 const NEW_STEP_RETRY_DELAY_SECONDS: u64 = 600;
 const NEW_WORKFLOW_NAME: &str = "Pull requests";
@@ -59,6 +61,8 @@ pub(super) struct ProposalDraft {
     removed_job_ids: Vec<String>,
     #[serde(default)]
     team_agents: Vec<TeamAgentDraft>,
+    #[serde(default)]
+    request_flow: Option<RequestFlowDraft>,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +143,8 @@ struct ProposalContent {
     removed_job_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     team_agents: Vec<TeamAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request_flow: Option<ProposedRequestFlow>,
     /// What Apply allows; see `grants.rs`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     outside_tools: Vec<String>,
@@ -198,6 +204,10 @@ impl CoreRuntime {
                 .map_or(0, |playbook| playbook.revision),
             jobs_revision: self.playbook_jobs_revision(project_id),
             team_agents_revision: self.store.team_agents().revision,
+            request_flow_revision: self
+                .store
+                .request_flow(project_id)
+                .map_or(0, |flow| flow.revision),
         }
     }
 
@@ -216,6 +226,7 @@ impl CoreRuntime {
             && content.jobs.is_empty()
             && content.removed_job_ids.is_empty()
             && content.team_agents.is_empty()
+            && content.request_flow.is_none()
         {
             return Err(
                 "the proposal changes nothing; answer without one, or propose what is missing"
@@ -269,7 +280,10 @@ impl CoreRuntime {
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .filter(|agent| !agents.contains(agent))
-            .collect();
+            .collect::<Vec<_>>();
+        let request_flow = draft
+            .request_flow
+            .and_then(|draft| self.proposed_request_flow(project_id, draft, &team_agents, &agents));
         let known = self.playbook_jobs(project_id);
         let jobs = draft
             .jobs
@@ -300,6 +314,7 @@ impl CoreRuntime {
             jobs,
             removed_job_ids: draft.removed_job_ids,
             team_agents,
+            request_flow,
             ..ProposalContent::default()
         })
     }
@@ -487,6 +502,14 @@ impl CoreRuntime {
         now: u64,
     ) -> Result<(), CoreError> {
         self.allow_grants(&content.grants())?;
+        let build = content
+            .request_flow
+            .as_ref()
+            .map(ProposedRequestFlow::build);
+        // What an agent no longer does must not hold up its change.
+        if let Some(None) = &build {
+            self.set_request_flow_build(project_id, None)?;
+        }
         for agent in &content.team_agents {
             let create = !self
                 .effective_team_agents()
@@ -512,6 +535,9 @@ impl CoreRuntime {
                         reason(&error)
                     ))
                 })?;
+        }
+        if let Some(Some(build)) = build {
+            self.set_request_flow_build(project_id, Some(build))?;
         }
         if !content.jobs.is_empty() || !content.removed_job_ids.is_empty() {
             self.change_playbook_jobs(project_id, &content.jobs, &content.removed_job_ids)?;
@@ -568,6 +594,7 @@ impl CoreRuntime {
                     .map_or(id.as_str(), |job| job.name.as_str());
                 format!("Job {name} removed")
             }))
+            .chain(content.request_flow.iter().map(ProposedRequestFlow::line))
             .chain(content.grants().lines())
             .map(|line| super::one_line(&line, ALSO_CHANGED_MAX_BYTES))
             .take(CONFIGURATION_VERSION_ALSO_CHANGED_MAX)
@@ -739,6 +766,7 @@ impl CoreRuntime {
             "connectedServices": self.connected_services_reading(),
             "canRunCommands": self.enabled_run_environment(project_id).is_ok(),
             "pullRequestNeeds": self.pull_request_needs(project_id),
+            "requestFlow": self.request_flow_value(project_id),
             "trackedBranches": self
                 .store
                 .task_source_configurations()

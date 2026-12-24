@@ -203,6 +203,9 @@ impl Store {
             .requests
             .retain(|request| request.project_id != project_id);
         self.state
+            .request_flows
+            .retain(|flow| flow.project_id != project_id);
+        self.state
             .workflow_assistant_conversations
             .retain(|conversation| conversation.project_id != project_id);
         self.state

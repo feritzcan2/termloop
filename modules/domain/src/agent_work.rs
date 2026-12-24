@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{PlaybookDecisionActor, PlaybookRunCommands, PlaybookStepAnswer};
+use crate::{AgentWorkRequest, PlaybookDecisionActor, PlaybookRunCommands, PlaybookStepAnswer};
 
 /// Kept per Project, the newest, besides those that are not over yet.
 pub const AGENT_WORK_PER_PROJECT_MAX: usize = 50;
@@ -33,6 +33,8 @@ pub enum AgentWorkSource {
     Cli,
     /// A step of the Project's workflow was answered.
     Workflow,
+    /// A person approved the definition of a request.
+    Request,
 }
 
 impl AgentWorkSource {
@@ -42,6 +44,7 @@ impl AgentWorkSource {
             Self::Dashboard => "the TermLoop dashboard",
             Self::Cli => "the TermLoop command line",
             Self::Workflow => "this Project's TermLoop workflow",
+            Self::Request => "a request from the team's chat",
         }
     }
 }
@@ -190,6 +193,9 @@ pub struct AgentWorkRecord {
     /// Present exactly for the source workflow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<AgentWorkOrigin>,
+    /// Present exactly for the source request: what a person approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request: Option<AgentWorkRequest>,
     /// Only with nothingToSubmit; `detail` has the agent's reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finding: Option<AgentWorkFinding>,
@@ -215,7 +221,7 @@ pub fn valid_agent_work_instructions(instructions: &str) -> bool {
 pub fn agent_work_branch(id: &str, title: &str, source: AgentWorkSource) -> String {
     let kind = match source {
         AgentWorkSource::Workflow => WORKFLOW_BRANCH,
-        AgentWorkSource::Dashboard | AgentWorkSource::Cli => "",
+        AgentWorkSource::Dashboard | AgentWorkSource::Cli | AgentWorkSource::Request => "",
     };
     named_branch(kind, id, title)
 }
@@ -354,6 +360,8 @@ impl AgentWorkRecord {
             && self.commands.is_none_or(|commands| commands.is_valid())
             && self.origin.is_some() == (self.source == AgentWorkSource::Workflow)
             && self.origin.as_ref().is_none_or(AgentWorkOrigin::is_valid)
+            && self.request.is_some() == (self.source == AgentWorkSource::Request)
+            && self.request.as_ref().is_none_or(AgentWorkRequest::is_valid)
             && (self.finding.is_none()
                 || (self.state == AgentWorkState::NothingToSubmit
                     && self.detail.is_some()

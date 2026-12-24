@@ -574,3 +574,58 @@ async fn a_thread_brings_what_was_said_and_hears_what_the_dashboard_decides() {
     house.state_is("approved").await;
     house.holds_nothing_it_should_not(&["a guest's thought", "one more thing"]);
 }
+
+#[tokio::test]
+async fn an_approval_that_builds_says_so_and_starts_one_piece_of_work() {
+    let Some(mut house) = House::open().await else {
+        return;
+    };
+    // As if an admin had applied it, with an agent that is gone since: the
+    // work waits, so no agent and no container starts here.
+    house.kill();
+    let path = house.directory.join("state/state.v1.json");
+    let mut state: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    state["request_flows"] = json!([{
+        "projectId": state["projects"][0]["id"],
+        "revision": 1,
+        "build": { "teamAgentId": "gone", "baseBranch": "main" },
+    }]);
+    let project = json!({ "projectId": state["projects"][0]["id"] });
+    std::fs::write(&path, state.to_string()).unwrap();
+    house.crash_and_start().await;
+    let slack = house.slack.clone();
+    let thread = slack.say("e1", "UOCTO", None, "<@UBOT> Export payments");
+    house
+        .agent_answers(0, "request_define", definition("Export of a month"))
+        .await;
+    let shown = house.all_is_said(&thread, 1).await.remove(0);
+    let blocks = shown["blocks"].to_string();
+    assert!(
+        blocks.contains("Approve and build") && blocks.contains("never merges"),
+        "{blocks}"
+    );
+
+    // Not an approver, then one who clicks twice.
+    slack.press("p1", "UOCTO", &shown, "Approve and build");
+    eventually("Octo is told", || slack.whispers("UOCTO").len() == 1).await;
+    let work = house.call("agentWork.list", project.clone()).await;
+    assert_eq!(work["work"], json!([]));
+    slack.press("p2", "UDANA", &shown, "Approve and build");
+    slack.press("p3", "UDANA", &shown, "Approve and build");
+    house.state_is("approved").await;
+    let said = house.all_is_said(&thread, 3).await;
+    assert_eq!(said[1]["text"], "Dana approved the definition.");
+    assert!(
+        said[2]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("The build has not started yet: ")
+    );
+    house.crash_and_start().await;
+    let request = house.state_is("approved").await;
+    let work = house.call("agentWork.list", project.clone()).await;
+    assert_eq!(work["work"].as_array().unwrap().len(), 1, "{work}");
+    assert_eq!(work["work"][0]["request"]["requestId"], request["id"]);
+    assert_eq!(request["build"]["workId"], work["work"][0]["id"]);
+    house.all_is_said(&thread, 3).await;
+}

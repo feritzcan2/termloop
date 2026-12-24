@@ -566,7 +566,7 @@ impl CoreRuntime {
             .and_then(|run| run.read_at);
         if read_at != Some(base) {
             return Err(
-                "the workflow, the Jobs, or the Team agents changed since you read them, or you never did: call workflow_assistant_read, then answer from what it says now".into(),
+                "the workflow, the Jobs, the Team agents, or the request flow changed since you read them, or you never did: call workflow_assistant_read, then answer from what it says now".into(),
             );
         }
         let title = one_line(

@@ -1127,3 +1127,74 @@ fn a_message_to_the_developer_is_proposed_without_a_name() {
     assert_eq!(action["recipient"], "developer");
     assert_eq!(action["tools"], json!([SEND]));
 }
+
+#[test]
+fn building_requests_is_proposed_applied_and_refused_once_it_moved_on() {
+    let mut talk = Talk::asked("Build what we approve");
+    let read = talk.read();
+    assert!(read["requestFlow"].get("build").is_none());
+    let build = json!({ "teamAgentId": "builder", "baseBranch": "main" });
+    let on = json!({
+        "title": "Build approved requests",
+        "teamAgents": [{
+            "id": "builder",
+            "name": "Builder",
+            "description": "Builds",
+            "instructions": "Keep it small.",
+            "provider": "claude",
+            "permission": "write",
+        }],
+        "requestFlow": { "build": build },
+    });
+    let mut elsewhere = on.clone();
+    elsewhere["requestFlow"]["build"]["baseBranch"] = json!("elsewhere");
+    let refused = talk.propose(elsewhere);
+    assert!(refused["reason"].as_str().unwrap().contains("elsewhere"));
+    assert_eq!(talk.propose(on)["status"], "delivered");
+    let project = talk.run.project.clone();
+    let flow = |talk: &mut Talk| {
+        let params = json!({ "projectId": project });
+        talk.runtime().handle("requestFlow.get", params).unwrap()["flow"].clone()
+    };
+    // Nothing before an admin applied it.
+    assert!(flow(&mut talk).get("build").is_none());
+    let content = talk.view()["proposal"]["content"].clone();
+    assert_eq!(
+        content["requestFlow"]["build"]["teamAgentName"], "Builder",
+        "{content}"
+    );
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    assert_eq!(flow(&mut talk)["build"]["teamAgentId"], "builder");
+    assert!(
+        talk.versions().1["alsoChanged"]
+            .to_string()
+            .contains("built by Builder")
+    );
+
+    // Off again, but somebody was faster.
+    assert_eq!(talk.send("Stop building")["accepted"], true);
+    talk.start();
+    talk.read();
+    let off = json!({ "title": "No longer build", "requestFlow": { "build": null } });
+    assert_eq!(talk.propose(off.clone())["status"], "delivered");
+    assert_eq!(talk.view()["proposal"]["content"]["requestFlow"], json!({}));
+    talk.runtime()
+        .set_request_flow_build(&project, None)
+        .unwrap();
+    assert_eq!(talk.view()["proposal"]["movedOn"], true);
+    assert_eq!(talk.decide("apply")["refusal"], "movedOn");
+    // And what is so already is no change.
+    assert_eq!(talk.send("Stop building")["accepted"], true);
+    talk.start();
+    talk.read();
+    let nothing = talk.propose(off);
+    assert!(
+        nothing["reason"]
+            .as_str()
+            .unwrap()
+            .contains("changes nothing")
+    );
+    // One that does not say what it wants is not taken for "off".
+    let vague = talk.propose(json!({ "title": "Hm", "requestFlow": {} }));
+    assert!(vague["reason"].as_str().unwrap().contains("build"));
+}
