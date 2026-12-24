@@ -15,6 +15,7 @@ mod keep_awake;
 mod launch_target;
 mod managed_process;
 mod path;
+mod piped_process;
 mod private_command;
 mod private_snapshot;
 mod process;
@@ -98,6 +99,7 @@ pub use path::{
     path_entry_state, resolve_existing_directory_within, sibling_directory_path,
     subprocess_path_argument,
 };
+pub use piped_process::{PipedProcess, spawn_piped};
 pub use private_command::{
     PrivateCommandExit, PrivateCommandFailure, PrivateCommandRequest, run_private_command,
 };
