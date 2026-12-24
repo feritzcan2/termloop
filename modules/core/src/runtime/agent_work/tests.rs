@@ -8,6 +8,7 @@ use termloop_providers::GitHubAppContentsAccess;
 use super::submission::tests::FakeWorkHost;
 use super::*;
 use crate::companion_integrations::playbook_runtime::tests::HEAD_A;
+use crate::runtime::playbook_evaluation::environment_setup::tests::set_up_project;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
 use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
 use crate::runtime::playbook_evaluation::run_container::{
@@ -481,6 +482,25 @@ fn work_that_lacks_something_waits_with_a_typed_reason() {
     waits(&mut working, GITHUB_APP_MISSING);
     working.run.runtime.agent_work.host = Some(working.host.clone());
     assert_eq!(working.pass(now + WAIT_RETRY_MS * 4).len(), 1);
+}
+
+#[test]
+fn waiting_work_starts_once_the_environment_was_set_up() {
+    let mut working = Working::new();
+    let project = working.run.project.clone();
+    working.run.save(ProjectRunEnvironment {
+        enabled: false,
+        image: String::new(),
+        ..configuration(&project)
+    });
+    let id = working.ask("one");
+    assert!(working.start().is_empty());
+    assert_eq!(working.row(&id)["waitReason"], "runEnvironmentMissing");
+    let root = working.run.root.clone();
+    set_up_project(&mut working.run.runtime, &root, &project);
+    let later = termloop_platform::current_epoch_ms() + WAIT_RETRY_MS * 2;
+    assert_eq!(working.pass(later).len(), 1);
+    assert_eq!(working.row(&id)["state"], "working");
 }
 
 #[test]

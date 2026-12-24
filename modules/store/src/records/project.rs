@@ -197,6 +197,9 @@ impl Store {
             .project_run_caches
             .retain(|cache| cache.project_id != project_id);
         self.state
+            .environment_setups
+            .retain(|setup| setup.project_id != project_id);
+        self.state
             .playbook_fixer_runs
             .retain(|run| run.project_id != project_id);
         self.state

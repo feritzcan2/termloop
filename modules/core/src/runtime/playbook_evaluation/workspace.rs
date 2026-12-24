@@ -208,6 +208,17 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
         request: &EvaluationWorkspaceRequest,
     ) -> Result<EvaluationWorkspace, EvaluationWorkspaceFailure>;
 
+    /// The named files at the newest commit of a branch, and that commit.
+    /// Blocking: Git and network. Nothing is checked out.
+    fn read_branch(
+        &self,
+        _project_id: &str,
+        _project_folder: &std::path::Path,
+        _branch: &str,
+    ) -> Result<(String, termloop_gitio::TreeFiles), EvaluationWorkspaceFailure> {
+        Err(EvaluationWorkspaceFailure::RepositoryUnavailable)
+    }
+
     /// The run is over and its process gone. Called under the core lock, so
     /// it must not block. A plain directory has nothing to do here: its next
     /// lease resets it.
@@ -313,6 +324,7 @@ pub(crate) struct EvaluationWorkspacePool {
     /// Containers of ended runs, until the server takes them to remove them.
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,
+    pub(super) set_up: Option<super::environment_setup::set_up::RunningSetup>,
 }
 
 impl EvaluationWorkspacePool {

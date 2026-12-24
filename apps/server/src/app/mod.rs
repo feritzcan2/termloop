@@ -30,6 +30,7 @@ mod companion_supervisor;
 mod control;
 mod core_lock;
 mod discovery;
+mod environment_setup;
 mod forward_plane;
 mod gates;
 mod health;

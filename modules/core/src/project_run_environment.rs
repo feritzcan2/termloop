@@ -23,11 +23,15 @@ impl CoreRuntime {
             .saved_run_environment(&project_id)
             .cloned()
             .unwrap_or_else(|| ProjectRunEnvironment::unconfigured(&project_id));
-        Ok(json!({
+        let mut found = json!({
             "configuration": with_effective_settings(configuration),
             "stateRevision": self.store.revision(),
             "cache": self.run_cache_status(&project_id),
-        }))
+        });
+        if let Some(set_up) = self.environment_set_up_status(&project_id) {
+            found["setUp"] = set_up;
+        }
+        Ok(found)
     }
 
     /// Saves it, and asks the steps that waited for one again. Runs under way
@@ -114,7 +118,9 @@ impl CoreRuntime {
 }
 
 /// Clients always see the settings that apply, chosen or not.
-fn with_effective_settings(mut configuration: ProjectRunEnvironment) -> ProjectRunEnvironment {
+pub(crate) fn with_effective_settings(
+    mut configuration: ProjectRunEnvironment,
+) -> ProjectRunEnvironment {
     configuration.protected_paths = Some(configuration.effective_protected_paths());
     configuration.fixer_attempts_max = Some(configuration.effective_fixer_attempts_max());
     configuration.workspace_storage = Some(configuration.effective_workspace_storage());

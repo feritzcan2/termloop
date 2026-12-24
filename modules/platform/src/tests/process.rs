@@ -190,6 +190,25 @@ fn command_runner_times_out_and_reaps_the_child() {
 }
 
 #[test]
+fn a_command_that_is_called_off_ends_long_before_its_time() {
+    let cancelled = Cancellation::default();
+    let worker = {
+        let request = fixture_request("timeout")
+            .cancelled_by(&cancelled)
+            .timeout(Duration::from_secs(60));
+        std::thread::spawn(move || run_command(request).unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    let started = Instant::now();
+    cancelled.cancel();
+    assert_eq!(
+        worker.join().unwrap().termination,
+        CommandTermination::TimedOut
+    );
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
 fn command_timeout_terminates_descendants() {
     let pid_file = std::env::temp_dir().join(format!(
         "termloop-command-descendant-{}-{}.pid",

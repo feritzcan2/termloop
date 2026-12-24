@@ -12,15 +12,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use termloop_domain::{ProjectRunEnvironment, RunNetwork};
-use termloop_platform::{CommandOutputTail, CommandRequest, CommandTermination};
+use termloop_platform::{Cancellation, CommandOutputTail, CommandRequest, CommandTermination};
 
 mod arguments;
 pub mod cache;
 pub(crate) mod changed_files;
 mod disk;
+pub(crate) mod images;
 pub mod proxy;
 pub(crate) mod remaining;
 mod removal;
+pub(crate) mod trial;
 
 use super::run_commands::{
     RUN_CACHE_MISSING, RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING,
@@ -167,6 +169,17 @@ pub trait ContainerCli: Send + Sync {
         timeout: Duration,
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer>;
+
+    /// [`Self::call`] with something on the program's standard input, which
+    /// ends early once it is called off.
+    fn call_with(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        cancelled: &Cancellation,
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer>;
 }
 
 /// The program found on the server's `PATH`.
@@ -194,11 +207,32 @@ impl ContainerCli for HostCli {
         timeout: Duration,
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer> {
+        self.call_with(
+            arguments,
+            None,
+            &Cancellation::default(),
+            timeout,
+            output_max_bytes,
+        )
+    }
+
+    fn call_with(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        cancelled: &Cancellation,
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer> {
         let (head_max, tail_max) = split(output_max_bytes);
         let mut request = CommandRequest::new(self.path()?)
             .args(arguments)
             .timeout(timeout)
+            .cancelled_by(cancelled)
             .output_limit(head_max);
+        if let Some(input) = input {
+            request = request.stdin(input.to_vec());
+        }
         for variable in ENGINE_VARIABLES {
             if let Some(value) = std::env::var_os(variable) {
                 request = request.environment(variable, value);
@@ -228,7 +262,7 @@ pub struct ContainerRuntime {
     proxy_image: String,
     proxy_directory: PathBuf,
     /// Told, in one bounded line, why the engine failed.
-    warn: Box<dyn Fn(&str) + Send + Sync>,
+    warn: Arc<dyn Fn(&str) + Send + Sync>,
     /// Set once the containers an earlier daemon left behind are gone. No
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
@@ -264,7 +298,7 @@ impl ContainerRuntime {
             name_prefix: NAME_PREFIX,
             proxy_image: proxy::RUN_PROXY_IMAGE_DEFAULT.to_owned(),
             proxy_directory,
-            warn: Box::new(|_| ()),
+            warn: Arc::new(|_| ()),
             swept: Mutex::default(),
             availability: Mutex::default(),
         }
@@ -273,7 +307,7 @@ impl ContainerRuntime {
     /// Where the reason of an engine failure is logged.
     #[must_use]
     pub fn with_warnings(mut self, warn: impl Fn(&str) + Send + Sync + 'static) -> Self {
-        self.warn = Box::new(warn);
+        self.warn = Arc::new(warn);
         self
     }
 

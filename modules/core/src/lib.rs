@@ -74,6 +74,12 @@ pub use runtime::outside_action::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
+pub use runtime::playbook_evaluation::environment_setup::set_up::{
+    EnvironmentSetupEnd, EnvironmentSetupPlan,
+};
+pub use runtime::playbook_evaluation::environment_setup::{
+    DetectedEnvironment, EnvironmentDetection,
+};
 pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
 pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{
@@ -801,6 +807,12 @@ impl CoreRuntime {
             .map_err(store_error)?;
         store
             .settle_outside_actions_on_restart(
+                &write_authority,
+                termloop_platform::current_epoch_ms(),
+            )
+            .map_err(store_error)?;
+        store
+            .interrupt_environment_setups_on_restart(
                 &write_authority,
                 termloop_platform::current_epoch_ms(),
             )

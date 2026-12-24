@@ -115,6 +115,12 @@ pub use workflow_assistant::{
     WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
 };
 
+mod environment_setup;
+pub use environment_setup::{
+    ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, ENVIRONMENT_SETUP_TOOLS_MAX, EnvironmentBuild,
+    EnvironmentBuildOutcome, EnvironmentSetup, EnvironmentSetupFailure, EnvironmentSetupState,
+    EnvironmentSetupStep, EnvironmentTool, InstalledTool,
+};
 mod agent_work;
 pub use agent_work::{
     AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_EVIDENCE_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX,

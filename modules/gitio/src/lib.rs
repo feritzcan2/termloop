@@ -23,6 +23,7 @@ mod repository;
 mod source_control;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+mod tree_files;
 mod worktree;
 mod worktree_branches;
 
@@ -76,6 +77,7 @@ pub use source_control::{
     SOURCE_CONTROL_COMMIT_DEADLINE, SOURCE_CONTROL_INDEX_DEADLINE, SOURCE_CONTROL_NETWORK_DEADLINE,
     SOURCE_CONTROL_STATUS_DEADLINE, SourceControlStatusObservation, SourceControlUpstream,
 };
+pub use tree_files::{TreeFileLimits, TreeFiles};
 pub use worktree::{GitText, RegisteredPathState, WorktreeCheckout, WorktreeFacts, WorktreeMarker};
 pub use worktree_branches::{
     WORKTREE_BRANCH_REFLOG_ENTRY_LIMIT, WorktreeBranchEvidence, WorktreeBranchObservation,

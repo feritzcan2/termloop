@@ -1936,7 +1936,18 @@ async fn dispatch_inner(
             }
             "project.listLocalBranches" => project_list_local_branches(request.params, state).await,
             "project.runEnvironmentGet" => {
-                super::super::playbook_run_command::get_environment(request.params, state).await
+                let is_admin = scope == Some(ClientScope::Full);
+                super::super::playbook_run_command::get_environment(request.params, is_admin, state)
+                    .await
+            }
+            "project.runEnvironmentDetect" => {
+                super::super::environment_setup::detect(request.params, state).await
+            }
+            "project.runEnvironmentSetUp" => {
+                super::super::environment_setup::set_up(request.params, state).await
+            }
+            "project.runEnvironmentSetUpCancel" => {
+                super::super::environment_setup::cancel(request.params, state).await
             }
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
