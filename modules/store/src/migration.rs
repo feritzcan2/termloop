@@ -3,8 +3,9 @@ use termloop_domain::{
     ResumeProvider, SessionKind, SessionRelocationTarget, TaskStatus,
 };
 
+use super::schema_version::{self, CURRENT_SCHEMA_VERSION, TEAMS_SCHEMA_VERSION};
 use super::validation::validate_current_state;
-use super::{CURRENT_SCHEMA_VERSION, CurrentState, StoreError};
+use super::{CurrentState, StoreError};
 
 pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bool), StoreError> {
     let mut value: serde_json::Value =
@@ -575,7 +576,7 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
             validate_current_state(&state)?;
             Ok((state, true))
         }
-        CURRENT_SCHEMA_VERSION => {
+        CURRENT_SCHEMA_VERSION | TEAMS_SCHEMA_VERSION => {
             let mut state: CurrentState =
                 serde_json::from_value(value).map_err(|error| StoreError::Io(error.to_string()))?;
             let released_targets = release_deleted_task_archive_targets(&mut state);
@@ -588,7 +589,9 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
                 | closed_archived
                 | removed_inactive_configuration_versions;
             validate_current_state(&state)?;
-            Ok((state, sanitized))
+            // Teams data in a 67 file is one write of an older daemon from lost.
+            let renumbered = state.schema_version != schema_version::to_write(&state);
+            Ok((state, sanitized || renumbered))
         }
         unsupported => Err(StoreError::UnsupportedSchema(unsupported)),
     }
@@ -647,8 +650,8 @@ fn release_stale_relocation_receipts(state: &mut CurrentState) -> bool {
     state.session_relocation_receipts.len() != before
 }
 
-/// Configuration history is no longer kept: only the snapshot each target's
-/// selection names survives. State written before the selections existed has
+/// Only the snapshot each target's selection names survives, and those kept in
+/// a history an admin can go back to. State written before the selections existed has
 /// no selection array and is left to the ordered migrations, which record a
 /// single snapshot per target.
 fn remove_inactive_configuration_versions(value: &mut serde_json::Value) -> bool {
@@ -682,6 +685,7 @@ fn remove_inactive_configuration_versions(value: &mut serde_json::Value) -> bool
             .get("id")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|id| active_ids.contains(id))
+            || version.get("inHistory") == Some(&serde_json::Value::Bool(true))
     });
     versions.len() != before
 }

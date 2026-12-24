@@ -740,7 +740,7 @@ fn task(id: &str, project_id: &str) -> TaskRecord {
     }
 }
 
-fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
+pub(super) fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
     PlaybookStepProgress {
         reviewed_head_oid: None,
         hand_decision: None,
@@ -772,7 +772,9 @@ fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
 }
 
 /// Sets up a Project with a step Routine, one Playbook, and one Task.
-fn project_with_pipeline(label: &str) -> (std::path::PathBuf, Store, CoreWriteAuthority) {
+pub(super) fn project_with_pipeline(
+    label: &str,
+) -> (std::path::PathBuf, Store, CoreWriteAuthority) {
     let (path, mut store) = temp_store(label);
     let authority = issue_core_write_authority_for_composition();
     store
