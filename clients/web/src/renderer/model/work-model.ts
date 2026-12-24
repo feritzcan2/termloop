@@ -1,11 +1,12 @@
-import type { AgentWorkFailure, AgentWorkSource, AgentWorkWaitReason } from "@termloop/contract/current";
+import type { AgentWorkFailure, AgentWorkSource, RequestBuildWaitReason } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { ChangeRepository } from "./fixer-model.js";
 import { cleanLine } from "./untrusted.js";
 
-const SOURCES: Record<AgentWorkSource, string> = { dashboard: "the dashboard", cli: "the command line", workflow: "the workflow" };
+const SOURCES: Record<AgentWorkSource, string> = { dashboard: "the dashboard", cli: "the command line", workflow: "the workflow", request: "an approved request" };
 
-const WAITS: Record<AgentWorkWaitReason, string> = {
+const WAITS: Record<RequestBuildWaitReason, string> = {
+  tooManyOpen: "This Project has too much work waiting already. It is queued once there is room.",
   projectLimit: "Other requests of this Project are being worked on. It starts when one ends.",
   evaluationCapacity: "Every agent place on this server is in use. It starts when one is free.",
   baseBranchNotTracked: "The Project no longer tracks the branch it starts from.",
@@ -56,7 +57,7 @@ export function workFailureLabel(failure: AgentWorkFailure): string {
   return FAILURES[failure] ?? `It failed: ${cleanLine(failure, 60)}.`;
 }
 
-export function workWaitLabel(reason: AgentWorkWaitReason | undefined): string {
+export function workWaitLabel(reason: RequestBuildWaitReason | undefined): string {
   if (!reason) return "It starts soon.";
   return WAITS[reason] ?? `It waits: ${cleanLine(reason, 60)}.`;
 }

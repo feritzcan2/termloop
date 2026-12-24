@@ -1,6 +1,7 @@
-import type { Request, RequestChangeResult, RequestDefinition, RequestMessage, RequestPerson, RequestSummary, RequestsPort, RequestsResult } from "../../state/requests.js";
+import type { Request, RequestBuild, RequestChangeResult, RequestDefinition, RequestFlow, RequestMessage, RequestPerson, RequestSummary, RequestsPort, RequestsResult } from "../../state/requests.js";
 import { requestRefusal } from "../../state/requests.js";
 import { FIXTURE_ADMIN } from "./fixture-data.js";
+import { FIXTURE_SLACK } from "./fixture-slack.js";
 
 const M = 60_000;
 const H = 60 * M;
@@ -32,6 +33,15 @@ const EXPORT: RequestDefinition = {
   outOfScope: [],
 };
 
+const REFERENCE: RequestDefinition = {
+  id: "def-reference", title: "Bank reference on payouts", state: "approved", decidedBy: MIRA, decidedAtEpochMs: 0,
+  goal: "A merchant finds a payout on the bank statement without asking support.",
+  acceptanceCriteria: ["The payout page shows the reference the bank prints."],
+  outOfScope: [],
+};
+const PULLS = "https://github.com/acme/payments-api/pull";
+const builtBy = (more: Partial<RequestBuild> = {}): RequestBuild => ({ teamAgentName: "Code Fixer", baseBranch: "development", ...more });
+
 type Spec = Readonly<Omit<Request, "projectId" | "teamAgentId" | "teamAgentName" | "source" | "createdAtEpochMs" | "updatedAtEpochMs" | "messages">> & Readonly<{ messages: readonly (Omit<RequestMessage, "id" | "sentAtEpochMs"> & Readonly<{ ago: number }>)[] }>;
 
 const by = (person: RequestPerson) => ({ kind: "person", person } as const);
@@ -50,7 +60,7 @@ function specs(now: number): readonly Spec[] {
       ],
     },
     {
-      id: "req-partial-refunds", title: "Refund part of a payment", state: "waitingForApproval", requestedBy: SAM, definition: PARTIAL_REFUNDS,
+      id: "req-partial-refunds", title: "Refund part of a payment", state: "waitingForApproval", requestedBy: SAM, definition: PARTIAL_REFUNDS, build: builtBy(),
       messages: [
         { ago: 3 * D, author: by(SAM), text: "Merchants keep asking for partial refunds. Today we refund everything and charge again, which is a mess." },
         { ago: 3 * D - 9 * M, author: OWNER, delivery: "delivered", text: "Refunds always take the full amount of the payment today. Two questions before I write it down.", questions: ["May a payment be refunded several times, until nothing is left?", "Should the receipt show partial refunds?"] },
@@ -83,6 +93,18 @@ function specs(now: number): readonly Spec[] {
         { ago: 5 * D - 12 * M, author: OWNER, delivery: "delivered", definitionId: EXPORT.id, text: "The settlements page already loads everything a file needs, so there is nothing to ask. The definition is ready for approval." },
       ],
     },
+    ...([
+      ["reference", "Show the bank reference on payouts", 40 * M, { workId: "work-refund-reason", state: "working" }],
+      ["holidays", "Say when a payout moves because of a bank holiday", 90 * M, { workId: "work-holidays", state: "queued", waitReason: "projectLimit" }],
+      ["receipts", "Send receipts in the customer's language", 6 * H, { workId: "work-receipts", state: "failed", failure: "timedOut" }],
+      ["limits", "Show how much of the monthly limit is used", 2 * D, { workId: "work-retry-header", state: "pushedAndOpened", pullRequestNumber: 1190, pullRequestUrl: `${PULLS}/1190` }],
+    ] as const).map(([id, title, ago, build]): Spec => ({
+      id: `req-${id}`, title, state: "approved", requestedBy: DANA, build: builtBy(build), definition: { ...REFERENCE, id: `def-${id}`, title, decidedAtEpochMs: now - ago },
+      messages: [
+        { ago: ago + 3 * H, author: by(DANA), text: `${title}\nSupport is asked about this every week.` },
+        { ago: ago + 2 * H, author: OWNER, delivery: "delivered", definitionId: `def-${id}`, text: "The definition is ready for approval." },
+      ],
+    })),
     {
       id: "req-crypto", title: "Accept crypto", state: "cancelled", requestedBy: DANA,
       messages: [{ ago: 9 * D, author: by(DANA), text: "Accept crypto" }],
@@ -102,9 +124,24 @@ export function fixtureRequests(now: number): readonly Request[] {
   }).sort((left, right) => right.updatedAtEpochMs - left.updatedAtEpochMs);
 }
 
+/** What new requests of a Project go through; the assistant changes it. */
+export type FixtureRequestFlows = Readonly<{ of: (projectId: string) => RequestFlow; build: (projectId: string, build: RequestFlow["build"] | null) => void }>;
+
+export function fixtureRequestFlows(): FixtureRequestFlows {
+  const builds = new Map<string, NonNullable<RequestFlow["build"]>>([["proj-payments", { teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer", baseBranch: "development" }]]);
+  return {
+    of: (projectId) => {
+      const build = builds.get(projectId);
+      const channels = FIXTURE_SLACK.links.filter((link) => link.projectId === projectId).map(({ channelId, channelName, approvers }) => ({ channelId, channelName, approverNames: approvers.map(({ name }) => name) }));
+      return { projectId, agentName: "Product Owner", channels, ...(build ? { build } : {}) };
+    },
+    build: (projectId, build) => { if (build) builds.set(projectId, build); else builds.delete(projectId); },
+  };
+}
+
 /** Requests in memory. Nothing answers them, so one given back to the agent
     stays with it. */
-export function fixtureRequestsPort(admin: boolean, now: () => number): RequestsPort {
+export function fixtureRequestsPort(admin: boolean, now: () => number, flows: FixtureRequestFlows = fixtureRequestFlows()): RequestsPort {
   let requests = fixtureRequests(now());
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 200));
   const missing = { ok: false, message: "The server no longer has this request." } as const;
@@ -125,10 +162,11 @@ export function fixtureRequestsPort(admin: boolean, now: () => number): Requests
       const request = requests.find((value) => value.id === id);
       return settle<RequestsResult<Request>>(request ? { ok: true, value: request } : missing);
     },
+    flow: (projectId) => settle({ ok: true, value: flows.of(projectId) }),
     decide: (id, definitionId, decision, text) => act(id, (request) => request.state === "waitingForApproval" && request.definition?.id === definitionId, (request) => decision === "approve"
-      ? { state: "approved", definition: { ...request.definition!, state: "approved", decidedBy: ADMIN, decidedAtEpochMs: now() } }
+      ? { state: "approved", ...(request.build ? { build: { ...request.build, workId: `work-${id}`, state: "queued" } } : {}), definition: { ...request.definition!, state: "approved", decidedBy: ADMIN, decidedAtEpochMs: now() } }
       : { state: "waitingForAgent", messages: [...request.messages, { id: `${id}-${request.messages.length + 1}`, author: by(ADMIN), text: text ?? "", sentAtEpochMs: now() }] }),
     cancel: (id) => act(id, (request) => request.state !== "approved" && request.state !== "cancelled", () => ({ state: "cancelled" })),
-    retry: (id) => act(id, (request) => request.state === "failed", () => ({ state: "waitingForAgent" })),
+    retry: (id) => act(id, (request) => request.state === "failed" || request.build?.state === "failed" || request.build?.state === "cancelled", ({ state, build }) => state === "failed" ? { state: "waitingForAgent" } : { build: builtBy({ workId: build!.workId!, state: "queued" }) }),
   };
 }

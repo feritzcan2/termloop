@@ -1,6 +1,7 @@
-import type { Request, RequestMessage, RequestPerson, RequestSummary } from "../state/requests.js";
+import type { Request, RequestBuild, RequestMessage, RequestPerson, RequestSummary } from "../state/requests.js";
 import type { SlackPerson } from "../state/slack.js";
 import type { NextActor } from "./next-actor.js";
+import { builderName, requestPart } from "./request-flow.js";
 import { personName } from "./slack-model.js";
 import { cleanLine } from "./untrusted.js";
 
@@ -33,11 +34,30 @@ export function requestStanding(request: RequestSummary, approvers: readonly Sla
     case "working":
       return { tone: "evaluating", label: "Agent at work", group: "agent", actor: { kind: "agent", label: "Agent at work" } };
     case "approved":
-      return { tone: "passed", label: "Approved", group: "over", actor: null };
+      return request.build ? buildStanding(request.build) : { tone: "passed", label: "Approved", group: "over", actor: null };
     case "cancelled":
       return { tone: "off", label: "Cancelled", group: "over", actor: null };
     default:
       return { tone: "pending", label: "Unknown", group: "agent", actor: { kind: "agent", label: "Unknown" } };
+  }
+}
+
+function buildStanding(build: RequestBuild): RequestStanding {
+  switch (build.state) {
+    case undefined: case "queued":
+      return { tone: "pending", label: "Approved, waits to be built", group: "agent", actor: { kind: "agent", label: "Waits to be built" } };
+    case "preparing": case "working":
+      return { tone: "evaluating", label: `${builderName(build)} is building it`, group: "agent", actor: { kind: "agent", label: "Being built" } };
+    case "failed":
+      return { tone: "blocked", label: "The build failed", group: "person", actor: { kind: "person", label: "Build failed: an admin can try again" } };
+    case "pushedAndOpened":
+      return { tone: "passed", label: "Pull request opened", group: "over", actor: null };
+    case "nothingToSubmit":
+      return { tone: "passed", label: "Built, nothing to change", group: "over", actor: null };
+    case "cancelled":
+      return { tone: "off", label: "Build cancelled", group: "over", actor: null };
+    default:
+      return { tone: "pending", label: "Approved", group: "over", actor: null };
   }
 }
 
@@ -56,9 +76,10 @@ export function requestTitle(request: Readonly<{ title: string }>): string {
   return cleanLine(request.title, 200) || "Untitled request";
 }
 
-/** Whether the agent has the request now, so that it soon changes. */
-export function agentHasIt(state: Request["state"]): boolean {
-  return state === "waitingForAgent" || state === "working";
+/** Whether an agent has the request now, so that it soon changes. */
+export function agentHasIt(request: RequestSummary): boolean {
+  const part = requestPart(request);
+  return part === "agent" || part === "building";
 }
 
 const FAILURES: Record<NonNullable<Request["failure"]>, string> = {

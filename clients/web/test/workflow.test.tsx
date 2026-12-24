@@ -524,7 +524,7 @@ describe("in the dashboard", () => {
       expect(store.getState().snapshot!.teamAgents!.agents.map((agent) => agent.name)).toContain("Test Writer");
       expect(host.querySelector(".proposal")).toBeNull();
       // Restoring asks first, and leaves the agent there.
-      await press(start());
+      await press([...host.querySelectorAll<HTMLElement>(".lines .line-event button")][0]!);
       await wait(50);
       await press(button("Restore"));
       expect(titles()).toHaveLength(before.length + 1);

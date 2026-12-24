@@ -12,6 +12,7 @@ import { jobsAfter } from "../model/flow-words.js";
 import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, type Counted } from "../model/line-changes.js";
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
+import { proposedBuild } from "../model/request-flow.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { proposedFlow } from "../model/workflow-proposal.js";
@@ -25,6 +26,8 @@ import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import type { CheckAgain } from "./TryAgain.js";
+import type { RequestsAccess } from "./Requests.js";
+import { hasRequests, LinesHeading, RequestLine, useRequestFlow } from "./RequestFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
 import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
 import { SentMessages } from "./SentMessages.js";
@@ -94,7 +97,7 @@ type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind 
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
-export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; now: number }) {
+export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; requests?: RequestsAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; now: number }) {
   const { agents, access, now } = props;
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
@@ -111,7 +114,12 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const knownJobs = useMemo(() => jobs.kind === "ready" ? jobs.value : [], [jobs]);
   const assistant = conversation.kind === "ready" ? conversation.value : null;
   const proposal = assistant?.proposal?.state === "open" ? assistant.proposal : null;
-  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs }), [project.id, playbook, agents, knownJobs]);
+  const settled = assistant?.proposal?.state;
+  // Applying a proposal may have changed it.
+  const changed = useMemo(() => ({ project: props.project, settled }), [props.project, settled]);
+  const requests = useRequestFlow(props.requests, project.id, changed);
+  const build = useMemo(() => proposal && proposedBuild(proposal.content, requests?.flow ?? null), [proposal, requests]);
+  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs, build }), [project.id, playbook, agents, knownJobs, build]);
   const proposed = useMemo(() => proposal ? proposedFlow(proposal, base) : null, [proposal, base]);
 
   // Everything a new proposal would change is open until something else is.
@@ -173,6 +181,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     return task ? changeView(task, props.project, candidatesByTask(props.project.pullRequestCandidates).get(task.id), agents) : null;
   }, [props.project, props.taskId, agents]);
 
+  // Following one change, only its own way counts.
+  const line = requests && props.taskId === undefined && hasRequests(requests) ? <RequestLine {...requests} proposed={asCurrent ? null : build} /> : null;
+
   const side = useRef<HTMLElement>(null);
   const open = (next: Details) => {
     setDetails(next);
@@ -193,6 +204,11 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const branches = [...new Set(drawn?.milestones.flatMap((value) => awaitedBranch(value) ?? []) ?? path.tracked)];
   const pathProps = { facts, path, now: standingPath.kind, branches, onFind: findPath };
 
+  const none = <div className="workflow-none">
+    <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
+    <FlowNotices {...pathProps} changes={null} projectId={project.id} />
+    <PathStory {...pathProps} />
+  </div>;
   const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
   return <>
     <PageHead crumbs={[{ label: "Workflow" }]}>
@@ -203,19 +219,17 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       {everyoneOff(props.project) ? <EveryoneOff projectId={project.id} /> : null}
       {rows ? <FlowNotices {...pathProps} changes={changes} projectId={project.id} /> : null}
       <div className="workflow-stage">
-        {rows ? <div className="workflow-lines">
+        {rows || line ? <div className="workflow-lines">
+          {line}
+          {line ? <LinesHeading count={changes?.moving ?? 0}>Pull requests</LinesHeading> : null}
           {followed ? <FollowedChange change={followed} note={changeNote(followed)} />
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p> : null}
-          <WorkflowLines
+          {rows ? <WorkflowLines
             rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
             selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onSent={(id, sent) => open({ kind: "step", id, sent })} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
-          />
-        </div> : <div className="workflow-none">
-          <p>No workflow yet. {port ? "Ask the assistant for a first one." : "An admin can ask the assistant for one."}</p>
-          <FlowNotices {...pathProps} changes={null} projectId={project.id} />
-          <PathStory {...pathProps} />
-        </div>}
+          /> : none}
+        </div> : none}
         {details && title !== null ? <aside
           id={PANEL_ID} className="workflow-side" aria-label={title} ref={side} key={details.kind === "step" ? details.id : details.kind}
           onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); setDetails(null); } }}
@@ -245,14 +259,14 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       </div>
       {access.port ? <footer className="workflow-foot">
         {proposal ? <ProposalBar
-          proposal={proposal} playbook={playbook} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
+          proposal={proposal} playbook={playbook} build={build} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
           controls={port ? {
             busy: busy || !access.connected,
             onApply: () => run(() => port.apply(project.id, proposal.id), () => setAsCurrent(false)),
             onDiscard: () => run(() => port.discard(project.id, proposal.id)),
             onRedo: () => send(REDO_REQUEST, null),
           } : null}
-        >{proposed && playbook ? <span className="segmented" role="group" aria-label="Show the workflow">
+        >{(proposed && playbook) || (line && build) ? <span className="segmented" role="group" aria-label="Show the workflow">
           <button type="button" aria-pressed={!asCurrent} onClick={() => setAsCurrent(false)}>Proposed</button>
           <button type="button" aria-pressed={asCurrent} onClick={() => setAsCurrent(true)}>Current</button>
         </span> : null}</ProposalBar> : null}

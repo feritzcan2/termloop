@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { agentHasIt, requestGroups, requestStanding, requestTitle, type RequestStanding } from "../model/request-model.js";
+import { PARTS, requestPart, type RequestPart } from "../model/request-flow.js";
 import { approversOf, botMention, channelLabel, personName } from "../model/slack-model.js";
 import { cleanLine } from "../model/untrusted.js";
 import { REQUESTS_LISTED, type RequestSummary, type RequestsPort } from "../state/requests.js";
@@ -63,11 +64,11 @@ export function requestsCrumbs(project: TeamsProjectSnapshot["project"], request
   ];
 }
 
-const anyWithAgent = (requests: readonly RequestSummary[]) => requests.some((request) => agentHasIt(request.state));
+const anyWithAgent = (requests: readonly RequestSummary[]) => requests.some((request) => agentHasIt(request));
 
 /** What people asked for in Slack, for one Project. */
-export function RequestsView(props: { project: TeamsProjectSnapshot; access: RequestsAccess; changed: unknown; now: number }) {
-  const { access, now } = props;
+export function RequestsView(props: { project: TeamsProjectSnapshot; access: RequestsAccess; changed: unknown; /** Only the open ones that wait for this. */ only?: RequestPart | undefined; now: number }) {
+  const { access, only, now } = props;
   const { project } = props.project;
   const port = access.connected ? access.port : null;
   const read = useCallback(() => port!.list(project.id), [port, project.id]);
@@ -79,12 +80,15 @@ export function RequestsView(props: { project: TeamsProjectSnapshot; access: Req
     {!access.port ? <div className="page-body"><StatePanel title="Not available here"><p>This source lists no requests.</p></StatePanel></div>
       : state.kind === "loading" ? <p className="quiet runs-note" role="status">Reading the requests…</p>
         : state.kind === "failed" ? <p className="access-error runs-error" role="alert">{state.message}</p>
-          : state.value.length ? <RequestRows requests={state.value} slack={slack} now={now} />
+          : state.value.length ? <>
+            {only ? <p className="requests-only">{PARTS[only].label}. <a href={routeHref({ view: "requests", projectId: project.id })}>Show all requests</a></p> : null}
+            <RequestRows requests={only ? state.value.filter((request) => requestPart(request) === only) : state.value} full={state.value.length >= REQUESTS_LISTED} slack={slack} now={now} />
+          </>
             : <div className="page-body"><NoRequests projectId={project.id} slack={slack} admin={access.admin} /></div>}
   </>;
 }
 
-function RequestRows(props: { requests: readonly RequestSummary[]; slack: SlackStatus | null; now: number }) {
+function RequestRows(props: { requests: readonly RequestSummary[]; /** There may be more than the server listed. */ full: boolean; slack: SlackStatus | null; now: number }) {
   const { requests, slack, now } = props;
   const groups = requestGroups(requests.map((request) => ({ request, standing: requestStanding(request, approversOf(slack, request.projectId, request.source.channelId)) })));
   return <>
@@ -92,7 +96,8 @@ function RequestRows(props: { requests: readonly RequestSummary[]; slack: SlackS
       <header className="group-head"><h3>{group.label}</h3><span className="column-count">{group.requests.length}</span></header>
       <ul className="rows">{group.requests.map(({ request, standing }) => <RequestRow key={request.id} request={request} standing={standing} now={now} />)}</ul>
     </section>)}
-    {requests.length >= REQUESTS_LISTED ? <p className="group-empty">Only the latest {REQUESTS_LISTED} requests are listed.</p> : null}
+    {requests.length ? null : <p className="group-empty">None right now.</p>}
+    {props.full ? <p className="group-empty">Only the latest {REQUESTS_LISTED} requests are listed.</p> : null}
   </>;
 }
 
