@@ -13,7 +13,6 @@ use termloop_domain::{
 };
 use termloop_platform::Cancellation;
 
-use super::hosts::BUILT_IN;
 use super::{DetectedEnvironment, Proposal};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
@@ -148,12 +147,10 @@ impl EnvironmentSetupPlan {
             .limited(&self.cancelled, ends_at)
             .ok_or(Failure::ContainerRuntimeUnavailable)?;
         let proposal = &self.proposal;
-        // It holds what is fetched to its hosts; without that it is not needed.
-        if proposal.environment.has_cache() || proposal.plan.fetches() {
-            containers
-                .ensure_proxy_image()
-                .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
-        }
+        // Every run needs it as well.
+        containers
+            .ensure_proxy_image()
+            .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
         self.goes_on()?;
         let workspace = self
             .provider
@@ -277,17 +274,16 @@ impl EnvironmentSetupPlan {
     }
 }
 
-/// The builder reaches the closed list, and only when it fetches something.
+/// The builder reaches the internet, and only when it fetches something.
 pub(super) fn builder_environment(proposal: &Proposal) -> ProjectRunEnvironment {
     let fetches = proposal.plan.fetches();
     ProjectRunEnvironment {
         setup_commands: vec![],
         network: if fetches {
-            RunNetwork::AllowList
+            RunNetwork::Internet
         } else {
             RunNetwork::None
         },
-        allowed_hosts: fetches.then(|| BUILT_IN.iter().map(|host| (*host).to_owned()).collect()),
         command_timeout_seconds: BUILDER_COMMAND_SECONDS,
         total_seconds: termloop_domain::RUN_TOTAL_MAX_SECONDS,
         ..proposal.environment.for_warm_up()

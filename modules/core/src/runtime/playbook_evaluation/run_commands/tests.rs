@@ -42,6 +42,7 @@ pub(crate) fn configuration(project: &str) -> ProjectRunEnvironment {
         network: RunNetwork::Open,
         total_seconds: 3_600,
         setup_commands: vec!["npm ci".into()],
+        warm_up_network: None,
         ..ProjectRunEnvironment::unconfigured(project)
     }
 }
@@ -528,7 +529,7 @@ fn only_the_run_itself_reaches_its_container() {
     run.runtime
         .run_container_of("first-token")
         .unwrap()
-        .run_command("npm test", None)
+        .run_command("npm test", None, crate::CommandUser::Own)
         .unwrap();
     assert!(run.runtime.run_has_container("first"));
     assert!(!run.runtime.run_has_container("second"));
@@ -594,7 +595,7 @@ fn a_run_over_its_disk_budget_ends_and_its_step_waits_with_the_reason() {
 
     container.go_over_disk_budget();
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, crate::CommandUser::Own),
         Err(RunCommandRefusal::DiskLimit)
     );
     run.runtime.end_run_over_disk_limit("first-token");
@@ -663,7 +664,7 @@ fn an_ended_run_keeps_its_place_until_its_container_is_gone() {
     assert!(run.runtime.release_ended_evaluation_workspaces());
     // No further command, though nothing was removed yet.
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, crate::CommandUser::Own),
         Err(RunCommandRefusal::ContainerGone)
     );
     let mut ended = run.runtime.take_ended_run_containers();
@@ -732,7 +733,7 @@ fn the_configuration_is_validated_and_revision_checked() {
     };
     let initial = get(&mut run);
     assert_eq!(initial["configuration"]["enabled"], false);
-    assert_eq!(initial["configuration"]["network"], "none");
+    assert_eq!(initial["configuration"]["network"], "internet");
     let set = |run: &mut Run, revision: u64, configuration: &ProjectRunEnvironment| {
         run.runtime.handle(
             "project.runEnvironmentSet",
@@ -835,7 +836,9 @@ fn the_record_of_a_check_says_what_its_commands_did() {
     let mut run = Run::started("run");
     let container = run.runtime.run_container_of("first-token").unwrap();
     for _ in 0..2 {
-        let output = container.run_command("npm test", None).unwrap();
+        let output = container
+            .run_command("npm test", None, crate::CommandUser::Own)
+            .unwrap();
         run.runtime.note_run_command(&container, &output);
     }
     run.runtime.read_playbook_evaluation("first-token").unwrap();

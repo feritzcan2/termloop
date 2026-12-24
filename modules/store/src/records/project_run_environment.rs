@@ -61,6 +61,7 @@ impl Store {
             Some(saved) => *saved = environment,
             None => self.state.project_run_environments.push(environment),
         }
+        self.state.runs_know_the_internet = true;
         self.commit_or_restore(previous)
     }
 }

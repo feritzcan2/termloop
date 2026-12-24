@@ -3,7 +3,7 @@
 use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, join, quoted_value};
-use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
+use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, cache_first, inside};
 use super::versions::{Choice, Version, choose, oldest};
 
 /// The one taken when a range allows it comes first.
@@ -93,7 +93,10 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
                 &HOSTS,
                 inside(folder, "UV_CACHE_DIR=/cache/uv uv sync --frozen"),
             );
-            recipe.lays_out(inside(folder, "uv sync --frozen --offline"));
+            recipe.lays_out(inside(
+                folder,
+                &cache_first("uv sync --frozen", "--offline"),
+            ));
             return;
         }
         recipe.notes.insert(Note::NoLockfile);
@@ -107,7 +110,13 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
                 &format!("export UV_CACHE_DIR=/cache/uv && {install} -e ."),
             ),
         );
-        recipe.lays_out(inside(folder, &format!("{install} --offline -e .")));
+        recipe.lays_out(inside(
+            folder,
+            &format!(
+                "uv venv {ENVIRONMENT} && {}",
+                cache_first("uv pip install -e .", "--offline")
+            ),
+        ));
     } else {
         recipe.fetches(
             "pip",
@@ -120,7 +129,7 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
         recipe.lays_out(inside(
             folder,
             &format!(
-                "python3 -m venv {ENVIRONMENT} && {ENVIRONMENT}/bin/pip install --no-index --find-links {RUN_CACHE}/wheels -r requirements.txt"
+                "python3 -m venv {ENVIRONMENT} && {{ {ENVIRONMENT}/bin/pip install --no-index --find-links {RUN_CACHE}/wheels -r requirements.txt || {ENVIRONMENT}/bin/pip install --find-links {RUN_CACHE}/wheels -r requirements.txt; }}"
             ),
         ));
     }

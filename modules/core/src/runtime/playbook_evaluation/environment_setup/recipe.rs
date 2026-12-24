@@ -311,6 +311,12 @@ fn shown_version(text: &str) -> Option<String> {
     .then(|| text.to_owned())
 }
 
+/// `command` from the cache alone, so that a run gets what the setup tried,
+/// and with the network when a change needs more than that holds.
+pub(super) fn cache_first(command: &str, offline: &str) -> String {
+    format!("{{ {command} {offline} || {command}; }}")
+}
+
 /// `command` in a folder of the repository, whose name `files.rs` checked.
 pub(super) fn inside(folder: &str, command: &str) -> String {
     if folder.is_empty() {

@@ -33,7 +33,6 @@ use termloop_gitio::TreeFiles;
 pub(crate) mod automation;
 mod compiled;
 pub(crate) mod files;
-mod hosts;
 mod java;
 mod node;
 mod python;
@@ -394,7 +393,7 @@ impl EnvironmentDetection {
         limits.applied_to(ProjectRunEnvironment {
             enabled: true,
             image,
-            network: RunNetwork::None,
+            network: RunNetwork::Internet,
             setup_commands: recipe.set_up.clone(),
             // What an admin decided about changes is not this one's to undo.
             protected_paths: self
@@ -407,17 +406,11 @@ impl EnvironmentDetection {
                 .and_then(|saved| saved.fixer_attempts_max),
             workspace_storage: Some(RunWorkspaceStorage::Disk),
             warm_up_commands: Some(recipe.warm_up.clone()),
-            warm_up_network: Some(if fetches {
-                RunNetwork::AllowList
-            } else {
-                RunNetwork::None
-            }),
+            warm_up_network: Some(RunNetwork::Internet),
             warm_up_branch: Some(branch.to_owned()),
             cache_copy: Some(fetches),
             allowed_hosts: Some(vec![]),
-            warm_up_allowed_hosts: Some(
-                recipe.hosts.iter().map(|host| (*host).to_owned()).collect(),
-            ),
+            warm_up_allowed_hosts: Some(vec![]),
             ..ProjectRunEnvironment::unconfigured(&self.project_id)
         })
     }

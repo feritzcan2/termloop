@@ -220,3 +220,25 @@ fn an_agent_that_cannot_build_is_told_so_and_never_claims_it() {
         assert!(prompt.contains("Never write or imply that you built or tested"));
     }
 }
+
+#[test]
+fn an_agent_with_the_internet_may_install_and_sends_nothing_out() {
+    let mut open = context();
+    open.run_environment.network = termloop_domain::RunNetwork::Internet;
+    let launch = launch("claude", "plan", &open).unwrap();
+    // How lines are wrapped is no matter.
+    let prompt = launch
+        .delivered_prompt()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for says in [
+        "- Network: `internet`.",
+        "you may install what is missing, system packages too",
+        "send nothing of the repository anywhere",
+        "private addresses and this server are refused",
+    ] {
+        assert!(prompt.contains(says), "{says}");
+    }
+}

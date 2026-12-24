@@ -10,6 +10,7 @@ mod directory_browser;
 mod docker_desktop;
 mod env;
 mod fs;
+mod host_addresses;
 mod keep_awake;
 mod launch_target;
 mod managed_process;
@@ -75,6 +76,7 @@ pub use fs::{
     remove_file_if_present, runtime_directory, state_directory, sweep_directory_files,
     take_bounded_file, write_mounted_file, write_private_file,
 };
+pub use host_addresses::host_ipv4_addresses;
 pub use keep_awake::{
     KeepAwakeError, KeepAwakeHold, KeepAwakeOverride, KeepAwakeRequest, keep_awake_overrides,
     keep_awake_supported, release_stale_keep_awake,

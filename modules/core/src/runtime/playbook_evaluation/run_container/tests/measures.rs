@@ -62,9 +62,21 @@ fn a_run_is_measured_from_outside_and_only_while_it_has_a_container() {
     assert_eq!((points[0].memory_used_mb, points[0].run_count), (2_048, 1));
 
     let container = started.container;
-    assert!(container.run_command("leak", None).is_ok());
-    assert!(container.run_command("long", None).is_ok());
-    assert!(container.run_command("slow", None).is_ok());
+    assert!(
+        container
+            .run_command("leak", None, CommandUser::Own)
+            .is_ok()
+    );
+    assert!(
+        container
+            .run_command("long", None, CommandUser::Own)
+            .is_ok()
+    );
+    assert!(
+        container
+            .run_command("slow", None, CommandUser::Own)
+            .is_ok()
+    );
     assert!(container.remove() && container.remove());
     // Once for the command that failed, and once before the container went.
     assert_eq!(cli.calls_of("inspect").len(), 2);
@@ -134,7 +146,7 @@ fn waiting_for_memory_costs_a_run_neither_time_nor_a_command() {
     let ends_at = container.ends_at_epoch_ms();
     let running = enter("one");
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| container.run_command("make", None));
+        let waiting = scope.spawn(|| container.run_command("make", None, CommandUser::Own));
         while measured(&runtime).waiting_since_epoch_ms.is_none() {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -154,17 +166,19 @@ fn waiting_for_memory_costs_a_run_neither_time_nor_a_command() {
     // waited as long as it may: the agent hears so and can try again.
     lock(&container.state).waited = RUN_WAITS_MAX;
     let running = enter("two");
-    let busy = container.run_command("make all", None);
+    let busy = container.run_command("make all", None, CommandUser::Own);
     assert_eq!(busy, Err(RunCommandRefusal::EngineBusy));
     drop(running);
-    let again = container.run_command("make all", None).unwrap();
+    let again = container
+        .run_command("make all", None, CommandUser::Own)
+        .unwrap();
     assert_eq!(again.commands_left, RUN_COMMANDS_MAX - 2);
 
     // A run that ends takes its waiting command along.
     lock(&container.state).waited = Duration::ZERO;
     let running = enter("three");
     std::thread::scope(|scope| {
-        let waiting = scope.spawn(|| container.run_command("make more", None));
+        let waiting = scope.spawn(|| container.run_command("make more", None, CommandUser::Own));
         while measured(&runtime).waiting_since_epoch_ms.is_none() {
             std::thread::sleep(Duration::from_millis(5));
         }

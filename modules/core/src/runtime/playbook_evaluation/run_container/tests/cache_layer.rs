@@ -496,7 +496,7 @@ fn a_real_engine_layers_a_run_over_a_cache_it_cannot_change() {
         }
     }
     let output = |run: &Removed, command: &str| {
-        let output = run.0.run_command(command, None).unwrap();
+        let output = run.0.run_command(command, None, CommandUser::Own).unwrap();
         (output.exit_code, output.output.trim().to_owned())
     };
     let volumes = || {
@@ -567,7 +567,8 @@ fn a_real_engine_layers_a_run_over_a_cache_it_cannot_change() {
     assert_eq!(
         other.0.run_command(
             "mkdir -p ~/cache/shut/in && dd if=/dev/zero of=$HOME/cache/shut/in/big bs=1M count=1100 2>/dev/null; chmod 0 ~/cache/shut",
-            None
+            None,
+            CommandUser::Own,
         ),
         Err(RunCommandRefusal::DiskLimit)
     );

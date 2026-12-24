@@ -81,7 +81,6 @@ RUN ["env","RUSTUP_HOME=/usr/local/rustup","CARGO_HOME=/usr/local/cargo","/usr/l
 RUN ["rm","-f","/usr/local/bin/yarn","/usr/local/bin/yarnpkg"]
 RUN ["npm","install","--global","--ignore-scripts","--no-audit","--no-fund","--cache=/dev/shm/npm","--registry=https://registry.npmjs.org/","pnpm@10.14.0"]
 ENV CARGO_HOME="/home/termloop/cache/cargo"
-ENV CARGO_NET_OFFLINE="true"
 ENV RUSTUP_HOME="/usr/local/rustup"
 ENV RUSTUP_TOOLCHAIN="1.90.0"
 ENV npm_config_cache_dir="/home/termloop/cache/pnpm-meta"
@@ -96,7 +95,7 @@ ENV PATH="/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
     assert_eq!(
         recipe.warm_up,
         [
-            "CARGO_HOME=/cache/cargo CARGO_NET_OFFLINE=false cargo fetch --locked",
+            "CARGO_HOME=/cache/cargo cargo fetch --locked",
             "pnpm install --frozen-lockfile --ignore-scripts --store-dir /cache/pnpm --cache-dir /cache/pnpm-meta",
         ]
     );
@@ -487,6 +486,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                     .insert(call.last().unwrap().clone(), labels.join("\t"));
                 exited(0, "")
             }
+            "run" if all.contains("--cap-add=NET_ADMIN") => exited(0, "closed\n"),
             "container" if all.contains("SizeRw") => exited(0, "1024"),
             "image" if all.contains("termloop-run-proxy") => absent(),
             "image" if all.contains("ubuntu/squid") => {
@@ -668,12 +668,8 @@ fn a_proposal_says_everything_the_press_will_do() {
     assert_eq!(proposal["notes"], json!(["memoryTight", "diskUnknown"]));
     let environment = &proposal["configuration"];
     assert_eq!(environment["memoryMb"], 2_048);
-    assert_eq!(environment["network"], "none");
-    assert_eq!(environment["warmUpNetwork"], "allowList");
-    assert_eq!(
-        environment["warmUpAllowedHosts"],
-        json!(["registry.npmjs.org"])
-    );
+    assert_eq!(environment["network"], "internet");
+    assert_eq!(environment["warmUpNetwork"], "internet");
     // Looking changes nothing on the engine.
     for verb in ["commit", "pull", "run"] {
         assert!(setting.run.cli.calls_of(verb).is_empty());
@@ -767,6 +763,7 @@ fn a_press_makes_the_image_fills_the_cache_tries_it_and_turns_it_on() {
         format!("LABEL dev.termloop.server={}", server.0),
         format!("LABEL dev.termloop.environment={}", server.1),
         "ENV HTTPS_PROXY=\"\"".into(),
+        "ENV JAVA_TOOL_OPTIONS=\"\"".into(),
         "ENV RUSTUP_HOME".into(),
     ] {
         let is_there = commit.iter().any(|part| part.starts_with(&change));
@@ -798,9 +795,14 @@ fn a_press_makes_the_image_fills_the_cache_tries_it_and_turns_it_on() {
         runs.iter()
             .all(|call| call.iter().any(|part| part == "--pull=never"))
     );
-    // The trial is the last container: no network, the cache read-only.
+    // The trial is the last container: a proxy as its only way out, like every
+    // run's, and the cache read-only.
     let trial = runs.last().unwrap();
-    assert!(trial.windows(2).any(|pair| pair == ["--network", "none"]));
+    assert!(
+        trial
+            .windows(2)
+            .any(|pair| pair[0] == "--network" && pair[1].ends_with("-network"))
+    );
     assert!(trial.iter().any(|part| part.ends_with(":/cache:ro,nocopy")));
     for call in setting.run.cli.calls.lock().unwrap().iter() {
         assert!(!call.iter().any(|part| {
@@ -918,7 +920,7 @@ fn a_failure_turns_nothing_on_and_says_where_it_was() {
             Some("it broke"),
         ),
         (
-            "--offline --store-dir",
+            "pnpm-meta --offline",
             "trial",
             "installFailed",
             Some("it broke"),

@@ -86,6 +86,8 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         agent_conversation_readiness: _,
         sessions: _,
         deleted_sessions: _,
+        // Of no use without an environment.
+        runs_know_the_internet: _,
         // Never written.
         worker_configurations: _,
         pending_runs: _,

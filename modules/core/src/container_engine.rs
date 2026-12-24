@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
-use termloop_domain::{RunNetwork, may_not_be_public};
+use termloop_domain::may_not_be_public;
 use termloop_observability::{
     CONTAINER_HISTORY_KEPT_MS, ContainerCommandRecord, ContainerHistory, ContainerPoint,
     ContainerRunRecord,
@@ -131,7 +131,7 @@ impl CoreRuntime {
     pub(crate) fn engine_project(&self, project_id: &str) -> Option<EngineProject> {
         let environment = self.environment_for_changes(project_id).ok()?;
         let (expected_mb, measured) = self.command_memory(&environment);
-        let has_proxy = environment.network == RunNetwork::AllowList;
+        let has_proxy = environment.network.uses_proxy();
         Some(EngineProject {
             limit_mb: environment.memory_mb,
             proxy_mb: if has_proxy { PROXY_MEMORY_MB } else { 0 },

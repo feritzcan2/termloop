@@ -3941,9 +3941,9 @@
     "projectRunNetwork": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunNetwork",
-      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own.",
+      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own. internet: HTTP and HTTPS to every public address, through a proxy that refuses private addresses and this server; commands may install programs in their container. The default.",
       "type": "string",
-      "enum": ["none", "open", "allowList"]
+      "enum": ["none", "open", "allowList", "internet"]
     },
     "projectRunEnvironmentDto": {
       "x-codegen": true,

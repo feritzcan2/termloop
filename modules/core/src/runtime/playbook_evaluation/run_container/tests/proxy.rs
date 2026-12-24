@@ -582,7 +582,7 @@ fn a_real_engine_lets_a_run_reach_only_its_allowed_hosts() {
     };
     let run = start();
     let output = |command: &str| {
-        let output = run.0.run_command(command, None).unwrap();
+        let output = run.0.run_command(command, None, CommandUser::Own).unwrap();
         (output.exit_code, output.output)
     };
     let connect = |host: &str| {

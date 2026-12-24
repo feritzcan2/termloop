@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 2,
+    version: 3,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -55,7 +55,7 @@ pub enum UnbuiltReason {
 
 pub(super) const UNBUILT_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.unbuilt-environment",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.unbuilt-environment.md"),
 };
 
@@ -179,6 +179,7 @@ pub(super) fn bind_run_environment(
                 termloop_domain::RunNetwork::None => "`none`",
                 termloop_domain::RunNetwork::Open => "`open`",
                 termloop_domain::RunNetwork::AllowList => "`allowList`",
+                termloop_domain::RunNetwork::Internet => "`internet`",
             }
             .to_owned(),
         ),

@@ -36,12 +36,13 @@ impl DiskBudget {
     pub(super) fn new(
         mut folders: Vec<&'static str>,
         layered: bool,
+        root_is_writable: bool,
         limit_mb: u32,
     ) -> Option<Self> {
         if layered {
             folders.push(CHANGED_FILES);
         }
-        (!folders.is_empty()).then(|| Self {
+        (root_is_writable || !folders.is_empty()).then(|| Self {
             folders,
             limit_kb: u64::from(limit_mb) * 1_024,
             script: if layered { MEASURE_LAYERED } else { MEASURE },
@@ -111,15 +112,25 @@ impl RunContainer {
     }
 
     pub(super) fn used_kb(&self, budget: &DiskBudget) -> Option<u64> {
-        let mut arguments = vec![
-            "exec",
-            "--",
-            &self.name,
-            "sh",
-            "-c",
-            budget.script,
-            "termloop",
-        ];
+        let mut used = self.used_in_folders_kb(budget)?;
+        if self.installs_programs {
+            used += self.written_kb()?;
+        }
+        self.note_disk(used);
+        Some(used)
+    }
+
+    fn used_in_folders_kb(&self, budget: &DiskBudget) -> Option<u64> {
+        // Without an argument the folder it stands in would be measured.
+        if budget.folders.is_empty() {
+            return Some(0);
+        }
+        let mut arguments = vec!["exec"];
+        if self.installs_programs {
+            // What root closed must not hide what is in it.
+            arguments.extend(["--user", "0:0"]);
+        }
+        arguments.extend(["--", &self.name, "sh", "-c", budget.script, "termloop"]);
         arguments.extend(&budget.folders);
         let answer = self.runtime.call(&arguments, MEASURE_TIMEOUT)?;
         if !answer.success() {
@@ -130,12 +141,7 @@ impl RunContainer {
             .lines()
             .map(|line| line.split_whitespace().next()?.parse::<u64>().ok())
             .collect::<Option<Vec<_>>>()?;
-        let mut used = (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum::<u64>())?;
-        if self.makes_image {
-            used += self.written_kb()?;
-        }
-        self.note_disk(used);
-        Some(used)
+        (sizes.len() == budget.folders.len()).then(|| sizes.iter().sum::<u64>())
     }
 
     /// What it holds beyond its image and its volumes.

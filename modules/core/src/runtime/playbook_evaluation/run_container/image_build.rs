@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::arguments::{
-    HOME, LABEL_SERVER, PROXY_VARIABLES, container_user, labels, mountable, setup_confinement,
+    HOME, LABEL_SERVER, OWN_PROXY_VARIABLES, PROXY_VARIABLES, container_user,
+    installing_confinement, labels, mountable,
 };
 use super::images::{EnvironmentImage, ImageFailure, LABEL_ENVIRONMENT, printed};
 use super::{
@@ -377,7 +378,7 @@ pub(super) fn part_arguments(
     arguments.push(super::arguments::prepare_name(builder));
     arguments.extend(labels(server_id, request));
     arguments.extend(["--network", "none", "--user", "0:0"].map(str::to_owned));
-    arguments.extend(setup_confinement(request));
+    arguments.extend(installing_confinement(request));
     arguments.extend([
         "--volume".into(),
         format!("{builder}-home:{PARTS_FOLDER}:rw,nocopy"),
@@ -408,7 +409,10 @@ pub(super) fn commit_arguments(
         format!("LABEL {LABEL_SERVER}={server_id}"),
         format!("LABEL {LABEL_ENVIRONMENT}={hash}"),
     ];
-    let proxies = PROXY_VARIABLES.map(|variable| format!("ENV {variable}=\"\""));
+    let proxies = PROXY_VARIABLES
+        .into_iter()
+        .chain(OWN_PROXY_VARIABLES.map(|(variable, _)| variable))
+        .map(|variable| format!("ENV {variable}=\"\""));
     for change in labels.into_iter().chain(proxies).chain(plan.changes()) {
         arguments.extend(["--change".into(), change]);
     }

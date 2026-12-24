@@ -3,7 +3,7 @@
 use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, element, join};
-use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
+use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, cache_first, inside};
 use super::versions::Version;
 
 /// Each builds for the older ones, too. What a build names is what its
@@ -117,7 +117,9 @@ fn add_maven(recipe: &mut Recipe, folders: &[String], java: u32) {
     recipe.finds_programs_in("/usr/share/maven/bin");
     recipe.sets(
         "MAVEN_ARGS",
-        format!("-o -Dmaven.repo.local={RUN_CACHE}/maven"),
+        format!(
+            "-Dmaven.repo.local={RUN_CACHE}/maven -Daether.connector.http.useSystemProperties=true"
+        ),
     );
     recipe.answers("mvn --version", format!("Apache Maven {MAVEN}"));
     recipe.tool(EnvironmentTool::Maven, MAVEN, None);
@@ -182,7 +184,10 @@ fn add_gradle(files: &Files, recipe: &mut Recipe, folders: &[String]) {
                 ),
             ),
         );
-        recipe.builds_with(inside(folder, "gradle --no-daemon --offline assemble"));
+        recipe.builds_with(inside(
+            folder,
+            &cache_first("gradle --no-daemon assemble", "--offline"),
+        ));
     }
 }
 
