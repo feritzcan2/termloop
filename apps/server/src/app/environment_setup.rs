@@ -10,7 +10,12 @@ use termloop_contract::current::{
 
 use termloop_core::{
     AutomaticStep, ContainerRuntime, CoreError, DetectedEnvironment, EnvironmentSetupEnd,
+    EnvironmentSetupStep,
 };
+
+mod agent;
+
+pub(super) use agent::{COMMAND_TOOL, SUBMIT_TOOL, command, submit};
 
 use super::AppState;
 use super::playbook_run_command::{invalidate, remove_ended_containers};
@@ -156,6 +161,9 @@ async fn carry_out(plan: termloop_core::EnvironmentSetupPlan, state: AppState) {
                     }
                     invalidate(&state, vec![ProjectionTopic::Project]).await;
                 });
+                if step == EnvironmentSetupStep::Agent {
+                    handle.spawn(agent::start(state.clone(), run_id.clone()));
+                }
             })
         })
     };
@@ -187,6 +195,8 @@ async fn carry_out(plan: termloop_core::EnvironmentSetupPlan, state: AppState) {
         ],
     )
     .await;
+    // Its agent, if it had one.
+    super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
     remove_ended_containers(&state).await;
     state.tracker_runtime_wake.notify_one();
     // One that did not work may have left an image, too.

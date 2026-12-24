@@ -29,6 +29,23 @@ fn holding(kilobytes: u64) -> Arc<FakeCli> {
     })
 }
 
+#[test]
+fn one_the_engine_holds_still_for_its_image_is_not_over_the_budget() {
+    let folders = Folders::new();
+    let held = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let is_held = held.clone();
+    let cli = FakeCli::new(move |call| match is_measure(call) {
+        true if is_held.load(std::sync::atomic::Ordering::SeqCst) => exited(1, ""),
+        true => exited(0, "1\t/a\n1\t/b\n"),
+        false => exited(0, ""),
+    });
+    let container = started(&folders, on_disk(), cli);
+    held.store(true, std::sync::atomic::Ordering::SeqCst);
+    lock(&container.state).becomes_an_image = true;
+    assert_eq!(container.keep_disk_budget(), Ok(()));
+    assert!(!container.is_closed());
+}
+
 /// Every whole argument vector: a new argument must be decided here.
 #[test]
 fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {

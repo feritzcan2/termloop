@@ -13,7 +13,7 @@ use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
     AllowListState, CacheWarmUpEnd, CacheWarmUpPlan, CommandUser, ContainerEngineWatch,
     ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES,
-    RunCommandRefusal,
+    RunCommandOutput, RunCommandRefusal,
 };
 
 use super::AppState;
@@ -101,14 +101,19 @@ pub(super) async fn run(
         .lock()
         .await
         .note_run_command(&container, &output);
-    Ok(json!({
+    Ok(answered(&output))
+}
+
+/// As the contract has the answer to a command.
+pub(super) fn answered(output: &RunCommandOutput) -> Value {
+    json!({
         "exitCode": output.exit_code,
         "timedOut": output.timed_out,
         "output": output.output,
         "outputBytesLeftOut": output.output_bytes_left_out,
         "commandsLeft": output.commands_left,
         "secondsLeft": output.seconds_left,
-    }))
+    })
 }
 
 /// Records that the caller's run ended for its disk use, then stops its agent

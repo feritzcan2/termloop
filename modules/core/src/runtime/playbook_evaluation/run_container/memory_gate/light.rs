@@ -16,6 +16,11 @@ const STARTS_OTHERS: &[&str] = &["-exec", "-execdir", "-ok", "-okdir", "--pre"];
 /// Whether every program in it is known to be light. What is not understood
 /// is not: a quoted `;` splits a text, and its rest is no known program.
 pub(super) fn only_reads(command: &str) -> bool {
+    only_runs_these(command, &[])
+}
+
+/// The same with `others` counted as light.
+pub(crate) fn only_runs_these(command: &str, others: &[&str]) -> bool {
     let mut found = false;
     let is_light = command
         .split([';', '|', '&', '\n', '(', ')', '`', '{', '}'])
@@ -29,7 +34,8 @@ pub(super) fn only_reads(command: &str) -> bool {
                 return true;
             }
             found = true;
-            LIGHT.contains(&program) && !words.any(|word| STARTS_OTHERS.contains(&word))
+            (LIGHT.contains(&program) || others.contains(&program))
+                && !words.any(|word| STARTS_OTHERS.contains(&word))
         });
     is_light && found
 }

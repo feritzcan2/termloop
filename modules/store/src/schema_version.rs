@@ -193,6 +193,8 @@ fn tool_is_new(tool: McpToolName) -> bool {
             | McpToolName::ContainerTimelineRead
             | McpToolName::ContainerWarningsRead
             | McpToolName::ContainerHelpReply
+            | McpToolName::EnvironmentCommand
+            | McpToolName::EnvironmentSubmit
     )
 }
 

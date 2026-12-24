@@ -58,9 +58,6 @@ pub fn container_assistant_headless(
     observation: Option<AgentObservationLaunch<'_>>,
     mcp: AgentMcpLaunch<'_>,
 ) -> Result<LaunchPayload, InvocationError> {
-    if agent_id != "claude" {
-        return Err(InvocationError::UnsupportedAgent(agent_id.to_owned()));
-    }
     let template = if workflow_assistant::resumes(&conversation) {
         &CONTAINER_ASSISTANT_NEXT_MESSAGE_TEMPLATE
     } else {
@@ -68,6 +65,33 @@ pub fn container_assistant_headless(
     };
     assistant::validate_template_asset(template)?;
     let delivered = template.body().trim_end().to_owned();
+    without_a_shell(
+        agent_id,
+        cwd,
+        selection,
+        conversation,
+        observation,
+        mcp,
+        &CONTAINER_ASSISTANT_MCP_TOOLS,
+        (template, &delivered, "Docker setup"),
+    )
+}
+
+/// A run whose only tools are the ones of TermLoop that are named here.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn without_a_shell(
+    agent_id: &str,
+    cwd: &str,
+    selection: &termloop_domain::AgentLaunchSelection,
+    conversation: AgentConversationLaunch<'_>,
+    observation: Option<AgentObservationLaunch<'_>>,
+    mcp: AgentMcpLaunch<'_>,
+    tools: &[&str],
+    (template, delivered, title): (&PromptTemplate, &str, &'static str),
+) -> Result<LaunchPayload, InvocationError> {
+    if agent_id != "claude" {
+        return Err(InvocationError::UnsupportedAgent(agent_id.to_owned()));
+    }
     let mut resolved = playbook_evaluation::resolve_headless_manifest_with(
         termloop_launch::ClaudePrintPolicy {
             tools: &CLAUDE_TOOLS,
@@ -82,17 +106,17 @@ pub fn container_assistant_headless(
         observation,
         mcp,
         false,
-        &CONTAINER_ASSISTANT_MCP_TOOLS,
+        tools,
         None,
         &[],
     )?;
     resolved.positional_message(
-        &delivered,
+        delivered,
         format!("resources/prompts/{}.md", template.id),
-        "Docker setup",
+        title,
     )?;
     resolved.add_binding("assistantTemplateRef", template.id);
     resolved.add_binding("assistantTemplateVersion", template.version.to_string());
-    resolved.set_provenance_content(&delivered);
+    resolved.set_provenance_content(delivered);
     Ok(resolved.into_payload())
 }

@@ -80,6 +80,7 @@ pub use runtime::outside_action::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
+pub use runtime::playbook_evaluation::environment_setup::agent::Workbench;
 pub use runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 pub use runtime::playbook_evaluation::environment_setup::set_up::{
     EnvironmentSetupEnd, EnvironmentSetupPlan,
@@ -157,6 +158,7 @@ pub use task_worktree::{
     TaskWorktreeProvisioningProgress, TaskWorktreeProvisioningStep, managed_task_checkout_names,
 };
 pub use termloop_domain::ChangeHistoryFailure;
+pub use termloop_domain::EnvironmentSetupStep;
 pub use termloop_domain::McpToolName;
 pub use termloop_domain::PlaybookStewardRequestKind;
 pub use termloop_domain::ProjectTaskAutomationConfiguration;

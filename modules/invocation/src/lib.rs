@@ -9,6 +9,7 @@ mod developer_message;
 mod jira_task;
 pub use developer_message::{CommitAuthorFacts, MessageRecipient};
 mod container_assistant;
+mod environment_setup_agent;
 mod outside_action;
 mod outside_evidence;
 mod personal_agent;
@@ -27,6 +28,10 @@ pub use ci_results::{
 pub use container_assistant::{
     CONTAINER_ASSISTANT_INSTRUCTIONS_VERSION, CONTAINER_ASSISTANT_MCP_TOOLS,
     container_assistant_headless,
+};
+pub use environment_setup_agent::{
+    ENVIRONMENT_SETUP_MCP_TOOLS, EnvironmentSetupAttempt, EnvironmentSetupContext,
+    environment_setup_headless,
 };
 pub use outside_action::{
     LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, REPOSITORY_ACTION_TOOLS,
@@ -383,6 +388,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
         workflow_assistant::WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         container_assistant::CONTAINER_ASSISTANT_TEMPLATE,
+        environment_setup_agent::ENVIRONMENT_SETUP_TEMPLATE,
         container_assistant::CONTAINER_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,

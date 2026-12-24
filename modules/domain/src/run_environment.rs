@@ -273,6 +273,11 @@ impl ProjectRunEnvironment {
         without_limits(self) == without_limits(other)
     }
 
+    /// Whether nothing but the rules for changes and the limits differs.
+    pub fn is_same_place(&self, other: &Self) -> bool {
+        self.runs_like(other) && self.for_warm_up().runs_like(&other.for_warm_up())
+    }
+
     /// Whether a run that began in `begun` may go on now that the Project has
     /// this one. The server renews its own environments in the background,
     /// which ends no run; what a person changed does.
@@ -453,7 +458,7 @@ pub fn valid_allowed_host(value: &str) -> bool {
             .is_some_and(|last| last.bytes().any(|byte| byte.is_ascii_lowercase()))
 }
 
-fn commands_problem(name: &str, commands: &[String]) -> Option<String> {
+pub(crate) fn commands_problem(name: &str, commands: &[String]) -> Option<String> {
     if commands.len() > RUN_SETUP_COMMANDS_MAX {
         return Some(format!("{name}: at most {RUN_SETUP_COMMANDS_MAX} commands"));
     }

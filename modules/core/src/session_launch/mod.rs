@@ -4,6 +4,7 @@ mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
 pub(crate) mod agent_work;
+mod environment_setup;
 mod outside_action;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
@@ -171,6 +172,7 @@ pub struct AgentLaunchPlan {
     playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
     agent_work_context: Option<termloop_invocation::AgentWorkContext>,
+    environment_setup_context: Option<termloop_invocation::EnvironmentSetupContext>,
     pub(crate) outside_action_context: Option<termloop_invocation::OutsideActionContext>,
     product_owner: Option<ProductOwnerLaunch>,
 }
@@ -292,6 +294,11 @@ pub enum AgentMcpRole {
     ContainerAssistant {
         turn_id: String,
     },
+    /// Works out how a Project is built. It can run commands in its own
+    /// container and submit what it found, which the server repeats.
+    EnvironmentSetup {
+        run_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -334,6 +341,7 @@ impl AgentMcpRole {
             Self::ContainerAssistant { .. } => {
                 termloop_invocation::AgentMcpProfile::ContainerAssistant
             }
+            Self::EnvironmentSetup { .. } => termloop_invocation::AgentMcpProfile::EnvironmentSetup,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -352,7 +360,8 @@ impl AgentMcpRole {
             | Self::WorkflowAssistant { .. }
             | Self::ProductOwner { .. }
             | Self::OutsideAction { .. }
-            | Self::ContainerAssistant { .. } => AgentResumeLane::Ordinary,
+            | Self::ContainerAssistant { .. }
+            | Self::EnvironmentSetup { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -792,6 +801,7 @@ impl CoreRuntime {
             playbook_evaluator_context: None,
             playbook_fixer_context: None,
             agent_work_context: None,
+            environment_setup_context: None,
             outside_action_context: None,
             product_owner: None,
         })
@@ -1936,6 +1946,7 @@ impl CoreRuntime {
         self.revalidate_workflow_assistant_launch(plan)?;
         self.revalidate_product_owner_launch(plan)?;
         self.revalidate_outside_action_launch(plan)?;
+        self.revalidate_environment_setup_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2095,6 +2106,13 @@ impl CoreRuntime {
             AgentMcpRole::WorkflowAssistant { .. } | AgentMcpRole::ContainerAssistant { .. }
         ) {
             workflow_assistant::workflow_assistant_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::EnvironmentSetup { .. }) {
+            environment_setup::environment_setup_launch(
                 plan,
                 conversation,
                 observation,

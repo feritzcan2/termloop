@@ -45,3 +45,27 @@ impl Store {
         self.commit_or_restore(previous).map(|_| ())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::EnvironmentAutomation;
+
+    #[test]
+    fn one_from_before_an_agent_could_help_is_read_and_written_as_it_was() {
+        let before = serde_json::json!({
+            "projectId": "project-1",
+            "fingerprint": "a".repeat(64),
+            "settled": true,
+        });
+        let read: EnvironmentAutomation = serde_json::from_value(before).unwrap();
+        assert!(read.is_valid() && !read.taken_over && read.agent_setup.is_none());
+        let written = serde_json::to_value(&read).unwrap();
+        assert!(written.get("takenOver").is_none() && written.get("agentSetup").is_none());
+        let taken = EnvironmentAutomation {
+            taken_over: true,
+            ..read
+        };
+        let again = serde_json::from_value(serde_json::to_value(&taken).unwrap());
+        assert_eq!(again.ok(), Some(taken));
+    }
+}

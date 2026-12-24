@@ -1,0 +1,477 @@
+//! The setup agent's part: a container it may do anything in, and a way to
+//! hand over what it found out. Its word counts for nothing: the server
+//! repeats a submission in a clean container, and only that decides.
+//!
+//! The setup's worker holds one end of the workbench and waits; the calls of
+//! the agent's tools hold the other.
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use termloop_domain::{
+    AgentEnvironmentSetup, AgentLaunchSelection, EnvironmentAskKind, EnvironmentVariable,
+    ProjectRunEnvironment, RunEnvironmentSource, may_not_be_public, valid_environment_text,
+};
+use termloop_platform::Cancellation;
+
+use super::registry::{RefusedRegistry, valid_host};
+use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
+use crate::runtime::playbook_evaluation::run_container::memory_gate::light::only_runs_these;
+use crate::runtime::playbook_evaluation::run_container::{
+    CommandUser, RunCommandOutput, RunCommandRefusal, RunContainer,
+};
+use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
+use crate::{CoreError, CoreRuntime};
+
+/// How long a setup by an agent may take, its submissions included.
+pub(crate) const AGENT_TIME: Duration = Duration::from_secs(100 * 60);
+const SUBMISSIONS_MAX: u32 = 6;
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+/// Commands that say nothing about a project, beside those that only read.
+const PROVES_NOTHING: &[&str] = &[":", "exit", "export", "mkdir", "set", "sleep", "touch"];
+
+/// What the agent did next.
+pub(super) enum Next {
+    Submitted(AgentEnvironmentSetup),
+    Needs(RefusedRegistry),
+    Gone,
+    Over,
+}
+
+/// What the server says to a submission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Judged {
+    Accepted,
+    Refused {
+        reason: String,
+        output: Option<String>,
+    },
+}
+
+#[derive(Default)]
+struct Bench {
+    builder: Option<Arc<RunContainer>>,
+    submitted: Option<AgentEnvironmentSetup>,
+    /// One is looked at until it is judged.
+    is_judging: bool,
+    judged: Option<Judged>,
+    submissions: u32,
+    needs: Option<RefusedRegistry>,
+    agent_is_gone: bool,
+    is_over: bool,
+}
+
+#[derive(Default)]
+pub struct Workbench {
+    bench: Mutex<Bench>,
+    changed: Condvar,
+}
+
+impl Workbench {
+    fn lock(&self) -> MutexGuard<'_, Bench> {
+        self.bench.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn opens(&self, builder: Arc<RunContainer>) {
+        self.lock().builder = Some(builder);
+    }
+
+    /// Waits until the agent hands something over, is gone, or may not go on.
+    pub(super) fn next(&self, cancelled: &Cancellation, ends_at: Instant) -> Next {
+        let mut bench = self.lock();
+        loop {
+            if cancelled.is_cancelled() || Instant::now() >= ends_at {
+                return Next::Over;
+            }
+            if let Some(submitted) = bench.submitted.take() {
+                return Next::Submitted(submitted);
+            }
+            if let Some(needs) = bench.needs.take() {
+                return Next::Needs(needs);
+            }
+            if bench.agent_is_gone {
+                return Next::Gone;
+            }
+            bench = self
+                .changed
+                .wait_timeout(bench, LOOK_EVERY)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Answers the submission. Whether there may be another one.
+    pub(super) fn judges(&self, judged: Judged) -> bool {
+        let mut bench = self.lock();
+        bench.is_judging = false;
+        bench.judged = Some(judged);
+        self.changed.notify_all();
+        bench.submissions < SUBMISSIONS_MAX
+    }
+
+    /// Nothing more is taken, and nobody waits any longer.
+    pub(super) fn ends(&self) {
+        let mut bench = self.lock();
+        bench.is_over = true;
+        bench.builder = None;
+        self.changed.notify_all();
+    }
+
+    fn agent_left(&self) {
+        self.lock().agent_is_gone = true;
+        self.changed.notify_all();
+    }
+
+    /// Blocking, for as long as the command takes.
+    pub fn run_command(
+        &self,
+        command: &str,
+        timeout_seconds: Option<u32>,
+    ) -> Result<RunCommandOutput, RunCommandRefusal> {
+        let builder = self
+            .lock()
+            .builder
+            .clone()
+            .ok_or(RunCommandRefusal::ContainerGone)?;
+        // Its own user is root there.
+        builder.run_command(command, timeout_seconds, CommandUser::Own)
+    }
+
+    /// Takes what the agent hands over. Blocking, until the server repeated
+    /// it. What can be seen to be wrong at once costs no submission.
+    pub fn submit(&self, submission: Value) -> Value {
+        let submission = match Submission::read(submission) {
+            Ok(submission) => submission,
+            Err(reason) => return self.answer("refused", Some(reason), None),
+        };
+        let mut bench = self.lock();
+        let refusal = if bench.is_over || bench.needs.is_some() {
+            Some("The setup is over. Stop.")
+        } else if bench.is_judging {
+            Some("Another submission is being tried. Wait for its answer.")
+        } else if bench.submissions >= SUBMISSIONS_MAX {
+            Some("No submission is left. Stop.")
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            drop(bench);
+            return self.answer("refused", Some(refusal.into()), None);
+        }
+        match submission {
+            Submission::Needs(needs) => {
+                bench.needs = Some(needs);
+                self.changed.notify_all();
+                drop(bench);
+                return self.answer("noted", None, None);
+            }
+            Submission::Setup(setup) => {
+                bench.submissions += 1;
+                bench.is_judging = true;
+                bench.judged = None;
+                bench.submitted = Some(setup);
+                self.changed.notify_all();
+            }
+        }
+        let judged = loop {
+            if let Some(judged) = bench.judged.take() {
+                break Some(judged);
+            }
+            if bench.is_over {
+                break None;
+            }
+            bench = self
+                .changed
+                .wait(bench)
+                .unwrap_or_else(PoisonError::into_inner);
+        };
+        drop(bench);
+        match judged {
+            Some(Judged::Accepted) => self.answer("accepted", None, None),
+            Some(Judged::Refused { reason, output }) => {
+                self.answer("refused", Some(reason), output)
+            }
+            None => self.answer("refused", Some("The setup is over. Stop.".into()), None),
+        }
+    }
+
+    fn answer(&self, status: &str, reason: Option<String>, output: Option<String>) -> Value {
+        let left = SUBMISSIONS_MAX.saturating_sub(self.lock().submissions);
+        let mut answer = json!({ "status": status, "submissionsLeft": left });
+        if let Some(reason) = reason {
+            answer["reason"] = reason.into();
+        }
+        if let Some(output) = output {
+            answer["output"] = output.into();
+        }
+        answer
+    }
+}
+
+enum Submission {
+    Setup(AgentEnvironmentSetup),
+    Needs(RefusedRegistry),
+}
+
+impl Submission {
+    /// Or why it is none. The shape was checked against the contract.
+    fn read(value: Value) -> Result<Self, String> {
+        let texts = |name: &str| -> Vec<String> {
+            value[name]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|text| text.as_str().map(str::to_owned))
+                .collect()
+        };
+        let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_owned();
+        if let Some(needs) = value.get("needs") {
+            let host = text(&needs["host"]).to_ascii_lowercase();
+            let why = text(&needs["why"]);
+            if !valid_host(&host) {
+                return Err("needs: host is the name of a server, without a path".into());
+            }
+            if !valid_environment_text(&why, termloop_domain::ENVIRONMENT_ASK_TEXT_MAX_BYTES)
+                || may_not_be_public(&why)
+            {
+                return Err("needs: why is one plain sentence".into());
+            }
+            return Ok(Self::Needs(RefusedRegistry {
+                host,
+                kind: if needs["kind"] == "privateRegistry" {
+                    EnvironmentAskKind::PrivateRegistry
+                } else {
+                    EnvironmentAskKind::Credential
+                },
+                why: Some(why),
+            }));
+        }
+        let setup = AgentEnvironmentSetup {
+            script: value["script"].as_str().unwrap_or_default().to_owned(),
+            environment: value["environment"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|variable| EnvironmentVariable {
+                    name: text(&variable["name"]),
+                    value: variable["value"].as_str().unwrap_or_default().to_owned(),
+                })
+                .collect(),
+            paths: texts("paths"),
+            fetch_commands: texts("fetchCommands"),
+            setup_commands: texts("setupCommands"),
+            check_command: text(&value["checkCommand"]),
+        };
+        match setup.problem().or_else(|| unusable(&setup)) {
+            Some(problem) => Err(problem),
+            None => Ok(Self::Setup(setup)),
+        }
+    }
+}
+
+/// Beyond its form: what would prove nothing, or must not be kept.
+fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
+    let check = &setup.check_command;
+    if check
+        .replace("&&", "")
+        .replace("2>&1", "")
+        .contains(['|', ';', '&'])
+    {
+        return Some(
+            "checkCommand: join steps with && only; |, ;, ||, and & hide a failure".into(),
+        );
+    }
+    let is_empty = only_runs_these(check, PROVES_NOTHING)
+        || check.split("&&").all(|part| {
+            only_runs_these(part, PROVES_NOTHING)
+                || part
+                    .split_whitespace()
+                    .any(|word| ["--version", "--help", "-version"].contains(&word))
+        });
+    if is_empty {
+        return Some(
+            "checkCommand: it has to build or test the project, not only print or read".into(),
+        );
+    }
+    let all = [&setup.script, check]
+        .into_iter()
+        .chain(&setup.fetch_commands)
+        .chain(&setup.setup_commands)
+        .chain(setup.environment.iter().map(|variable| &variable.value));
+    for text in all {
+        if may_not_be_public(text) {
+            return Some(
+                "It seems to hold a password, a token, or an e-mail address. Leave that out."
+                    .into(),
+            );
+        }
+    }
+    None
+}
+
+/// The image and the environment of a submission, on top of the usual tools.
+pub(super) fn plan_of(setup: &AgentEnvironmentSetup, usual: &ImagePlan) -> ImagePlan {
+    let mut plan = usual.clone();
+    plan.environment.extend(
+        setup
+            .environment
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.value.clone())),
+    );
+    plan.paths = setup.paths.clone();
+    plan.script = (!setup.script.trim().is_empty()).then(|| setup.script.clone());
+    plan
+}
+
+pub(super) fn environment_of(
+    setup: &AgentEnvironmentSetup,
+    image: String,
+    usual: &ProjectRunEnvironment,
+) -> ProjectRunEnvironment {
+    ProjectRunEnvironment {
+        image,
+        setup_commands: setup.setup_commands.clone(),
+        cache_copy: Some(!setup.fetch_commands.is_empty()),
+        warm_up_commands: Some(setup.fetch_commands.clone()),
+        source: Some(RunEnvironmentSource::Agent),
+        ..usual.clone()
+    }
+}
+
+/// The agent of the setup under way.
+pub(super) struct SetupAgent {
+    pub(super) bench: Arc<Workbench>,
+    /// Its Session, once it is planned.
+    session: Option<(String, u64)>,
+}
+
+impl SetupAgent {
+    pub(super) fn new(bench: Arc<Workbench>) -> Self {
+        Self {
+            bench,
+            session: None,
+        }
+    }
+}
+
+impl CoreRuntime {
+    /// The agent that works environments out: the one that also knows the
+    /// container engine, for it has no shell on the server.
+    pub(super) fn environment_setup_agent(&self) -> Option<AgentLaunchSelection> {
+        self.container_assistant_agent()
+            .map(|(_, selection)| selection)
+    }
+
+    fn setup_agent_of(&self, run_id: &str) -> Option<&SetupAgent> {
+        self.playbook_evaluation
+            .workspaces
+            .set_up
+            .as_ref()
+            .filter(|running| running.run_id() == run_id)?
+            .agent
+            .as_ref()
+    }
+
+    /// Plans the agent of the setup `run_id`, once: when its container is
+    /// there. `None` when it has one or needs none.
+    pub fn plan_environment_setup_agent(
+        &mut self,
+        run_id: &str,
+    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
+        if self
+            .setup_agent_of(run_id)
+            .is_none_or(|agent| agent.session.is_some())
+        {
+            return Ok(None);
+        }
+        let project_id = self
+            .playbook_evaluation
+            .workspaces
+            .set_up
+            .as_ref()
+            .map(|running| running.project_id().to_owned())
+            .ok_or(CoreError::NotFound)?;
+        let attempts = self.failed_setup_attempts(&project_id);
+        let selection = self
+            .environment_setup_agent()
+            .ok_or(CoreError::AgentUnsupported)?;
+        let plan = self
+            .plan_environment_setup(run_id, &project_id, selection.clone(), attempts)?
+            .ok_or(CoreError::AgentUnsupported)?;
+        let session = plan.session_identity();
+        if let Some(agent) = self
+            .playbook_evaluation
+            .workspaces
+            .set_up
+            .as_mut()
+            .and_then(|running| running.agent.as_mut())
+        {
+            agent.session = Some(session);
+        }
+        self.note_environment_setup_agent(&project_id, run_id, &selection);
+        Ok(Some(plan))
+    }
+
+    /// Its agent did not start.
+    pub fn environment_setup_agent_failed(&self, run_id: &str) {
+        if let Some(agent) = self.setup_agent_of(run_id) {
+            agent.bench.agent_left();
+        }
+    }
+
+    pub(crate) fn environment_setup_may_start(
+        &self,
+        run_id: &str,
+        session_id: &str,
+        runtime_epoch: u64,
+    ) -> bool {
+        self.setup_agent_of(run_id)
+            .and_then(|agent| agent.session.as_ref())
+            .is_some_and(|(id, epoch)| id == session_id && *epoch == runtime_epoch)
+    }
+
+    pub(crate) fn sets_up_with_session(&self, session_id: &str) -> bool {
+        self.playbook_evaluation
+            .workspaces
+            .set_up
+            .as_ref()
+            .and_then(|running| running.agent.as_ref()?.session.as_ref())
+            .is_some_and(|(id, _)| id == session_id)
+    }
+
+    pub(crate) fn note_environment_setup_exit(&self, session_id: &str, runtime_epoch: u64) {
+        let agent = self
+            .playbook_evaluation
+            .workspaces
+            .set_up
+            .as_ref()
+            .and_then(|running| running.agent.as_ref());
+        if let Some(agent) = agent
+            && agent
+                .session
+                .as_ref()
+                .is_some_and(|(id, epoch)| id == session_id && *epoch == runtime_epoch)
+        {
+            agent.bench.agent_left();
+        }
+    }
+
+    /// The workbench of the caller's own setup. The token decides which.
+    pub fn environment_workbench_of(&self, token: &str) -> Result<Arc<Workbench>, CoreError> {
+        let principal = self.mcp_authorizer.authenticate(token)?;
+        let AgentMcpRole::EnvironmentSetup { run_id } = principal.role() else {
+            return Err(CoreError::CapabilityDenied);
+        };
+        if !self.environment_setup_may_start(
+            run_id,
+            principal.session_id(),
+            principal.runtime_epoch(),
+        ) {
+            return Err(CoreError::CapabilityDenied);
+        }
+        self.setup_agent_of(run_id)
+            .map(|agent| agent.bench.clone())
+            .ok_or(CoreError::CapabilityDenied)
+    }
+}

@@ -21,6 +21,7 @@ pub enum McpToolRole {
     ProductOwner,
     OutsideAction,
     ContainerAssistant,
+    EnvironmentSetup,
 }
 
 impl McpToolRole {
@@ -38,6 +39,7 @@ impl McpToolRole {
             Self::ProductOwner => "productOwner",
             Self::OutsideAction => "outsideAction",
             Self::ContainerAssistant => "containerAssistant",
+            Self::EnvironmentSetup => "environmentSetup",
         }
     }
 }

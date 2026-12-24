@@ -159,6 +159,7 @@ fn role_summary(roles: &[protocol::McpToolRole]) -> String {
             protocol::McpToolRole::Improver => "Improve Agents",
             protocol::McpToolRole::AgentCreator => "Agent Creator",
             protocol::McpToolRole::ContainerAssistant => "Docker setup",
+            protocol::McpToolRole::EnvironmentSetup => "Environment setup",
         })
         .collect();
     match labels.len() {

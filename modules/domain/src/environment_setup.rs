@@ -53,6 +53,8 @@ pub enum EnvironmentSetupState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EnvironmentSetupStep {
+    /// An agent works out how the Project is built.
+    Agent,
     Image,
     Cache,
     Trial,
@@ -86,6 +88,8 @@ pub enum EnvironmentSetupFailure {
     AgentUnavailable,
     /// The agent ended without anything that worked.
     AgentGaveUp,
+    /// A registry wants a password, or is on an address no container reaches.
+    RegistryRefused,
     /// The server stopped in the middle of it too often.
     Interrupted,
 }

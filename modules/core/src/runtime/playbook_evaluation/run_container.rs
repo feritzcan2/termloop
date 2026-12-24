@@ -57,6 +57,8 @@ pub const RUN_SETUP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
 pub const RUN_COMMAND_MAX_BYTES: usize = 8 * 1_024;
 /// Commands one run may ask for. Setup commands do not count.
 pub const RUN_COMMANDS_MAX: u32 = 60;
+/// The same for an agent that works a setup out.
+pub(crate) const BUILDER_COMMANDS_MAX: u32 = 300;
 /// Kept free at the end of a run, so the agent can still report.
 pub const RUN_REPORT_RESERVE: Duration = Duration::from_secs(60);
 pub const RUN_PIDS_MAX: u32 = 1_024;
@@ -476,6 +478,11 @@ impl ContainerRuntime {
             parts,
             environment: request.environment.clone(),
             reads_cache: request.cache.is_for_reading(),
+            commands_max: if request.makes_image {
+                BUILDER_COMMANDS_MAX
+            } else {
+                RUN_COMMANDS_MAX
+            },
             ends_at_epoch_ms: termloop_platform::current_epoch_ms()
                 .saturating_add(total.as_millis() as u64),
             ends_at: Instant::now() + total,
@@ -680,6 +687,9 @@ struct RunState {
     closed: bool,
     /// Why it is closed, when it was for its disk use.
     over_disk_budget: bool,
+    /// The engine holds it still while it becomes an image, so nothing in it
+    /// answers. No command runs there any more.
+    becomes_an_image: bool,
     /// Its changes were read for a submission, which may still push them.
     changes_read: bool,
     commands: u32,
@@ -717,6 +727,7 @@ pub struct RunContainer {
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
     reads_cache: bool,
+    commands_max: u32,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
     state: Mutex<RunState>,
@@ -869,7 +880,7 @@ impl RunContainer {
             if state.busy {
                 return Err(RunCommandRefusal::Busy);
             }
-            if state.commands >= RUN_COMMANDS_MAX {
+            if state.commands >= self.commands_max {
                 return Err(RunCommandRefusal::CommandLimit);
             }
             let left = self.time_left(&state);
@@ -897,7 +908,7 @@ impl RunContainer {
             timed_out: exit_code.is_none(),
             output,
             output_bytes_left_out,
-            commands_left: RUN_COMMANDS_MAX.saturating_sub(state.commands),
+            commands_left: self.commands_max.saturating_sub(state.commands),
             seconds_left: self.time_left(&state).as_secs(),
         })
     }

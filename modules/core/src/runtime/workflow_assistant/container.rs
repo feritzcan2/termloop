@@ -214,7 +214,7 @@ impl CoreRuntime {
 
     /// The built-in agents' own choice of model, as long as it runs on the
     /// provider that needs no shell.
-    pub(super) fn container_assistant_agent(&self) -> Option<(String, AgentLaunchSelection)> {
+    pub(crate) fn container_assistant_agent(&self) -> Option<(String, AgentLaunchSelection)> {
         self.container_assistant_project()?;
         [TEAM_AGENT_PRODUCT_OWNER_ID, TEAM_AGENT_PR_REVIEWER_ID]
             .into_iter()

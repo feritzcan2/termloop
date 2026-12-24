@@ -10,11 +10,14 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    EnvironmentAttempt, EnvironmentAutomation, EnvironmentSetupFailure as Failure,
-    EnvironmentSetupStep, ProjectRunEnvironment, RunEnvironmentSource as Source,
+    AgentEnvironmentSetup, ENVIRONMENT_ASKS_MAX, EnvironmentAsk, EnvironmentAskKind,
+    EnvironmentAskState, EnvironmentAttempt, EnvironmentAutomation,
+    EnvironmentSetupFailure as Failure, EnvironmentSetupStep, ProjectRunEnvironment,
+    RunEnvironmentSource as Source,
 };
 
 use super::recipe::{Missing, MissingReason};
+use super::registry::RefusedRegistry;
 use super::set_up::{Ended, EnvironmentSetupPlan, Tries};
 use super::{DetectedEnvironment, EnvironmentDetection, Survey};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
@@ -147,11 +150,16 @@ fn unrecognised(missing: &[Missing]) -> Option<String> {
 
 /// Begins anew with what the look found.
 fn begin_anew(automation: &mut EnvironmentAutomation, survey: &Survey, missing: &[Missing]) {
+    let is_same = automation.fingerprint.as_ref() == Some(&survey.fingerprint);
     automation.fingerprint = Some(survey.fingerprint.clone());
     automation.settled = false;
     automation.begun = 0;
     automation.attempts.clear();
-    automation.next = Some(if survey.has_nothing_to_build {
+    automation.asks.clear();
+    automation.next = Some(if is_same && automation.agent_setup.is_some() {
+        // The recipe did not do for the same repository.
+        Source::Agent
+    } else if survey.has_nothing_to_build {
         Source::NothingToBuild
     } else if survey.is_complete {
         Source::Recipe
@@ -172,6 +180,10 @@ fn goes_past(
     failed: EnvironmentAttempt,
 ) {
     let next = match failed.source {
+        // An agent has no password either.
+        Source::Recipe if failed.failure == Failure::RegistryRefused => {
+            (!has_environment).then_some(Source::General)
+        }
         Source::Recipe => Some(Source::Agent),
         Source::Agent if !has_environment => Some(Source::General),
         _ => None,
@@ -184,6 +196,35 @@ fn goes_past(
     automation.begun = 0;
 }
 
+/// The question a refused registry comes down to. It stays until the setup
+/// begins anew.
+fn with_registry(asks: &[EnvironmentAsk], registry: &RefusedRegistry) -> Vec<EnvironmentAsk> {
+    let mut asks = asks
+        .iter()
+        .filter(|ask| ask.value != registry.host)
+        .cloned()
+        .collect::<Vec<_>>();
+    if asks.len() >= ENVIRONMENT_ASKS_MAX {
+        asks.remove(0);
+    }
+    let why = registry.why.clone().unwrap_or_else(|| {
+        match registry.kind {
+            EnvironmentAskKind::Credential => "It refused to hand packages out.",
+            EnvironmentAskKind::PrivateRegistry => "No container reaches its address.",
+        }
+        .into()
+    });
+    asks.push(EnvironmentAsk {
+        id: termloop_platform::generate_uuid_v4(),
+        kind: registry.kind,
+        value: registry.host.clone(),
+        why,
+        state: EnvironmentAskState::Open,
+        asked_at_epoch_ms: termloop_platform::current_epoch_ms(),
+    });
+    asks
+}
+
 /// The reason in words that follow "because".
 fn reason_of(attempt: &EnvironmentAttempt) -> String {
     let said = match attempt.failure {
@@ -192,6 +233,12 @@ fn reason_of(attempt: &EnvironmentAttempt) -> String {
                 Some(detail) => format!("the server has no recipe for {detail}"),
                 None => "the server recognised no build files in the repository".into(),
             };
+        }
+        Failure::RegistryRefused => {
+            let host = attempt.detail.as_deref().unwrap_or_default();
+            return format!(
+                "the registry {host} wants a password or is on an address the server's containers do not reach"
+            );
         }
         Failure::ImageFailed => "the tools could not be installed",
         Failure::CacheFailed => "the dependencies could not be downloaded",
@@ -226,13 +273,16 @@ impl CoreRuntime {
     /// Whether the server prepares and renews this Project's environment. One
     /// a person wrote or turned off is that person's.
     fn prepares_environment_of(&self, project_id: &str) -> bool {
-        self.saved_run_environment(project_id).is_none_or(|saved| {
-            if saved.enabled {
-                saved.source.is_some()
-            } else {
-                saved.source.is_none() && saved.image.is_empty()
-            }
-        })
+        self.store
+            .environment_automation(project_id)
+            .is_some_and(|automation| automation.taken_over)
+            || self.saved_run_environment(project_id).is_none_or(|saved| {
+                if saved.enabled {
+                    saved.source.is_some()
+                } else {
+                    saved.source.is_none() && saved.image.is_empty()
+                }
+            })
     }
 
     fn automation_of(&self, project_id: &str) -> EnvironmentAutomation {
@@ -246,6 +296,19 @@ impl CoreRuntime {
         self.store
             .keep_environment_automation(&self.write_authority, automation)
             .map_err(store_error)
+    }
+
+    /// A person changed it, whoever had it before.
+    pub(crate) fn leave_environment_to_people(
+        &mut self,
+        project_id: &str,
+    ) -> Result<(), CoreError> {
+        let mut automation = self.automation_of(project_id);
+        if !automation.taken_over {
+            return Ok(());
+        }
+        automation.taken_over = false;
+        self.keep_automation(automation)
     }
 
     fn look_later(&mut self, project_id: &str, after_ms: u64, waits_for: Option<Wait>) {
@@ -318,8 +381,21 @@ impl CoreRuntime {
             && automation
                 .tried_at_epoch_ms
                 .is_none_or(|at| now.saturating_sub(at) >= TRY_AGAIN_AFTER_MS);
+        let has_agent = self.environment_setup_agent().is_some();
+        let gets_an_agent = has_agent
+            && !automation.settled
+            && automation.next.is_none()
+            && automation
+                .attempts
+                .iter()
+                .any(|attempt| attempt.failure == Failure::AgentUnavailable);
         if is_new || is_older_failure || (is_gone && automation.settled) || survey.lost_image {
             begin_anew(&mut automation, &survey, &detected.missing);
+        } else if gets_an_agent {
+            automation
+                .attempts
+                .retain(|attempt| attempt.failure != Failure::AgentUnavailable);
+            automation.next = Some(Source::Agent);
         } else if automation.settled {
             return self.refresh_dependencies(project_id, automation, &survey);
         }
@@ -344,6 +420,12 @@ impl CoreRuntime {
             }
             let proposal = match source {
                 Source::Recipe => detected.proposal.take(),
+                Source::Agent if has_agent || automation.agent_setup.is_some() => {
+                    survey.general.take().map(|mut proposal| {
+                        proposal.environment.source = Some(source);
+                        proposal
+                    })
+                }
                 Source::Agent => {
                     goes_past(
                         &mut automation,
@@ -374,6 +456,10 @@ impl CoreRuntime {
             let tries = Tries {
                 source,
                 dependencies: survey.dependencies.clone(),
+                known: automation
+                    .agent_setup
+                    .clone()
+                    .filter(|_| source == Source::Agent),
             };
             // Before it begins: a server that stops in it knows that it did.
             let mut begun = automation.clone();
@@ -426,31 +512,53 @@ impl CoreRuntime {
         project_id: &str,
         step: EnvironmentSetupStep,
         tries: &Tries,
-        ended: Option<&Ended>,
+        ended: Result<Option<AgentEnvironmentSetup>, &Ended>,
     ) -> Result<(), CoreError> {
         let mut automation = self.automation_of(project_id);
         let has_environment = self
             .saved_run_environment(project_id)
             .is_some_and(|saved| saved.enabled);
-        automation.begun = 0;
+        let begun = std::mem::take(&mut automation.begun);
         match ended {
-            None => {
+            Ok(agent_setup) => {
+                // Its own source says so from here on.
+                automation.taken_over = false;
+                if agent_setup.is_some() {
+                    automation.agent_setup = agent_setup;
+                }
                 automation.settled = tries.source != Source::General;
                 automation.dependencies = Some(tries.dependencies.clone());
                 automation.next = None;
                 self.look_later(project_id, LOOK_EVERY_MS, None);
             }
             // An admin does not want this one; agents still get a place.
-            Some(Ended::Cancelled) => {
+            Err(Ended::Cancelled) => {
                 automation.next =
                     (tries.source.is_tried() && !has_environment).then_some(Source::General);
                 self.look_later(project_id, 0, None);
             }
-            Some(Ended::Failed(Failure::ConfigurationChanged, _)) => {
+            Err(Ended::Failed(Failure::ConfigurationChanged, _)) => {
                 self.look_later(project_id, 0, None);
             }
-            Some(Ended::Failed(failure, output)) => match Wait::behind(*failure) {
-                Some(wait) => self.look_later(project_id, wait.lasts_ms(), Some(wait)),
+            Err(Ended::RegistryRefused(registry, output)) => {
+                automation.asks = with_registry(&automation.asks, registry);
+                let failed = EnvironmentAttempt {
+                    step: Some(step),
+                    detail: Some(registry.host.clone()),
+                    output: output.clone(),
+                    ..attempt(tries.source, Failure::RegistryRefused)
+                };
+                goes_past(&mut automation, has_environment, failed);
+                self.look_later(project_id, 0, None);
+            }
+            Err(Ended::Failed(failure, output)) => match Wait::behind(*failure) {
+                Some(wait) => {
+                    if step == EnvironmentSetupStep::Agent {
+                        // Its work is lost, so this is not without a limit.
+                        automation.begun = begun;
+                    }
+                    self.look_later(project_id, wait.lasts_ms(), Some(wait));
+                }
                 None => {
                     let failed = EnvironmentAttempt {
                         step: Some(step),
@@ -465,15 +573,22 @@ impl CoreRuntime {
         self.keep_automation(automation)
     }
 
-    /// `project.runEnvironmentRetry`: everything is tried anew.
+    /// What failed so far, for an agent.
+    pub(super) fn failed_setup_attempts(&self, project_id: &str) -> Vec<EnvironmentAttempt> {
+        self.automation_of(project_id).attempts
+    }
+
+    /// `project.runEnvironmentRetry`: everything is tried anew. With `takeOver`
+    /// also for a Project whose environment a person decided about.
     pub fn retry_environment(&mut self, params: &Value) -> Result<Value, CoreError> {
         let project_id = required_string(params, "projectId")?;
         if !self.project_exists(&project_id) {
             return Err(CoreError::NotFound);
         }
+        let is_managed = self.prepares_environment_of(&project_id);
         let refusal = if self.environment_set_up_refusal(&project_id) == Some(ALREADY_RUNNING) {
             Some(ALREADY_RUNNING)
-        } else if !self.prepares_environment_of(&project_id) {
+        } else if !is_managed && params["takeOver"] != true {
             Some(NOT_MANAGED)
         } else {
             None
@@ -486,6 +601,8 @@ impl CoreRuntime {
         automation.settled = false;
         automation.next = None;
         automation.begun = 0;
+        automation.agent_setup = None;
+        automation.taken_over |= !is_managed;
         self.keep_automation(automation)?;
         self.look_later(&project_id, 0, None);
         Ok(json!({ "accepted": true }))
@@ -518,6 +635,15 @@ impl CoreRuntime {
             .map(reason_of);
         let source = saved.and_then(|saved| saved.source);
         let (state, mut explanation) = match (saved, source) {
+            (Some(_), None) if is_managed => (
+                "manual",
+                match &because {
+                    Some(reason) if automation.next.is_none() && !is_running => format!(
+                        "The server could not prepare an environment of its own, because {reason}. The one a person set up stays in use."
+                    ),
+                    _ => "The server prepares an environment of its own. The one a person set up stays in use until then.".into(),
+                },
+            ),
             (Some(_), None) => (
                 "manual",
                 "A person set this environment up, so the server leaves it as it is.".to_owned(),
@@ -571,6 +697,9 @@ impl CoreRuntime {
             "attempts": automation.attempts,
             "canRetry": is_managed && !is_running,
         });
+        if !is_managed && !is_running {
+            status["canTakeOver"] = json!(true);
+        }
         if let Some(source) = source {
             status["level"] = json!(source);
         }

@@ -125,9 +125,10 @@ pub use workflow_assistant::{
 
 mod environment_automation;
 pub use environment_automation::{
-    ENVIRONMENT_ASK_TEXT_MAX_BYTES, ENVIRONMENT_ASKS_MAX, ENVIRONMENT_ATTEMPTS_MAX,
-    ENVIRONMENT_REASON_MAX_BYTES, EnvironmentAsk, EnvironmentAskKind, EnvironmentAskState,
-    EnvironmentAttempt, EnvironmentAutomation, valid_environment_text,
+    AgentEnvironmentSetup, ENVIRONMENT_ASK_TEXT_MAX_BYTES, ENVIRONMENT_ASKS_MAX,
+    ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES, EnvironmentAsk, EnvironmentAskKind,
+    EnvironmentAskState, EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable,
+    valid_environment_text,
 };
 mod environment_setup;
 pub use environment_setup::{
@@ -384,6 +385,8 @@ pub enum McpToolName {
     ContainerWarningsRead,
     #[serde(rename = "container_help_reply")]
     ContainerHelpReply,
+    EnvironmentCommand,
+    EnvironmentSubmit,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -463,7 +466,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 57] = [
+    pub const ALL: [Self; 59] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -483,6 +486,8 @@ impl McpToolName {
         Self::ContainerTimelineRead,
         Self::ContainerWarningsRead,
         Self::ContainerHelpReply,
+        Self::EnvironmentCommand,
+        Self::EnvironmentSubmit,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -544,6 +549,8 @@ impl McpToolName {
             Self::ContainerTimelineRead => "container_timeline_read",
             Self::ContainerWarningsRead => "container_warnings_read",
             Self::ContainerHelpReply => "container_help_reply",
+            Self::EnvironmentCommand => "environment_command",
+            Self::EnvironmentSubmit => "environment_submit",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -610,6 +617,8 @@ impl std::str::FromStr for McpToolName {
             "container_timeline_read" => Ok(Self::ContainerTimelineRead),
             "container_warnings_read" => Ok(Self::ContainerWarningsRead),
             "container_help_reply" => Ok(Self::ContainerHelpReply),
+            "environment_command" => Ok(Self::EnvironmentCommand),
+            "environment_submit" => Ok(Self::EnvironmentSubmit),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1914,6 +1923,8 @@ mod tests {
                 "container_timeline_read",
                 "container_warnings_read",
                 "container_help_reply",
+                "environment_command",
+                "environment_submit",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

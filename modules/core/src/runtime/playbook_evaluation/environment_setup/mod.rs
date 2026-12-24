@@ -30,6 +30,7 @@ use files::{Files, SourceSize};
 use recipe::{DOCKER_HUB, Download, DownloadKind, Missing, MissingReason, Note, Recipe};
 use termloop_gitio::TreeFiles;
 
+pub mod agent;
 pub(crate) mod automation;
 mod compiled;
 pub(crate) mod files;
@@ -37,6 +38,7 @@ mod java;
 mod node;
 mod python;
 mod recipe;
+mod registry;
 mod rust;
 pub mod set_up;
 mod versions;
@@ -189,7 +191,7 @@ impl EnvironmentDetection {
             && size.is_some_and(|size| size.working_files == 0);
         let fingerprint = sha256_hex(
             json!([
-                engine.image_hash(&recipe.image_plan()),
+                image_hash(engine.containers, &recipe.image_plan()),
                 recipe.warm_up,
                 recipe.set_up,
                 recipe.hosts,
@@ -275,7 +277,7 @@ impl EnvironmentDetection {
             free_mb,
         } = *engine;
         let plan = recipe.image_plan();
-        let image_hash = engine.image_hash(&plan);
+        let image_hash = image_hash(containers, &plan);
         let image = containers
             .environment_image_name(&image_hash)
             .ok_or(unavailable)?;
@@ -454,13 +456,21 @@ fn recognise(files: &Files) -> Recipe {
 
 /// Of the files a dependency cache is filled from.
 fn dependencies_of(found: &TreeFiles) -> String {
-    const LOCKFILES: [&str; 11] = [
+    const LOCKFILES: [&str; 19] = [
         "package-lock.json",
         "npm-shrinkwrap.json",
         "pnpm-lock.yaml",
         "yarn.lock",
         "Cargo.lock",
         "uv.lock",
+        "bun.lock",
+        "bun.lockb",
+        "poetry.lock",
+        "Gemfile",
+        "composer.json",
+        "mix.exs",
+        "Package.swift",
+        "pubspec.yaml",
         "requirements.txt",
         "go.mod",
         "pom.xml",
@@ -478,12 +488,10 @@ fn dependencies_of(found: &TreeFiles) -> String {
     sha256_hex(json!(locked).to_string().as_bytes())
 }
 
-impl Engine<'_> {
-    /// Of all that is in the image, also who runs there.
-    fn image_hash(&self, plan: &ImagePlan) -> String {
-        let user = self.containers.image_user();
-        sha256_hex(format!("{}LAYOUT {IMAGE_LAYOUT}\nUSER {user}\n", plan.text()).as_bytes())
-    }
+/// Of all that is in the image, also who runs there.
+fn image_hash(containers: &ContainerRuntime, plan: &ImagePlan) -> String {
+    let user = containers.image_user();
+    sha256_hex(format!("{}LAYOUT {IMAGE_LAYOUT}\nUSER {user}\n", plan.text()).as_bytes())
 }
 
 fn registry_of(image: &str) -> &str {

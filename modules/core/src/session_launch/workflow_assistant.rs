@@ -52,10 +52,25 @@ impl CoreRuntime {
         project_id: &str,
         selection: AgentLaunchSelection,
     ) -> Result<Option<AgentLaunchPlan>, CoreError> {
-        let folder = self
-            .store
-            .state_directory()
-            .join(CONTAINER_ASSISTANT_FOLDER);
+        let plan =
+            self.plan_in_an_empty_folder(CONTAINER_ASSISTANT_FOLDER, project_id, selection)?;
+        Ok(plan.map(|mut plan| {
+            plan.mcp_role = AgentMcpRole::ContainerAssistant {
+                turn_id: turn_id.to_owned(),
+            };
+            plan.fork_name = Some(CONTAINER_ASSISTANT_NAME.into());
+            plan
+        }))
+    }
+
+    /// For the provider that needs no shell, in a folder of the server's own.
+    pub(super) fn plan_in_an_empty_folder(
+        &self,
+        folder: &str,
+        project_id: &str,
+        selection: AgentLaunchSelection,
+    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
+        let folder = self.store.state_directory().join(folder);
         termloop_platform::ensure_private_directory(&folder)
             .and_then(|()| termloop_platform::canonical_existing_directory_path(&folder))
             .map_err(|error| CoreError::Terminal(error.to_string()))
@@ -67,15 +82,6 @@ impl CoreRuntime {
                     CONTAINER_ASSISTANT_PROVIDER,
                     selection,
                 )
-            })
-            .map(|plan| {
-                plan.map(|mut plan| {
-                    plan.mcp_role = AgentMcpRole::ContainerAssistant {
-                        turn_id: turn_id.to_owned(),
-                    };
-                    plan.fork_name = Some(CONTAINER_ASSISTANT_NAME.into());
-                    plan
-                })
             })
     }
 

@@ -7,6 +7,8 @@ use std::time::Duration;
 
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
+use crate::runtime::playbook_evaluation::run_output::condensed;
+
 use super::arguments::{LABEL_CACHE, LABEL_CACHE_USER, LABEL_SERVER, run_user};
 use super::{
     COPY_TIMEOUT, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES, RunContainer,
@@ -86,7 +88,11 @@ impl ContainerRuntime {
             }
         };
         let total = Duration::from_secs(request.environment.total_seconds.into());
-        let commands = container.run_configured(total, WARM_UP_OUTPUT_MAX_BYTES, true);
+        let mut commands = container.run_configured(total, RUN_OUTPUT_MAX_BYTES, true);
+        let shown_max = WARM_UP_OUTPUT_MAX_BYTES / commands.len().max(1);
+        for command in &mut commands {
+            command.output = condensed(&command.output, shown_max);
+        }
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));

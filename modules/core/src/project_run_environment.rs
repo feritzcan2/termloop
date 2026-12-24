@@ -100,15 +100,11 @@ impl CoreRuntime {
             *command = command.trim().to_owned();
         }
         // One a person changed is that person's, and never renewed over it.
-        configuration.source = self
+        let same = self
             .saved_run_environment(&configuration.project_id)
-            .filter(|saved| {
-                configuration
-                    .for_commands()
-                    .runs_like(&saved.for_commands())
-                    && configuration.for_warm_up().runs_like(&saved.for_warm_up())
-            })
-            .and_then(|saved| saved.source);
+            .filter(|saved| configuration.is_same_place(saved));
+        let is_a_persons = same.is_none();
+        configuration.source = same.and_then(|saved| saved.source);
         // What a job may use is the server's one setting, whatever is asked.
         configuration = self.with_run_limits(configuration);
         if let Some(problem) = configuration.problem() {
@@ -122,6 +118,9 @@ impl CoreRuntime {
                 expected_revision,
             )
             .map_err(store_error)?;
+        if is_a_persons {
+            self.leave_environment_to_people(&configuration.project_id)?;
+        }
         // Turned off, too: their agents then decide by reading only.
         self.retry_steps_waiting_for_run_environment(&configuration.project_id);
         self.retry_waiting_fixers(|request| request.project_id == configuration.project_id);

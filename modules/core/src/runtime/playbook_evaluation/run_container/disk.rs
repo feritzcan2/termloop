@@ -87,11 +87,17 @@ impl RunContainer {
             if self.is_closed() {
                 return Err(self.refusal());
             }
+            if lock(&self.state).becomes_an_image {
+                return Ok(());
+            }
             match self.used_kb(budget) {
                 Some(used) if used <= budget.limit_kb => return Ok(()),
                 Some(_) => return Err(self.end_over_disk_budget()),
                 None => {}
             }
+        }
+        if lock(&self.state).becomes_an_image {
+            return Ok(());
         }
         if self.is_running() {
             return Err(self.end_over_disk_budget());
