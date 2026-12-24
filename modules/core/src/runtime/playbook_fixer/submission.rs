@@ -25,7 +25,7 @@ use crate::runtime::playbook_evaluation::run_container::RunContainer;
 /// Each question to GitHub; one may take a token request before its own.
 pub(crate) const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
 /// Private folders of commits being made, below the state directory.
-const CHECKOUTS_FOLDER: &str = "teams-fixer-commits";
+pub(crate) const CHECKOUTS_FOLDER: &str = "teams-fixer-commits";
 /// The commit's subject after `fix: `.
 const SUBJECT_MAX_CHARS: usize = 100;
 const TRAILER_MAX_CHARS: usize = 100;

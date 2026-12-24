@@ -179,9 +179,9 @@ describe("on the pages", () => {
 
   it("is reached from the Project, and Escape leads back", async () => {
     await open("viewer", "#/projects/proj-catalog");
-    expect(main().querySelector('.page-tools a[href="#/projects/proj-catalog/developers"]')).not.toBeNull();
+    expect(host.querySelector('.side-nav a[href="#/projects/proj-catalog/developers"]')).not.toBeNull();
     await go("#/projects/proj-catalog/developers");
-    expect(host.querySelector('.side-nav [aria-current="page"]')!.textContent).toBe("Developers");
+    expect(host.querySelector('.side-nav [aria-current="page"] .nav-label')!.textContent).toBe("Developers");
     act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(window.location.hash).toBe("#/projects/proj-catalog");
   });

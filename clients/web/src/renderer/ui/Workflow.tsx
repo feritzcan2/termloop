@@ -191,11 +191,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
 
   const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
   return <>
-    <PageHead crumbs={[
-      { label: "Overview", href: routeHref({ view: "overview" }) },
-      { label: cleanLine(project.name, 120) || "Unnamed Project", href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
-      { label: "Workflow" },
-    ]}>
+    <PageHead crumbs={[{ label: "Workflow" }]}>
       {drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} under way{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}
     </PageHead>
     <h2 className="visually-hidden">Workflow</h2>

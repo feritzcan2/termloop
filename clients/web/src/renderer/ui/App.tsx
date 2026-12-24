@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
-import { cleanLine } from "../model/untrusted.js";
+import { homeRoute, runsRoute } from "../state/project-choice.js";
 import { isTeamRoute, routeHref, type Route, type TeamRoute } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
@@ -12,7 +12,8 @@ import { ChangeDetailView, type DecisionControls } from "./ChangeDetail.js";
 import { UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
-import { useNow, useProjection, useRoute, type ProjectionSource } from "./hooks.js";
+import { useNow, useProjection, useProjectChoice, useRoute, type ProjectionSource } from "./hooks.js";
+import { HealthView, type HealthAccess } from "./Health.js";
 import { OverviewView } from "./Overview.js";
 import { AddProjectView } from "./AddProject.js";
 import { PageHead, StatePanel, type Crumb } from "./parts.js";
@@ -39,6 +40,7 @@ import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
 export function App(props: { source: ProjectionSource; account?: AccountInfo; terminals?: TerminalViewerPort | null; githubReturn?: PendingGitHubReturn }) {
   const state = useProjection(props.source);
   const route = useRoute();
+  const projectId = useProjectChoice(route, state.snapshot);
   const now = useNow();
   const mainRef = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
@@ -53,32 +55,33 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [placeKey]);
 
-  // Escape walks back up: a followed change → all, change, requests, workflow or settings → board → overview, agent → agents, run → runs, request → requests.
+  // Escape walks back up: a followed change → all, request → requests, change, requests, workflow or settings → board → overview,
+  // agent, tools or runtimes → agents, run → runs, a server page → the chosen Project's board.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (route.view === "teamAgent") window.location.hash = routeHref({ view: "teamAgents" });
-      else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref({ view: "runs", filter: {} });
-      else if (route.view === "addProject" || route.view === "github" || route.view === "slack" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
+      if (route.view === "teamAgent" || route.view === "teamTools" || route.view === "teamRuntimes") window.location.hash = routeHref({ view: "teamAgents" });
+      else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref(runsRoute(projectId));
+      else if (route.view === "addProject" || route.view === "github" || route.view === "slack" || route.view === "health" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref(homeRoute(projectId));
       else if (route.view === "workflow" && route.taskId) window.location.hash = workflowPlace(route);
       else if (route.view === "request") window.location.hash = routeHref({ view: "requests", projectId: route.projectId });
-      else if (route.view === "requests" || route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "requests" || route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref(homeRoute(route.projectId));
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [route]);
+  }, [route, projectId]);
 
   const team = teamAccessFor(props.source, state);
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Shell state={state} route={route} account={props.account} offers={{ addProject: setupFor(props.source, state) !== null, addAgent: team.admin && props.source.workflow !== undefined, giveWork: team.admin && props.source.work !== undefined }}><div className="page">
+    <Shell state={state} route={route} projectId={projectId} account={props.account} canAddProject={setupFor(props.source, state) !== null}><div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} />
       </main>
     </div></Shell>
   </>;
@@ -96,8 +99,6 @@ function PanelPage(props: { crumbs: readonly Crumb[]; children: ReactNode }) {
 function workflowPlace({ taskId: _taskId, ...route }: Extract<Route, { view: "workflow" }>): string {
   return routeHref(route);
 }
-
-const OVERVIEW_CRUMBS: readonly Crumb[] = [{ label: "Overview" }];
 
 /** Whether this view may offer hand-given decisions: only when the source
     can send them and the server reported this connection as full scope.
@@ -136,11 +137,11 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; requests: RequestsAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; projectId: string | null; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; health: HealthAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; requests: RequestsAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
-      return <PanelPage crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }]}><StatePanel title="Only an admin can add Projects">
+      return <PanelPage crumbs={[{ label: "Add project" }]}><StatePanel title="Only an admin can add Projects">
         <p>This device can only view. Ask the server's owner for an admin pairing code.</p>
         <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
       </StatePanel></PanelPage>;
@@ -151,27 +152,28 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
   if (route.view === "slack") return <SlackView access={{ port: props.requests.slack, admin: props.requests.admin, connected: props.requests.connected }} projects={state.snapshot?.projects ?? null} />;
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
-      return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel tone="error" title="Can't reach the TermLoop server">
+      return <PanelPage crumbs={[]}><StatePanel tone="error" title="Can't reach the TermLoop server">
         <p>{state.message}</p>
         <p className="quiet">{state.retrying ? "Trying again automatically." : "Reload the page to try again."}</p>
       </StatePanel></PanelPage>;
     }
-    return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel busy title="Loading changes…" /></PanelPage>;
+    return <PanelPage crumbs={[]}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
-  if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} runs={props.runs} now={now} />;
+  if (route.view === "health") return <HealthView access={props.health} snapshot={state.snapshot} />;
+  if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} runs={props.runs} projectId={props.projectId} now={now} />;
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
   if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
-  if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} />;
+  if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} projectId={props.projectId} />;
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "health" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
   const project = snapshot.projects.find((value) => value.project.id === route.projectId);
   if (!project) {
-    return <PanelPage crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Project not found" }]}><StatePanel title="Project not found">
+    return <PanelPage crumbs={[{ label: "Project not found" }]}><StatePanel title="Project not found">
       <p>This server has no Project with that link. It may have been removed.</p>
       <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
     </StatePanel></PanelPage>;
@@ -185,10 +187,10 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
-    const boardHref = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
-    return <PanelPage crumbs={[{ label: cleanLine(project.project.name, 120) || "Unnamed Project", href: boardHref }, { label: "Change not found" }]}><StatePanel title="Change not found">
+    const boardHref = routeHref(homeRoute(route.projectId));
+    return <PanelPage crumbs={[{ label: "Changes", href: boardHref }, { label: "Change not found" }]}><StatePanel title="Change not found">
       <p>This Project has no change with that link. It may have been deleted.</p>
-      <p><a href={boardHref}>Back to the board</a></p>
+      <p><a href={boardHref}>Back to the changes</a></p>
     </StatePanel></PanelPage>;
   }
   const { port, admin, connected } = props.team;

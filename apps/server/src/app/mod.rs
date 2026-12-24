@@ -46,6 +46,7 @@ mod playbook_run_command;
 mod playbook_watch;
 mod request;
 mod runtime_health;
+mod server_health;
 mod shell_history;
 mod slack;
 mod steward_change;
@@ -119,6 +120,7 @@ struct AppState {
     mcp_tool_descriptions: termloop_core::McpToolDescriptions,
     skill_manager: termloop_platform::SkillManager,
     outside_tools: outside_action::LastReading,
+    server_health: Arc<termloop_core::ServerHealth>,
     secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore>,
     voice: termloop_core::VoiceService,
     voice_settings: voice::VoiceSettingsStore,
@@ -578,6 +580,10 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_tool_descriptions,
         skill_manager,
         outside_tools: Default::default(),
+        server_health: Arc::new(termloop_core::ServerHealth::new(
+            &state_directory,
+            termloop_platform::current_epoch_ms(),
+        )),
         secure_credentials,
         voice,
         voice_settings,
@@ -633,6 +639,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(slack::run(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
+    server_health::watch(&state);
     tokio::spawn(control::run_task_source_deadlines(state.clone()));
     tokio::spawn(control::run_verdict_publications(state.clone()));
     tokio::spawn(playbook_action::run(state.clone()));

@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:39d1fb3dc4f2f06aeb8fe19e3bcdd7e433293ea8edc7b918a4d03bb89a0636d6";
+    "sha256:49f832731f8ec34b119ca1555800fffba9f2822c94fcf861fec9dd5583b6879e";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -516,6 +516,7 @@ pub const METHODS: &[&str] = &[
     "agentWork.start",
     "agentWork.list",
     "agentWork.cancel",
+    "serverHealth.get",
     "agentRun.list",
     "agentRun.get",
     "playbookJob.list",
@@ -597,6 +598,7 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "developer.list",
     "agentRun.list",
     "agentRun.get",
+    "serverHealth.get",
     "playbookJob.list",
     "workflowAssistant.get",
     "githubApp.status",
@@ -2575,6 +2577,102 @@ pub enum AgentRunOutcome {
     Cancelled,
     #[serde(rename = "failed")]
     Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthGetParams {
+    pub span: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthGetResult {
+    #[serde(rename = "nowEpochMs")]
+    pub now_epoch_ms: u64,
+    #[serde(rename = "serverStartedAtEpochMs")]
+    pub server_started_at_epoch_ms: u64,
+    pub points: Vec<ServerHealthPointDto>,
+    #[serde(rename = "restartsAtEpochMs")]
+    pub restarts_at_epoch_ms: Vec<u64>,
+    pub measures: Vec<ServerHealthMeasureDto>,
+    #[serde(rename = "leftBehind")]
+    pub left_behind: ServerHealthLeftBehindDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthPointDto {
+    #[serde(rename = "atEpochMs")]
+    pub at_epoch_ms: u64,
+    #[serde(rename = "serverMemoryBytes", skip_serializing_if = "Option::is_none")]
+    pub server_memory_bytes: Option<u64>,
+    #[serde(rename = "agentMemoryBytes", skip_serializing_if = "Option::is_none")]
+    pub agent_memory_bytes: Option<u64>,
+    #[serde(rename = "agentProcessCount", skip_serializing_if = "Option::is_none")]
+    pub agent_process_count: Option<u64>,
+    #[serde(rename = "openFileCount", skip_serializing_if = "Option::is_none")]
+    pub open_file_count: Option<u64>,
+    #[serde(
+        rename = "stateDirectoryBytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub state_directory_bytes: Option<u64>,
+    #[serde(rename = "diskFreeBytes", skip_serializing_if = "Option::is_none")]
+    pub disk_free_bytes: Option<u64>,
+    #[serde(rename = "memoryFreeBytes", skip_serializing_if = "Option::is_none")]
+    pub memory_free_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthMeasureDto {
+    pub measure: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub value: Option<u64>,
+    #[serde(rename = "atEpochMs", skip_serializing_if = "Option::is_none")]
+    pub at_epoch_ms: Option<u64>,
+    pub trend: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<i64>,
+    #[serde(rename = "sinceEpochMs", skip_serializing_if = "Option::is_none")]
+    pub since_epoch_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthLeftBehindDto {
+    pub items: Vec<ServerHealthLeftBehindItemDto>,
+    #[serde(rename = "notChecked")]
+    pub not_checked: Vec<String>,
+    #[serde(rename = "checkedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub checked_at_epoch_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthLeftBehindItemDto {
+    pub kind: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<ServerHealthRunDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHealthRunDto {
+    pub kind: AgentRunKind,
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -14729,6 +14827,7 @@ fn validate_method(value: &Value) -> bool {
             "agentWork.start",
             "agentWork.list",
             "agentWork.cancel",
+            "serverHealth.get",
             "agentRun.list",
             "agentRun.get",
             "playbookJob.list",
@@ -18996,6 +19095,338 @@ fn validate_agent_run_outcome(value: &Value) -> bool {
             "failed",
         ]
         .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_get_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("span").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| ["day", "week"].contains(&text))
+        }) && object.keys().all(|key| ["span"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_get_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("nowEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("serverStartedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("points").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 500
+                    && items
+                        .iter()
+                        .all(|item| validate_server_health_point_dto(item))
+            })
+        }) && object.get("restartsAtEpochMs").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100
+                    && items.iter().all(|item| {
+                        item.as_number().is_some_and(|number| {
+                            (number.as_i64().is_some() || number.as_u64().is_some())
+                                && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                        })
+                    })
+            })
+        }) && object.get("measures").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 32
+                    && items
+                        .iter()
+                        .all(|item| validate_server_health_measure_dto(item))
+            })
+        }) && object
+            .get("leftBehind")
+            .is_some_and(|field| validate_server_health_left_behind_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "nowEpochMs",
+                    "serverStartedAtEpochMs",
+                    "points",
+                    "restartsAtEpochMs",
+                    "measures",
+                    "leftBehind",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_point_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("atEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("serverMemoryBytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("agentMemoryBytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("agentProcessCount").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("openFileCount").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("stateDirectoryBytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("diskFreeBytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("memoryFreeBytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            [
+                "atEpochMs",
+                "serverMemoryBytes",
+                "agentMemoryBytes",
+                "agentProcessCount",
+                "openFileCount",
+                "stateDirectoryBytes",
+                "diskFreeBytes",
+                "memoryFreeBytes",
+            ]
+            .contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_measure_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("measure").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                [
+                    "serverMemoryBytes",
+                    "agentMemoryBytes",
+                    "agentProcessCount",
+                    "openFileCount",
+                    "stateDirectoryBytes",
+                    "diskFreeBytes",
+                    "memoryFreeBytes",
+                ]
+                .contains(&text)
+            })
+        }) && object.get("value").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("atEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("trend").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                ["notEnoughHistory", "steady", "changed", "rising", "falling"].contains(&text)
+            })
+        }) && object.get("change").is_none_or(|field| {
+            field
+                .as_number()
+                .is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()))
+        }) && object.get("sinceEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            [
+                "measure",
+                "value",
+                "atEpochMs",
+                "trend",
+                "change",
+                "sinceEpochMs",
+            ]
+            .contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_left_behind_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("items").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 100
+                    && items
+                        .iter()
+                        .all(|item| validate_server_health_left_behind_item_dto(item))
+            })
+        }) && object.get("notChecked").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 8
+                    && items.iter().all(|item| {
+                        item.as_str()
+                            .is_some_and(|text| ["processes", "containers"].contains(&text))
+                    })
+            })
+        }) && object.get("checkedAtEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["items", "notChecked", "checkedAtEpochMs"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_left_behind_item_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("kind").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                ["processes", "checkout", "container", "network"].contains(&text)
+            })
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 1024)
+        }) && object.get("count").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("bytes").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sinceEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("title").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 400)
+        }) && object.get("projectId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("run")
+            .is_none_or(|field| validate_server_health_run_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "kind",
+                    "name",
+                    "count",
+                    "bytes",
+                    "sinceEpochMs",
+                    "title",
+                    "projectId",
+                    "run",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_server_health_run_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_agent_run_kind(field))
+            && object.get("id").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "id"].contains(&key.as_str()))
     })
 }
 
@@ -50740,6 +51171,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentWorkCancelParams>(params.clone()).is_ok()
                 && validate_agent_work_cancel_params(params)
         }
+        "serverHealth.get" => {
+            serde_json::from_value::<ServerHealthGetParams>(params.clone()).is_ok()
+                && validate_server_health_get_params(params)
+        }
         "agentRun.list" => {
             serde_json::from_value::<AgentRunListParams>(params.clone()).is_ok()
                 && validate_agent_run_list_params(params)
@@ -51925,6 +52360,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agentWork.cancel" => {
             serde_json::from_value::<AgentWorkCancelResult>(result.clone()).is_ok()
                 && validate_agent_work_cancel_result(result)
+        }
+        "serverHealth.get" => {
+            serde_json::from_value::<ServerHealthGetResult>(result.clone()).is_ok()
+                && validate_server_health_get_result(result)
         }
         "agentRun.list" => {
             serde_json::from_value::<AgentRunListResult>(result.clone()).is_ok()

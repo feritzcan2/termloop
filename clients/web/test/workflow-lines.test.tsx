@@ -219,7 +219,8 @@ describe("the page", () => {
 
   it("says nothing at a step nobody has reached", async () => {
     await show(project("proj-notify"));
-    expect(all(".line-counts li")).toEqual(["1 passed", "1 passed", "1 waiting"]);
+    expect(all(".line-counts li")).toEqual(["1 passed", "1 passed"]);
+    expect(all(".line-later")).toEqual(["1 not yet, asked again"]);
     expect(host.textContent).not.toMatch(/0 passed|Nobody|Each line/);
   });
 
@@ -251,7 +252,7 @@ describe("the page", () => {
 
   it("draws a proposal in the rows, and keeps the lines a proposal does not mention", async () => {
     await show(ORDERS, { port: talk({ proposal: fixtureProposal(ORDERS.playbook) }) });
-    expect(lines().map((line) => line.querySelectorAll("article").length)).toEqual([3, 1, 0]);
+    expect(lines().map((line) => line.querySelectorAll("article:not(.line-act)").length)).toEqual([3, 1, 0]);
     expect(all(".lines .mark-word")).toEqual(["+Added"]);
     expect(host.querySelector(".lines-head")).toBeNull();
     const billing = project("proj-billing");

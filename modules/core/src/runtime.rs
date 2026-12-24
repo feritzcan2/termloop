@@ -17,6 +17,7 @@ pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
 pub(crate) mod pull_request_task;
 pub(crate) mod request;
+pub(crate) mod server_activity;
 mod session_retirement;
 pub(crate) mod steward_change;
 pub(crate) mod workflow_pull_request;

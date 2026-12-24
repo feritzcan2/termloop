@@ -85,12 +85,12 @@ export function lineCounts(all: readonly ChangeView[]): LineCounts {
 }
 
 /** `ask`: a person has to do something. `run`: it runs now. */
-export type AnswerPart = Readonly<{ text: string; tone?: "no" | "ask" | "run" }>;
+export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" }>;
 
 /** What a card says below its question; nothing where nobody got yet. */
-export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string; /** The way behind it was taken. */ yes: boolean }>;
+export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string; /** The way behind it was taken. */ yes: boolean; /** Its way for a no was taken. */ no: boolean }>;
 
-const EMPTY: CardAnswer = { parts: [], reason: "", yes: false };
+const EMPTY: CardAnswer = { parts: [], reason: "", yes: false, no: false };
 
 /** One number on a card, and which changes it stands for. */
 export type CountedPart = Readonly<{ key: Counted; count: number; word: string; tone?: AnswerPart["tone"] }>;
@@ -98,7 +98,7 @@ export type CountedPart = Readonly<{ key: Counted; count: number; word: string; 
 /** The numbers of a step, those that are over first. */
 export function countedParts(counts: StepCounts = NONE): readonly CountedPart[] {
   const words: readonly (readonly [Counted, string, AnswerPart["tone"]?])[] = [
-    ["passed", "passed"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "waiting"], ["merged", "merged anyway"],
+    ["passed", "passed", "yes"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "not yet"], ["merged", "merged anyway"],
   ];
   return words.flatMap(([key, word, tone]) => counts[key] ? [{ key, count: counts[key], word, ...tone ? { tone } : {} }] : []);
 }
@@ -123,7 +123,7 @@ export function namedChange(label: string, title: string): string {
 
 /** What the flow says that the word before it does not. */
 function told(standing: string | undefined): string | null {
-  return !standing || ["Waiting", "Checking", "Reviewing", "Not checked yet"].includes(standing) ? null : standing.replace(/^Needs you, (answered no|stopped here)$/, "Needs you");
+  return !standing || ["Not yet", "Checking", "Reviewing", "Not checked yet"].includes(standing) ? null : standing.replace(/^Needs you, (answered no|stopped here)$/, "Needs you");
 }
 
 /** What one change got at a step. `standing` is what the flow says about it
@@ -135,17 +135,18 @@ export function changeAnswer(change: ChangeView, stepId: string, standing: strin
   const stands = change.standings.find((value) => value.milestoneId === stepId);
   const reason = step.decisionReason || step.evidence;
   const now = told(standing);
-  const says = (...parts: AnswerPart[]): CardAnswer => ({ parts, reason, yes: false });
+  const says = (...parts: AnswerPart[]): CardAnswer => ({ parts, reason, yes: false, no: false });
+  const saysNo = (...parts: AnswerPart[]): CardAnswer => ({ ...says(...parts), no: true });
   if (stands && change.off) return says({ text: stands.verdict === "evaluating" ? "Checking now" : stands.stopped || stands.verdict === "blocked" ? "No" : "Stands here" });
   if (stands) switch (standsAs(stands)) {
-    case "no": return says({ text: `No, ${inside(now ?? "Needs you")}`, tone: "no" });
-    case "fixing": return says({ text: "No" }, { text: inside(now ?? "Being fixed"), ...stands.fixing ? { tone: "run" as const } : {} });
+    case "no": return saysNo({ text: `No, ${inside(now ?? "Needs you")}`, tone: "no" });
+    case "fixing": return saysNo({ text: "No" }, { text: inside(now ?? "Being fixed"), ...stands.fixing ? { tone: "run" as const } : {} });
     case "needs": return says({ text: stands.attention?.kind === "humanGate" ? "Waits for approval" : now ?? "Needs you", tone: "ask" });
     case "unchecked": return says({ text: `Couldn't check${stands.noAccessTo ? `: no access to ${stands.noAccessTo}` : ""}`, tone: "ask" });
     case "checking": return says({ text: now ?? "Checking now", tone: "run" });
-    default: return says({ text: now ?? "Waiting" });
+    default: return says({ text: now ?? "Not yet" });
   }
-  if (step.state === "blocked") return says({ text: "No" });
+  if (step.state === "blocked") return saysNo({ text: "No" });
   if (step.state === "passed") return { ...says({ text: "Yes" }), yes: true };
   if (step.state === "notRecorded") return { ...EMPTY, parts: [{ text: "No answer kept" }] };
   const line = change.lines.find((value) => index >= value.line.first && index < value.line.end);

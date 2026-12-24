@@ -51,6 +51,7 @@ describe("routes", () => {
     // These never moved.
     ["#/", { view: "overview" }, "#/"],
     ["#/github", { view: "github" }, "#/github"],
+    ["#/health", { view: "health" }, "#/health"],
     ["#/add-project", { view: "addProject" }, "#/add-project"],
     ["#/projects/p1", { view: "board", projectId: "p1", attentionOnly: false }, "#/projects/p1"],
     ["#/projects/p1/settings", { view: "projectSettings", projectId: "p1" }, "#/projects/p1/settings"],

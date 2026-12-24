@@ -5,7 +5,7 @@ import { formatElapsed, formatTimestamp, isAging } from "../model/duration.js";
 import { OFF_WORDS } from "../model/off-change.js";
 import type { NextActor } from "../model/next-actor.js";
 import { GateIcon, Glyph, StatusIcon, type GlyphName } from "./icons.js";
-import { PanelToggle } from "./Shell.js";
+import { MenuToggle } from "./Shell.js";
 
 const VERDICT_LABELS: Record<CurrentVerdict, string> = {
   passed: "Passed",
@@ -121,12 +121,13 @@ export function loadedFrom<T>(result: Readonly<{ ok: true; value: T }> | Readonl
 
 export type Crumb = Readonly<{ label: string; href?: string }>;
 
-/** The bar at the top of every page: where you are, and the view's tools. */
+/** The bar at the top of every page: where you are below the open row of the
+    menu, and the view's tools. */
 export function PageHead(props: { crumbs: readonly Crumb[]; children?: ReactNode }) {
   const last = props.crumbs.length - 1;
   return <header className="page-head">
-    <PanelToggle />
-    <nav className="crumbs" aria-label="Breadcrumb">
+    <MenuToggle />
+    {last < 0 ? null : <nav className="crumbs" aria-label="Breadcrumb">
       <ol>
         {props.crumbs.map((crumb, index) => <li key={`${index}:${crumb.label}`}>
           {index === last || !crumb.href
@@ -134,7 +135,7 @@ export function PageHead(props: { crumbs: readonly Crumb[]; children?: ReactNode
             : <a href={crumb.href}>{crumb.label}</a>}
         </li>)}
       </ol>
-    </nav>
+    </nav>}
     {props.children ? <div className="page-tools">{props.children}</div> : null}
   </header>;
 }

@@ -45,6 +45,15 @@ describe("the runs page", () => {
     expect(main().querySelector("button[class=button], form")).toBeNull();
   });
 
+  it("leaves the Project to the switch, and shows every run of it when nothing matches", async () => {
+    await open("viewer", "#/runs?project=proj-payments&agent=nobody");
+    expect(main().querySelectorAll("select")).toHaveLength(2);
+    expect(main().querySelector(".state-panel a")!.getAttribute("href")).toBe("#/runs?project=proj-payments");
+    await go("#/runs?project=proj-payments");
+    expect(titles().length).toBeGreaterThan(0);
+    expect(main().querySelector(".runs")!.textContent).not.toContain("Payments API");
+  });
+
   it("opens an old link where it is, so that going back does not bounce", async () => {
     await open("viewer", "#/work");
     expect(window.location.hash).toBe("#/work");

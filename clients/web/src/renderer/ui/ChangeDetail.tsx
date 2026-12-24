@@ -36,8 +36,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
   return <article className="detail calm" aria-labelledby="change-title">
     <PageHead crumbs={[
-      { label: "Overview", href: routeHref({ view: "overview" }) },
-      { label: change.projectName, href: boardHref },
+      { label: "Changes", href: boardHref },
       { label: pr ? pr.ref : "Change" },
     ]} />
     <div className="detail-layout">

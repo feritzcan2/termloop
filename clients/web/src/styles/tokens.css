@@ -24,8 +24,7 @@
   --control-height: 2rem;
   --control-height-small: 1.7143rem;
   --bar-height: 3.1429rem;
-  --rail-width: 4.4286rem;
-  --panel-width: 17.5rem;
+  --menu-width: 16.5rem;
   --space-1: .2857rem;
   --space-2: .5714rem;
   --space-3: .8571rem;
@@ -44,9 +43,8 @@
   --radius-xl: .5714rem;
   --radius-full: 999px;
 
-  /* Surfaces, from the rail up. */
-  --app-shell: #0b0b0c;
-  --panel: #111112;
+  /* Surfaces, from the menu up. */
+  --app-shell: #0d0d0e;
   --page-canvas: #111112;
   --surface: #161617;
   --surface-hover: #1b1b1d;
@@ -57,6 +55,7 @@
   --border-strong: #3a3a3e;
   --surface-shadow: none;
   --page-shadow: none;
+  --menu-selected: #1d1d1f;
   --menu-shadow: 0 .6rem 1.8rem rgba(0, 0, 0, .55);
 
   /* Text. */
@@ -78,6 +77,13 @@
   /* The way from step to step, taken and not taken. */
   --flow-taken: #a2a2a8;
   --flow-open: #4a4a51;
+  /* What starts a line, as GitHub colours it. */
+  --pull-open: #57ab5a;
+  --pull-merged: #a98bee;
+  /* The ground a workflow is drawn on, and its cards. */
+  --flow-ground: #111112;
+  --flow-card: #18181a;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, .3);
   --danger-text: #e88d85;
   --warning-text: #d3ae66;
   /* Notices are neutral; their dot carries the colour. */
@@ -93,8 +99,7 @@
 
 :root[data-appearance="light"] {
   color-scheme: light;
-  --app-shell: #efeff1;
-  --panel: #f8f8f9;
+  --app-shell: #f8f8f9;
   --page-canvas: #ffffff;
   --surface: #fafafa;
   --surface-hover: #f4f4f5;
@@ -103,6 +108,7 @@
   --border: #e9e9ec;
   --surface-border: #e2e2e6;
   --border-strong: #cdcdd3;
+  --menu-selected: #ffffff;
   --menu-shadow: 0 .6rem 1.8rem rgba(20, 20, 30, .14);
 
   --foreground: #1a1a1c;
@@ -120,6 +126,11 @@
   --status-done: #2f8049;
   --flow-taken: #5c5c64;
   --flow-open: #cdcdd3;
+  --pull-open: #1a7f37;
+  --pull-merged: #7a4fd0;
+  --flow-ground: #f9f9fb;
+  --flow-card: #ffffff;
+  --card-shadow: 0 1px 2px rgba(20, 20, 40, .06);
   --danger-text: #ab332b;
   --warning-text: #825c0c;
 }

@@ -2,7 +2,7 @@
    One row for each: what starts it on the left, then its steps, each with
    the arrow that leads to it. The columns are the same in every row. Only a
    step has a border. */
-.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; }
+.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; background: var(--flow-ground); }
 .lines-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2857rem .8571rem; padding: .8571rem var(--page-gutter); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .lines-head h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); }
 .lines-head h3 a { color: var(--foreground); }
@@ -16,24 +16,33 @@
 .line-event { min-width: 0; padding-top: .7143rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .line-event h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); line-height: 1.4286rem; }
 .line-event h3 { display: flex; gap: .5rem; }
-.line-event h3 > svg { flex: none; margin-top: .2143rem; color: var(--muted-foreground); }
+.line-event h3 > svg { flex: none; width: 1.1429rem; height: 1.1429rem; margin-top: .1429rem; color: var(--pull-merged); }
+.line.opens h3 > svg { color: var(--pull-open); }
+.line.off h3 > svg { color: var(--muted-foreground); }
 .line :is(h3, h4, .line-exit, .line-empty) button { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; overflow-wrap: anywhere; }
 .line-event h3 button:is(:hover, [aria-pressed="true"]) { text-decoration: underline; text-underline-offset: .2143rem; }
 .line.off h3 button { color: var(--muted-foreground); font-weight: var(--weight-medium); }
 
 /* Its steps. */
 .line-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 1.4286rem 0; }
-.line-cell { display: grid; grid-template-columns: 3.1429rem minmax(0, 1fr); align-items: start; min-width: 0; }
-.line-arrow { position: relative; height: 1.4286rem; margin: 0 .5714rem; padding-right: .2857rem; font-size: var(--text-caption); line-height: 1.2857rem; text-align: center; color: var(--muted-foreground); --way: var(--flow-taken); }
+.line-cell { --beside: 1.1429rem; display: grid; grid-template-columns: 3.1429rem minmax(0, 1fr); grid-auto-rows: max-content; align-items: start; gap: var(--beside) 0; min-width: 0; }
+/* What starts together forks off one line, which runs down beside the cards. */
+.line-way { --way: var(--flow-taken); --turn: 1.1429rem; position: relative; align-self: stretch; }
+.line-way.off { --way: var(--flow-open); }
+.line-way.goes-down::before { content: ""; position: absolute; left: var(--turn); top: calc(1.4286rem - 1px); bottom: calc(-1 * var(--beside)); border-left: 1px solid var(--way); }
+.line-way.fork.goes-down::before { top: 0; }
+.line-way.fork > .line-arrow { margin-left: var(--turn); }
+.line-way.fork > .line-arrow::before { top: 0; border-left: 1px solid var(--way); border-bottom: 1px solid var(--way); border-top: 0; border-bottom-left-radius: .4286rem; }
+.line-arrow { display: block; position: relative; height: 1.4286rem; margin: 0 .5714rem; padding-right: .2857rem; font-size: var(--text-caption); line-height: 1.2857rem; text-align: center; color: var(--muted-foreground); --way: var(--flow-taken); }
 .line-arrow::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--way); }
 .line-arrow::after { content: ""; position: absolute; right: 0; bottom: -.2143rem; width: .4286rem; height: .4286rem; border: solid var(--way); border-width: 1px 1px 0 0; transform: rotate(45deg); }
 .line-arrow.off { --way: var(--flow-open); }
 .line-arrow.gap::before { border-top-style: dotted; }
 .line-arrow.gap::after { display: none; }
 
-.line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--flow-card); box-shadow: var(--card-shadow); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; transition: border-color .12s, box-shadow .12s; }
 .line-card h4 { font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.4286rem; }
-.line-card:hover { border-color: var(--muted-foreground); background: var(--surface); }
+.line-card:hover { border-color: var(--muted-foreground); box-shadow: 0 .2857rem .8571rem rgba(20, 20, 40, .1); }
 .line-card:is(.selected, .pointed) { border-color: var(--foreground); }
 .line-card.pointed { outline: 1px solid var(--foreground); }
 .line-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -55,29 +64,38 @@
 .line-bar > :is(.is-needs, .is-unchecked) { background: var(--status-waiting); }
 .line-bar > :is(.is-checking, .is-fixing) { background: var(--status-evaluating); }
 .line-bar > .is-waiting { background: var(--border-strong); }
+/* Not yet: calm, for nobody has to do anything. */
+.line-later { display: flex; align-items: center; margin-top: .4286rem; color: var(--faint-foreground); }
+.line-later svg { flex: none; width: 1rem; height: 1rem; margin-right: .4286rem; }
+.line-later button { position: relative; z-index: 1; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.line-later button:hover { text-decoration: underline; text-underline-offset: .2143rem; }
 .line-missing { margin-top: .4286rem; color: var(--warning-text); }
 .line-missing a { position: relative; z-index: 1; margin-left: .2857rem; }
 .line-live { display: flex; align-items: center; gap: .4286rem; margin-top: .4286rem; color: var(--foreground); }
 .live-dot { flex: none; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-evaluating); animation: live 1.6s ease-in-out infinite; }
 @keyframes live { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
-.line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--page-canvas)); }
+.line-card.live { border-color: color-mix(in srgb, var(--status-evaluating) 60%, var(--border-strong)); }
+.line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--flow-card)); }
 /* Who does it. */
-.line-who, .line-act-head { display: flex; align-items: flex-start; gap: .4286rem; }
-.line-who { margin-top: .1429rem; }
-.face { flex: none; display: grid; place-items: center; width: 1.4286rem; height: 1.4286rem; border-radius: var(--radius-md); font-size: .6429rem; font-weight: var(--weight-strong); line-height: 1; color: #fff; }
-.face::before { content: attr(data-initials); }
+.line-who { display: flex; align-items: center; gap: .6429rem; margin-top: .3571rem; }
+.face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); color: #fff; }
+.face > svg { width: 1.2143rem; height: 1.2143rem; }
 .face.plain { color: var(--muted-foreground); background: var(--muted); }
-.face.plain::before { content: none; }
-.face .flow-mark { width: 1rem; height: 1rem; }
-.face-0 { background: #2f6f8f; }
-.face-1 { background: #7a5b2e; }
-.face-2 { background: #3f7a54; }
-.face-3 { background: #8a4a5e; }
-.face-4 { background: #5a5f9e; }
-.face-5 { background: #6b6b72; }
+.face .flow-mark { width: 1.1429rem; height: 1.1429rem; }
+.program-mark { display: grid; }
+.program-mark .flow-mark { width: 1.1429rem; height: 1.1429rem; color: var(--foreground); }
+.line-who .program-mark { flex: none; margin-left: auto; }
+.row-fact .program-mark { display: inline-grid; margin-right: .5rem; vertical-align: -.2143rem; }
+.face-0 { background: #1c7690; }
+.face-1 { background: #a8590f; }
+.face-2 { background: #2a7d50; }
+.face-3 { background: #b03a62; }
+.face-4 { background: #5558cf; }
+.face-5 { background: #7a4fb5; }
 .line-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .says-ask { color: var(--warning-text); }
+.says-yes { color: var(--pull-open); }
 .says-no { color: var(--danger-text); }
 .says-run { color: var(--link); }
 .line-tool .flow-mark { display: inline-block; width: 1em; height: 1em; margin-right: .25em; vertical-align: -.125em; }
@@ -85,24 +103,18 @@
 .line-card.is-removed { border-style: dotted; }
 .line-card.is-removed h4 button, .line-act.is-removed .line-act-name { text-decoration: line-through; color: var(--muted-foreground); }
 
-/* Under an event or a step: where a no leads, and what is done beside the
-   way. Level with the text above it. */
-.line-beside { display: grid; gap: .1429rem; margin-top: .4286rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.line-cell .line-beside { padding: 0 calc(.8571rem + 1px); }
-.line :is(.line-exit, .line-empty) button { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
+/* Under a step: the way of its no, with arrows that point down. */
+.line-exits { font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.line-arrow.down { height: 1.7143rem; margin: .2857rem 0; padding: 0 0 0 1.8571rem; line-height: 1.7143rem; text-align: left; }
+.line-arrow.down::before { left: .9286rem; right: auto; top: 0; border-top: 0; border-left: 1px solid var(--way); }
+.line-arrow.down::after { left: .7143rem; right: auto; bottom: 0; transform: rotate(135deg); }
+.line-exits > .line-exit { padding: 0 calc(.8571rem + 1px); }
+.line :is(.line-exit, .line-empty) button { position: relative; z-index: 1; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
 .line :is(.line-exit, .line-empty) button:hover { text-decoration-color: currentColor; }
-/* What is done beside the way hangs from what it follows, as a branch. */
-.line-beside.branches { --track: .4286rem; margin-top: 0; padding-top: .4286rem; gap: .4286rem; }
-.line-cell .line-beside.branches { padding: .4286rem 0 0 .4286rem; }
-.line-beside.branches > * { position: relative; padding-left: 1.7143rem; }
-.line-beside.branches > ::before { content: ""; position: absolute; left: var(--track); top: -.4286rem; bottom: 0; border-left: 1px solid var(--flow-taken); }
-.line-beside.branches > .line-act:last-child::before { bottom: auto; height: 1.7143rem; }
-.line-act::after { content: ""; position: absolute; left: var(--track); top: 1.2857rem; width: 1rem; border-top: 1px solid var(--flow-taken); }
-.line-act-card { position: relative; padding: .4286rem .7143rem; border-radius: var(--radius-md); background: var(--surface); }
-.line-act-card:hover { background: var(--surface-hover); }
-.line-act-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-.line-act-name { padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-medium); text-align: left; color: var(--foreground); cursor: pointer; overflow-wrap: anywhere; }
-.line-act-state { color: var(--foreground); }
+/* Its middle is under the tip of the arrow. */
+.line-nothing { display: grid; width: 1.2857rem; margin-left: .2857rem; color: var(--faint-foreground); }
+.line-nothing svg { width: 1.2857rem; height: 1.2857rem; }
+.line-act-state { margin-top: .7143rem; color: var(--foreground); }
 .line-empty { padding: .7143rem 0 0 3.1429rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); }
 
 /* ---------- One change's state on every line, in lists ---------- */
@@ -121,10 +133,21 @@
   .workflow-lines { flex: none; overflow: visible; }
   .line { grid-template-columns: minmax(0, 1fr); padding-block: .7143rem 1.1429rem; }
   .line-steps { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  .line-cell { grid-template-columns: minmax(0, 1fr); }
+  /* What starts beside a step comes first; the line goes on past it. */
+  .line-cell { --beside: .5714rem; grid-template-columns: 1.8571rem minmax(0, 1fr); row-gap: 0; }
+  .line-cell > :is(.line-way:not(.fork), .line-way:not(.fork) + *) { grid-column: 1 / -1; }
+  .line-cell > :is(.line-way.fork, .line-way.fork + *) { order: -1; margin-top: var(--beside); }
+  .line-way { --turn: .9286rem; }
+  .line-way.goes-down:not(.fork)::before { display: none; }
+  .line-way.fork::before { content: ""; position: absolute; left: var(--turn); top: calc(-1 * var(--beside)); bottom: calc(-1 * var(--beside)); border-left: 1px solid var(--way); }
   .line-arrow { height: 1.7143rem; margin: .2857rem 0; padding: 0 0 0 1.8571rem; line-height: 1.7143rem; text-align: left; }
   .line-arrow::before { left: .9286rem; right: auto; top: 0; border-top: 0; border-left: 1px solid var(--way); }
+  .line-way.fork > .line-arrow { height: 1.4286rem; margin: 0 .2857rem 0 var(--turn); padding: 0; }
+  .line-way.fork > .line-arrow::before { left: 0; right: 0; top: 0; }
+  .line-way.fork > .line-arrow::after { left: auto; right: 0; bottom: -.2143rem; transform: rotate(45deg); }
   .line-arrow.gap::before { border-left-style: dotted; }
   .line-arrow::after { left: .7143rem; right: auto; bottom: 0; transform: rotate(135deg); }
   .line-empty { padding: .5714rem 0 0; }
+  /* Set in, so that the next arrow down is seen to be the line's. */
+  .line-exits { margin-left: 1.8571rem; }
 }

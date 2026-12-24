@@ -12,6 +12,7 @@ mod outside_tools;
 pub mod project;
 mod project_run_environment;
 mod run_configuration;
+mod server_health;
 mod settings_improvement;
 mod skills;
 pub mod slack;
@@ -90,8 +91,10 @@ pub use runtime::request::{
     PreparedRequestCheckout, RequestChange, RequestDecision, RequestIntake, RequestPostContent,
     RequestPostRetry, RequestPreparation, RequestRefusal,
 };
+pub use runtime::server_activity::ServerActivity;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::workflow_assistant::WorkflowAssistantEffects;
+pub use server_health::{ServerHealth, ServerHealthSpan};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,

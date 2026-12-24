@@ -7,6 +7,7 @@ import { applyFixtureDecision } from "./fixture-decide.js";
 import { switchDeveloper } from "./fixture-developers.js";
 import { fixtureGitHubApp } from "./fixture-github.js";
 import { fixtureRequestsPort } from "./fixture-requests.js";
+import { fixtureHealthPort, type FixtureHealth } from "./fixture-health.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
@@ -40,6 +41,7 @@ const VIEWER = { kind: "device", deviceId: "c".repeat(32), deviceName: "Persiste
 
 export type FixtureTransportOptions = Readonly<{
   scenario?: FixtureScenario;
+  health?: FixtureHealth;
   /** Injected clock and timers so tests run instantly and deterministically. */
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
@@ -143,7 +145,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
 
   return {
     ...(scenario === "admin" ? { decide, setup, settings, developers } : {}),
-    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), work, slack: fixtureSlack(scenario === "admin", now), requests: fixtureRequestsPort(scenario === "admin", now), workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(scenario === "admin" || scenario === "viewer" ? { team, github, runEnvironment: fixtureRunEnvironment(scenario === "admin"), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), work, slack: fixtureSlack(scenario === "admin", now), requests: fixtureRequestsPort(scenario === "admin", now), workflow: fixtureWorkflow({ admin: scenario === "admin", actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

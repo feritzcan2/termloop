@@ -32,6 +32,7 @@ import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
     - `#/runtimes`                           the agent programs on the server
     - `#/github`                             the server's GitHub connection
     - `#/slack`                              the server's Slack connection
+    - `#/health`                             what the server uses and what runs left behind
 
     Links from before still open their page: `#/work`, `#/team`,
     `#/team/agents`, `#/team/agents/<agentId>`, `#/team/members`,
@@ -42,6 +43,7 @@ export type Route =
   | Readonly<{ view: "addProject"; repository?: string }>
   | Readonly<{ view: "github" }>
   | Readonly<{ view: "slack" }>
+  | Readonly<{ view: "health" }>
   | Readonly<{ view: "runs"; filter: RunFilter }>
   | Readonly<{ view: "run"; run: RunKey }>
   | Readonly<{ view: "newWork" }>
@@ -131,6 +133,7 @@ export function parseRoute(hash: string): Route {
   }
   if (segments[0] === "github" && segments.length === 1) return { view: "github" };
   if (segments[0] === "slack" && segments.length === 1) return { view: "slack" };
+  if (segments[0] === "health" && segments.length === 1) return { view: "health" };
   if (segments[0] === "agents") return parseAgents(segments);
   if (segments[0] === "tools" && segments.length === 1) return { view: "teamTools" };
   if (segments[0] === "members" && segments.length === 1) return { view: "teamMembers" };
@@ -181,6 +184,8 @@ export function routeHref(route: Route): string {
       return "#/github";
     case "slack":
       return "#/slack";
+    case "health":
+      return "#/health";
     case "runs":
       return runsHref(route.filter);
     case "run":

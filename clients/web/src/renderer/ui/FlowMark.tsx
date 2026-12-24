@@ -1,4 +1,4 @@
-import type { FlowMark } from "../model/flow-tools.js";
+import { providerMark, type FlowMark } from "../model/flow-tools.js";
 import { GateIcon, Glyph } from "./icons.js";
 
 const SPOKES = "M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4M8.5 3.7l7 16.6M20.3 8.5l-16.6 7";
@@ -25,13 +25,21 @@ export function Mark(props: { mark: FlowMark }) {
 
 const FACES = 6;
 
+/** The colour of a name, the same one wherever it stands. */
+export function nameColor(name: string): string {
+  return `face-${[...name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 9973, 7) % FACES}`;
+}
+
 /** Who does something, the same small face everywhere. Decorative: the name
     stands beside it. */
 export function Face(props: { kind: "named" | "agent" | "person" | "termloop"; name: string }) {
   if (props.kind === "person") return <span className="face plain" aria-hidden="true"><Glyph name="person" /></span>;
   if (props.kind === "termloop") return <span className="face plain" aria-hidden="true"><GateIcon gate="deterministic" /></span>;
-  if (props.kind === "agent") return <span className="face plain" aria-hidden="true"><Glyph name="agent" /></span>;
-  const words = props.name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const color = [...props.name].reduce((sum, letter) => (sum * 31 + letter.codePointAt(0)!) % 9973, 7) % FACES;
-  return <span className={`face face-${color}`} aria-hidden="true" data-initials={words.length > 1 ? words[0]![0]!.toUpperCase() + words[1]![0]!.toUpperCase() : props.name.slice(0, 2)} />;
+  return <span className={`face ${props.kind === "named" ? nameColor(props.name) : "plain"}`} aria-hidden="true"><Glyph name="agent" /></span>;
+}
+
+/** The mark of the program a Team agent runs on, where that is known. */
+export function ProgramMark({ provider }: { provider: string | undefined }) {
+  const mark = providerMark(provider);
+  return mark === "agent" ? null : <span className="program-mark" title={mark === "claude" ? "Runs on Claude" : "Runs on Codex"}><Mark mark={mark} /></span>;
 }

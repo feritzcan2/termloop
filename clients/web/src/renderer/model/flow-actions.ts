@@ -5,14 +5,16 @@ import { agentName, type NamedAgents } from "./workflow-facts.js";
 import { actionName, stepActions } from "./workflow-actions.js";
 import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
-/** What a step does after an answer, as a branch under it. Nothing goes on
-    from it. */
+/** What a step has done after an answer, drawn as a card on that answer's
+    way. What comes next does not depend on it. */
 export type SideAction = Readonly<{
   kind: PlaybookStepActionDto["kind"];
   answer: PlaybookStepAnswer;
   title: string;
   /** The agent that does it; empty for what TermLoop does itself. */
   who: string;
+  /** The program a Team agent runs on. */
+  provider: string | undefined;
   /** What comes of it, and whether the change waits for that. */
   effect: string;
   tools: readonly FlowTool[];
@@ -24,7 +26,7 @@ type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "too
 /** How each kind is told. A new kind needs one entry here; one without an
     entry shows only its name. */
 const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto) => Told>>> = {
-  comment: () => ({ title: "comment on the pull request" }),
+  comment: () => ({ title: "Comment on the pull request" }),
   agent: (action) => ({ title: actionName(action), tools: serviceTools(action.tools ?? []) }),
   pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR" }),
 };
@@ -37,7 +39,7 @@ function plain(action: PlaybookStepActionDto): Told {
 
 export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => ({
-    effect: "", tools: [], who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
+    effect: "", tools: [], who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
   });
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [

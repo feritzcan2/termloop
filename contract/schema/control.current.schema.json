@@ -40,6 +40,7 @@
       "developer.list",
       "agentRun.list",
       "agentRun.get",
+      "serverHealth.get",
       "playbookJob.list",
       "workflowAssistant.get",
       "githubApp.status",
@@ -1839,6 +1840,10 @@
       "params": { "$ref": "#/$defs/agentWorkCancelParams" },
       "result": { "$ref": "#/$defs/agentWorkCancelResult" }
     },
+    "serverHealth.get": {
+      "params": { "$ref": "#/$defs/serverHealthGetParams" },
+      "result": { "$ref": "#/$defs/serverHealthGetResult" }
+    },
     "agentRun.list": {
       "params": { "$ref": "#/$defs/agentRunListParams" },
       "result": { "$ref": "#/$defs/agentRunListResult" }
@@ -2948,6 +2953,7 @@
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
+        "serverHealth.get",
         "agentRun.list",
         "agentRun.get",
         "playbookJob.list",
@@ -4912,6 +4918,103 @@
       "description": "The result in the run's own word.",
       "type": "string",
       "enum": ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed"]
+    },
+    "serverHealthGetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthGetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["span"],
+      "properties": { "span": { "type": "string", "enum": ["day", "week"] } }
+    },
+    "serverHealthGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthGetResult",
+      "description": "What this server used over time and what its ended runs left behind. Only a server that serves the dashboard measures; what it could not measure is left out and never zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nowEpochMs", "serverStartedAtEpochMs", "points", "restartsAtEpochMs", "measures", "leftBehind"],
+      "properties": {
+        "nowEpochMs": { "description": "The server's clock, at which the span ends.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "serverStartedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "points": { "description": "Oldest first. Each stands for a few minutes with the worst value of each measure in them, and none spans a restart.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/serverHealthPointDto" } },
+        "restartsAtEpochMs": { "description": "When the server started again within the span, oldest first.", "type": "array", "maxItems": 100, "items": { "type": "integer", "minimum": 0, "x-rust-type": "u64" } },
+        "measures": { "description": "Empty until the first sample.", "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/serverHealthMeasureDto" } },
+        "leftBehind": { "$ref": "#/$defs/serverHealthLeftBehindDto" }
+      }
+    },
+    "serverHealthPointDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthPointDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["atEpochMs"],
+      "properties": {
+        "atEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "serverMemoryBytes": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "agentMemoryBytes": { "description": "Of all processes below agents this server started, and of what they left.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "agentProcessCount": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "openFileCount": { "description": "Files, sockets and pipes the server has open.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "stateDirectoryBytes": { "description": "Measured every 15 minutes, so most samples have none.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "diskFreeBytes": { "description": "Free on the disk of the state directory.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "memoryFreeBytes": { "description": "What the machine could still give to programs.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "serverHealthMeasureDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthMeasureDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["measure", "trend"],
+      "properties": {
+        "measure": { "type": "string", "enum": ["serverMemoryBytes", "agentMemoryBytes", "agentProcessCount", "openFileCount", "stateDirectoryBytes", "diskFreeBytes", "memoryFreeBytes"] },
+        "value": { "description": "The newest known value.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "atEpochMs": { "description": "When it was measured.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "trend": { "description": "Whatever span is asked for. rising: it kept climbing for at least six hours without a restart; falling: the same for what is left of something; changed: it differs but does not keep going.", "type": "string", "enum": ["notEnoughHistory", "steady", "changed", "rising", "falling"] },
+        "change": { "description": "By how much it changed since sinceEpochMs. Both are absent without enough history.", "type": "integer", "x-rust-type": "i64" },
+        "sinceEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "serverHealthLeftBehindDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthLeftBehindDto",
+      "description": "Things this server made whose run has been over for at least ten minutes. What it cannot tell for sure is not among them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "notChecked"],
+      "properties": {
+        "items": { "description": "Longest over first.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/serverHealthLeftBehindItemDto" } },
+        "notChecked": { "description": "What could not be looked at the last time, so nothing found says nothing.", "type": "array", "maxItems": 8, "items": { "type": "string", "enum": ["processes", "containers"] } },
+        "checkedAtEpochMs": { "description": "Absent until the first look after a start.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "serverHealthLeftBehindItemDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthLeftBehindItemDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "sinceEpochMs"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["processes", "checkout", "container", "network"] },
+        "name": { "description": "Up to three program names, a folder below the state directory, or what the container engine calls it. Untrusted.", "type": "string", "maxLength": 1024 },
+        "count": { "description": "How many processes.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "bytes": { "description": "Their memory, or the size of a checkout.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "sinceEpochMs": { "description": "Since when its run is known to be over.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "title": { "description": "The change or work its run was about. Untrusted.", "type": "string", "maxLength": 400 },
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "run": { "description": "The run as agentRun.get knows it, with projectId.", "$ref": "#/$defs/serverHealthRunDto" }
+      }
+    },
+    "serverHealthRunDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ServerHealthRunDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/agentRunKind" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
     },
     "agentRunListParams": {
       "x-codegen": true,

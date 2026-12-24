@@ -73,12 +73,12 @@ describe("the words on it", () => {
   const agents = [{ id: "fixer", name: "Fixer", provider: "codex" as const }];
 
   const one = (list: readonly PlaybookMilestoneDto[], path = way()) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: [...list], savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path, environment: true });
-  const exits = (list: readonly PlaybookMilestoneDto[], path = way()) => one(list, path).flatMap((row) => [...row.event ? [row.event] : [], ...row.cards]).map((view) => view.exits.map((exit) => [exit.answer, exit.text, exit.to?.title].filter(Boolean).join(" ")));
+  const exits = (list: readonly PlaybookMilestoneDto[], path = way()) => one(list, path).flatMap((row) => [...row.event ? [row.event] : [], ...row.cards]).map((view) => view.exits.map((exit) => [exit.answer, exit.fixer && `${exit.fixer.name}: ${exit.fixer.job},`, exit.text, exit.to?.title].filter(Boolean).join(" ")));
   const told = (...args: Parameters<typeof stepStory>) => { const { who, yes, no, unclear } = stepStory(...args); return `${who} Yes: ${yes} No: ${no}${unclear ? ` Unclear: ${unclear}` : ""}`; };
 
   it("says in a line what a no really does, and tells all of it beside the lines", () => {
     const list = steps({ id: "One", fixerTeamAgentId: "fixer", onNo: { kind: "goTo", milestoneId: "Two" } }, { id: "Two", onNo: { kind: "stop" }, onYes: { kind: "goTo", milestoneId: "One" } });
-    expect(exits(list)).toEqual([["no Fixer tries a fix, else on to Two"], ["yes goes to One", "no stops"]]);
+    expect(exits(list)).toEqual([["no Fixer: Fix it, else on to Two"], ["yes goes to One", "no stops"]]);
     // Asking again later is no other way; the details tell it.
     expect(exits(steps({ id: "a" }))).toEqual([[]]);
     expect(told(steps({ id: "a" }), 0, [], null, way())).toMatch(/asked again after 10 minutes|10 minutes/);
@@ -107,7 +107,7 @@ describe("the words on it", () => {
     const act = (name: string, tools: string[]) => ({ kind: "agent" as const, name, instructions: "x", tools });
     const [step] = steps({ id: "a", onYesActions: [{ kind: "comment", text: "x" }, act("Tell Dana in Slack", ["mcp__claude_ai_Wiki__send", "mcp__claude_ai_Wiki__find"])], onNoActions: [act("File <b>it</b>\u202e", ["mcp__claude_ai_Slack__a", "mcp__New_Relic__a", "mcp__jira__a"])] });
     const [comment, tell] = sideActions(step!, "yes", null, []);
-    expect(comment).toMatchObject({ title: "comment on the pull request", effect: "", tools: [] });
+    expect(comment).toMatchObject({ title: "Comment on the pull request", effect: "", tools: [] });
     // Named after a service it does not hold.
     expect(tell).toMatchObject({ title: "Tell Dana in Slack", tools: [{ mark: "service", name: "Wiki", detail: "Wiki: send, find" }] });
     expect(sideActions(step!, "no", null, [])[0]).toMatchObject({ title: "File <b>it</b>", tools: [{ mark: "slack" }, { mark: "newRelic" }, { mark: "atlassian" }] });

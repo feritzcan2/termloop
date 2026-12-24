@@ -391,6 +391,17 @@ impl CoreRuntime {
         self.playbook_evaluation.workspaces.provider.clone()
     }
 
+    /// The runs that may still use their workspace and container, each with
+    /// its Project. One whose container is being removed is over.
+    pub(crate) fn runs_with_workspace(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.playbook_evaluation
+            .workspaces
+            .leases
+            .iter()
+            .filter(|(_, lease)| !lease.ending)
+            .map(|(run_id, lease)| (run_id.as_str(), lease.project_id.as_str()))
+    }
+
     /// Composes where unattended evaluators run. Without it none starts.
     pub fn configure_evaluation_workspaces(
         &mut self,

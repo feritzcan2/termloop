@@ -1,72 +1,84 @@
-/* The shell: a rail of areas, a panel with the area's rows, and the page.
-   Hairlines separate them; only the rail is a step darker. */
+/* The shell: one menu, with the Project switch at its top, and the page.
+   Hairlines separate them; only the menu is a step darker. */
 .shell {
   display: grid; height: 100vh; height: 100dvh; overflow: hidden;
-  grid-template: "rail panel page" minmax(0, 1fr) / var(--rail-width) auto minmax(0, 1fr);
+  grid-template: "menu page" minmax(0, 1fr) / auto minmax(0, 1fr);
 }
 
-/* ---------- Rail ---------- */
-.rail { grid-area: rail; display: flex; flex-direction: column; align-items: center; min-height: 0; padding-bottom: .5714rem; background: var(--app-shell); border-right: 1px solid var(--border); }
-.rail-mark {
-  flex: none; display: grid; place-items: center; width: 2.1429rem; height: 2.1429rem; margin: .5rem 0 1rem;
-  border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--foreground);
-  font-size: var(--text-heading); font-weight: var(--weight-strong);
-}
-.rail-mark:hover { text-decoration: none; background: var(--surface-hover); }
-.rail-areas { list-style: none; margin: 0; padding: 0; display: grid; gap: .2857rem; }
-.rail-item {
-  position: relative; display: grid; justify-items: center; align-content: center; gap: .2143rem; width: 3.7143rem; height: 3.4286rem; padding: 0;
-  font: inherit; font-size: var(--text-micro); line-height: 1.2; color: var(--muted-foreground);
-  background: transparent; border: 1px solid transparent; border-radius: var(--radius-lg); cursor: pointer;
-}
-.rail-item svg { width: 1.2857rem; height: 1.2857rem; }
-.rail-item:hover { color: var(--foreground); background: var(--surface-hover); text-decoration: none; }
-.rail-item[aria-current] { color: var(--foreground); background: var(--surface-selected); border-color: var(--border-strong); }
-.rail-item:focus-visible { border-radius: var(--radius-lg); outline-offset: 1px; }
-.rail-item .status-dot { position: absolute; top: .3571rem; right: .7857rem; background: var(--status-waiting); box-shadow: 0 0 0 2px var(--app-shell); }
-.rail-item[aria-disabled] { color: var(--border-strong); cursor: default; background: none; }
-.rail-foot { position: relative; margin-top: auto; }
+/* ---------- Menu ---------- */
+.menu { grid-area: menu; display: flex; flex-direction: column; width: var(--menu-width); min-height: 0; background: var(--app-shell); border-right: 1px solid var(--border); }
+.menu[hidden] { display: none; }
+.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: .7143rem .5714rem; }
+.nav-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.nav-section { margin: 1.5714rem .6429rem .4286rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--faint-foreground); }
+.nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
+.nav-item { display: flex; align-items: center; gap: .7143rem; height: var(--row-height); padding: 0 .5714rem; border: 1px solid transparent; border-radius: var(--radius-lg); color: var(--muted-foreground); font-size: var(--text-label); }
+.nav-item svg { flex: none; width: 1.2143rem; height: 1.2143rem; }
+.nav-item:hover { background: var(--surface-hover); color: var(--foreground); text-decoration: none; }
+.side-nav .nav-item:hover { background: var(--surface-selected); }
+.side-nav .nav-item[aria-current] { background: var(--menu-selected); border-color: var(--border-strong); color: var(--foreground); font-weight: var(--weight-medium); }
+.side-nav .nav-item[aria-current] > svg { color: var(--focus); }
+.nav-item[aria-current] .nav-count { color: var(--muted-foreground); }
+.nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-lg); }
+.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.nav-item, .switch-button, .bottom-bar) .status-dot { background: var(--status-waiting); }
 
-/* Who is signed in, and whether the server answers. */
-.avatar { position: relative; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: 50%; background: var(--surface-selected); color: var(--foreground); font-size: var(--text-micro); font-weight: var(--weight-strong); }
+/* ---------- Project switch ---------- */
+/* As high as the bar of the page beside it, so that one line runs under both. */
+.project-switch { position: relative; flex: none; display: flex; align-items: center; min-width: 0; height: var(--bar-height); padding: 0 .5714rem; border-bottom: 1px solid var(--border); }
+.switch-button {
+  display: flex; align-items: center; gap: .6429rem; width: 100%; height: 2.4286rem; padding: 0 .4286rem 0 .3571rem;
+  font: inherit; font-size: var(--text-heading); font-weight: var(--weight-strong); text-align: left; color: var(--foreground);
+  background: transparent; border: 0; border-radius: var(--radius-lg); cursor: pointer;
+}
+.switch-button:hover, .switch-button[aria-expanded="true"] { background: var(--surface-selected); }
+.switch-button > svg { flex: none; width: 1rem; height: 1rem; color: var(--muted-foreground); }
+.project-mark {
+  flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  background: var(--menu-selected); color: var(--foreground); font-size: var(--text-caption); font-weight: var(--weight-strong);
+}
+.project-mark[class*="face-"] { border: 0; color: #fff; }
+.project-mark svg { width: 1rem; height: 1rem; }
+.switch-none { padding-left: 1.1429rem; color: var(--faint-foreground); }
+.switch-menu {
+  position: absolute; z-index: 20; top: calc(100% + .2857rem); left: .5714rem; width: 18rem; max-height: calc(100dvh - 5rem); overflow-y: auto; padding: .4286rem;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-xl); box-shadow: var(--menu-shadow);
+}
+.switch-menu .setup-select { width: 100%; margin-bottom: .2857rem; }
+/* The tick says which one is chosen; the ground is where the pointer or the focus is. */
+.switch-menu .nav-item { height: 2.5714rem; }
+.switch-menu .nav-item[aria-current] { color: var(--foreground); font-weight: var(--weight-medium); }
+.switch-menu .nav-item:focus { background: var(--surface-hover); color: var(--foreground); }
+.switch-tick { flex: none; display: grid; width: 1rem; }
+.switch-add svg { margin: 0 .25rem; }
+.switch-add { margin-top: .2857rem; }
+
+/* ---------- Account: who is signed in, and whether the server answers ---------- */
+.account-foot { position: relative; flex: none; padding: .5714rem; border-top: 1px solid var(--border); }
+.account-button {
+  display: flex; align-items: center; gap: .5714rem; width: 100%; height: var(--row-height); padding: 0 .5714rem;
+  font: inherit; font-size: var(--text-label); text-align: left; color: var(--muted-foreground); background: transparent; border: 0; border-radius: var(--radius-md); cursor: pointer;
+}
+.account-button:hover, .account-button[aria-expanded="true"] { background: var(--surface-hover); color: var(--foreground); }
+.account-connection { font-size: var(--text-caption); color: var(--faint-foreground); }
+.avatar { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: 50%; background: var(--surface-selected); color: var(--foreground); font-size: var(--text-micro); font-weight: var(--weight-strong); }
 .avatar svg { width: 1rem; height: 1rem; }
-.rail-item .connection-dot { position: absolute; right: -.0714rem; bottom: -.0714rem; }
-.connection-dot { width: .5rem; height: .5rem; border-radius: 50%; background: var(--status-pending); box-shadow: 0 0 0 2px var(--app-shell); }
+.connection-dot { position: absolute; right: -.0714rem; bottom: -.0714rem; width: .5rem; height: .5rem; border-radius: 50%; background: var(--status-pending); box-shadow: 0 0 0 2px var(--app-shell); }
 .connection-live .connection-dot { background: var(--status-passed); }
 .connection-connecting .connection-dot { background: var(--status-waiting); animation: pulse 1.2s ease-in-out infinite; }
 .connection-unavailable .connection-dot { background: var(--status-blocked); }
 .account-menu {
-  position: absolute; z-index: 20; left: calc(100% + .5714rem); bottom: 0; width: 18rem; padding: .4286rem;
+  position: absolute; z-index: 20; left: .5714rem; bottom: calc(100% + .2857rem); width: 18rem; padding: .4286rem;
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-xl); box-shadow: var(--menu-shadow);
 }
 .account-menu > * + * { margin-top: .4286rem; padding-top: .4286rem; border-top: 1px solid var(--border); }
 .menu-line { display: flex; align-items: center; justify-content: space-between; gap: .5714rem; min-height: var(--row-height); padding-left: .5714rem; color: var(--muted-foreground); }
 .menu-line .segmented button { height: var(--control-height-small); padding: 0 .5rem; font-size: var(--text-caption); }
 
-/* ---------- Panel ---------- */
-.panel { grid-area: panel; display: flex; flex-direction: column; width: var(--panel-width); min-height: 0; background: var(--panel); border-right: 1px solid var(--border); }
-.panel[hidden] { display: none; }
-.panel-head { flex: none; display: flex; align-items: center; gap: .1429rem; height: var(--bar-height); padding: 0 .5714rem 0 1.1429rem; }
-.panel-head h2 { flex: 1; font-size: 1.0714rem; font-weight: var(--weight-strong); }
-.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: 0 .5714rem 1rem; }
-.nav-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
-.nav-section { margin: 1.4286rem .5714rem .2857rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--faint-foreground); }
-.side-nav > .nav-section:first-child { margin-top: .4286rem; }
-.nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
-.nav-item { display: flex; align-items: center; gap: .6429rem; height: var(--row-height); padding: 0 .5714rem; border-radius: var(--radius-md); color: var(--muted-foreground); font-size: var(--text-label); }
-.nav-item svg { width: 1.1429rem; height: 1.1429rem; }
-.nav-item:hover { background: var(--surface-hover); color: var(--foreground); text-decoration: none; }
-.nav-item[aria-current="page"] { background: var(--surface-selected); color: var(--foreground); }
-.nav-item[aria-current="page"] .nav-count { color: var(--muted-foreground); }
-.nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-md); }
-.nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-item .status-dot { background: var(--status-waiting); }
-.side-nav .nav-sub { padding: 0; margin-top: 1px; }
-.side-nav .nav-sub .nav-item { padding-left: 2.3571rem; }
-
 /* ---------- Page ---------- */
 .page { grid-area: page; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--page-canvas); }
-main { flex: 1; min-height: 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
+/* Holds what is placed for screen readers only, so that it cannot widen the document. */
+main { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: auto; display: flex; flex-direction: column; }
 main > * { flex: none; }
 .stale-banner, .limited-banner { padding: .5rem var(--page-gutter); background: var(--surface); border-bottom: 1px solid var(--border); }
 .stale-banner { color: var(--warning-text); }
@@ -77,7 +89,11 @@ main > * { flex: none; }
   position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: .4286rem; height: var(--bar-height);
   padding: 0 var(--page-gutter) 0 .8571rem; background: var(--page-canvas); border-bottom: 1px solid var(--border);
 }
-.crumbs { min-width: 0; margin-left: .1429rem; }
+/* Said here only while the menu, which says it, is hidden. */
+.page-project { flex: 0 1 auto; min-width: 3rem; max-width: 16rem; margin-left: .1429rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.page-project:hover { color: var(--foreground); text-decoration: none; }
+.page-project + .crumbs::before { content: "/"; flex: none; margin: 0 .5rem 0 .0714rem; color: var(--border-strong); }
+.crumbs { display: flex; min-width: 0; margin-left: .1429rem; }
 .crumbs ol { list-style: none; margin: 0; padding: 0; display: flex; align-items: center; min-width: 0; }
 .crumbs li { display: flex; align-items: center; min-width: 0; }
 .crumbs li:not(:last-child) { flex: none; }
@@ -87,18 +103,29 @@ main > * { flex: none; }
 .crumbs [aria-current="page"] { color: var(--foreground); font-weight: var(--weight-medium); }
 .page-tools { display: flex; align-items: center; justify-content: flex-end; gap: .5714rem; min-width: 0; margin-left: auto; }
 
-/* ---------- Narrow: the rail is a bar at the bottom, the panel a drawer ---------- */
+/* ---------- Narrow: the switch on top, the Project's pages below, the menu a drawer ---------- */
 @media (max-width: 820px) {
-  .shell { grid-template: "page" minmax(0, 1fr) "rail" auto / minmax(0, 1fr); }
-  .rail { flex-direction: row; justify-content: space-around; padding: .2857rem .5714rem; border: 0; border-top: 1px solid var(--border); }
-  .rail-mark { display: none; }
-  .rail > nav { flex: 4; }
-  .rail-areas { grid-template-columns: repeat(5, 1fr); justify-items: center; }
-  .rail-foot { flex: 1; display: grid; justify-items: center; margin: 0; }
-  .account-menu { left: auto; right: 0; bottom: calc(100% + .8571rem); max-width: calc(100vw - 1.5rem); }
-  .panel { position: fixed; z-index: 15; inset: 0 auto 0 0; width: min(20rem, 84vw); box-shadow: var(--menu-shadow); }
-  .panel-scrim { position: fixed; z-index: 14; inset: 0; background: rgba(0, 0, 0, .5); }
-  :root { --page-gutter: 1.1429rem; }
+  :root { --page-gutter: 1.1429rem; --top-bar: 3.4286rem; }
+  .shell { grid-template: "top" var(--top-bar) "page" minmax(0, 1fr) "bottom" auto / minmax(0, 1fr); }
+  .top-bar { grid-area: top; position: relative; z-index: 16; display: flex; align-items: center; gap: .2857rem; min-width: 0; padding: 0 .5714rem; background: var(--app-shell); border-bottom: 1px solid var(--border); }
+  .top-bar .project-switch { position: static; flex: 1; height: auto; padding: 0; border: 0; }
+  .switch-menu { top: calc(100% + .2857rem); left: .5714rem; right: .5714rem; width: auto; max-height: calc(100dvh - 5rem); }
+  .account-foot { padding: 0; border: 0; }
+  .account-button .nav-label { display: none; }
+  .account-menu { left: auto; right: 0; top: calc(100% + .5714rem); bottom: auto; max-width: calc(100vw - 1.1429rem); }
+  .menu { position: fixed; z-index: 15; inset: var(--top-bar) auto 0 0; width: min(20rem, 84vw); }
+  .menu-scrim { position: fixed; z-index: 14; inset: 0; background: rgba(0, 0, 0, .5); }
+  .menu .nav-item, .switch-menu .nav-item { height: 2.8571rem; }
+  .bottom-bar { grid-area: bottom; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: .2857rem .5714rem; background: var(--app-shell); border-top: 1px solid var(--border); }
+  .bottom-bar a { position: relative; display: grid; justify-items: center; align-content: center; gap: .2143rem; height: 3.4286rem; border-radius: var(--radius-lg); font-size: var(--text-micro); line-height: 1.2; color: var(--muted-foreground); }
+  .bottom-bar a:hover { text-decoration: none; }
+  .bottom-bar a[aria-current] { background: var(--surface-selected); color: var(--foreground); }
+  .bottom-bar svg { width: 1.2857rem; height: 1.2857rem; }
+  .bottom-bar .status-dot { position: absolute; top: .4286rem; left: calc(50% + .7143rem); }
+  .page-head { padding-left: var(--page-gutter); }
+  .crumbs { margin-left: 0; }
+  .page-tools { gap: .2857rem; }
+  .page-tools .button.quiet { padding: 0 .3571rem; }
   .crumbs li:not(:last-child, :nth-last-child(2)) { display: none; }
   .crumbs li:nth-last-child(2)::before { display: none; }
   .crumbs li:not(:last-child) { flex: 0 1 auto; }

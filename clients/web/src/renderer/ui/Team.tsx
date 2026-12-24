@@ -8,14 +8,15 @@ import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TeamRuntimes } from "../state/team.js";
 import { routeHref, type TeamRoute } from "../state/route.js";
 import { accountDisplay } from "./AccountPanel.js";
+import { Face, ProgramMark } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
 import type { RunsAccess } from "./Runs.js";
 import { CheckRow } from "./readiness.js";
-import { TeamAgentView, type TeamAccess } from "./TeamAgent.js";
+import { AGENTS_CRUMB, TeamAgentView, type TeamAccess } from "./TeamAgent.js";
 import { TeamToolsView } from "./TeamTools.js";
 
-export function TeamView(props: { route: TeamRoute; snapshot: TeamsSnapshot; identity: IdentityState; access: TeamAccess; runs: RunsAccess; now: number }) {
+export function TeamView(props: { route: TeamRoute; snapshot: TeamsSnapshot; identity: IdentityState; access: TeamAccess; runs: RunsAccess; /** The chosen Project, whose assistant adds an agent. */ projectId: string | null; now: number }) {
   const { route, snapshot, access } = props;
   if (route.view === "teamMembers") return <MembersView identity={props.identity} />;
   if (route.view === "teamTools") return <TeamToolsView access={access} />;
@@ -26,7 +27,7 @@ export function TeamView(props: { route: TeamRoute; snapshot: TeamsSnapshot; ide
       <p>This server did not list its agents to this browser. It may run an older version.</p>
     </StatePanel></TeamPage>;
   }
-  if (route.view === "teamAgents") return <AgentsView agents={list.agents} askHref={access.admin ? askAboutAgents(snapshot, null) : null} />;
+  if (route.view === "teamAgents") return <AgentsView agents={list.agents} askHref={access.admin ? askAboutAgents(snapshot, null, props.projectId) : null} />;
   const agent = list.agents.find((value) => value.id === route.agentId);
   if (!agent) {
     return <TeamPage crumbs={[{ label: "Agents" }]}><StatePanel title="Agent not found">
@@ -55,6 +56,8 @@ function attachedTo(agent: TeamAgentDto): string {
 function AgentsView(props: { agents: readonly TeamAgentDto[]; askHref: string | null }) {
   return <>
     <PageHead crumbs={[{ label: "Agents" }]}>
+      <a className="button quiet" href={routeHref({ view: "teamTools" })}>Outside tools</a>
+      <a className="button quiet" href={routeHref({ view: "teamRuntimes" })}>Runtimes</a>
       {props.askHref ? <a className="button" href={props.askHref}><Glyph name="add" />New agent</a> : null}
     </PageHead>
     <h2 className="visually-hidden">Agents</h2>
@@ -62,11 +65,11 @@ function AgentsView(props: { agents: readonly TeamAgentDto[]; askHref: string | 
       {props.agents.map((agent) => {
         const attached = attachedTo(agent);
         return <li key={agent.id}><div className="row agent-row">
-          <Glyph name="agent" />
+          <Face kind="named" name={agent.name} />
           <p className="agent-row-name"><a className="stretched" href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a></p>
           <p className="row-fact" title={cleanLine(agent.description, 240)}>{cleanLine(agent.description, 240)}</p>
           <p className="row-fact" title={attached}>{attached}</p>
-          <p className="row-fact">{engineLabel(agent)}</p>
+          <p className="row-fact"><ProgramMark provider={agent.provider} />{engineLabel(agent)}</p>
           <p className={`agent-permission${agent.permission === "write" ? " writes" : ""}`}>{permissionLabel(agent.permission)}</p>
         </div></li>;
       })}
@@ -81,7 +84,7 @@ export function MembersView(props: { identity: IdentityState }) {
   const { identity } = props;
   const shown = accountDisplay(identity, null);
   const role = identity.kind === "reported" ? roleOfScope(identity.identity.scope) : null;
-  return <TeamPage crumbs={[{ label: "Settings" }, { label: "Members" }]}>
+  return <TeamPage crumbs={[{ label: "Members" }]}>
     <h2 className="visually-hidden">Members</h2>
     {role ? <ul className="rows team-rows">
       <li><div className="row member-row">
@@ -107,7 +110,7 @@ function RuntimesView(props: { access: TeamAccess }) {
     void port.runtimes().then((result) => setRuntimes(loadedFrom(result)));
   }, [port, connected]);
   useEffect(check, [check]);
-  return <TeamPage crumbs={[{ label: "Settings" }, { label: "Runtimes" }]} tools={port ? <button type="button" className="button" disabled={!connected || runtimes.kind === "loading"} onClick={check}>Check again</button> : null}>
+  return <TeamPage crumbs={[AGENTS_CRUMB, { label: "Runtimes" }]} tools={port ? <button type="button" className="button" disabled={!connected || runtimes.kind === "loading"} onClick={check}>Check again</button> : null}>
     <h2 className="visually-hidden">Runtimes</h2>
     {port ? <RuntimesList runtimes={runtimes} /> : <StatePanel title="Runtimes are not available"><p>This dashboard has no server to ask.</p></StatePanel>}
   </TeamPage>;

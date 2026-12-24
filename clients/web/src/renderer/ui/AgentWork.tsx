@@ -3,6 +3,7 @@ import type { AgentWorkDto, AgentWorkState } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 import { trackedBranches } from "../model/work-model.js";
 import { WORK_LIMITS, workDraftProblem, type AgentWorkPort, type WorkDraft } from "../state/agent-work.js";
+import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 import { PageHead, StatePanel } from "./parts.js";
@@ -11,14 +12,15 @@ import { PageHead, StatePanel } from "./parts.js";
 export type AgentWorkAccess = Readonly<{ port: AgentWorkPort | null; admin: boolean; connected: boolean }>;
 
 /** The form an admin gives an agent work with. */
-export function NewWorkView(props: { snapshot: TeamsSnapshot; access: AgentWorkAccess }) {
+export function NewWorkView(props: { snapshot: TeamsSnapshot; access: AgentWorkAccess; /** The chosen Project, asked first. */ projectId?: string | null }) {
   const { port, admin, connected } = props.access;
+  const runsHref = routeHref(runsRoute(props.projectId ?? null));
   return <>
-    <PageHead crumbs={[{ label: "Runs", href: routeHref({ view: "runs", filter: {} }) }, { label: "Give an agent work" }]} />
+    <PageHead crumbs={[{ label: "Runs", href: runsHref }, { label: "Give an agent work" }]} />
     <div className="page-body new-work">
       {!port ? <StatePanel title="Not available here"><p>This source takes no work requests.</p></StatePanel>
-        : admin ? <NewWork snapshot={props.snapshot} port={port} connected={connected} />
-          : <StatePanel title="Only an admin can ask agents for work"><p>This device can only view.</p><p><a href={routeHref({ view: "runs", filter: {} })}>Back to the runs</a></p></StatePanel>}
+        : admin ? <NewWork snapshot={props.snapshot} port={port} connected={connected} projectId={props.projectId ?? undefined} />
+          : <StatePanel title="Only an admin can ask agents for work"><p>This device can only view.</p><p><a href={runsHref}>Back to the runs</a></p></StatePanel>}
     </div>
   </>;
 }
@@ -50,12 +52,12 @@ function newRequestId(): string {
 
 const NO_PROJECTS_NOTE = "No Project tracks a branch yet. Connect a pull request source to one first.";
 
-export function NewWork(props: { snapshot: TeamsSnapshot; port: AgentWorkPort; connected: boolean }) {
+export function NewWork(props: { snapshot: TeamsSnapshot; port: AgentWorkPort; connected: boolean; projectId?: string | undefined }) {
   const { snapshot } = props;
   const id = useId();
   const projects = snapshot.projects.filter((project) => trackedBranches(project).length > 0);
   const agents = (snapshot.teamAgents?.agents ?? []).filter((agent) => agent.permission === "write");
-  const [chosen, setChosen] = useState({ projectId: "", baseBranch: "", teamAgentId: "" });
+  const [chosen, setChosen] = useState({ projectId: props.projectId ?? "", baseBranch: "", teamAgentId: "" });
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   // Kept until an attempt is accepted or the form edited, so that sending an
