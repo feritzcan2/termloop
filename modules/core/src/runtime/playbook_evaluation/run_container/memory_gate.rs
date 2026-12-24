@@ -17,6 +17,8 @@ use termloop_observability::{ContainerCommandRecord, ContainerRunKind, Container
 use super::images::EngineMachine;
 use super::lock;
 
+mod light;
+
 /// Kept free for the engine itself.
 pub(crate) const ENGINE_RESERVE_MB: u32 = 512;
 /// How long later commands may pass one that does not fit.
@@ -111,13 +113,28 @@ fn note<K: Eq + Hash>(peaks: &mut Peaks<K>, key: K, peak: Peak, recent: usize) {
     peaks.push_back(peak);
 }
 
-/// The highest of the recent ones with a margin. One that was killed leaves
-/// open how much it takes, so it may have all of the limit.
+/// The most that one which ended by itself used.
+fn highest_known(peaks: &VecDeque<Peak>) -> Option<u32> {
+    let ended = peaks.iter().filter(|peak| !peak.is_lower_bound);
+    ended.map(|peak| peak.mb).max()
+}
+
+/// Whether one was killed and none since used more than it had by then, which
+/// leaves open how much it takes.
+fn is_open(peaks: &VecDeque<Peak>) -> bool {
+    let known = highest_known(peaks);
+    peaks
+        .iter()
+        .any(|peak| peak.is_lower_bound && known.is_none_or(|known| known <= peak.mb))
+}
+
+/// The highest of the recent ones with a margin, or all of the limit when
+/// that is open.
 fn with_margin(peaks: &VecDeque<Peak>, limit_mb: u32) -> u32 {
-    if peaks.iter().any(|peak| peak.is_lower_bound) {
+    if is_open(peaks) {
         return limit_mb;
     }
-    let highest = peaks.iter().map(|peak| peak.mb).max().unwrap_or_default();
+    let highest = highest_known(peaks).unwrap_or_default();
     let expected = (u64::from(highest) * 13).div_ceil(10);
     u32::try_from(expected)
         .unwrap_or(limit_mb)
@@ -135,9 +152,7 @@ impl State {
     fn expected_of_project(&self, environment: &ProjectRunEnvironment) -> u32 {
         let limit_mb = environment.memory_mb;
         self.runs_of(environment)
-            .filter(|peaks| {
-                peaks.len() >= MEASURED_RUNS_MIN || peaks.iter().any(|peak| peak.is_lower_bound)
-            })
+            .filter(|peaks| peaks.len() >= MEASURED_RUNS_MIN || is_open(peaks))
             // Limits leave room: most commands never come near.
             .map_or(limit_mb.div_ceil(2), |peaks| with_margin(peaks, limit_mb))
     }
@@ -145,10 +160,15 @@ impl State {
     fn expected(&self, wanted: &Wanted) -> u32 {
         let environment = wanted.environment;
         let key = (environment.project_id.clone(), wanted.command.to_owned());
-        self.commands.get(&key).map_or_else(
-            || self.expected_of_project(environment),
-            |peaks| with_margin(peaks, environment.memory_mb),
-        )
+        let limit_mb = environment.memory_mb;
+        match self.commands.get(&key) {
+            Some(peaks) => with_margin(peaks, limit_mb),
+            None if light::only_reads(wanted.command) => EXPECTED_MIN_MB.min(limit_mb),
+            // Runs that did little so far say nothing about a new command.
+            None => self
+                .expected_of_project(environment)
+                .max(limit_mb.div_ceil(2)),
+        }
     }
 
     /// Whether `needs_mb` fits beside the running commands and what every
@@ -330,10 +350,8 @@ impl MemoryGate {
     pub(super) fn measured(&self, environment: &ProjectRunEnvironment) -> Option<(u32, usize)> {
         let state = self.state();
         let peaks = state.runs_of(environment)?;
-        let is_known =
-            peaks.len() >= MEASURED_RUNS_MIN && !peaks.iter().any(|peak| peak.is_lower_bound);
-        let highest = peaks.iter().map(|peak| peak.mb).max()?;
-        is_known.then_some((highest, peaks.len()))
+        let is_known = peaks.len() >= MEASURED_RUNS_MIN && !is_open(peaks);
+        is_known.then_some((highest_known(peaks)?, peaks.len()))
     }
 }
 

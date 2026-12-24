@@ -135,6 +135,35 @@ fn a_killed_command_raises_what_is_expected() {
 }
 
 #[test]
+fn light_runs_say_nothing_about_a_new_command() {
+    let gate = gate(8_192);
+    let acme = limited("acme", 4_096);
+    for _ in 0..MEASURED_RUNS_MIN {
+        gate.learn_run(&run_record(&acme, 2, false));
+    }
+    let expected = |command: &str| {
+        try_now(&gate, wanted(&acme, "a", command))
+            .unwrap()
+            .expected_mb
+    };
+    assert_eq!(expected("make"), 2_048);
+    assert_eq!(expected("cat a b | head"), EXPECTED_MIN_MB);
+
+    // One that was killed by what others used, and ends when it is alone.
+    let ends_with = |peak, killed| {
+        let pass = try_now(&gate, wanted(&acme, "a", "make")).unwrap();
+        uses(&gate, &[("a", peak)]);
+        pass.end(killed);
+    };
+    ends_with(500, true);
+    assert_eq!(expected("make"), 4_096);
+    ends_with(2_000, false);
+    assert_eq!(expected("make"), 2_600);
+    ends_with(2_100, true);
+    assert_eq!(expected("make"), 4_096);
+}
+
+#[test]
 fn what_an_earlier_server_kept_counts() {
     let gate = gate(8_192);
     let acme = limited("acme", 4_096);
@@ -155,7 +184,7 @@ fn what_an_earlier_server_kept_counts() {
     };
     gate.learn_commands(&[
         record("make", Some(1_000), false),
-        record("test", None, false),
+        record("make test", None, false),
         record("", Some(9), true),
     ]);
     let expected = |command: &str| {
@@ -164,7 +193,7 @@ fn what_an_earlier_server_kept_counts() {
             .expected_mb
     };
     assert_eq!(expected("make"), 1_300);
-    assert_eq!((expected("test"), expected("")), (2_048, 2_048));
+    assert_eq!((expected("make test"), expected("")), (2_048, 2_048));
 }
 
 #[test]
