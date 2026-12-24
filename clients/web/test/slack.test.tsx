@@ -129,6 +129,16 @@ describe("the Slack page", () => {
     expect(localStorage.length + sessionStorage.length).toBe(0);
   });
 
+  it("asks for each key at the step that makes it, and says what comes after", async () => {
+    await show(NONE);
+    const steps = [...host.querySelectorAll(".slack-steps > li")];
+    expect(steps.map((step) => step.querySelector("input")?.placeholder)).toEqual([undefined, "xoxb-", "xapp-", undefined]);
+    expect(host.textContent).not.toContain("Next: add a channel");
+    await act(async () => root.render(null));
+    await show({ ...FIXTURE_SLACK, links: [] });
+    expect(host.textContent).toContain("Next: add a channel to a Project below. Then write @termloop");
+  });
+
   it("offers a viewer nothing to change", async () => {
     await show(FIXTURE_SLACK, { admin: false });
     expect(buttons().map((entry) => entry.textContent)).toEqual(["Check again"]);
