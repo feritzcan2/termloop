@@ -2,8 +2,9 @@ import type { Overview } from "../model/board-model.js";
 import { routeHref } from "../state/route.js";
 import { ChangeRow } from "./Board.js";
 import { PageHead, StatePanel } from "./parts.js";
+import type { CheckAgain } from "./TryAgain.js";
 
-export function OverviewView(props: { overview: Overview; now: number; canAdd?: boolean }) {
+export function OverviewView(props: { overview: Overview; now: number; canAdd?: boolean; onCheckAgain?: CheckAgain | null }) {
   const { overview, now } = props;
   const crumbs = [{ label: "Overview" }];
   if (overview.projects.length === 0) {
@@ -26,7 +27,7 @@ export function OverviewView(props: { overview: Overview; now: number; canAdd?: 
       {overview.needsPerson.length === 0
         ? <p className="group-empty">Nothing is waiting on a person.</p>
         : <ol className="rows">
-          {overview.needsPerson.map((change) => <li key={`${change.projectId}/${change.taskId}`}><ChangeRow change={change} now={now} showProject /></li>)}
+          {overview.needsPerson.map((change) => <li key={`${change.projectId}/${change.taskId}`}><ChangeRow change={change} now={now} showProject onCheckAgain={props.onCheckAgain} /></li>)}
         </ol>}
     </section>
 

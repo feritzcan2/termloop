@@ -1,7 +1,6 @@
 import type {
   PlaybookDecisionActorDto,
   PlaybookDeterministicCheckDto,
-  PlaybookDeterministicFallbackReason,
   PlaybookManualMoveDto,
   PlaybookEvaluationDto,
   PlaybookMilestoneDto,
@@ -17,12 +16,12 @@ import type {
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { heldForPerson, openedFor, stepActionRuns, type ActionRunView, type OpenedFor, type OpenedPullRequest } from "./action-model.js";
 import { chainPlaces, changeLine, mergedLine, type LinePlace, leading, reportedPlaces, type ChangeLine, type Standing } from "./change-lines.js";
-import { serviceName } from "./flow-tools.js";
 import { changeFix, fixes, removedStepFixes, stepFixer, type ChangeFixView, type FixerRunView, type StepFixerView } from "./fixer-model.js";
 import { decidingPullRequest, laterPullRequest, type LaterPullRequest } from "./later-pull-request.js";
 import { changeRoute, stoppedTask, stopView, taskRoute, walkedSteps, type ChangeRouteView, type StopView } from "./route-model.js";
 import { offChange } from "./off-change.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
+import { FALLBACK_LABELS, technicalErrorOf, type TechnicalError } from "./technical-error.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
 
 /** How a step's gate is decided, as people talk about it. */
@@ -65,6 +64,8 @@ export type StepView = Readonly<{
   isCurrent: boolean;
   evaluator: PlaybookStepEvaluator | null;
   evidence: string;
+  /** Why it cannot be answered now, where the change stands at it. */
+  error: TechnicalError | null;
   reviewedCommit: string | null;
   /** The answer was given for a commit other than the pull request's head. */
   reviewedOlderCommit: boolean;
@@ -216,46 +217,10 @@ function manualMoveView(move: PlaybookManualMoveDto, milestones: readonly Playbo
   };
 }
 
-const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
-  noTaskBranch: "the Task has no branch",
-  unsupportedRepository: "the repository host is not supported",
-  providerUnavailable: "the Git host is unavailable",
-  unauthorized: "the Git host refused the server's credentials",
-  offline: "the server is offline",
-  rateLimited: "the Git host rate-limited the server",
-  timeout: "the Git host timed out",
-  providerFailure: "the Git host returned an error",
-  multipleMatches: "more than one pull request matches",
-  checksUnsupported: "checks are not supported for this repository",
-  commitsUnavailable: "commits could not be read",
-  changeComparison: "the code of the change's two pull requests differs",
-};
-
-/** Fallbacks that will not clear without someone changing configuration. */
-const STUCK_FALLBACKS: ReadonlySet<PlaybookDeterministicFallbackReason> = new Set([
-  "unauthorized",
-  "unsupportedRepository",
-  "noTaskBranch",
-  "multipleMatches",
-]);
-
 const NO_EVALUATOR_REASONS: ReadonlySet<NonNullable<PlaybookEvaluationDto["reason"]>> = new Set([
   "noEvaluatorAgent",
   "evaluatorUnavailable",
 ]);
-
-/** Waits of a step whose agent runs commands. */
-const RUN_ENVIRONMENT_REASONS: Partial<Record<NonNullable<PlaybookEvaluationDto["reason"]>, string>> = {
-  runEnvironmentMissing: "its agent runs commands, and this Project has no run environment turned on",
-  containerRuntimeUnavailable: "the server cannot run containers now",
-  runImageMissing: "the run environment's image is not on the server",
-  runContainerFailed: "the container for its commands could not be started",
-  runDiskLimit: "its run used more disk than the run environment allows and was stopped; an admin can raise the limit in the Project's settings",
-  runCacheMissing: "the dependency cache is gone from the server's container engine; an admin must warm it again in the Project's settings",
-  runNetworkUnavailable: "the server's container engine cannot limit its run to the allowed hosts; it needs Docker 28 or newer",
-  runProxyImageMissing: "the proxy image its allowed hosts need is not on the server; an admin must pull it",
-  runProxyFailed: "the proxy for its allowed hosts could not be started",
-};
 
 /** A step whose agent may run commands, in a Project that gives it nothing to
     run them in. A fact, not something a person has to do. */
@@ -366,31 +331,26 @@ function progressFor(snapshot: TeamsProjectSnapshot, milestoneId: string, taskId
   const found = snapshot.runtime?.steps
     .find((step) => step.milestoneId === milestoneId)
     ?.progress.find((progress) => progress.taskId === taskId);
-  // Without the service it asks, an agent answered neither yes nor no.
-  return found?.verdict === "blocked" && found.waitingOn?.kind === "connector" ? { ...found, verdict: "waiting" } : found;
+  // What could not be checked was answered neither yes nor no.
+  return found?.verdict === "blocked" && (found.technicalError || found.waitingOn?.kind === "connector") ? { ...found, verdict: "waiting" } : found;
 }
 
 function attentionFor(
   milestone: PlaybookMilestoneDto,
   progress: PlaybookStepProgressDto | undefined,
   evaluation: PlaybookEvaluationDto | undefined,
+  error: TechnicalError | null,
 ): Attention | null {
   const title = cleanLine(milestone.title, 120);
+  const failed = error && { kind: "cannotEvaluate" as const, label: `Technical error: ${error.message}` };
+  if (failed && progress?.technicalError) return failed;
   if (progress?.verdict === "blocked") return { kind: "blocked", label: `Blocked at ${title}` };
   if (evaluation?.reason === "teamAgentMissing") return { kind: "noEvaluator", label: `The agent ${title} names is not on this server` };
   if (evaluation?.reason === "teamAgentUnavailable") return { kind: "noEvaluator", label: `The agent ${title} names cannot run on this server` };
-  if (evaluation?.reason === "outsideToolNotAllowed") return { kind: "cannotEvaluate", label: `Cannot check ${title}: its agent uses an outside tool that is not allowed on this server` };
-  const cannotRun = evaluation?.reason ? RUN_ENVIRONMENT_REASONS[evaluation.reason] : undefined;
-  if (cannotRun) return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${cannotRun}` };
   if (evaluation?.reason && NO_EVALUATOR_REASONS.has(evaluation.reason)) {
     return { kind: "noEvaluator", label: `No evaluator agent can check ${title}` };
   }
-  if (progress?.waitingOn?.kind === "connector") {
-    return { kind: "cannotEvaluate", label: `Cannot check ${title}: no access to ${serviceName(progress.waitingOn.reference)}` };
-  }
-  if (progress?.deterministicFallback && STUCK_FALLBACKS.has(progress.deterministicFallback)) {
-    return { kind: "cannotEvaluate", label: `Cannot check ${title}: ${FALLBACK_LABELS[progress.deterministicFallback]}` };
-  }
+  if (failed) return failed;
   if (gateKind(milestone) === "human" && progress?.verdict !== "passed") {
     const approver = milestone.approver ? cleanLine(milestone.approver, 80) : "a person";
     return { kind: "humanGate", label: `Waiting for ${approver} to approve ${title}` };
@@ -465,15 +425,16 @@ export function changeView(
     const evaluating = processing && (evaluation ? !evaluation.reason : !reported);
     const awaited = milestone && awaitedBranch(milestone);
     const takenBack = awaited ? decidingPullRequest(later, awaited) : null;
+    const error = evaluating || stoppedAt !== null ? null : technicalErrorOf(progress, evaluation);
     const waits = held && (!reported || held.milestoneId === milestone?.id) ? held : null;
     return {
       milestoneId: milestone?.id ?? "", index, stopped: stoppedAt !== null,
       verdict: stoppedAt !== null ? "stopped" : progress?.verdict === "blocked" ? "blocked" : evaluating ? "evaluating" : progress?.verdict ?? "pending",
       attention: stoppedAt !== null ? closed ? null : { kind: "stopped", label: `Stopped at ${cleanLine(milestone?.title, 120) || "a removed step"}` }
         : waits ? waits.person ? { kind: "blocked", label: `"${waits.name}" did not get merged. A person decides how this change goes on` } : null
-        : milestone ? attentionFor(milestone, progress, evaluation) ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
+        : milestone ? attentionFor(milestone, progress, evaluation, error) ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
         : null,
-      noAccessTo: progress?.verdict === "waiting" && progress.waitingOn?.kind === "connector" ? serviceName(progress.waitingOn.reference) : null,
+      error,
       fixing: milestone !== undefined && fixes(task.id, milestone.id, snapshot),
       sinceEpochMs: stoppedAt ?? progress?.waitingSinceEpochMs ?? progress?.decidedAtEpochMs ?? task.created_at_epoch_ms,
     };
@@ -497,7 +458,10 @@ export function changeView(
   const steps: StepView[] = milestones.map((milestone, index) => {
     const progress = progressFor(snapshot, milestone.id, task.id);
     const walked = route ? path.includes(milestone.id) : null;
-    const isCurrent = standings.some((standing) => standing.index === index);
+    const standing = standings.find((value) => value.index === index);
+    const isCurrent = standing !== undefined;
+    const error = standing?.error ?? null;
+    const evidence = cleanText(progress?.evidence ?? "");
     const place = placeOf(index);
     const begins = place?.line.start === milestone.id;
     const reached = isCurrent || (!reported ? walked ?? index <= placedIndex
@@ -517,13 +481,14 @@ export function changeView(
       state,
       isCurrent,
       evaluator: progress?.evaluator ?? null,
-      evidence: cleanText(progress?.evidence ?? ""),
+      evidence: evidence === error?.message ? "" : evidence,
+      error,
       reviewedCommit: shortCommit(reviewed),
       reviewedOlderCommit: Boolean(reviewed && headOid && reviewed.toLowerCase() !== headOid.toLowerCase()),
       decidedAtEpochMs: progress?.decidedAtEpochMs ?? null,
       waitingSinceEpochMs: progress?.waitingSinceEpochMs ?? null,
       nextAttemptAtEpochMs: progress?.nextAttemptAtEpochMs ?? null,
-      waitingOn: progress?.verdict === "passed" ? null : waitingOnLabel(progress?.waitingOn, watches),
+      waitingOn: progress?.verdict === "passed" || error ? null : waitingOnLabel(progress?.waitingOn, watches),
       fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
       readingOnly: progress?.readingOnly ? ANSWERED_READING_ONLY : isCurrent && !lead?.stopped && readsOnlyHere(snapshot, milestone) ? READS_ONLY_HERE : null,
       rewindCount: progress?.rewindCount ?? 0,

@@ -26,8 +26,6 @@ export type LinesProps = Readonly<{
   /** Opens the changes behind one number of a step. */
   onCounted: (stepId: string, key: Counted) => void;
   onStart: () => void;
-  /** Where tools are allowed; null for someone who may not. */
-  toolsHref: string | null;
   /** Writes the start of a request; null for someone who may only look. */
   onAdd: ((request: string) => void) | null;
   now: number;
@@ -155,6 +153,8 @@ function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all ch
   const selected = props.selected === step.id;
   const counts = answer ? undefined : props.counts.steps.get(step.id);
   const parts = countedParts(counts);
+  const failed = parts.find(({ key }) => key === "unchecked");
+  const answers = parts.filter((part) => part !== failed);
   const busy = answer ? [] : props.flow?.at.get(step.id)?.filter((value) => value.tone === "busy") ?? [];
   const told = answer ? answer.parts.length > 0 : parts.length > 0;
   return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : busy.length ? " live" : ""}`} aria-labelledby={`${id}-title`}>
@@ -163,11 +163,11 @@ function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all ch
     <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
     {parts.length ? <div className="line-answer" id={`${id}-answer`}>
-      <ul className="line-counts">{parts.filter(({ key }) => key !== "waiting").map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul>
-      <span className="line-bar" aria-hidden="true">{parts.map(({ key, count }) => <span key={key} className={`is-${key}`} style={{ flexGrow: count }} />)}</span>
+      {answers.length ? <ul className="line-counts">{answers.filter(({ key }) => key !== "waiting").map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul> : null}
+      {answers.length ? <span className="line-bar" aria-hidden="true">{answers.map(({ key, count }) => <span key={key} className={`is-${key}`} style={{ flexGrow: count }} />)}</span> : null}
+      {failed ? <p className="line-error"><StatusIcon tone="error" /><span><button type="button" onClick={() => props.onCounted(step.id, "unchecked")}>{failed.count} {failed.word}</button>{counts?.cause ? `: ${counts.cause}` : null}</span></p> : null}
       {/* No answer, so it stands apart from the yes and the no. */}
       {counts?.waiting ? <p className="line-later"><Glyph name="again" /><button type="button" onClick={() => props.onCounted(step.id, "waiting")}>{counts.waiting} not yet</button><span>, asked again</span></p> : null}
-      {counts?.unchecked ? <p className="line-missing">{counts.noAccessTo ? `No access to ${counts.noAccessTo}` : "Something its agent needs is missing"}{props.toolsHref ? <> <a href={props.toolsHref}>Outside tools</a></> : null}</p> : null}
       {busy.length ? <p className="line-live"><span className="live-dot" />{busy.slice(0, 2).map((value) => `${value.text} ${value.label}`).join(", ")}{busy.length > 2 ? `, ${busy.length - 2} more` : ""}</p> : null}
     </div> : null}
     {answer?.parts.length ? <div className="line-answer" id={`${id}-answer`}>
@@ -180,7 +180,7 @@ function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all ch
 function answerTone({ yes, parts }: CardAnswer): StatusTone {
   if (yes) return "passed";
   const tone = parts.find((part) => part.tone)?.tone;
-  return tone === "no" ? "blocked" : tone === "ask" ? "waiting" : tone === "run" ? "evaluating" : parts[0]!.text === "No" ? "notRecorded" : "pending";
+  return tone === "no" ? "blocked" : tone === "ask" ? "waiting" : tone === "run" ? "evaluating" : tone === "error" ? "error" : parts[0]!.text === "No" ? "notRecorded" : "pending";
 }
 
 /** The outside services an agent holds, by name. One that is already named
@@ -249,7 +249,7 @@ function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction }
   const { stepId, action, change } = props;
   const run = change?.steps.find((value) => value.milestoneId === stepId)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
   const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
-    : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? run.label }] : [];
+    : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? `${run.label}${run.pullRequests.length ? `, opened ${run.pullRequests.map(({ number }) => `#${number}`).join(", ")}` : ""}` }] : [];
   const who = action.who || "TermLoop";
   return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
     {action.mark ? <MarkWord mark={action.mark} /> : null}

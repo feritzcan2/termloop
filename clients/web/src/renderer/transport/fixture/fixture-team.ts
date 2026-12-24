@@ -49,7 +49,7 @@ export const FIXTURE_LOGS = "mcp__claude_ai_Logs__query_logs";
 
 /** An invented account: services to use, and two that are not ready. */
 export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
-  revision: 2, allowed: [FIXTURE_FIND, FIXTURE_SEND, FIXTURE_LOGS], accountName: "Agents account", checkedAtEpochMs: Date.UTC(2026, 11, 22, 11, 40),
+  revision: 2, allowed: [FIXTURE_FIND, FIXTURE_SEND, FIXTURE_LOGS], allowedServices: ["New Relic"], accountName: "Agents account", checkedAtEpochMs: Date.UTC(2026, 11, 22, 11, 40),
   services: [
     { name: "claude.ai Chat", status: "connected", tools: ["add_reaction", "create_channel", "find_person", "read_channel", "search_messages", "send_message"].map(chat) },
     { name: "claude.ai Logs", status: "connected", tools: ["mcp__claude_ai_Logs__list_services", FIXTURE_LOGS] },
@@ -65,7 +65,7 @@ export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
 
 /** The agent and server pages against nothing; a viewer is refused as the server would
     refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; actAgain?: (projectId: string, runId: string) => void }>): TeamPort {
+export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; actAgain?: (projectId: string, runId: string) => void; checkAgain?: (projectId: string, taskId: string, milestoneId: string) => void }>): TeamPort {
   let tools = FIXTURE_OUTSIDE_TOOLS;
   const refused = { ok: false, message: "This device can only view." } as const;
   const settle = <T>(value: TeamResult<T>) => new Promise<TeamResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
@@ -75,10 +75,14 @@ export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => numbe
       if (refresh) tools = { ...tools, checkedAtEpochMs: options.now() };
       return settle(options.admin ? { ok: true, value: tools } : refused);
     },
-    allowOutsideTools: (allowed) => {
+    allowOutsideTools: (allowed, _revision, allowedServices) => {
       if (!options.admin) return settle(refused);
-      tools = { ...tools, allowed: [...allowed].sort(), revision: tools.revision + 1 };
+      tools = { ...tools, allowed: [...allowed].sort(), ...(allowedServices ? { allowedServices: [...allowedServices] } : {}), revision: tools.revision + 1 };
       return settle({ ok: true, value: { allowed: tools.allowed, revision: tools.revision } });
+    },
+    checkAgain: (projectId, taskId, milestoneId) => {
+      if (options.admin) options.checkAgain?.(projectId, taskId, milestoneId);
+      return settle(options.admin ? { ok: true, value: null } : refused);
     },
     actAgain: (projectId, runId) => {
       if (options.admin) options.actAgain?.(projectId, runId);

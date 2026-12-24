@@ -33,21 +33,21 @@ export function serviceName(reference: string | null | undefined): string {
 export type FlowTool = Readonly<{ mark: FlowMark | null; name: string; /** What is behind it, on hover and for a screen reader. */ detail: string }>;
 
 /** A service is one mark, however many of its tools are allowed. */
-export function serviceTools(names: readonly string[]): FlowTool[] {
+export function serviceTools(names: readonly string[], whole: readonly string[] = []): FlowTool[] {
   const services = new Map<string, string[]>();
   for (const { service, tool } of names.map(toolParts)) services.set(service, [...services.get(service) ?? [], tool]);
-  return [...services].map(([service, tools]) => ({ mark: serviceMark(service), name: service || tools[0]!, detail: `${service ? `${service}: ` : ""}${tools.join(", ")}` }));
+  return [...[...services].map(([service, tools]) => ({ mark: serviceMark(service), name: service || tools[0]!, detail: `${service ? `${service}: ` : ""}${tools.join(", ")}` })), ...whole.map((service) => ({ mark: serviceMark(service), name: serviceName(service), detail: `Everything in ${serviceName(service)}` }))];
 }
 
 const COMMANDS: FlowTool = { mark: "commands", name: "Commands", detail: "Runs commands in the Project's run environment" };
 
-type Known = Partial<Pick<TeamAgentDto, "permission" | "outsideTools">> | undefined;
+type Known = Partial<Pick<TeamAgentDto, "permission" | "outsideTools" | "outsideServices">> | undefined;
 
 /** What sets an agent that answers a step apart: every one reads the code
     and the CI results, so only its own services are told, and commands where it may run
     them and the Project has somewhere to. */
 export function answeringTools(agent: Known, environment: boolean): FlowTool[] {
-  return [...serviceTools(agent?.outsideTools ?? []), ...environment && (agent?.permission === "run" || agent?.permission === "write") ? [COMMANDS] : []];
+  return [...serviceTools(agent?.outsideTools ?? [], agent?.outsideServices), ...environment && (agent?.permission === "run" || agent?.permission === "write") ? [COMMANDS] : []];
 }
 
 const SHOWN = 3;

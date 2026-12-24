@@ -6,6 +6,7 @@ import { laterBranch, ticketKey, type ChangePath } from "./change-path.js";
 import { WAITS_ALONE } from "./fixer-model.js";
 import { OFF_WORDS } from "./off-change.js";
 import { decidingPullRequest } from "./later-pull-request.js";
+import { capitalized } from "./workflow-facts.js";
 
 /** One change at a step it stands at. */
 export type FlowChange = Readonly<{
@@ -66,8 +67,8 @@ function until(atEpochMs: number, now: number): string {
   return hours < 48 ? `in ${hours} h` : `in ${Math.round(hours / 24)} days`;
 }
 
-const NEEDS: Record<Exclude<Attention["kind"], "blocked">, string> = {
-  closedUnmerged: "closed", stopped: "stopped here", noEvaluator: "no agent can answer", cannotEvaluate: "cannot be checked", humanGate: "to approve", reverted: "taken back",
+const NEEDS: Record<Exclude<Attention["kind"], "blocked" | "cannotEvaluate">, string> = {
+  closedUnmerged: "closed", stopped: "stopped here", noEvaluator: "no agent can answer", humanGate: "to approve", reverted: "taken back",
 };
 
 function standing(change: ChangeView, { milestoneId: stepId, attention, verdict }: Standing, project: TeamsProjectSnapshot, later: string | null, now: number): Pick<FlowChange, "text" | "tone"> {
@@ -82,6 +83,7 @@ function standing(change: ChangeView, { milestoneId: stepId, attention, verdict 
     const wait = project.runtime?.fixerWaits?.find(here);
     if (wait && WAITS_ALONE.has(wait.reason)) return { text: "Waits for its fixer", tone: "idle" };
   }
+  if (attention?.kind === "cannotEvaluate") return { text: "Technical error", tone: "needs" };
   if (attention) {
     const tries = runs[0]?.attempt;
     const why = attention.kind === "blocked" || attention.kind === "stopped"
@@ -130,7 +132,7 @@ export function flowChanges(project: TeamsProjectSnapshot, path: ChangePath, now
       // Work a later pull request misses is for a person to look at.
       no: !change.off && stands.verdict === "blocked" && later === null,
       pull: pr?.url ? { number: pr.number, url: pr.url } : null,
-      reason: change.steps[stands.index]?.evidence ?? "",
+      reason: stands.error ? capitalized(stands.error.message) : change.steps[stands.index]?.evidence ?? "",
     });
     at.set(stands.milestoneId, list.sort((left, right) => Number(right.tone === "needs") - Number(left.tone === "needs")));
   }

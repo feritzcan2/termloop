@@ -25,6 +25,7 @@ import { RunPage } from "./Run.js";
 import { RunsView, type RunsAccess } from "./Runs.js";
 import { Shell } from "./Shell.js";
 import { TeamView } from "./Team.js";
+import type { CheckAgain } from "./TryAgain.js";
 import type { TeamAccess } from "./TeamAgent.js";
 import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
 
@@ -163,7 +164,9 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
 function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
-  if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
+  const { port, admin, connected } = props.team;
+  const checkAgain: CheckAgain | null = port && admin && connected ? async (at) => { const result = await port.checkAgain(at.projectId, at.taskId, at.milestoneId); return result.ok ? null : result.message; } : null;
+  if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} onCheckAgain={checkAgain} />;
   const project = snapshot.projects.find((value) => value.project.id === route.projectId);
   if (!project) {
     return <PanelPage crumbs={[{ label: "Project not found" }]}><StatePanel title="Project not found">
@@ -171,10 +174,10 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
       <p><a href={routeHref({ view: "overview" })}>Back to the overview</a></p>
     </StatePanel></PanelPage>;
   }
-  if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} />;
+  if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} onCheckAgain={checkAgain} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} now={now} />;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));
@@ -183,8 +186,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
       <p><a href={boardHref}>Back to the changes</a></p>
     </StatePanel></PanelPage>;
   }
-  const { port, admin, connected } = props.team;
   const actAgain = port && admin && connected && !change.off ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
   const unmatched = change.off ? undefined : flowChanges(project, changePathOf(project), now)?.unmatched.filter((pull) => pull.ownTaskId === change.taskId || pull.changes.some((value) => value.taskId === change.taskId));
-  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} admin={admin} decide={props.decide} terminals={props.terminals} onActAgain={actAgain} />;
+  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} admin={admin} decide={props.decide} terminals={props.terminals} onActAgain={actAgain} onCheckAgain={change.off ? null : checkAgain} />;
 }

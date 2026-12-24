@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment } from "react";
 import type { ChangeRouteView, StopView } from "../model/route-model.js";
 import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
@@ -16,6 +16,7 @@ import { needsYou } from "../model/line-changes.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { TerminalsSection } from "./TerminalPanel.js";
+import { TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
 import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
 
 export type { DecisionControls } from "./DecisionPanel.js";
@@ -30,7 +31,7 @@ const EVALUATOR_LABELS: Record<NonNullable<StepView["evaluator"]>, string> = {
 /** One change. `decide` is present only for a session the server reported
     as full scope; everyone sees who decided what. `terminals` lets anyone
     signed in watch (never type into) the change's terminals. */
-export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; /** May turn its developer on. */ admin?: boolean; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null; /** Has an agent act once more; null for someone who may not. */ onActAgain?: ActAgain | null }) {
+export function ChangeDetailView(props: { change: ChangeView; now: number; /** The pull requests that may be this change. */ unmatched?: readonly FlowUnmatched[]; /** May turn its developer on. */ admin?: boolean; decide?: DecisionControls | null; terminals?: TerminalViewerPort | null; /** Null for someone who may not. */ onActAgain?: ActAgain | null; onCheckAgain?: CheckAgain | null }) {
   const { change, now } = props;
   const pr = change.pullRequest;
   const boardHref = routeHref({ view: "board", projectId: change.projectId, attentionOnly: false });
@@ -43,7 +44,7 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
       <header className="detail-head">
         <h2 id="change-title">{change.title}</h2>
         {pr && pr.title !== change.title ? <p className="detail-sub"><span className="visually-hidden">PR title: </span>{pr.title}</p> : null}
-        {change.attention && !change.stop ? <AttentionNote attention={change.attention} /> : null}
+        {change.attention && !change.stop ? <AttentionNote attention={change.attention.kind === "cannotEvaluate" ? { ...change.attention, label: `Technical error at ${change.positionTitle}` } : change.attention} /> : null}
         {change.stop && !change.closed ? <StoppedNote stop={change.stop} told={change.steps.some((step) => step.evidence.includes(change.stop!.evidence))} independent={change.independent} now={now} canMove={Boolean(props.decide && change.decisionBasis && change.steps[change.decisionBasis.passedMilestoneCount]?.milestoneId === change.standings.find((standing) => standing.stopped)?.milestoneId)} /> : null}
         {change.off ? <OffNote change={change} admin={props.admin ?? false} /> : null}
         {change.closedUnmerged && !change.closed && !change.off ? <p className="quiet">Nothing lands until a person decides what happens to it.</p> : null}
@@ -65,11 +66,11 @@ export function ChangeDetailView(props: { change: ChangeView; now: number; /** T
           {change.route ? <RouteNote route={change.route} /> : null}
           {change.steps.length === 0
             ? <p className="quiet">This Project has no Playbook steps.</p>
-            : change.lines.length < 2 ? <Steps change={change} first={0} end={change.steps.length} now={now} onActAgain={props.onActAgain ?? null} />
+            : change.lines.length < 2 ? <Steps change={change} first={0} end={change.steps.length} now={now} onActAgain={props.onActAgain ?? null} onCheckAgain={props.onCheckAgain ?? null} />
               : change.lines.map(({ line, state, word }) => <section key={line.key} className="path-line" aria-labelledby={`line-${line.key}`}>
                 <h4 id={`line-${line.key}`}>{line.name}{line.detail ? <> <span>{line.detail}</span></> : null}</h4>
                 {state === "notFollowed" ? <p className="quiet">{word}</p> : null}
-                <Steps change={change} first={line.first} end={line.end} now={now} onActAgain={props.onActAgain ?? null} />
+                <Steps change={change} first={line.first} end={line.end} now={now} onActAgain={props.onActAgain ?? null} onCheckAgain={props.onCheckAgain ?? null} />
               </section>)}
           {change.removedStepFixes.length ? <div className="removed-step-fixes">
             <p className="field-hint">Fixed at a step that is no longer in this Playbook</p>
@@ -216,28 +217,32 @@ function ManualMoveNote(props: { move: ManualMoveView; now: number }) {
 }
 
 /** The steps from `first` up to but not including `end`. */
-function Steps(props: { change: ChangeView; first: number; end: number; now: number; onActAgain: ActAgain | null }) {
+function Steps(props: { change: ChangeView; first: number; end: number; now: number; onActAgain: ActAgain | null; onCheckAgain: CheckAgain | null }) {
   const { change, first } = props;
   return <ol className="path" start={first + 1}>{change.steps.slice(first, props.end).map((step, at) => {
     const standing = change.standings.find((value) => value.index === first + at);
-    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} off={change.off} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} nested={change.lines.length > 1} />;
+    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} off={change.off} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} onTry={step.error && props.onCheckAgain ? () => props.onCheckAgain!({ projectId: change.projectId, taskId: change.taskId, milestoneId: step.milestoneId }) : null} nested={change.lines.length > 1} />;
   })}</ol>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; /** Its developer is. */ off: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Under a line's own heading. */ nested: boolean }) {
+function StepItem(props: { step: StepView; index: number; stopped: boolean; /** Its developer is. */ off: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Has it asked now. */ onTry: (() => Promise<string | null>) | null; /** Under a line's own heading. */ nested: boolean }) {
   const { step, now } = props;
   const Heading = props.nested ? "h5" : "h4";
   // It stands here, but nobody waits for an answer.
   const rests = props.off && step.isCurrent && step.state === "waiting" && !props.working;
   return <li className={`path-step state-${step.state}${step.isCurrent ? " current" : ""}`} aria-current={step.isCurrent ? "step" : undefined}>
-    <span className={`path-marker${props.asks ? " asks" : ""}`} aria-hidden="true"><StatusIcon tone={props.working ? "evaluating" : rests ? "off" : step.state} /></span>
+    <span className={`path-marker${props.asks ? " asks" : ""}`} aria-hidden="true"><StatusIcon tone={props.working ? "evaluating" : rests ? "off" : step.error ? "error" : step.state} /></span>
     <div className="path-body">
       <header className="path-head">
         <Heading><span className="path-index">{props.index + 1}.</span> {step.title}</Heading>
-        {props.working || rests ? null : <StepStateBadge state={step.state} />}
+        {props.working || rests || step.error ? null : <StepStateBadge state={step.state} />}
         <KindBadge kind={step.kind} working={props.working} />
         {step.isCurrent ? <span className={`current-tag${props.off ? " off" : ""}`}>{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
+      {step.error ? <div className="step-error">
+        <p><strong>Technical error:</strong> {step.error.message}</p>
+        {props.onTry ? <TryAgain act={props.onTry} /> : null}
+      </div> : null}
       <dl className="path-facts">
         {step.checkLabel ? <div><dt>Check</dt><dd>{step.checkLabel}</dd></div> : null}
         {step.gate === "human" ? <div><dt>Approver</dt><dd>{step.approver ?? "any person"}</dd></div> : null}
@@ -288,29 +293,14 @@ function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; on
     {props.runs.map((run) => <li key={run.key}>
       <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
       <div className="team-run-main">
-        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}</p>
+        <p>{run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
         {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
-        {run.repeatId && props.onActAgain ? <RunAgain id={run.repeatId} act={props.onActAgain} /> : null}
+        {run.repeatId && props.onActAgain ? <TryAgain act={() => props.onActAgain!(run.repeatId!)} warning={run.mayRepeat ? "TermLoop does not repeat it by itself. If it did happen, trying again does it twice." : undefined} /> : null}
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />
     </li>)}
   </ul>;
-}
-
-export type ActAgain = (actionRunId: string) => Promise<string | null>;
-
-/** An agent's action is never repeated by itself: it may have happened. */
-function RunAgain(props: { id: string; act: ActAgain }) {
-  const [state, setState] = useState<Readonly<{ busy: boolean; problem: string | null }>>({ busy: false, problem: null });
-  return <div className="act-again">
-    <button type="button" className="button small" disabled={state.busy} onClick={() => {
-      setState({ busy: true, problem: null });
-      void props.act(props.id).then((problem) => setState({ busy: false, problem }));
-    }}>Run again</button>
-    <span className="field-hint">TermLoop does not repeat it by itself. If it did happen, running it again does it twice.</span>
-    {state.problem ? <p className="access-error" role="alert">{state.problem}</p> : null}
-  </div>;
 }
 
 /** The step's fixer and what each of its runs did. Agent text and paths are

@@ -125,6 +125,17 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const team = fixtureTeam({
     admin: scenario === "admin",
     now,
+    checkAgain: (projectId, taskId, milestoneId) => {
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      const routineId = project?.playbook?.milestones.find((step) => step.id === milestoneId)?.routineId;
+      if (!project?.runtime || !routineId) return;
+      const { runtime } = project;
+      putProject({ ...project, runtime: {
+        ...runtime,
+        processingTaskIds: [...new Set([...runtime.processingTaskIds, taskId])],
+        evaluations: [...runtime.evaluations.filter((value) => value.taskId !== taskId || value.routineId !== routineId), { routineId, taskId, mode: "freshEvaluator", sessionId: null, sourceSessionId: null, reason: null }],
+      } });
+    },
     actAgain: (projectId, runId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);
       if (!project?.runtime?.actionRuns) return;

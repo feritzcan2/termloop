@@ -1,10 +1,11 @@
-import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookPullRequestNeed, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalDto } from "@termloop/contract/current";
+import type { PlaybookDto, PlaybookJobDto, PlaybookMilestoneDto, PlaybookPullRequestNeed, PlaybookStepActionDto, PlaybookStepAnswer, TeamAgentDto, WorkflowProposalAttentionDto, WorkflowProposalContentDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { pathWords } from "./change-path.js";
-import { READING_TOOLS_ONLY, toolsLabel } from "./outside-tools.js";
+import { serviceName } from "./flow-tools.js";
+import { accessLabel, READING_TOOLS_ONLY, toolParts, toolsLabel } from "./outside-tools.js";
 import { permissionLabel } from "./team-model.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact, type NamedAgents } from "./workflow-facts.js";
-import { stepActions } from "./workflow-actions.js";
+import { actionName, stepActions, stepAgentAction } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
 export type ChangeMark = "added" | "changed" | "removed";
@@ -199,20 +200,51 @@ const PULL_REQUEST_NEEDS: Record<PlaybookPullRequestNeed, string> = {
   githubConnection: "a GitHub App or access token that may write",
 };
 
+/** What applying allows agents that is not allowed yet, one line for each
+    service. */
+export function appliedAccess({ outsideTools = [], outsideServices = [] }: WorkflowProposalContentDto): readonly string[] {
+  const services = new Map<string, string[]>();
+  for (const { service, tool } of outsideTools.map(toolParts)) services.set(service, [...services.get(service) ?? [], tool.replace(/[_-]+/g, " ")]);
+  return [
+    ...[...services].map(([service, tools]) => `${service ? `${serviceName(service)}: ` : ""}${tools.join(", ")}`),
+    ...outsideServices.map((service) => `Everything in ${serviceName(service)}, once it is connected`),
+  ];
+}
+
+export type ProposalAttention = WorkflowProposalAttentionDto & Readonly<{ /** Its agent works with the repository and GitHub. */ repository?: boolean }>;
+
+/** What the server points at, and every new or changed action that works on
+    GitHub, whether or not the server points at it. */
+export function proposalAttention(proposal: WorkflowProposalDto, playbook: PlaybookDto | null): readonly ProposalAttention[] {
+  const told: ProposalAttention[] = [...proposal.attention];
+  for (const step of proposal.content.workflow?.steps ?? []) for (const answer of ["yes", "no"] as const) {
+    const action = stepAgentAction(step, answer);
+    if (!action?.repository) continue;
+    const at = told.findIndex((value) => value.kind === "outsideAction" && value.milestoneId === step.id && value.answer === answer);
+    if (at >= 0) { told[at] = { ...told[at]!, repository: true }; continue; }
+    const before = playbook?.milestones.find((value) => value.id === step.id);
+    if (before && JSON.stringify(stepAgentAction(before, answer)) === JSON.stringify(action)) continue;
+    const agent = proposal.content.teamAgents?.find((value) => value.id === action.teamAgentId)?.name;
+    told.push({ kind: "outsideAction", milestoneId: step.id, milestoneTitle: step.title, answer, actionName: actionName(action), ...(agent ? { teamAgentName: agent } : {}), repository: true });
+  }
+  return told;
+}
+
 /** What must not be overlooked before applying, one line each. */
-export function attentionLabel(attention: WorkflowProposalAttentionDto): string {
+export function attentionLabel(attention: ProposalAttention): string {
   if (attention.kind === "publicComment") {
     return `Comments in public on the pull request when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}.`;
   }
   if (attention.kind === "outsideAction") {
-    return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}" with ${toolsLabel(attention.tools ?? [])}.`;
+    const access = accessLabel(attention);
+    return `Acts outside TermLoop when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${cleanLine(attention.teamAgentName, 80) || "Claude"} does "${cleanLine(attention.actionName, 80)}"${access ? ` with ${access}` : ""}.${attention.repository ? " Everyone who can see the repository sees what it does." : ""}`;
   }
   const name = cleanLine(attention.teamAgentName, 80) || "An agent";
   if (attention.kind === "opensPullRequest") {
     const needs = (attention.needs ?? []).map((need) => PULL_REQUEST_NEEDS[need]);
     return `Opens pull requests by itself when "${cleanLine(attention.milestoneTitle, 120) || "a step"}" is answered ${attention.answer ?? "yes or no"}: ${name} does "${cleanLine(attention.actionName, 80)}", and the change ${attention.waits ? "waits until that pull request is merged" : "goes on without it"}. Everyone who can see the repository can see them. TermLoop never merges them.${needs.length ? ` It cannot work yet: this Project needs ${needs.join(" and ")}.` : ""}`;
   }
-  if (attention.kind === "outsideTools") return `${name} may read outside TermLoop when it answers a step, with ${toolsLabel(attention.tools ?? [])}. ${READING_TOOLS_ONLY}`;
+  if (attention.kind === "outsideTools") return `${name} may read outside TermLoop when it answers a step${attention.tools?.length ? `, with ${toolsLabel(attention.tools)}` : ""}. ${READING_TOOLS_ONLY}`;
   const may = attention.to === "write" ? "write code and have it pushed to pull requests" : "run commands on a pull request's code";
   return attention.from ? `${name} may now ${may}. Before: ${permissionLabel(attention.from)}.` : `New agent ${name} may ${may}.`;
 }

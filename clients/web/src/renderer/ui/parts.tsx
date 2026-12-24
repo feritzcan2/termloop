@@ -91,11 +91,11 @@ export function AttentionNote(props: { attention: Attention }) {
 const ACTOR_GLYPHS: Record<NextActor["kind"], GlyphName> = { person: "person", agent: "agent", branch: "branch", server: "tick" };
 
 /** Who a change waits for, in one cell of a list. */
-export function NextActorCell(props: { actor: NextActor | null }) {
+export function NextActorCell(props: { actor: NextActor | null; children?: ReactNode }) {
   const { actor } = props;
   if (!actor) return <span className="next-actor" />;
   return <span className={`next-actor ${actor.kind}`} title={actor.label}>
-    <Glyph name={ACTOR_GLYPHS[actor.kind]} /><span>{actor.kind === "person" ? <span className="visually-hidden">Needs a person: </span> : null}{actor.label}</span>
+    <Glyph name={ACTOR_GLYPHS[actor.kind]} /><span>{actor.kind === "person" ? <span className="visually-hidden">Needs a person: </span> : null}{actor.label}</span>{props.children}
   </span>;
 }
 

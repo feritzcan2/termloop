@@ -27,7 +27,7 @@ type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "too
     entry shows only its name. */
 const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto) => Told>>> = {
   comment: () => ({ title: "Comment on the pull request" }),
-  agent: (action) => ({ title: actionName(action), tools: serviceTools(action.tools ?? []) }),
+  agent: (action) => ({ title: actionName(action), tools: serviceTools(action.tools ?? [], action.outsideServices) }),
   pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR" }),
 };
 

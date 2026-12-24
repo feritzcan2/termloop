@@ -10,10 +10,11 @@ import { Glyph, StatusIcon } from "./icons.js";
 import { EveryoneOff } from "./Developers.js";
 import { LineStates } from "./LineStates.js";
 import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
+import { ErrorCell, type CheckAgain } from "./TryAgain.js";
 
 export type BoardLayout = "board" | "list";
 
-export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; layout?: BoardLayout; step?: string | undefined; now: number }) {
+export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; layout?: BoardLayout; step?: string | undefined; now: number; onCheckAgain?: CheckAgain | null }) {
   const { attentionOnly, now, step } = props;
   const board = step === undefined ? props.board : onlyAtStep(props.board, step);
   const layout = props.layout ?? "board";
@@ -54,7 +55,7 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
           <p>{step === undefined ? null : "At this step. "}Pull requests opened against {board.sources.flatMap((source) => source.trackedBranches).join(", ") || "a tracked branch"} appear here.</p>
         </StatePanel></div>
         : layout === "list"
-          ? <ChangeList board={board} attentionOnly={attentionOnly} now={now} />
+          ? <ChangeList board={board} attentionOnly={attentionOnly} now={now} onCheckAgain={props.onCheckAgain} />
           : <ol className="board" aria-label={`${board.name} Playbook`}>
             {board.columns.map((column) => {
               const changes = attentionOnly ? column.changes.filter((change) => change.attention) : column.changes;
@@ -116,7 +117,7 @@ export function ChangeCard(props: { change: ChangeView; now: number }) {
   </article>;
 }
 
-function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: number }) {
+function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: number; onCheckAgain?: CheckAgain | null | undefined }) {
   const { board, attentionOnly, now } = props;
   const groups = board.columns
     .map((column) => ({ column, changes: attentionOnly ? column.changes.filter((change) => change.attention) : column.changes }))
@@ -129,7 +130,7 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
   return <div className="list" aria-label={`${board.name} changes by step`}>
     {groups.map(({ column, changes }) => <section key={column.id} className={`list-group column-${column.id}`} aria-labelledby={`col-${column.id}`}>
       <ColumnHead column={column} />
-      <ul className="rows">{changes.map((change) => <li key={change.taskId}><ChangeRow change={change} now={now} /></li>)}</ul>
+      <ul className="rows">{changes.map((change) => <li key={change.taskId}><ChangeRow change={change} now={now} onCheckAgain={props.onCheckAgain} /></li>)}</ul>
     </section>)}
   </div>;
 }
@@ -137,9 +138,11 @@ function ChangeList(props: { board: ProjectBoard; attentionOnly: boolean; now: n
 /** One change as a row of an aligned list; the title link covers the whole
     row. With `showProject` the list mixes Projects, so the row names its
     Project instead of its branch and author. */
-export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean }) {
+export function ChangeRow(props: { change: ChangeView; now: number; showProject?: boolean; onCheckAgain?: CheckAgain | null | undefined }) {
   const { change, now } = props;
   const pr = change.pullRequest;
+  const actor = nextActor(change);
+  const failedAt = change.attention?.kind === "cannotEvaluate" && change.position.kind === "step" ? change.position.milestoneId : null;
   return <div className={`row change-row calm${props.showProject ? " with-project" : ""}`}>
     <VerdictBadge verdict={change.verdict} asks={needsYou(change)} bare />
     <span className="row-id">{pr ? <PullRequestRef pullRequest={pr} short /> : <span title="No pull request">—</span>}</span>
@@ -154,7 +157,7 @@ export function ChangeRow(props: { change: ChangeView; now: number; showProject?
         {change.lines.length > 1 ? <span className="row-fact row-lines"><LineStates lines={change.lines} /></span> : <span className="row-fact row-minor mono" title={pr?.headBranch}>{pr?.headBranch}</span>}
         <span className="row-fact row-minor">{pr?.authorLogin ? `@${pr.authorLogin}` : ""}</span>
       </>}
-    {change.off ? <span className="next-actor" aria-hidden="true"><span>{OFF_WORDS}</span></span> : <NextActorCell actor={nextActor(change)} />}
+    {change.off ? <span className="next-actor" aria-hidden="true"><span>{OFF_WORDS}</span></span> : actor && failedAt !== null && props.onCheckAgain ? <ErrorCell change={change} milestoneId={failedAt} actor={actor} onCheckAgain={props.onCheckAgain} /> : <NextActorCell actor={actor} />}
     {props.showProject ? <span className="row-fact row-project">{change.projectName}</span> : null}
     <Elapsed since={change.sinceEpochMs} now={now} />
   </div>;

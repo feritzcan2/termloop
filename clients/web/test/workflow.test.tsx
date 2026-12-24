@@ -7,7 +7,7 @@ import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
 import type { WorkflowPort } from "../src/renderer/state/workflow.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { fixtureActProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import { fixtureActProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
 import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
@@ -94,7 +94,7 @@ describe("the lines", () => {
     const fork = [...lines()[0]!.querySelectorAll(".line-cell")][2]!;
     expect([...fork.querySelectorAll(":scope > * h4")].map(said)).toEqual(["Shipped to TestFlight", "Comment on the pull request", "Tell Dana in Chat"]);
     expect(fork.querySelectorAll(".line-way.fork")).toHaveLength(2);
-    expect([...host.querySelectorAll(".line-steps > .line-cell > .line-act .line-act-state")].map(said)).toEqual(["1 not posted", "1 unclear, 1 done"]);
+    expect([...host.querySelectorAll(".line-steps > .line-cell > .line-act .line-act-state")].map(said)).toEqual(["1 technical error", "1 technical error, 1 done"]);
     expect(host.textContent!).not.toMatch(/evaluator|milestone|gate\b/i);
   });
 
@@ -360,6 +360,16 @@ describe("a proposal", () => {
     expect(marked()).toEqual([["Tell Lee in Chat", "−Removed"]]);
   });
 
+  it("says what applying allows, and that work on GitHub is seen by everyone", async () => {
+    await show({ port: talk(fixtureGitHubProposal(PAYMENTS.playbook!)) });
+    expect([...host.querySelectorAll(".proposal-allows li")].map(said)).toEqual(["Chat: send message, create channel", "Everything in New Relic, once it is connected"]);
+    expect(said(host.querySelector(".proposal-attention"))).toBe('Acts outside TermLoop when "PR review" is answered yes: Claude does "Approve and tell the team" with the repository and GitHub; Chat: send_message, create_channel. Everyone who can see the repository sees what it does.');
+    expect(host.querySelectorAll(".proposal input")).toHaveLength(0);
+    await act(async () => root.render(null));
+    await show({ port: talk(PROPOSAL) });
+    expect(host.querySelector(".proposal-allows")).toBeNull();
+  });
+
   it("calls out who may write code, and shows the agent's instructions before Apply", async () => {
     await show({ port: talk(PROPOSAL) });
     expect(host.querySelector(".proposal-attention")!.textContent).toBe("New agent Test Writer may write code and have it pushed to pull requests.");
@@ -552,7 +562,7 @@ describe("in the dashboard", () => {
     expect(did.querySelector("a")!.getAttribute("href")).toBe("https://github.com/acme/mobile-app/pull/238#issuecomment-1001");
     await go(routeHref({ view: "change", projectId: "proj-mobile", taskId: "task-push" }));
     await wait(20);
-    expect(host.querySelector('[aria-label="What this step did"]')!.textContent).toMatch(/Not postedComment on yes.*never posted with the server's own login/);
+    expect(host.querySelector('[aria-label="What this step did"]')!.textContent).toMatch(/Technical errorComment on yes.*never posted with the server's own login/);
     store.stop();
   });
 
@@ -571,11 +581,11 @@ describe("in the dashboard", () => {
     expect(did().textContent).toContain("Wrote Dana Kaya a direct message");
     store.stop();
     store = await open("viewer", "task-push");
-    expect(did().textContent).toMatch(/UnclearTell Dana in Chat, on yes.*so it may have happened/);
+    expect(did().textContent).toMatch(/Technical errorTell Dana in Chat, on yes.*so it may have happened/);
     expect(did().querySelector("button")).toBeNull();
     store.stop();
     store = await open("admin", "task-push");
-    expect(did().textContent).toContain("running it again does it twice");
+    expect(did().textContent).toContain("trying again does it twice");
     await press(did().querySelector("button")!);
     await wait(250);
     expect(did().textContent).toContain("WaitingTell Dana in Chat");

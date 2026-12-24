@@ -21,15 +21,16 @@ export function TeamToolsView(props: { access: TeamAccess }) {
     void port.outsideTools(refresh).then((result) => setList(loadedFrom(result)));
   }, [port, admin, connected]);
   useEffect(() => read(false), [read]);
-  const allow = async (names: readonly string[], allowed: boolean) => {
+  /** Without `services` those stay as they are. */
+  const save = async (allowed: readonly string[], services?: readonly string[]) => {
     if (list.kind !== "ready" || !port) return;
     setSaving(true);
-    const rest = list.value.allowed.filter((name) => !names.includes(name));
-    const result = await port.allowOutsideTools(allowed ? [...rest, ...names] : rest, list.value.revision);
+    const result = await port.allowOutsideTools(allowed, list.value.revision, services);
     setSaving(false);
     setProblem(result.ok ? null : result.message);
-    if (result.ok) setList({ kind: "ready", value: { ...list.value, ...result.value } });
+    if (result.ok) setList({ kind: "ready", value: { ...list.value, ...result.value, ...(services ? { allowedServices: [...services] } : {}) } });
   };
+  const allow = (known: readonly string[], names: readonly string[], allowed: boolean) => [...known.filter((name) => !names.includes(name)), ...allowed ? names : []];
   return <>
     <PageHead crumbs={[AGENTS_CRUMB, { label: "Outside tools" }]}>
       {port && admin ? <button type="button" className="button" disabled={!connected || saving || list.kind === "loading"} onClick={() => read(true)}>Check again</button> : null}
@@ -40,15 +41,15 @@ export function TeamToolsView(props: { access: TeamAccess }) {
         : !admin ? <StatePanel title="Only an admin can look at this"><p>An admin's device shows which outside tools this server's agents have, and which of them agents may use.</p></StatePanel>
           : list.kind === "loading" ? <p className="quiet" aria-busy="true">Asking Claude on this server which tools it has…</p>
             : list.kind === "failed" ? <p className="access-error" role="alert">{list.message}</p>
-              : <ToolLists list={list.value} problem={problem} {...(connected && !saving ? { onAllow: (names: readonly string[], allowed: boolean) => void allow(names, allowed) } : {})} />}
+              : <ToolLists list={list.value} problem={problem} {...(connected && !saving ? { onAllow: (names: readonly string[], allowed: boolean) => void save(allow(list.value.allowed, names, allowed)), onAllowService: (name: string, allowed: boolean) => void save(list.value.allowed, allow(list.value.allowedServices ?? [], [name], allowed)) } : {})} />}
     </div>
   </>;
 }
 
 /** Without `onAllow` nothing can be ticked now. */
-export function ToolLists(props: { list: OutsideToolListResult; problem: string | null; onAllow?: (names: readonly string[], allowed: boolean) => void }) {
-  const { list, onAllow } = props;
-  const { services, missing } = serviceViews(list);
+export function ToolLists(props: { list: OutsideToolListResult; problem: string | null; onAllow?: (names: readonly string[], allowed: boolean) => void; onAllowService?: (name: string, allowed: boolean) => void }) {
+  const { list, onAllow, onAllowService } = props;
+  const { services, missing, whole } = serviceViews(list);
   const account = cleanLine(list.accountName, 120);
   return <>
     <section className="detail-section" aria-labelledby="outside-tools">
@@ -58,6 +59,10 @@ export function ToolLists(props: { list: OutsideToolListResult; problem: string 
       {list.failure ? <p className="access-error" role="alert">{FAILURES[list.failure] ?? "The tools could not be read."}</p>
         : services.length === 0 ? <p className="quiet">This account has no outside service connected.</p> : null}
       {services.map((service, index) => <Service key={`${service.name}:${index}`} service={service} allowed={list.allowed} onAllow={onAllow} />)}
+      {whole.length ? <div className="tool-missing">
+        <p className="field-hint">Allowed as a whole.</p>
+        <ul className="tool-list">{whole.map(({ name, label, connected }) => <li key={name}><label><input type="checkbox" checked disabled={!onAllowService} onChange={(event) => onAllowService?.(name, event.currentTarget.checked)} /><span>{label}{connected ? "" : <span className="quiet">, not connected yet</span>}</span></label></li>)}</ul>
+      </div> : null}
       {missing.length ? <div className="tool-missing">
         <p className="field-hint">Allowed, but not offered by the account now. An action that needs one fails, and an agent that needs one cannot answer its step.</p>
         <ul className="tool-list">{missing.map((name) => { const { service, tool } = toolParts(name); return <Tool key={name} name={name} label={service ? `${service}: ${tool}` : tool} checked onAllow={onAllow} />; })}</ul>
@@ -82,12 +87,12 @@ function Service(props: { service: ServiceView; allowed: readonly string[]; onAl
   const head = <>
     <strong>{service.name}</strong>
     <span className="status-chip"><StatusIcon tone={service.tone} />{service.label}</span>
-    <span className="tool-count">{service.tools.length ? `${count} of ${service.tools.length} allowed` : ""}</span>
+    <span className="tool-count">{service.tools.length ? service.whole ? "All allowed" : `${count} of ${service.tools.length} allowed` : ""}</span>
   </>;
   if (!service.tools.length) return <div className="tool-service"><p className="tool-service-head">{head}</p></div>;
   return <details className="tool-service" open={count > 0}>
     <summary className="tool-service-head">{head}</summary>
-    <ul className="tool-list">{service.tools.map((tool) => <Tool key={tool.name} name={tool.name} label={tool.label} checked={allowed.includes(tool.name)} onAllow={props.onAllow} />)}</ul>
+    <ul className="tool-list">{service.tools.map((tool) => <Tool key={tool.name} name={tool.name} label={tool.label} checked={service.whole || allowed.includes(tool.name)} onAllow={service.whole ? undefined : props.onAllow} />)}</ul>
     {service.unusable ? <p className="field-hint">{service.unusable} more cannot be used: TermLoop does not accept {service.unusable === 1 ? "its name" : "their names"}.</p> : null}
   </details>;
 }

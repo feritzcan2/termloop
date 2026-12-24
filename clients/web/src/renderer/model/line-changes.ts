@@ -4,12 +4,13 @@ import { OFF_WORDS } from "./off-change.js";
 import type { ChangeLine, Standing } from "./change-lines.js";
 import type { ChangePath } from "./change-path.js";
 import { changeLabel } from "./flow-changes.js";
+import { capitalized } from "./workflow-facts.js";
 import { firstStep } from "./workflow-lines.js";
 
 /** How the changes of a Project stand at one step. `no` and `needs` wait for
-    a person; `unchecked` got no answer, as something its agent needs is
-    missing; `fixing` is a no that an agent works on. */
-export type StepCounts = Readonly<{ passed: number; no: number; needs: number; unchecked: number; fixing: number; waiting: number; checking: number; /** Merged although it said no. */ merged: number; /** The service all of `unchecked` miss, when it is one. */ noAccessTo?: string }>;
+    a person; `unchecked` got no answer, for a technical
+    error; `fixing` is a no that an agent works on. */
+export type StepCounts = Readonly<{ passed: number; no: number; needs: number; unchecked: number; fixing: number; waiting: number; checking: number; /** Merged although it said no. */ merged: number; /** Why `unchecked` got none, when it is the same for all. */ cause?: string }>;
 /** `reached`: how many changes the line has started for. */
 export type LineCounts = Readonly<{ steps: ReadonlyMap<string, StepCounts>; reached: readonly number[]; /** The same for changes whose developer is off, which nothing else counts. */ off: readonly number[]; /** What came of each side action, by `actionKey`. */ actions: ReadonlyMap<string, readonly AnswerPart[]> }>;
 
@@ -31,17 +32,17 @@ function actionCounts(changes: readonly ChangeView[]): LineCounts["actions"] {
       found.set(key, labels);
     }
   }
-  return new Map([...found].map(([key, labels]) => [key, [...labels].map(([label, { count, tone }]) => ({ ...actionPart(tone), text: `${count} ${label.toLowerCase()}` }))]));
+  return new Map([...found].map(([key, labels]) => [key, [...labels].map(([label, { count, tone }]) => ({ ...actionPart(tone), text: `${count} ${label.toLowerCase()}${tone === "error" && count > 1 ? "s" : ""}` }))]));
 }
 
 /** How the state of a side action reads. */
 export function actionPart(tone: ActionRunView["tone"]): Pick<AnswerPart, "tone"> {
-  return tone === "blocked" ? { tone: "no" } : tone === "notRecorded" ? { tone: "ask" } : tone === "evaluating" ? { tone: "run" } : {};
+  return tone === "blocked" ? { tone: "no" } : tone === "error" ? { tone: "error" } : tone === "notRecorded" ? { tone: "ask" } : tone === "evaluating" ? { tone: "run" } : {};
 }
 
 const NONE: StepCounts = { passed: 0, no: 0, needs: 0, unchecked: 0, fixing: 0, waiting: 0, checking: 0, merged: 0 };
 
-export type Counted = Exclude<keyof StepCounts, "noAccessTo">;
+export type Counted = Exclude<keyof StepCounts, "cause">;
 
 function standsAs({ stopped, verdict, attention, fixing }: Standing): Counted {
   if (stopped) return "no";
@@ -50,18 +51,18 @@ function standsAs({ stopped, verdict, attention, fixing }: Standing): Counted {
   return attention ? "needs" : verdict === "evaluating" ? "checking" : "waiting";
 }
 
-type CountedAt = Readonly<{ stepId: string; as: Counted; noAccessTo: string | null }>;
+type CountedAt = Readonly<{ stepId: string; as: Counted; cause: string | null }>;
 
 /** What one change counts as at each step it got to. */
 function countedAt(change: ChangeView): readonly CountedAt[] {
   return [
     ...change.steps.flatMap((step, at): CountedAt[] => {
       if (step.isCurrent) return [];
-      if (step.state === "passed") return [{ stepId: step.milestoneId, as: "passed", noAccessTo: null }];
+      if (step.state === "passed") return [{ stepId: step.milestoneId, as: "passed", cause: null }];
       // Its line ended there without a yes and nobody stands there: it merged.
-      return step.state === "blocked" && change.lines.some((line) => line.index === at) ? [{ stepId: step.milestoneId, as: "merged", noAccessTo: null }] : [];
+      return step.state === "blocked" && change.lines.some((line) => line.index === at) ? [{ stepId: step.milestoneId, as: "merged", cause: null }] : [];
     }),
-    ...change.standings.map((value) => ({ stepId: value.milestoneId, as: standsAs(value), noAccessTo: value.noAccessTo })),
+    ...change.standings.map((value) => ({ stepId: value.milestoneId, as: standsAs(value), cause: value.error?.cause ?? null })),
   ];
 }
 
@@ -74,18 +75,19 @@ export function lineCounts(all: readonly ChangeView[]): LineCounts {
   for (const change of all) reach(change.off ? off : reached, change);
   const missing = new Map<string, Set<string | null>>();
   for (const change of changes) {
-    for (const { stepId, as, noAccessTo } of countedAt(change)) {
+    for (const { stepId, as, cause } of countedAt(change)) {
       const known = steps.get(stepId) ?? NONE;
       steps.set(stepId, { ...known, [as]: known[as] + 1 });
-      if (as === "unchecked") missing.set(stepId, (missing.get(stepId) ?? new Set()).add(noAccessTo));
+      if (as === "unchecked") missing.set(stepId, (missing.get(stepId) ?? new Set()).add(cause));
     }
   }
-  for (const [id, [service, ...others]] of missing) if (service && !others.length) steps.set(id, { ...steps.get(id)!, noAccessTo: service });
+  for (const [id, [cause, ...others]] of missing) if (cause && !others.length) steps.set(id, { ...steps.get(id)!, cause });
   return { steps, reached, off, actions: actionCounts(changes) };
 }
 
-/** `ask`: a person has to do something. `run`: it runs now. */
-export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" }>;
+/** `ask`: a person has to do something. `run`: it runs now.
+    `error`: it could not be done, and a person fixes that. */
+export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" | "error" }>;
 
 /** What a card says below its question; nothing where nobody got yet. */
 export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string; /** The way behind it was taken. */ yes: boolean; /** Its way for a no was taken. */ no: boolean }>;
@@ -98,7 +100,7 @@ export type CountedPart = Readonly<{ key: Counted; count: number; word: string; 
 /** The numbers of a step, those that are over first. */
 export function countedParts(counts: StepCounts = NONE): readonly CountedPart[] {
   const words: readonly (readonly [Counted, string, AnswerPart["tone"]?])[] = [
-    ["passed", "passed", "yes"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "not yet"], ["merged", "merged anyway"],
+    ["passed", "passed", "yes"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", counts.unchecked === 1 ? "technical error" : "technical errors", "error"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "not yet"], ["merged", "merged anyway"],
   ];
   return words.flatMap(([key, word, tone]) => counts[key] ? [{ key, count: counts[key], word, ...tone ? { tone } : {} }] : []);
 }
@@ -110,7 +112,7 @@ export function changesCounted(changes: readonly ChangeView[], stepId: string, k
   return changes.filter((change) => !change.off && countedAt(change).some((at) => at.stepId === stepId && at.as === key)).map((change) => {
     const step = change.steps.find((value) => value.milestoneId === stepId);
     const pr = change.pullRequest;
-    return { taskId: change.taskId, name: namedChange(changeLabel(change, path), change.title), reason: step?.decisionReason || step?.evidence || "", pull: pr?.url ? { number: pr.number, url: pr.url } : null };
+    return { taskId: change.taskId, name: namedChange(changeLabel(change, path), change.title), reason: step?.error ? capitalized(step.error.message) : step?.decisionReason || step?.evidence || "", pull: pr?.url ? { number: pr.number, url: pr.url } : null };
   });
 }
 
@@ -142,7 +144,7 @@ export function changeAnswer(change: ChangeView, stepId: string, standing: strin
     case "no": return saysNo({ text: `No, ${inside(now ?? "Needs you")}`, tone: "no" });
     case "fixing": return saysNo({ text: "No" }, { text: inside(now ?? "Being fixed"), ...stands.fixing ? { tone: "run" as const } : {} });
     case "needs": return says({ text: stands.attention?.kind === "humanGate" ? "Waits for approval" : now ?? "Needs you", tone: "ask" });
-    case "unchecked": return says({ text: `Couldn't check${stands.noAccessTo ? `: no access to ${stands.noAccessTo}` : ""}`, tone: "ask" });
+    case "unchecked": return { ...says({ text: `Technical error${stands.error ? `: ${stands.error.cause}` : ""}`, tone: "error" }), reason: stands.error && stands.error.message !== stands.error.cause ? capitalized(stands.error.message) : step.evidence };
     case "checking": return says({ text: now ?? "Checking now", tone: "run" });
     default: return says({ text: now ?? "Not yet" });
   }

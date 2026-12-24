@@ -230,6 +230,7 @@ function progress(taskId: string, answer: AnswerSpec, gate: PlaybookMilestoneDto
     decidedAtEpochMs: answer.decidedAtEpochMs,
     nextAttemptAtEpochMs: answer.nextAttemptAtEpochMs,
     ...(answer.reviewedHeadOid !== undefined ? { reviewedHeadOid: answer.reviewedHeadOid } : {}),
+    ...(answer.technicalError !== undefined ? { technicalError: answer.technicalError } : {}),
     ...(answer.waitingOn !== undefined ? { waitingOn: answer.waitingOn } : {}),
     ...(answer.waitingSinceEpochMs !== undefined ? { waitingSinceEpochMs: answer.waitingSinceEpochMs } : {}),
     ...(answer.pullRequestNumber !== undefined ? { pullRequestNumber: answer.pullRequestNumber } : {}),

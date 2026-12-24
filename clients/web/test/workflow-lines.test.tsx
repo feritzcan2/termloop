@@ -107,11 +107,11 @@ describe("one change on every line", () => {
 
   it("tells a check that could not be made from a no", () => {
     const counts = lineCounts(projectChanges(unreachable)).steps.get(waiting)!;
-    expect(counts).toMatchObject({ no: 0, unchecked: 1, noAccessTo: "New Relic" });
-    expect(countedParts(counts)).toContainEqual({ key: "unchecked", count: 1, word: "couldn't check", tone: "ask" });
+    expect(counts).toMatchObject({ no: 0, unchecked: 1, cause: "no access to New Relic" });
+    expect(countedParts(counts)).toContainEqual({ key: "unchecked", count: 1, word: "technical error", tone: "error" });
     expect(changesCounted(projectChanges(unreachable), waiting, "unchecked", { kind: null }).map(({ taskId }) => taskId)).toEqual(["task-orders-refund"]);
     const answer = changeAnswer(change("task-orders-refund", unreachable), waiting, undefined);
-    expect(answer.parts).toEqual([{ text: "Couldn't check: no access to New Relic", tone: "ask" }]);
+    expect(answer.parts).toEqual([{ text: "Technical error: no access to New Relic", tone: "error" }]);
   });
 
   it("counts what came of each side action", () => {
@@ -224,12 +224,12 @@ describe("the page", () => {
     expect(host.textContent).not.toMatch(/0 passed|Nobody|Each line/);
   });
 
-  it("marks a card whose agent misses a service, and leads an admin to the tools", async () => {
+  it("tells a technical error on its own line, apart from the yes and the no", async () => {
     await show(unreachable);
     expect(all(".line-card.asks h4")).toEqual(["Works on development?"]);
-    expect(all(".line-missing")).toEqual(["No access to New Relic Outside tools"]);
-    await show(unreachable, { admin: false });
-    expect(all(".line-missing")).toEqual(["No access to New Relic"]);
+    expect(all(".line-error")).toEqual(["1 technical error: no access to New Relic"]);
+    expect(all(".line-counts li").join()).not.toContain("error");
+    expect(host.querySelectorAll(".line-bar .is-unchecked")).toHaveLength(0);
     await show(ORDERS);
     expect(host.querySelector(".line-card.asks")).toBeNull();
   });

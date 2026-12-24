@@ -19,11 +19,17 @@ export type ActionRunView = Readonly<{
   reason: string;
   /** What the acting agent said about it, its own words. */
   message: string;
+  /** It could not be done, or nobody knows whether it was. */
+  error: boolean;
+  /** Trying it again may do it twice. */
+  mayRepeat: boolean;
   /** Its name for asking once more; null when that is not possible. */
   repeatId: string | null;
   commentUrl: string | null;
   /** The pull request it opened, or the one of another change it shares. */
   pullRequest: OpenedPullRequest | null;
+  /** The ones an agent that works on GitHub opened. */
+  pullRequests: readonly Readonly<{ number: number; url: string | null }>[];
   atEpochMs: number;
 }>;
 
@@ -42,18 +48,24 @@ export type OpenedPullRequest = Readonly<{
 const STATES: Record<PlaybookActionRunDto["state"], Readonly<{ label: string; tone: StatusTone }>> = {
   waiting: { label: "Waiting", tone: "waiting" },
   done: { label: "Posted", tone: "passed" },
-  failed: { label: "Not posted", tone: "blocked" },
+  failed: { label: "Technical error", tone: "error" },
   running: { label: "Posting", tone: "evaluating" },
-  unclear: { label: "Unclear", tone: "notRecorded" },
+  unclear: { label: "Technical error", tone: "error" },
 };
 
 const ACTING: typeof STATES = {
   waiting: { label: "Waiting", tone: "waiting" },
   running: { label: "Running", tone: "evaluating" },
   done: { label: "Done", tone: "passed" },
-  failed: { label: "Failed", tone: "blocked" },
-  unclear: { label: "Unclear", tone: "notRecorded" },
+  failed: { label: "Technical error", tone: "error" },
+  unclear: { label: "Technical error", tone: "error" },
 };
+
+/** Nothing broke: the change moved on, or a person decided. */
+const OVERTAKEN: ReadonlySet<PlaybookActionReason> = new Set(["headMoved", "actionRemoved", "openedByWorkflow", "noLongerNeeded", "cancelled"]);
+/** Its agent was at work. */
+const PERHAPS_DONE: ReadonlySet<PlaybookActionReason> = new Set(["agentReportedFailure", "noReport", "timedOut", "serverStopped", "outcomeUnknown"]);
+const NOT_DONE = { label: "Not done", tone: "notReached" } as const;
 
 const REASONS: Record<PlaybookActionReason, string> = {
   publishingOff: "This Project's pull-request source does not write results to pull requests. An admin turns that on in the Project's settings.",
@@ -92,6 +104,8 @@ const REASONS: Record<PlaybookActionReason, string> = {
   changeNotSubmitted: "The change could not be handed in, so no pull request was opened.",
   pullRequestNotOpened: "The branch was pushed, but its pull request could not be opened. You can open it on GitHub.",
   cancelled: "A person stopped it.",
+  repositoryUnavailable: "The server could not get the repository for its agent. Nothing was done.",
+  githubNotConnected: "The server is not connected to GitHub for this repository. An admin adds its GitHub App or an access token on the GitHub page.",
 };
 
 /** The same reasons, where the words above are about a comment. */
@@ -163,7 +177,8 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
       const waits = run.reason ? opens && OPENING_REASONS[run.reason] || (acts && run.reason === "actionRemoved" ? "The step no longer does this." : actionReasonLabel(run.reason))
         : opens && run.waitReason ? workWaitLabel(run.waitReason)
         : run.state !== "waiting" ? "" : opens ? "An agent starts on it soon." : acts ? "An agent does it soon." : "It is posted soon.";
-      const state = (acts ? ACTING : STATES)[run.state] ?? { label: cleanLine(run.state, 40), tone: "notRecorded" as const };
+      const ended = run.state === "failed" || run.state === "unclear";
+      const state = run.state === "failed" && run.reason && OVERTAKEN.has(run.reason) ? NOT_DONE : (acts ? ACTING : STATES)[run.state] ?? { label: cleanLine(run.state, 40), tone: "notRecorded" as const };
       return {
         key: run.id ?? `${index}:${run.createdAtEpochMs}`,
         label: state.label,
@@ -174,9 +189,13 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         headCommit: shortCommit(run.headCommit),
         reason: waits,
         message: cleanText(run.message, 600),
-        repeatId: acts && run.id && (run.state === "failed" || run.state === "unclear") ? run.id : null,
+        error: state.tone === "error",
+        // An agent that says it failed may have done a part of it.
+        mayRepeat: run.state === "unclear" || run.reason !== undefined && PERHAPS_DONE.has(run.reason),
+        repeatId: acts && run.id && ended ? run.id : null,
         commentUrl: pullRequestUrl && run.commentId ? `${pullRequestUrl}#issuecomment-${run.commentId}` : null,
         pullRequest: openedPullRequest(run),
+        pullRequests: (run.pullRequests ?? []).map(({ number, url }) => ({ number, url: httpsUrl(url) })),
         atEpochMs: run.finishedAtEpochMs ?? run.createdAtEpochMs,
       };
     });

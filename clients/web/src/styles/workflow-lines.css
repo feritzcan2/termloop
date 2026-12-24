@@ -61,7 +61,7 @@
 .line-bar > span { flex: 0 1 0; min-width: .2857rem; background: var(--status-pending); }
 .line-bar > .is-passed { background: var(--status-passed); }
 .line-bar > .is-no { background: var(--status-blocked); }
-.line-bar > :is(.is-needs, .is-unchecked) { background: var(--status-waiting); }
+.line-bar > .is-needs { background: var(--status-waiting); }
 .line-bar > :is(.is-checking, .is-fixing) { background: var(--status-evaluating); }
 .line-bar > .is-waiting { background: var(--border-strong); }
 /* Not yet: calm, for nobody has to do anything. */
@@ -69,8 +69,12 @@
 .line-later svg { flex: none; width: 1rem; height: 1rem; margin-right: .4286rem; }
 .line-later button { position: relative; z-index: 1; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
 .line-later button:hover { text-decoration: underline; text-underline-offset: .2143rem; }
-.line-missing { margin-top: .4286rem; color: var(--warning-text); }
-.line-missing a { position: relative; z-index: 1; margin-left: .2857rem; }
+/* No answer either, and a person has to fix why. */
+.line-error { display: flex; margin-top: .4286rem; color: var(--warning-text); }
+.line-error > .status-icon { flex: none; margin-top: .2143rem; }
+.line-error > span { min-width: 0; }
+.line-error button { position: relative; z-index: 1; padding: 0; border: 0; background: none; font: inherit; font-weight: var(--weight-medium); color: inherit; cursor: pointer; }
+.line-error button:hover { text-decoration: underline; text-underline-offset: .2143rem; }
 .line-live { display: flex; align-items: center; gap: .4286rem; margin-top: .4286rem; color: var(--foreground); }
 .live-dot { flex: none; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-evaluating); animation: live 1.6s ease-in-out infinite; }
 @keyframes live { 50% { opacity: .3; } }
@@ -94,7 +98,7 @@
 .face-4 { background: #5558cf; }
 .face-5 { background: #7a4fb5; }
 .line-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.says-ask { color: var(--warning-text); }
+.says-ask, .says-error { color: var(--warning-text); }
 .says-yes { color: var(--pull-open); }
 .says-no { color: var(--danger-text); }
 .says-run { color: var(--link); }

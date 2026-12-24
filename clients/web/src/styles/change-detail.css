@@ -48,6 +48,9 @@
 .path-facts div { display: contents; }
 .path-facts dt { color: var(--muted-foreground); }
 .path-facts dd { margin: 0; overflow-wrap: anywhere; }
+.step-error { overflow-wrap: anywhere; }
+.step-error > p { white-space: pre-wrap; }
+.step-error strong { font-weight: var(--weight-strong); color: var(--warning-text); }
 .evidence { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; padding: .5714rem .8571rem; background: var(--surface); border-radius: var(--radius-lg); }
 .later-pull { display: grid; gap: .5714rem; padding: .8571rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
 .later-pull:first-of-type { padding-top: 0; border-top: 0; }

@@ -53,6 +53,29 @@ export function fixtureActProposal(playbook: PlaybookDto): WorkflowProposalDto {
   };
 }
 
+/** An agent works on GitHub after the first step, and one reads a service the
+    account is not connected to yet. */
+export function fixtureGitHubProposal(playbook: PlaybookDto): WorkflowProposalDto {
+  const action = { kind: "agent" as const, name: "Approve and tell the team", instructions: "Approve this pull request, then send one message to the team channel in Chat with its link.", tools: [FIXTURE_SEND, "mcp__claude_ai_Chat__create_channel"], repository: true };
+  const agent = {
+    id: "agent-usage-checker", name: "Usage Checker", description: "Looks in the logs whether a change is used and works.",
+    instructions: "Find the endpoint the change touches and count its calls and errors since the deployment.", provider: "claude", model: null, reasoning: null, permission: "read", outsideServices: ["New Relic"],
+  } as const;
+  const used: PlaybookMilestoneDraftDto = {
+    id: "used-live", title: "Used without errors?", gate: "automatic", completeWhen: "The logs show at least one call of what this change touches since it was deployed, and no error in those calls.",
+    whileWaiting: { mode: "off", instructions: "" }, retryDelaySeconds: 3_600, approver: null, deterministicCheck: null, agentReport: "off", teamAgentId: agent.id,
+  };
+  const steps = playbook.milestones.map(draftOf).map((step, index) => index ? step : { ...step, onYesActions: [...(step.onYesActions ?? []).filter((value) => value.kind !== "agent"), action] });
+  return {
+    id: "proposal-github", title: "Approve after the review, and check real usage", state: "open", movedOn: false,
+    attention: [{ kind: "outsideAction", milestoneId: steps[0]!.id, milestoneTitle: steps[0]!.title, answer: "yes", actionName: action.name, instructions: action.instructions, tools: action.tools }],
+    content: {
+      workflow: { name: playbook.activePipelineName, maxStepEntries: playbook.maxStepEntries ?? null, changePath: playbook.changePath ?? null, ...linesOf(playbook), steps: [...steps, used] },
+      teamAgents: [{ ...agent, outsideServices: [...agent.outsideServices] }], outsideTools: action.tools, outsideServices: [...agent.outsideServices],
+    },
+  };
+}
+
 /** "Is it used on dev, without errors?" after the dev check, answered from the logs. */
 export function fixtureLogsProposal(playbook: PlaybookDto): WorkflowProposalDto {
   const agent = {
@@ -107,6 +130,7 @@ const COUNTED_REPLY = "Most changes reach master in a pull request of their own:
 const LINES_REPLY = "Each line then starts when its own event happens: the pull request is opened, or the change reaches the branch. No line waits for another, so a change that was merged early is still checked. The steps stay as they are. Changes that already reached a branch are not checked there after the fact.";
 const LOGS_REPLY = "After the check on dev, a new agent, Usage Checker, looks in the logs whether the change is used there without errors. While there are no calls yet, it looks again every hour.";
 const ACT_REPLY = "After a yes at the first step, an agent finds Lee in Chat and sends one direct message with the link. It acts outside TermLoop with the two tools an admin allowed, at most once for each answer, and the pull request goes on whether it worked or not.";
+const GITHUB_REPLY = "After a yes at the first step, an agent approves the pull request and writes the team. At the end, a new agent, Usage Checker, looks in New Relic whether the change is used without errors. New Relic is not connected yet.";
 const REQUEST = "Ask whether tests cover the change. If not, have an agent write them.";
 const REPLY = "After the review, a second question asks whether tests cover what the pull request changes. If they do not, a new agent, Test Writer, writes them and pushes a commit; then the question is asked again. Nothing else moves.\n\nTest Writer may write code, so look at its instructions before you apply this.";
 
@@ -162,8 +186,8 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
     const playbook = playbookOf(projectId);
     const said = current.messages.at(-1)?.text ?? "";
-    const proposal = playbook && /\bindependently\b/i.test(said) ? fixtureLinesProposal(playbook) : playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bchat\b/i.test(said) ? fixtureActProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(said) ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : proposal.id === "proposal-lines" ? LINES_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
+    const proposal = playbook && /\bindependently\b/i.test(said) ? fixtureLinesProposal(playbook) : playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bapprove\b/i.test(said) ? fixtureGitHubProposal(playbook) : playbook && /\bchat\b/i.test(said) ? fixtureActProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(said) ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-github" ? GITHUB_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : proposal.id === "proposal-lines" ? LINES_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {

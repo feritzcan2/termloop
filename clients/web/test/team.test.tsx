@@ -90,6 +90,24 @@ describe("what the agent and server pages send", () => {
     }
   });
 
+  it("has a step asked again, and leaves whole services alone unless they change", async () => {
+    const { server, team, unsubscribe } = await signedIn(ADMIN);
+    const sent: unknown[] = [];
+    for (const method of ["playbook.checkAgain", "outsideTool.update"]) server.handle(method, (params) => { sent.push({ method, params }); return method === "outsideTool.update" ? { revision: 3, allowed: [] } : { stateRevision: 1 }; });
+    await team.checkAgain("p", "t", "m");
+    await team.allowOutsideTools(["mcp__a__b"], 2);
+    await team.allowOutsideTools([], 3, []);
+    expect(sent).toEqual([
+      { method: "playbook.checkAgain", params: { projectId: "p", taskId: "t", milestoneId: "m" } },
+      { method: "outsideTool.update", params: { allowed: ["mcp__a__b"], expectedRevision: 2 } },
+      { method: "outsideTool.update", params: { allowed: [], expectedRevision: 3, allowedServices: [] } },
+    ]);
+    unsubscribe();
+    const viewer = await signedIn(VIEWER);
+    expect(await viewer.team.checkAgain("p", "t", "m")).toEqual({ ok: false, message: "This device can only view." });
+    viewer.unsubscribe();
+  });
+
   it("refuses a viewer's read of the tools without sending it", async () => {
     const { team, server, events, unsubscribe } = await signedIn(VIEWER);
     expect(await team.outsideTools(false)).toEqual({ ok: false, message: "This device can only view." });
@@ -180,14 +198,16 @@ describe("members and runtimes", () => {
 });
 
 describe("the outside tools", () => {
-  const lists = (list = FIXTURE_OUTSIDE_TOOLS, admin = true) => renderToStaticMarkup(createElement(ToolLists, { list, problem: null, ...(admin ? { onAllow: () => {} } : {}) }));
+  const lists = (list = FIXTURE_OUTSIDE_TOOLS, admin = true) => renderToStaticMarkup(createElement(ToolLists, { list, problem: null, ...(admin ? { onAllow: () => {}, onAllowService: () => {} } : {}) }));
 
   it("lists each service with its state and ticks only what is allowed", () => {
     const html = lists();
     expect(html).toContain("Agents account");
     for (const said of ["Connected", "Needs sign-in", "Failed", "2 of 6 allowed", "0 of 3 allowed", "1 of 2 allowed", "Agents that change code use none of this", "release-notes"]) expect(html).toContain(said);
-    expect(html.match(/type="checkbox" checked/g)).toHaveLength(3);
-    expect(lists({ ...FIXTURE_OUTSIDE_TOOLS, allowed: [] })).not.toContain("checked");
+    expect(html.match(/type="checkbox" checked/g)).toHaveLength(4);
+    // An older server knows no whole services.
+    const { allowedServices: _whole, ...older } = FIXTURE_OUTSIDE_TOOLS;
+    expect(lists({ ...older, allowed: [] })).not.toContain("checked");
   });
 
   it("keeps an allowed tool that is gone, so it can be taken back, and says why nothing was read", () => {
@@ -195,6 +215,14 @@ describe("the outside tools", () => {
     expect(html).toContain("did not list its tools in time");
     expect(html).toContain("Chat: send_message");
     expect(html).toContain("not offered by the account now");
+  });
+
+  it("lists the services allowed as a whole, connected or not", () => {
+    const html = lists({ ...FIXTURE_OUTSIDE_TOOLS, allowed: [], allowedServices: ["New Relic", "Chat"] });
+    expect(html).toContain('New Relic<span class="quiet">, not connected yet</span>');
+    expect(html).toContain("All allowed");
+    // Both services, and the six tools of the one that is connected.
+    expect(html.match(/type="checkbox"[^>]* checked/g)).toHaveLength(8);
   });
 
   it("tells a viewer only that an admin can look", () => {

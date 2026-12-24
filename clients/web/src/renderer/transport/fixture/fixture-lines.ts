@@ -103,7 +103,10 @@ function search(now: number): ProjectSpec {
     milestones: [
       { id: "ci", title: "CI is green", check: { kind: "pullRequestChecksPassing", baseBranch: null } },
       { id: "approved", title: "Release approved", gate: "human", approver: "Dana", teamAgentId: "pr-reviewer" },
-      { id: "merged-main", title: "Merged to main", check: { kind: "changeReachedBranch", baseBranch: "main" } },
+      {
+        id: "merged-main", title: "Merged to main", check: { kind: "changeReachedBranch", baseBranch: "main" },
+        onYesActions: [{ kind: "agent", name: "Bring it to the release branch", instructions: "Cherry-pick this change onto release and open a pull request there. Do not merge it.", tools: [], repository: true }],
+      },
       { id: "no-errors", title: "No new errors in the logs?", teamAgentId: "environment-verifier", completeWhen: "The logs show no new error since the change was deployed.", onNo: { kind: "stop" } },
     ],
     changes: [
@@ -119,7 +122,20 @@ function search(now: number): ProjectSpec {
           ci: answered("passed", "All 14 checks passed.", now - 3 * D), approved: answered("passed", "Dana approved it on the pull request.", now - 4 * H, { evaluator: "routine" }),
           "no-errors": answered("waiting", "The change is live since 40 minutes and nobody has paged through results yet.", now - 20 * M, { nextAttemptAtEpochMs: now + 40 * M }),
         },
+        actionRuns: [{ id: "pick-55", milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "agent", answer: "yes", name: "Bring it to the release branch", headCommit: oid(31), state: "done", message: "Cherry-picked the change without conflicts and opened a pull request to release.", createdAtEpochMs: now - 3 * H, finishedAtEpochMs: now - 3 * H + 6 * M, pullRequests: [{ number: 57, url: "https://github.com/octo/search/pull/57" }] }],
         lines: on(starts, now, [["done", 4 * D], ["at", 3 * H, "no-errors"]]),
+      },
+      {
+        taskId: "task-search-typos", title: "Forgive typing mistakes", createdAtEpochMs: now - 5 * D, at: "no-errors",
+        pullRequest: { owner: "octo", repository: "search", number: 52, headBranch: "typos", baseBranch: "main", author: "devon" }, landings: [{ branch: "main", commit_oid: oid(32), pull_request_number: 52, landed_at_epoch_ms: now - 6 * H }],
+        answers: {
+          ci: answered("passed", "All 14 checks passed.", now - 4 * D), approved: answered("passed", "Dana approved it on the pull request.", now - 7 * H, { evaluator: "routine" }),
+          "no-errors": answered("waiting", "The logs could not be read.", now - 25 * M, {
+            nextAttemptAtEpochMs: now + 35 * M, technicalError: { message: "New Relic is not connected to the server's Claude account, so the logs could not be read.", needs: "New Relic", sinceEpochMs: now - 6 * H },
+          }),
+        },
+        actionRuns: [{ id: "pick-52", milestoneId: "merged-main", milestoneTitle: "Merged to main", kind: "agent", answer: "yes", name: "Bring it to the release branch", headCommit: oid(32), state: "failed", reason: "githubNotConnected", createdAtEpochMs: now - 6 * H, finishedAtEpochMs: now - 6 * H + M }],
+        lines: on(starts, now, [["done", 5 * D], ["at", 6 * H, "no-errors"]]),
       },
     ],
   };

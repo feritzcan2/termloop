@@ -5,7 +5,7 @@ import type { CurrentVerdict, GateKind, StepState } from "../model/change-model.
 
 const BOX = { width: 14, height: 14, viewBox: "0 0 14 14", "aria-hidden": true, focusable: false } as const;
 
-export type StatusTone = CurrentVerdict | StepState;
+export type StatusTone = CurrentVerdict | StepState | "error";
 
 /** A status ring: its fill and stroke say how far a step has come. */
 export function StatusIcon(props: { tone: StatusTone }) {
@@ -30,6 +30,11 @@ export function StatusIcon(props: { tone: StatusTone }) {
       return <svg {...BOX} className="status-icon tone-stopped">
         <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
         <rect x="4.8" y="4.8" width="4.4" height="4.4" rx=".8" fill="currentColor" />
+      </svg>;
+    case "error":
+      return <svg {...BOX} className="status-icon tone-error">
+        <path d="M7 1.7 12.9 12H1.1Z" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M7 5.5v3M7 10.2v.1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       </svg>;
     case "evaluating":
       return <svg {...BOX} className="status-icon tone-evaluating">

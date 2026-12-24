@@ -5,7 +5,7 @@ import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
 import { noTarget, stepName, targetLabel, yesTarget } from "./workflow-exits.js";
 import { startsLine } from "./workflow-lines.js";
-import { toolsLabel } from "./outside-tools.js";
+import { accessLabel } from "./outside-tools.js";
 import { agentDecides, agentName, capitalized, duration, type NamedAgents } from "./workflow-facts.js";
 
 type Steps = readonly PlaybookMilestoneDto[];
@@ -35,13 +35,14 @@ function outside(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, agents:
   const action = stepAgentAction(step, answer);
   const opened = stepPullRequest(step, answer);
   const opens = opened ? ` After a ${answer}, ${agentName(opened.teamAgentId ?? "", agents)} does "${actionName(opened)}" and TermLoop opens a pull request with it; ${!opened.waits ? "the change does not wait for it" : answer === "no" ? "the change waits until it is merged, then the question is asked again" : "the change waits until it is merged"}.` : "";
-  return opens + (action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" outside TermLoop; the change does not wait for it.` : "");
+  return opens + (action ? ` After a ${answer}, ${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"} does "${actionName(action)}" ${action.repository ? "with the repository and GitHub" : "outside TermLoop"}; the change does not wait for it.` : "");
 }
 
 /** What its agent reads beside the repository and the pull request. */
 function readsOutside(step: PlaybookMilestoneDto, agents: NamedAgents): string {
-  const tools = agents.find((agent) => agent.id === step.teamAgentId)?.outsideTools ?? [];
-  return tools.length ? ` It also reads outside TermLoop, with ${toolsLabel(tools)}.` : "";
+  const agent = agents.find((value) => value.id === step.teamAgentId);
+  const access = accessLabel({ tools: agent?.outsideTools, outsideServices: agent?.outsideServices });
+  return access ? ` It also reads outside TermLoop, with ${access}.` : "";
 }
 
 function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {

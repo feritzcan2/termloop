@@ -1,6 +1,6 @@
 import type { PlaybookJobDto, PlaybookJobKind, PlaybookMilestoneDto, TeamAgentDto } from "@termloop/contract/current";
 import { checkLabel, deterministicCheckLabel } from "./change-model.js";
-import { toolsLabel } from "./outside-tools.js";
+import { accessLabel, toolsLabel } from "./outside-tools.js";
 import { engineLabel, permissionLabel } from "./team-model.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { actionName, stepAgentAction, stepComment, stepPullRequest } from "./workflow-actions.js";
@@ -21,7 +21,7 @@ export const STEP_ENTRIES_DEFAULT = 3;
 const RETRY_DEFAULT_SECONDS = 600;
 const TEXT_MAX = 9_300;
 
-export type NamedAgents = readonly (Pick<TeamAgentDto, "id" | "name" | "outsideTools"> & Partial<Pick<TeamAgentDto, "provider" | "permission">>)[];
+export type NamedAgents = readonly (Pick<TeamAgentDto, "id" | "name" | "outsideTools" | "outsideServices"> & Partial<Pick<TeamAgentDto, "provider" | "permission">>)[];
 
 export function agentName(id: string, agents: NamedAgents): string {
   return cleanLine(agents.find((agent) => agent.id === id)?.name ?? id, 80) || "Unnamed agent";
@@ -82,7 +82,7 @@ function actionFacts(step: PlaybookMilestoneDto, answer: "yes" | "no", agents: N
   if (!action) return [];
   return [
     { label: `Acts outside TermLoop on ${answer}`, text: `${action.teamAgentId ? agentName(action.teamAgentId, agents) : "Claude"}: ${actionName(action)}` },
-    { label: `May use on ${answer}`, text: toolsLabel(action.tools ?? []) },
+    { label: `May use on ${answer}`, text: accessLabel(action) },
     told(`Told to on ${answer}`, action.instructions),
   ];
 }
@@ -125,10 +125,11 @@ export function jobFacts(job: PlaybookJobDto, agents: NamedAgents): Fact[] {
   ];
 }
 
-export function agentFacts(agent: Pick<TeamAgentDto, "description" | "provider" | "model" | "reasoning" | "permission" | "instructions" | "outsideTools">): Fact[] {
+export function agentFacts(agent: Pick<TeamAgentDto, "description" | "provider" | "model" | "reasoning" | "permission" | "instructions" | "outsideTools" | "outsideServices">): Fact[] {
+  const access = accessLabel({ tools: agent.outsideTools, outsideServices: agent.outsideServices });
   return [
     { label: "Permission", text: permissionLabel(agent.permission) },
-    ...optional(agent.outsideTools?.length, { label: "Reads outside TermLoop with", text: toolsLabel(agent.outsideTools ?? []) }),
+    ...optional(access, { label: "Reads outside TermLoop with", text: access }),
     { label: "Engine", text: engineLabel(agent) },
     { label: "Description", text: cleanLine(agent.description, 240) },
     { label: "Instructions", text: cleanText(agent.instructions, TEXT_MAX), quoted: true },

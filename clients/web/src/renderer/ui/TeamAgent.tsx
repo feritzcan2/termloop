@@ -36,7 +36,7 @@ export function TeamAgentView(props: { agent: TeamAgentDto; snapshot: TeamsSnaps
         <h3 className="section-title">Settings</h3>
         <FactList facts={agentFacts(agent)} />
         <p className="field-hint team-note">{TEAM_AGENT_PERMISSIONS.find((level) => level.id === agent.permission)?.description}</p>
-        {agent.outsideTools?.length ? <p className="field-hint team-note">{READING_TOOLS_ONLY}</p> : null}
+        {agent.outsideTools?.length || agent.outsideServices?.length ? <p className="field-hint team-note">{READING_TOOLS_ONLY}</p> : null}
       </section>
       <Attachments agent={agent} />
       <section className="detail-section">

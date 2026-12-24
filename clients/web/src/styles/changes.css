@@ -14,7 +14,8 @@
 .change-row .elapsed { justify-self: end; }
 .next-actor { display: flex; align-items: center; gap: .4286rem; min-width: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
 .next-actor svg { width: 1rem; height: 1rem; }
-.next-actor > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-actor > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next-actor > .button { position: relative; z-index: 1; flex: none; margin-left: auto; }
 .next-actor.person { color: var(--foreground); }
 .next-actor.person svg { color: var(--status-waiting); }
 

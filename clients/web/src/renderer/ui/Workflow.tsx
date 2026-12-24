@@ -23,6 +23,7 @@ import { Glyph } from "./icons.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
+import type { CheckAgain } from "./TryAgain.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
 import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
 import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
@@ -91,7 +92,7 @@ type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind 
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
-export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; now: number }) {
+export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; now: number }) {
   const { agents, access, now } = props;
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
@@ -204,7 +205,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p> : null}
           <WorkflowLines
             rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
-            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} toolsHref={access.admin ? routeHref({ view: "teamTools" }) : null} onStart={() => open({ kind: "start" })}
+            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
           />
         </div> : <div className="workflow-none">
@@ -222,6 +223,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
           </header>
           {step && counted ? <CountedChanges
             {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
+            onTry={number!.key === "unchecked" && props.onCheckAgain ? (taskId) => props.onCheckAgain!({ projectId: project.id, taskId, milestoneId: selected!.id }) : null}
           /> : step ? <StepPanel
             {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
             followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
@@ -239,7 +241,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       </div>
       {access.port ? <footer className="workflow-foot">
         {proposal ? <ProposalBar
-          proposal={proposal} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
+          proposal={proposal} playbook={playbook} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
           controls={port ? {
             busy: busy || !access.connected,
             onApply: () => run(() => port.apply(project.id, proposal.id), () => setAsCurrent(false)),

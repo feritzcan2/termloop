@@ -8,6 +8,7 @@ import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { routeHref } from "../state/route.js";
 import type { Loaded } from "./parts.js";
+import { TryAgain } from "./TryAgain.js";
 
 /** Facts the story above them tells already. */
 const TOLD: ReadonlySet<string> = new Set(["Needs", "Answered by", "If yes", "Does on no", "If no", "If not fixed"]);
@@ -98,7 +99,7 @@ function ChangesHere(props: { here: readonly FlowChange[]; stepId: string; proje
 
 /** The changes behind one number of a card. Each can be followed through the
     workflow. */
-export function CountedChanges(props: { number: CountedPart; changes: readonly CountedChange[]; projectId: string; /** Everything about the step. */ onAll: () => void }) {
+export function CountedChanges(props: { number: CountedPart; changes: readonly CountedChange[]; projectId: string; /** Everything about the step. */ onAll: () => void; /** Has the step asked again about one of them. */ onTry: ((taskId: string) => Promise<string | null>) | null }) {
   const { number, changes, projectId } = props;
   const [shown, setShown] = useState(NAMED);
   return <div className="step-panel">
@@ -109,6 +110,7 @@ export function CountedChanges(props: { number: CountedPart; changes: readonly C
           <a className="step-change-title" href={routeHref({ view: "workflow", projectId, taskId: change.taskId })}>{change.name}</a>
           {change.reason ? <p className="step-change-reason">{change.reason}</p> : null}
           <p className="step-change-links"><a href={routeHref({ view: "change", projectId, taskId: change.taskId })}>Open change</a>{change.pull ? <a href={change.pull.url} target="_blank" rel="noopener noreferrer nofollow">#{change.pull.number} on GitHub</a> : null}</p>
+          {props.onTry ? <TryAgain act={() => props.onTry!(change.taskId)} /> : null}
         </li>)}
       </ul>
       {changes.length > shown ? <button type="button" className="button quiet small" onClick={() => setShown((count) => count + NAMED)}>Show more, {changes.length - shown} left</button> : null}

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
-import type { WorkflowProposalDto } from "@termloop/contract/current";
+import type { PlaybookDto, WorkflowProposalDto } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
-import { attentionLabel, proposalChanges, type ProposalBase } from "../model/workflow-proposal.js";
+import { appliedAccess, attentionLabel, proposalAttention, proposalChanges, type ProposalBase } from "../model/workflow-proposal.js";
 import { MarkWord } from "./FlowParts.js";
 import { FactList } from "./WorkflowStep.js";
 
@@ -17,20 +17,26 @@ export type ProposalControls = Readonly<{
     and the only place it is applied from. `controls` is null for someone who
     may only look. */
 export function ProposalBar(props: Readonly<{
-  proposal: WorkflowProposalDto; controls: ProposalControls | null;
+  proposal: WorkflowProposalDto; /** The one it would change. */ playbook: PlaybookDto | null; controls: ProposalControls | null;
   /** Opens everything it would change. */
   onShow: () => void; shown: boolean; panelId: string;
   /** Switches between the two drawings. */
   children?: React.ReactNode;
 }>) {
   const { proposal, controls } = props;
+  const attention = proposalAttention(proposal, props.playbook);
+  const allowed = appliedAccess(proposal.content);
   return <section className="proposal" aria-labelledby="proposal-title">
     <div className="proposal-text">
       <p><strong id="proposal-title">{cleanLine(proposal.title, 200)}</strong> <span>Proposal. Nothing changes until {controls ? "you apply" : "an admin applies"} it.</span></p>
       {proposal.movedOn ? <p className="proposal-moved" role="status">The workflow changed since this was proposed, so it cannot be applied.</p> : null}
-      {proposal.attention.length ? <ul className="proposal-attention" aria-label="Look at this before applying">
-        {proposal.attention.map((attention, index) => <li key={index} className={attention.kind}><span className="status-dot" />{attentionLabel(attention)}</li>)}
+      {attention.length ? <ul className="proposal-attention" aria-label="Look at this before applying">
+        {attention.map((value, index) => <li key={index} className={value.kind}><span className="status-dot" />{attentionLabel(value)}</li>)}
       </ul> : null}
+      {allowed.length ? <div className="proposal-allows">
+        <p id="proposal-allows">Applying also allows</p>
+        <ul aria-labelledby="proposal-allows">{allowed.map((line) => <li key={line}>{line}</li>)}</ul>
+      </div> : null}
     </div>
     <div className="proposal-tools">
       {props.children}

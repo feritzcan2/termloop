@@ -2,6 +2,7 @@ import type { PlaybookTaskLineState } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
 import type { Attention, ChangePosition, CurrentVerdict } from "./change-model.js";
+import type { TechnicalError } from "./technical-error.js";
 import { taskRoute } from "./route-model.js";
 import { firstStep, projectLines, type WorkflowLine } from "./workflow-lines.js";
 
@@ -16,8 +17,8 @@ export type Standing = Readonly<{
   stopped: boolean;
   verdict: CurrentVerdict;
   attention: Attention | null;
-  /** The service its agent could not reach, so there is no answer. */
-  noAccessTo: string | null;
+  /** Why there is no answer, and nothing goes on until a person acts. */
+  error: TechnicalError | null;
   /** It answered no, and its fixer works on that or is about to. */
   fixing: boolean;
   sinceEpochMs: number;
@@ -62,7 +63,7 @@ export function chainPlaces(taskId: string, project: TeamsProjectSnapshot, posit
 export const NOT_FOLLOWED = "Reached before this was turned on, not checked";
 export const MERGED_WITHOUT_YES = "Merged without a yes";
 
-const NEEDS: Partial<Record<Attention["kind"], string>> = { blocked: "Stopped at a no", humanGate: "Waits for approval", closedUnmerged: "Closed without merging", cannotEvaluate: "Couldn't check" };
+const NEEDS: Partial<Record<Attention["kind"], string>> = { blocked: "Stopped at a no", humanGate: "Waits for approval", closedUnmerged: "Closed without merging", cannotEvaluate: "Technical error" };
 
 export function changeLine(place: LinePlace, standing: Standing | undefined): ChangeLine {
   const { line } = place;
@@ -71,7 +72,7 @@ export function changeLine(place: LinePlace, standing: Standing | undefined): Ch
   if (place.state === "done") return firstStep(line) === line.end ? told("passed", "Reached") : told("passed", "Finished");
   if (place.state === "notFollowed") return told("notRecorded", NOT_FOLLOWED, "Not checked");
   if (standing?.verdict === "blocked" && (standing.fixing || !standing.attention)) return told("blocked", "Answered no, being fixed", "Being fixed");
-  if (standing?.attention) return told(standing.verdict === "blocked" ? "blocked" : "waiting", NEEDS[standing.attention.kind] ?? "Needs you", NEEDS[standing.attention.kind] ?? "Needs you", true);
+  if (standing?.attention) return told(standing.verdict === "blocked" ? "blocked" : standing.attention.kind === "cannotEvaluate" ? "error" : "waiting", NEEDS[standing.attention.kind] ?? "Needs you", NEEDS[standing.attention.kind] ?? "Needs you", true);
   if (place.state === "notStarted") return told("notReached", "Has not happened yet", "Not yet");
   if (standing?.verdict === "evaluating") return told("evaluating", "Running now", "Running");
   return told("waiting", "Waiting");
