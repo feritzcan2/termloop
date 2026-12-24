@@ -14,6 +14,7 @@ import { isDashboardMethod, loadDaemonSnapshot, type DashboardReads } from "./da
 import { dashboardWrites, WriteRefused, writeAllowed } from "./dashboard-writes.js";
 import { daemonDevelopers } from "./developers.js";
 import { daemonAgentWork } from "./agent-work.js";
+import { daemonDocker } from "./docker.js";
 import { daemonHealth } from "./health.js";
 import { daemonRuns } from "./runs.js";
 import { daemonGitHubApp } from "./github-app.js";
@@ -337,7 +338,7 @@ class DaemonSession {
     (`decide`), on a connection the server reported as full scope, and
     "Add project" (`setup`), Team agent edits (`team`), turning
     developers on and off (`developers`), the server's GitHub
-    App (`github`), the workflow (`workflow`), Slack (`slack`) and
+    App (`github`), the workflow (`workflow`), Docker (`docker`), Slack (`slack`) and
     requests (`requests`) on the same terms. Each subscriber gets its own
     connection; all of these use the newest one. */
 export function createDaemonTransport(options: DaemonTransportOptions): TeamsTransport {
@@ -364,6 +365,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     runEnvironment: daemonRunEnvironment(() => newest()?.live() ?? null),
     runs: daemonRuns(() => newest()?.live() ?? null),
     health: daemonHealth(() => newest()?.live() ?? null),
+    docker: daemonDocker(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     work: daemonAgentWork(() => newest()?.live() ?? null),
     team: daemonTeam(() => newest()?.live() ?? null),
     github: daemonGitHubApp(() => newest()?.live() ?? null),

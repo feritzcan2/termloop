@@ -10,9 +10,12 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
+/** `memory` is in MB of 1024 KB, as container engines count. */
+export type ValueUnit = "bytes" | "count" | "memory";
+
 export type HealthMeasure = ServerHealthMeasureDto["measure"];
 
-const MEASURES: readonly Readonly<{ measure: HealthMeasure; name: string; unit: "bytes" | "count" }>[] = [
+const MEASURES: readonly Readonly<{ measure: HealthMeasure; name: string; unit: ValueUnit }>[] = [
   { measure: "serverMemoryBytes", name: "Server memory", unit: "bytes" },
   { measure: "agentMemoryBytes", name: "Agent memory", unit: "bytes" },
   { measure: "agentProcessCount", name: "Agent processes", unit: "count" },
@@ -33,7 +36,13 @@ export function formatBytes(bytes: number): string {
   return `${text} ${UNITS[unit]}`;
 }
 
-export const formatValue = (unit: "bytes" | "count", value: number) => unit === "bytes" ? formatBytes(value) : String(Math.round(value));
+/** "640 MB", "7.8 GB": in steps of 1024, as Docker says it. */
+export function formatMemory(mb: number): string {
+  if (mb === 0) return "0 GB";
+  return Math.round(mb) < 1_024 ? `${Math.round(mb)} MB` : `${(mb / 1_024).toFixed(1).replace(/\.0$/, "")} GB`;
+}
+
+export const formatValue = (unit: ValueUnit, value: number) => unit === "bytes" ? formatBytes(value) : unit === "memory" ? formatMemory(value) : String(Math.round(value));
 
 /** "since yesterday" for a day, and otherwise how long it took. */
 function during(since: number, now: number): string {
@@ -44,7 +53,7 @@ function during(since: number, now: number): string {
 }
 
 /** Where a measure is heading, in one sentence. The server decides it. */
-export function trendWords(row: ServerHealthMeasureDto, unit: "bytes" | "count", now: number): string {
+export function trendWords(row: ServerHealthMeasureDto, unit: ValueUnit, now: number): string {
   if (row.trend === "steady") return "Steady";
   const { change, sinceEpochMs: since } = row;
   if (row.trend === "notEnoughHistory" || !change || since === undefined) return "Not enough history yet";
@@ -61,6 +70,8 @@ export type HealthChart = Readonly<{
   lines: readonly (readonly ChartPoint[])[];
   /** From the bottom up, evenly spaced. */
   ticks: readonly string[];
+  /** How high the most there is stands, when that is known. */
+  limit: number | null;
   restarts: readonly Readonly<{ at: number; x: number }>[];
   /** When it starts: later than asked while there is less history. */
   start: string;
@@ -71,7 +82,7 @@ export type HealthChart = Readonly<{
 export type HealthRow = Readonly<{
   measure: HealthMeasure;
   name: string;
-  unit: "bytes" | "count";
+  unit: ValueUnit;
   /** Null while it is not known. */
   value: string | null;
   measuredAt: number | null;
@@ -102,38 +113,51 @@ export function axis(values: readonly number[]): Readonly<{ from: number; step: 
 const SPAN_MS: Record<HealthSpan, number> = { day: DAY, week: 7 * DAY };
 const SPAN_WORDS: Record<HealthSpan, string> = { day: "24 hours", week: "7 days" };
 
-function chartOf(health: ServerHealthGetResult, measure: HealthMeasure, unit: "bytes" | "count", span: HealthSpan): HealthChart | null {
-  const until = health.nowEpochMs;
+export type ChartedValue = Readonly<{ at: number; value: number }>;
+
+/** Values over the span asked for, or since `first` when there is less
+    history. Null with too few of them for a line. */
+export function timeChart(options: Readonly<{ known: readonly ChartedValue[]; unit: ValueUnit; span: HealthSpan; now: number; first?: number | undefined; restarts: readonly number[]; /** What there is to use, drawn as a line of its own. */ limit?: number | undefined }>): HealthChart | null {
+  const { known, unit, span, now: until, limit } = options;
+  if (known.length < 2) return null;
   const asked = until - SPAN_MS[span];
-  const first = health.points[0]?.atEpochMs ?? asked;
+  const first = options.first ?? asked;
   const short = first - asked > SPAN_MS[span] / 24;
   const from = short ? first : asked;
-  const known = health.points.flatMap((point: ServerHealthPointDto) => {
-    const value = point[measure];
-    return value === undefined ? [] : [{ at: point.atEpochMs, value }];
-  });
-  if (known.length < 2) return null;
   const across = (at: number) => Math.min(1, Math.max(0, (at - from) / (until - from)));
   const values = known.map(({ value }) => value);
-  const { from: bottom, step } = axis(values);
+  // Its even steps are of 1 GB.
+  const scale = unit === "memory" ? 1_024 : 1;
+  const even = axis((limit === undefined ? values : [0, ...values, limit]).map((value) => value / scale));
+  const [bottom, step] = [even.from * scale, even.step * scale];
+  const up = (value: number) => (value - bottom) / (2 * step);
   const lines: ChartPoint[][] = [];
   // A few points may be missing before it counts as a gap.
   const gap = Math.max(SPAN_MS[span] / 288 * 3, 50 * MINUTE);
   let last = -Infinity;
   for (const { at, value } of known) {
-    if (at - last > gap || health.restartsAtEpochMs.some((restart) => restart > last && restart <= at)) lines.push([]);
-    lines.at(-1)!.push({ at, value, x: across(at), y: (value - bottom) / (2 * step) });
+    if (at - last > gap || options.restarts.some((restart) => restart > last && restart <= at)) lines.push([]);
+    lines.at(-1)!.push({ at, value, x: across(at), y: up(value) });
     last = at;
   }
-  const restarts = health.restartsAtEpochMs.map((at) => ({ at, x: across(at) }));
+  const restarts = options.restarts.map((at) => ({ at, x: across(at) }));
   const again = restarts.length === 0 ? "" : restarts.length === 1 ? " The server restarted once." : ` The server restarted ${restarts.length} times.`;
   return {
     lines,
     ticks: [0, 1, 2].map((index) => formatValue(unit, bottom + index * step)),
+    limit: limit === undefined ? null : up(limit),
     restarts,
     start: short ? formatAgo(from, until) : `${SPAN_WORDS[span]} ago`,
     words: `Between ${formatValue(unit, Math.min(...values))} and ${formatValue(unit, Math.max(...values))} ${short ? `in the last ${formatElapsed(from, until)}` : `in the last ${SPAN_WORDS[span]}`}.${again}`,
   };
+}
+
+function chartOf(health: ServerHealthGetResult, measure: HealthMeasure, unit: ValueUnit, span: HealthSpan): HealthChart | null {
+  const known = health.points.flatMap((point: ServerHealthPointDto) => {
+    const value = point[measure];
+    return value === undefined ? [] : [{ at: point.atEpochMs, value }];
+  });
+  return timeChart({ known, unit, span, now: health.nowEpochMs, first: health.points[0]?.atEpochMs, restarts: health.restartsAtEpochMs });
 }
 
 /** One row for each measure this client knows, whether or not the server could
@@ -167,7 +191,7 @@ export type LeftBehindRow = Readonly<{
 const KINDS: Readonly<Record<string, string>> = { checkout: "Checkout", container: "Container", network: "Network" };
 
 /** The page of a run, unless it is of a kind this client does not know. */
-function runHref(projectId: string | undefined, run: ServerHealthRunDto | undefined): string | null {
+export function runHref(projectId: string | undefined, run: ServerHealthRunDto | undefined): string | null {
   return run && projectId && RUN_KINDS.includes(run.kind) ? routeHref({ view: "run", run: { projectId, kind: run.kind, id: run.id } }) : null;
 }
 

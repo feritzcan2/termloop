@@ -1,5 +1,6 @@
 import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpResult } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
+import { DOCKER_REFUSALS } from "../model/wait-remedy.js";
 
 /** How one Project's agents run commands, as the server has it, and whether
     the server could run any now. */
@@ -77,11 +78,13 @@ const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
   branchNotTracked: "The Project does not track the branch the warm-up should run at. Choose another one, or connect a pull request source.",
   alreadyWarming: "The cache is being warmed already.",
   evaluationCapacity: "Every place for a run is taken on the server. Try again when one has ended.",
+  ...DOCKER_REFUSALS,
   containerRuntimeUnavailable: "This server cannot run containers now.",
 };
 
-export function warmRefusal(reason: ProjectRunCacheWarmRefusal | undefined): string {
-  return (reason && WARM_REFUSALS[reason]) || "The server did not start it.";
+/** Null for a reason this client does not know. */
+export function warmRefusal(reason: string | undefined): string | null {
+  return reason !== undefined && Object.hasOwn(WARM_REFUSALS, reason) ? WARM_REFUSALS[reason as ProjectRunCacheWarmRefusal] : null;
 }
 
 const WARM_UP_OUTCOMES: Readonly<Record<ProjectRunCacheWarmUpOutcome, string>> = {

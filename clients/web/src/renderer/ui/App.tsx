@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { ContainerCapacityDto } from "@termloop/contract/current";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { homeRoute, runsRoute } from "../state/project-choice.js";
@@ -13,6 +14,8 @@ import { UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { useNow, useProjection, useProjectChoice, useRoute, type ProjectionSource } from "./hooks.js";
+import { dockerWarning } from "../model/docker-model.js";
+import { DockerView, type DockerAccess } from "./Docker.js";
 import { HealthView, type HealthAccess } from "./Health.js";
 import { OverviewView } from "./Overview.js";
 import { AddProjectView } from "./AddProject.js";
@@ -64,7 +67,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent" || route.view === "teamTools" || route.view === "teamRuntimes") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref(runsRoute(projectId));
-      else if (route.view === "addProject" || route.view === "github" || route.view === "slack" || route.view === "health" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref(homeRoute(projectId));
+      else if (route.view === "addProject" || route.view === "github" || route.view === "slack" || route.view === "health" || route.view === "docker" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref(homeRoute(projectId));
       else if (route.view === "workflow" && route.taskId) window.location.hash = workflowPlace(route);
       else if (route.view === "request") window.location.hash = routeHref({ view: "requests", projectId: route.projectId });
       else if (route.view === "requests" || route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref(homeRoute(route.projectId));
@@ -75,18 +78,34 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   }, [route, projectId]);
 
   const team = teamAccessFor(props.source, state);
+  const [capacity, onCapacity] = useDockerCapacity({ ...team, port: props.source.docker ?? null }, state.snapshot?.observedAtEpochMs);
+  const docker: DockerAccess = { ...team, port: props.source.docker ?? null, onCapacity };
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Shell state={state} route={route} projectId={projectId} account={props.account} canAddProject={setupFor(props.source, state) !== null}><div className="page">
+    <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity ? dockerWarning(capacity) : undefined} canAddProject={setupFor(props.source, state) !== null}><div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <MaySetUpEnvironment value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySetUpEnvironment>
+        <MaySetUpEnvironment value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} docker={docker} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySetUpEnvironment>
       </main>
     </div></Shell>
   </>;
+}
+
+/** Whether Docker is big enough, read again whenever the server reports a
+    change, and set by the page about it, which reads more often. Null for a
+    viewer and while it is not known. */
+function useDockerCapacity({ port, admin, connected }: Omit<DockerAccess, "onCapacity">, changed: unknown): readonly [ContainerCapacityDto | null, (value: ContainerCapacityDto) => void] {
+  const [known, setKnown] = useState<ContainerCapacityDto | null>(null);
+  useEffect(() => {
+    if (!port || !connected || !admin || changed === undefined) return;
+    let current = true;
+    void port.capacity().then((result) => { if (current && result.ok) setKnown(result.value); });
+    return () => { current = false; };
+  }, [port, admin, connected, changed]);
+  return [admin ? known : null, setKnown];
 }
 
 /** A page that only holds a state panel (loading, error, not found). */
@@ -139,7 +158,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; projectId: string | null; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; health: HealthAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; requests: RequestsAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; projectId: string | null; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; health: HealthAccess; docker: DockerAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; requests: RequestsAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -162,6 +181,7 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
     return <PanelPage crumbs={[]}><StatePanel busy title="Loading changes…" /></PanelPage>;
   }
   if (route.view === "health") return <HealthView access={props.health} snapshot={state.snapshot} />;
+  if (route.view === "docker") return <DockerView access={props.docker} snapshot={state.snapshot} now={now} />;
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} runs={props.runs} projectId={props.projectId} now={now} />;
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
   if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
@@ -169,7 +189,7 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "health" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "health" } | { view: "docker" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   const { port, admin, connected } = props.team;

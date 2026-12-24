@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import type { WorkflowAssistantDto, WorkflowAssistantMessageDto, WorkflowAssistantTurnDto } from "@termloop/contract/current";
 import { COUNTING, countingNow } from "../model/change-history.js";
 import { messageAuthor, proposalStanding, turnFailure, turnNeedsGitHub, turnNeedsRuntimes, turnRuns } from "../model/assistant-model.js";
@@ -72,7 +72,7 @@ export function AssistantChat(props: {
     {conversation.kind === "failed" ? <p className="access-error" role="alert">{conversation.message}</p> : null}
     <div className="chat-line">
       <button ref={toggle} type="button" className="button chat-toggle" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}><Glyph name="comment" />{messages.length ? "Conversation" : composer ? "Examples" : "Conversation"}</button>
-      {composer ? <Box composer={composer} running={running} error={props.error} /> : <p className="chat-viewer">Only an admin can ask for changes.</p>}
+      {composer ? <ChatBox composer={composer} running={running} error={props.error} placeholder="What should change?" hint="Everyone on this server can read it" /> : <p className="chat-viewer">Only an admin can ask for changes.</p>}
     </div>
   </section>;
 }
@@ -80,32 +80,60 @@ export function AssistantChat(props: {
 function Message(props: { message: WorkflowAssistantMessageDto; assistant: WorkflowAssistantDto; now: number }) {
   const { message, assistant } = props;
   const proposal = message.proposalId && assistant.proposal?.id === message.proposalId ? assistant.proposal : null;
-  return <article className={`message from-${message.author}`}>
-    <p className="message-head"><strong>{messageAuthor(message)}</strong><Elapsed since={message.sentAtEpochMs} now={props.now} /></p>
-    {message.subject ? <p className="message-about">About {cleanLine(message.subject.name, 120)}</p> : null}
-    <p className="message-text">{cleanText(message.text, 9_000)}</p>
+  return <ChatMessage message={message} now={props.now} about={message.subject ? cleanLine(message.subject.name, 120) : null}>
     {proposal ? <p className="message-proposal"><strong>{cleanLine(proposal.title, 200)}</strong><span>{proposalStanding(proposal)}</span></p>
       : message.proposalId ? <p className="message-proposal"><span>Earlier proposal, replaced</span></p> : null}
+  </ChatMessage>;
+}
+
+/** One message of a conversation with an assistant, and below it what came
+    with it. */
+export function ChatMessage(props: { message: Pick<WorkflowAssistantMessageDto, "author" | "actor" | "text" | "sentAtEpochMs">; about?: string | null; now: number; children?: ReactNode }) {
+  const { message } = props;
+  return <article className={`message from-${message.author}`}>
+    <p className="message-head"><strong>{messageAuthor(message)}</strong><Elapsed since={message.sentAtEpochMs} now={props.now} /></p>
+    {props.about ? <p className="message-about">About {props.about}</p> : null}
+    <p className="message-text">{cleanText(message.text, 9_000)}</p>
+    {props.children}
   </article>;
 }
 
 function Turn(props: { turn: WorkflowAssistantTurnDto; message: WorkflowAssistantMessageDto | undefined; composer: Composer | null }) {
   const { turn, message, composer } = props;
-  if (turnRuns(turn)) return <div className="turn" role="status">
+  const works = countingNow(turn) ? COUNTING : turn.state === "waiting" ? WAITS_FOR_AGENTS : "Reading the workflow and the repository";
+  return <ChatTurn
+    works={turnRuns(turn) ? works : null} failure={turnFailure(turn)} failed={turn.state === "failed"} disabled={composer?.disabled ?? true}
+    help={turnNeedsRuntimes(turn) ? <SeeRuntimes /> : turnNeedsGitHub(turn) ? <a href={routeHref({ view: "github" })}>See GitHub</a> : null}
+    onCancel={composer ? () => composer.onCancel(turn.id) : null} onSendAgain={composer && message ? () => composer.onSendAgain(message) : null}
+  />;
+}
+
+export const WAITS_FOR_AGENTS = "Waiting: other agents are using the server";
+export const SeeRuntimes = () => <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a>;
+
+/** The last message while it is worked on, and why it got no answer. */
+export function ChatTurn(props: {
+  /** What it does now; null once it ended. */ works: string | null; failure: string | null; failed: boolean; /** Where to look. */ help: ReactNode;
+  disabled: boolean; /** Both null for someone who may only read. */ onCancel: (() => void) | null; onSendAgain: (() => void) | null;
+}) {
+  const { works, failure, failed, help, disabled, onCancel, onSendAgain } = props;
+  if (works) return <div className="turn" role="status">
     <span className="spinner" aria-hidden="true" />
-    <span>{countingNow(turn) ? COUNTING : turn.state === "waiting" ? "Waiting: other agents are using the server" : "Reading the workflow and the repository"}</span>
-    {composer ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onCancel(turn.id)}>Cancel</button> : null}
+    <span>{works}</span>
+    {onCancel ? <button type="button" className="button quiet small" disabled={disabled} onClick={onCancel}>Cancel</button> : null}
   </div>;
-  const failure = turnFailure(turn);
   if (!failure) return null;
-  return <div className="turn" role={turn.state === "failed" ? "alert" : "status"}>
-    <span className={`status-dot${turn.state === "failed" ? " failed" : ""}`} />
-    <span>{failure}{turnNeedsRuntimes(turn) ? <> <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></> : turnNeedsGitHub(turn) ? <> <a href={routeHref({ view: "github" })}>See GitHub</a></> : null}</span>
-    {composer && message ? <button type="button" className="button quiet small" disabled={composer.disabled} onClick={() => composer.onSendAgain(message)}>Send again</button> : null}
+  return <div className="turn" role={failed ? "alert" : "status"}>
+    <span className={`status-dot${failed ? " failed" : ""}`} />
+    <span>{failure}{help ? <> {help}</> : null}</span>
+    {onSendAgain ? <button type="button" className="button quiet small" disabled={disabled} onClick={onSendAgain}>Send again</button> : null}
   </div>;
 }
 
-function Box(props: { composer: Composer; running: boolean; error: string | null }) {
+/** The line a message is written in. */
+export function ChatBox(props: {
+  composer: Pick<Composer, "text" | "subject" | "focus" | "disabled" | "onText" | "onDropSubject" | "onSend">; running: boolean; error: string | null; placeholder: string; /** Who reads it. */ hint: string;
+}) {
   const { composer, running } = props;
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
@@ -127,7 +155,7 @@ function Box(props: { composer: Composer; running: boolean; error: string | null
     <label className="visually-hidden" htmlFor={id}>Message to the assistant</label>
     <div className="chat-send">
       <textarea
-        id={id} ref={box} rows={1} value={composer.text} placeholder="What should change?" aria-invalid={over || undefined} aria-describedby={`${id}-hint`}
+        id={id} ref={box} rows={1} value={composer.text} placeholder={props.placeholder} aria-invalid={over || undefined} aria-describedby={`${id}-hint`}
         onChange={(event) => composer.onText(event.target.value)}
         onKeyDown={(event) => {
           // Escape would leave the page.
@@ -137,6 +165,6 @@ function Box(props: { composer: Composer; running: boolean; error: string | null
       />
       <button type="submit" className="button" disabled={blocked}>Ask</button>
     </div>
-    <p id={`${id}-hint`} className={`field-hint${over ? " over" : ""}`}>{over ? "This message is too long." : "Everyone on this server can read it"}</p>
+    <p id={`${id}-hint`} className={`field-hint${over ? " over" : ""}`}>{over ? "This message is too long." : props.hint}</p>
   </form>;
 }

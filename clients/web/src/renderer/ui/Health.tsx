@@ -36,9 +36,7 @@ export function HealthView(props: { access: HealthAccess; snapshot: TeamsSnapsho
   }, [port, connected, span]);
   return <>
     <PageHead crumbs={[{ label: "Health" }]}>
-      {read ? <div className="segmented" role="group" aria-label="Time shown">
-        {SPANS.map((choice) => <button key={choice.span} type="button" aria-pressed={choice.span === span} onClick={() => setSpan(choice.span)}>{choice.label}</button>)}
-      </div> : null}
+      {read ? <SpanChoice span={span} onSpan={setSpan} /> : null}
     </PageHead>
     <h2 className="visually-hidden">Health</h2>
     {!port ? <div className="page-body"><StatePanel title="Not available here"><p>This source does not measure a server.</p></StatePanel></div> : <>
@@ -46,6 +44,12 @@ export function HealthView(props: { access: HealthAccess; snapshot: TeamsSnapsho
       {read ? <HealthPage health={read.value} span={read.span} snapshot={props.snapshot} /> : error ? null : <p className="quiet health-note" role="status">Reading the server's health…</p>}
     </>}
   </>;
+}
+
+export function SpanChoice(props: { span: HealthSpan; onSpan: (span: HealthSpan) => void }) {
+  return <div className="segmented" role="group" aria-label="Time shown">
+    {SPANS.map((choice) => <button key={choice.span} type="button" aria-pressed={choice.span === props.span} onClick={() => props.onSpan(choice.span)}>{choice.label}</button>)}
+  </div>;
 }
 
 export function HealthPage(props: { health: ServerHealthGetResult; span: HealthSpan; snapshot: TeamsSnapshot }) {

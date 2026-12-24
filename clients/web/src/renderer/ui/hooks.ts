@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AgentWorkPort } from "../state/agent-work.js";
+import type { DockerPort } from "../state/docker.js";
 import type { HealthPort } from "../state/health.js";
 import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
@@ -36,6 +37,8 @@ export type ProjectionSource = Readonly<{
   runs?: RunsPort | undefined;
   /** Reads what the server uses; absent when the source cannot. */
   health?: HealthPort | undefined;
+  /** Reads whether the container engine is big enough, and asks the agent that explains it; absent when the source cannot. */
+  docker?: DockerPort | undefined;
   /** Asks agents for work; absent when the source cannot. */
   work?: AgentWorkPort | undefined;
   /** Reads and edits for the agent, member and runtime pages; absent when the source cannot. */

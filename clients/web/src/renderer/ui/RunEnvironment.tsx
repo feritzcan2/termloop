@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import { dockerDown, downTitle, WITHOUT_DOCKER } from "../model/docker-down.js";
 import { setUpRuns } from "../model/environment-setup.js";
 import { cleanLine } from "../model/untrusted.js";
 import {
@@ -9,6 +10,7 @@ import {
 import { NothingToPropose, SetUpProgress, SetUpProposal, SetUpResult, useDetection } from "./EnvironmentSetup.js";
 import { usePolled } from "./Requests.js";
 import { RunCachePanel } from "./RunCache.js";
+import { SeeDocker } from "./SetUpEnvironment.js";
 
 type Network = ProjectRunEnvironmentDto["network"];
 
@@ -57,6 +59,7 @@ export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; ac
   const { connected } = access;
   const port = access.admin ? access.port : null;
   const available = runtime.state === "available";
+  const down = dockerDown(runtime.state);
   const running = setUpRuns(setUp);
   // What is on is left alone until an admin asks for another setup.
   const [anew, setAnew] = useState(false);
@@ -78,34 +81,26 @@ export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; ac
     /> : <NothingToPropose found={found.value} />;
   };
   return <>
-    {available ? null : <p className="access-notice" role="status">{runtimeSentence(runtime)}</p>}
+    {available ? null : <p className="access-notice" role="status">{down ? `${downTitle(down, programName(runtime))}.` : "This server did not say whether it can run containers."}{down && access.admin ? <> <SeeDocker /></> : null}</p>}
     {running ? <SetUpProgress setUp={setUp!} projectId={projectId} port={port} connected={connected} onChanged={onChanged} /> : <>
-      <p>{on ? "On." : "Off. Agents that answer a step only read and run no tests. Agents that write code wait."}</p>
+      <p>{on ? down ? `On. ${WITHOUT_DOCKER}` : "On." : "Off. Agents that answer a step only read and run no tests. Agents that write code wait."}</p>
       {setUp ? <SetUpResult setUp={setUp} on={on} admin={access.admin} /> : null}
     </>}
     {offer()}
     {error && !running ? <p className="access-error" role="alert">{error}</p> : null}
     <details className="environment-details" open={byHand || undefined}>
       <summary>{port ? "Change the details" : "Details"}</summary>
-      {available ? <p className="field-hint">{runtimeSentence(runtime)}</p> : null}
+      {available ? <p className="field-hint">This server can run containers ({programName(runtime)}).</p> : null}
       {port
         ? <RunEnvironmentForm key={setUp?.finishedAtEpochMs} saved={configuration} allowList={runtime.allowList} branches={status.cache?.branches ?? []} onSaved={props.onSaved} port={port} connected={connected && !running} />
         : <RunEnvironmentFacts value={configuration} allowList={runtime.allowList} />}
       {status.cache && on && configuration.warmUpCommands?.length
-        ? <RunCachePanel key={`cache:${setUp?.finishedAtEpochMs}`} projectId={projectId} cache={status.cache} port={access.port} admin={access.admin} connected={connected && !running} /> : null}
+        ? <RunCachePanel key={`cache:${setUp?.finishedAtEpochMs}`} projectId={projectId} cache={status.cache} port={access.port} admin={access.admin} connected={connected && !running && available} /> : null}
     </details>
   </>;
 }
 
-function runtimeSentence(runtime: ContainerRuntimeDto): string {
-  const program = cleanLine(runtime.program, 64);
-  switch (runtime.state) {
-    case "available": return `This server can run containers (${program}).`;
-    case "programMissing": return `This server cannot run commands: ${program} is not installed where the TermLoop server can find it. Steps that need it wait.`;
-    case "engineNotAnswering": return `This server cannot run commands now: ${program} is installed, but its engine does not answer. It may be stopped, or the server's account may not use it. Steps that need it wait.`;
-    default: return "This server did not say whether it can run containers.";
-  }
-}
+const programName = ({ program }: ContainerRuntimeDto) => program === "docker" ? "Docker" : cleanLine(program, 64);
 
 function networkSentence(network: Network, hosts: readonly string[] | undefined): string {
   if (network === "open") return OPEN_NETWORK_NOTE;

@@ -66,7 +66,7 @@ describe("the way of a request", () => {
     const held = built({ state: "queued", waitReason: "runEnvironmentMissing" });
     expect(requestPart(held)).toBe("buildHeld");
     expect(requestStanding(held, null)).toMatchObject({ group: "person", label: "Approved, but the build cannot start" });
-    expect(heldReasons([held, held, built({ state: "queued", waitReason: "projectLimit" })])).toEqual([{ text: "This Project has no run environment turned on. An admin sets it up in the Project's settings.", environmentMissing: true }]);
+    expect(heldReasons([held, held, built({ state: "queued", waitReason: "projectLimit" })])).toEqual([{ text: "This Project has no run environment turned on. An admin sets it up in the Project's settings.", remedy: "runEnvironment" }]);
   });
 
   it("tells what a proposal does to Build", () => {

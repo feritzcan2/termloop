@@ -10,12 +10,12 @@ import { Glyph, type GlyphName } from "./icons.js";
 import { needWords, NeedsDot, ProjectSwitch } from "./ProjectSwitch.js";
 
 /** The rows of the menu. The route decides which one is open. */
-export type Place = "overview" | "changes" | "requests" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "slack" | "members" | "health";
+export type Place = "overview" | "changes" | "requests" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "slack" | "members" | "health" | "docker";
 
 /** The row a page belongs to; null for one that has none. */
 export function placeOf(route: Route): Place | null {
   switch (route.view) {
-    case "overview": case "workflow": case "developers": case "requests": case "github": case "slack": case "health":
+    case "overview": case "workflow": case "developers": case "requests": case "github": case "slack": case "health": case "docker":
       return route.view;
     case "board": case "change":
       return "changes";
@@ -47,6 +47,8 @@ type Row = Readonly<{
   /** The words say what the number counts, to a screen reader and on hover. */
   count?: Readonly<{ value: number; words: string }> | undefined;
   needs?: number;
+  /** Something is wrong there; the label says what. */
+  warns?: boolean;
 }>;
 
 /** What there is to see of the chosen Project, or of all of them. */
@@ -75,6 +77,11 @@ const SERVER_ROWS: readonly Row[] = [
   { place: "health", label: "Health", href: routeHref({ view: "health" }), glyph: "health" },
 ];
 
+/** Its label says what is wrong while Docker is too small. */
+function dockerRow(warning: string | null): Row {
+  return { place: "docker", label: warning ?? "Docker", href: routeHref({ view: "docker" }), glyph: "container", warns: warning !== null };
+}
+
 const INTEGRATION_ROWS: readonly Row[] = [
   { place: "slack", label: "Slack", href: routeHref({ view: "slack" }), glyph: "channel" },
 ];
@@ -84,6 +91,8 @@ type MenuControl = Readonly<{
   /** On a phone the button stands beside the switch, not on the page. */
   narrow: boolean;
   toggle: () => void;
+  /** What is wrong with the server, said on the button while the menu is hidden. */
+  warning: string | null;
   /** The Project the page is about, while the switch that says it is hidden. */
   project: Readonly<{ label: string; href: string }> | null;
 }>;
@@ -95,9 +104,10 @@ const MENU_KEY = "termloop-teams.panel";
 const NARROW = "(max-width: 820px)";
 
 function ToggleButton({ control }: { control: MenuControl }) {
-  const label = control.open ? "Hide the menu" : "Show the menu";
+  const warning = control.open ? null : control.warning;
+  const label = control.open ? "Hide the menu" : `Show the menu${warning ? `: ${warning}` : ""}`;
   return <button type="button" className="icon-button menu-toggle" aria-label={label} title={label} aria-expanded={control.open} aria-controls={MENU_ID} onClick={control.toggle}>
-    <Glyph name="panel" />
+    <Glyph name="panel" />{warning ? <span className="status-dot" /> : null}
   </button>;
 }
 
@@ -121,7 +131,7 @@ function readOpen(): boolean {
 }
 
 /** The menu with the Project switch at its top, and the page beside it. */
-export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; canAddProject: boolean; children: ReactNode }) {
+export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; /** What is wrong with Docker, or null for nothing; absent for a viewer and while it is not known. */ docker?: string | null | undefined; canAddProject: boolean; children: ReactNode }) {
   const { state, route, projectId } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const narrow = useMediaQuery(NARROW);
@@ -139,6 +149,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
   const control = useMemo<MenuControl>(() => ({
     open,
     narrow,
+    warning: props.docker ?? null,
     toggle: () => {
       if (narrow) { setDrawerRoute(open ? null : routeKey); return; }
       setMenuOpen(!open);
@@ -149,7 +160,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
       }
     },
     project: open || chosenName === undefined ? null : { label: chosenName, href: routeHref(homeRoute(projectId)) },
-  }), [open, narrow, routeKey, chosenName, projectId]);
+  }), [open, narrow, routeKey, chosenName, projectId, props.docker]);
 
   const rows = projectRows(state, model, projectId);
   const place = placeOf(route);
@@ -174,7 +185,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
         <nav className="side-nav" aria-label="Pages">
           <ul className="nav-list">{rows.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
           <h2 className="nav-section">Server</h2>
-          <ul className="nav-list">{SERVER_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
+          <ul className="nav-list">{[...SERVER_ROWS, ...props.docker === undefined ? [] : [dockerRow(props.docker)]].map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
           <h2 className="nav-section">Integrations</h2>
           <ul className="nav-list">{INTEGRATION_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
         </nav>
@@ -194,6 +205,7 @@ function NavRow({ row, current }: { row: Row; current: "page" | "true" | undefin
     <Glyph name={row.glyph} />
     <span className="nav-label">{row.label}</span>
     <NeedsDot count={row.needs ?? 0} />
+    {row.warns ? <span className="status-dot" /> : null}
     {row.count ? <span className="nav-count" title={row.count.words}><span aria-hidden="true">{row.count.value}</span><span className="visually-hidden">, {row.count.words}</span></span> : null}
   </a></li>;
 }

@@ -1,4 +1,5 @@
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentToolDto } from "@termloop/contract/current";
+import { fixtureSizing } from "./fixture-docker.js";
 import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
 
 const TOOLS: ProjectRunEnvironmentToolDto[] = [
@@ -14,6 +15,7 @@ export function fixtureDetection(projectId: string, environment: ProjectRunEnvir
   return {
     proposal: {
       hash: "4f1c9a27".repeat(8), branch: "main", commit: "3f2a9c41d5e6b7a8c9d0e1f2a3b4c5d6e7f8a9b0", tools: TOOLS, notes: ["memoryTight"],
+      sizing: fixtureSizing(),
       downloads: [
         { kind: "image", what: "node:22-bookworm", from: "docker.io", sizeMb: 390 }, { kind: "image", what: "ubuntu/squid:7.2-26.04_stable", from: "docker.io", sizeMb: 80 },
         { kind: "tool", what: "pnpm 10.14.0", from: "registry.npmjs.org", sizeMb: 4 }, { kind: "tool", what: "Rust 1.90", from: "static.rust-lang.org", sizeMb: 260 },

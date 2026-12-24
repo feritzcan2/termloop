@@ -83,7 +83,7 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
       if (!runEnvironmentAllowed("project.runCacheWarm", connection.scope, identity)) return { ok: false, message: "This device can only view, so it cannot warm the cache." };
       try {
         const { started, reason } = await connection.call("project.runCacheWarm", { projectId });
-        return started ? { ok: true, value: null } : { ok: false, message: warmRefusal(reason) };
+        return started ? { ok: true, value: null } : { ok: false, message: warmRefusal(reason) ?? "The server did not start it." };
       } catch (error) {
         return failure(error, "Warming the cache");
       }

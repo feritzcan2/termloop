@@ -24,6 +24,7 @@ import { offChange } from "./off-change.js";
 import { changeSessions, type ChangeSessionView } from "./session-model.js";
 import { FALLBACK_LABELS, technicalErrorOf, type TechnicalError } from "./technical-error.js";
 import { cleanLine, cleanText, httpsUrl, pullRequestRef, shortCommit } from "./untrusted.js";
+import { dockerWait } from "./wait-remedy.js";
 
 /** How a step's gate is decided, as people talk about it. */
 export type GateKind = "automatic" | "human" | "deterministic";
@@ -77,6 +78,8 @@ export type StepView = Readonly<{
   fallback: string | null;
   /** Said when the step's agent may run commands but could only read. */
   readingOnly: string | null;
+  /** Why its agent waits for Docker itself. */
+  dockerWait: string | null;
   rewindCount: number;
   /** Who gave this answer by hand (cleaned display text), or null when an
       evaluator, check or routine gave it. */
@@ -438,6 +441,7 @@ export function changeView(
         : milestone ? attentionFor(milestone, progress, evaluation, error) ?? (takenBack?.revertedBy ? { kind: "reverted", label: `#${takenBack.revertedBy} took it back from ${takenBack.branch}` } : null)
         : null,
       error,
+      dockerWait: stoppedAt === null ? dockerWait(evaluation?.reason) : null,
       fixing: milestone !== undefined && fixes(task.id, milestone.id, snapshot),
       sinceEpochMs: stoppedAt ?? progress?.waitingSinceEpochMs ?? progress?.decidedAtEpochMs ?? task.created_at_epoch_ms,
     };
@@ -493,6 +497,7 @@ export function changeView(
       nextAttemptAtEpochMs: progress?.nextAttemptAtEpochMs ?? null,
       waitingOn: progress?.verdict === "passed" || error ? null : waitingOnLabel(progress?.waitingOn, watches),
       fallback: progress?.deterministicFallback ? FALLBACK_LABELS[progress.deterministicFallback] : null,
+      dockerWait: standing?.dockerWait ?? null,
       readingOnly: progress?.readingOnly ? ANSWERED_READING_ONLY : isCurrent && !lead?.stopped && readsOnlyHere(snapshot, milestone) ? READS_ONLY_HERE : null,
       rewindCount: progress?.rewindCount ?? 0,
       decidedBy: progress?.decidedBy ? actorLabel(progress.decidedBy) : null,

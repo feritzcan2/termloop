@@ -1,4 +1,5 @@
 import type { AgentWorkPort } from "../state/agent-work.js";
+import type { DockerPort } from "../state/docker.js";
 import type { HealthPort } from "../state/health.js";
 import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
@@ -50,7 +51,8 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       `settings` and `developers` send on the same terms. So do the writes of
       `github`, whose status anyone reads, and the save of
       `runEnvironment`, the two writes of `work` and the three of
-      `workflow`, `slack` and `requests`, which anyone reads. */
+      `workflow`, `slack` and `requests`, which anyone reads. `docker` is
+      read and written on a full-scope connection only. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
@@ -60,6 +62,7 @@ export interface TeamsTransport {
   runEnvironment?: RunEnvironmentPort;
   runs?: RunsPort;
   health?: HealthPort;
+  docker?: DockerPort;
   work?: AgentWorkPort;
   team?: TeamPort;
   github?: GitHubAppPort;
