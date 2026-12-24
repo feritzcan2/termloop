@@ -87,6 +87,7 @@ main > * { flex: none; }
 .trouble-banner { display: flex; align-items: center; justify-content: space-between; gap: .4286rem 1rem; padding: .5rem var(--page-gutter); color: var(--warning-text); background: var(--surface); border-bottom: 1px solid var(--border); }
 .trouble-banner > .button { flex: none; }
 .environment-line { padding: .5rem var(--page-gutter); color: var(--muted-foreground); background: var(--surface); border-bottom: 1px solid var(--border); }
+.environment-line .link-button:has(+ .link-button) { margin-right: .5714rem; }
 .environment-line > div { max-width: 46rem; margin-top: .4286rem; }
 .environment-line > div > * + * { margin-top: .5714rem; }
 .limited-banner { color: var(--muted-foreground); }

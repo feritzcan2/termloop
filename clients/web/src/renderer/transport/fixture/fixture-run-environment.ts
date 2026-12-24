@@ -36,8 +36,9 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
       level: "general",
       attempts: [{ source: "recipe", step: "trial", failure: "buildFailed", output: "src/ledger.ts(41,7): error TS2322: Type 'string' is not assignable to type 'number'.\nELIFECYCLE Command failed with exit code 2." }, NO_AGENT],
     });
-    case "proj-infra": return automation("general", "Agents can change code here but not build or test it, because the server has no recipe for node 0.10 (package.json).", {
-      level: "general", attempts: [{ source: "recipe", failure: "notRecognised", detail: "node 0.10 (package.json)" }, NO_AGENT],
+    case "proj-infra": return automation("general", "Agents can change code here but not build or test it, because its packages need a password.", {
+      level: "general", waitingFor: "registryPassword", registry: { host: "pkgs.acme.example", kind: "nuget", reason: "missing" },
+      attempts: [{ source: "recipe", step: "cache", failure: "registryPasswordNeeded", detail: "pkgs.acme.example" }, NO_AGENT],
     });
     case "proj-orders": return automation("failed", "The server could not prepare an environment, because the tools could not be installed.", {
       attempts: [
@@ -45,8 +46,8 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
         { source: "general", step: "image", failure: "imageFailed", output: "E: Failed to fetch http://deb.debian.org/debian/pool/main/g/git/git_2.39.5_amd64.deb" },
       ],
     });
-    case "proj-notify": return automation("ready", "Agents build and test in the environment from before the repository changed; a new one could not be made because it took too long.", {
-      level: "recipe", attempts: [{ source: "recipe", step: "trial", failure: "timedOut" }, NO_AGENT],
+    case "proj-notify": return automation("ready", "Agents build and test here with the packages from before. New ones cannot be downloaded.", {
+      level: "recipe", canRetry: false, waitingFor: "registryPassword", registry: { host: "pkgs.dev.azure.com", kind: "nuget", reason: "rejected" },
     });
     case "proj-billing": return automation("nothingToBuild", "The repository has only documents, so there is nothing to build or test.", { level: "nothingToBuild" });
     case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.");
@@ -65,8 +66,9 @@ const STEPS = ["image", "cache", "trial"] as const;
 
 /** Run environments in memory, on a server whose container engine answers
     unless `state` says otherwise. One that is prepared anew, or whose Project
-    was just added, is ready some steps later. */
-export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: ContainerRuntimeState = "available"): RunEnvironmentPort {
+    was just added, is ready some steps later; so is one whose registry was
+    given its password at `givenAt`. */
+export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: ContainerRuntimeState = "available", givenAt?: (host: string) => number | undefined): RunEnvironmentPort {
   const saved = new Map<string, ProjectRunEnvironmentDto>();
   const begun = new Map<string, number>();
   const settle = <T>(value: RunEnvironmentResult<T>) => new Promise<RunEnvironmentResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
@@ -75,8 +77,10 @@ export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: Con
   const prepared = (projectId: string): Prepared => {
     const now = Date.now();
     if (projectId.startsWith("fixture-added-") && !begun.has(projectId)) begun.set(projectId, now);
-    const since = begun.get(projectId);
-    if (since === undefined) return fixturePrepared(projectId, now);
+    const known = fixturePrepared(projectId, now);
+    const registry = known.automation?.registry;
+    const since = begun.get(projectId) ?? (registry && givenAt?.(registry.host));
+    if (since === undefined) return known;
     const step = STEPS[Math.floor((now - since) / stepMs)];
     if (step) return settingUp(step, since);
     saved.set(projectId, { ...environment(projectId), enabled: true, image: "termloop-env/node:4f1c9a" });

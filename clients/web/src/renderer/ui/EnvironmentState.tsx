@@ -2,12 +2,14 @@ import { useCallback, useContext, useEffect, useId, useRef, useState } from "rea
 import { environmentState, type EnvironmentState } from "../model/environment-state.js";
 import { cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort, RunEnvironmentStatus } from "../state/run-environment.js";
+import type { PackageRegistryPort } from "../state/package-registries.js";
 import type { Loaded } from "./parts.js";
+import { useRegistryPassword } from "./RegistryPassword.js";
 import { usePolled } from "./Requests.js";
 import { MaySeeDocker, SeeDocker } from "./WaitRemedyLink.js";
 
 /** What this connection may do with Projects' environments. */
-export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; admin: boolean; connected: boolean }>;
+export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; /** Passwords of package registries; for admins. */ registries?: PackageRegistryPort | null; admin: boolean; connected: boolean }>;
 
 /** Where other parts of the settings page point to. */
 export const ENVIRONMENT_SECTION_ID = "run-environment";
@@ -27,10 +29,13 @@ export function EnvironmentLine(props: { projectId: string; access: RunEnvironme
   const [open, setOpen] = useState(false);
   const id = useId();
   const state = status.kind === "ready" ? environmentState(status.value) : null;
+  const place = useRef<HTMLParagraphElement>(null);
+  const password = useRegistryPassword(state?.registry ?? null, access, place, again);
   if (!state?.open || state.docker && props.dockerTold) return null;
   return <div className="environment-line">
-    <p role="status">{state.line}{state.why ? <> <button type="button" className="link-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Why?</button></> : null}<DockerLink state={state} /></p>
-    {state.why ? <div id={id} hidden={!open}><p>{state.why}</p><Tried key={state.line} state={state} projectId={projectId} access={access} onChanged={again} /></div> : null}
+    <p role="status" tabIndex={-1} ref={place}>{password.told ?? state.line}{password.act}{state.why && !password.told ? <> <button type="button" className="link-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Why?</button></> : null}<DockerLink state={state} /></p>
+    {password.form}
+    {state.why && !password.told ? <div id={id} hidden={!open}><p>{state.why}</p><Tried key={state.line} state={state} projectId={projectId} access={access} onChanged={again} /></div> : null}
   </div>;
 }
 
@@ -51,13 +56,16 @@ export function EnvironmentSection(props: { projectId: string; access: RunEnviro
     section.current?.focus({ preventScroll: true });
   }, [opened, known]);
   const state = status.kind === "ready" ? environmentState(status.value) : null;
+  const password = useRegistryPassword(state?.registry ?? null, props.access, section, props.onChanged);
   if (status.kind === "ready" && !state) return null;
   return <section id={ENVIRONMENT_SECTION_ID} className="detail-section" tabIndex={-1} ref={section}>
     <h3 className="section-title">Building and testing</h3>
     {status.kind === "loading" ? <p className="quiet" aria-busy="true">Loading…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
         : <>
-          <p role="status">{state!.why ?? state!.line}<DockerLink state={state!} /></p>
+          <p role="status">{password.told ?? (state!.registry ? state!.line : state!.why ?? state!.line)}{password.act}<DockerLink state={state!} /></p>
+          {password.form}
+          {state!.registry && state!.why && !password.told ? <p>{state!.why}</p> : null}
           <Tried key={state!.line} state={state!} projectId={props.projectId} access={props.access} onChanged={props.onChanged} />
         </>}
   </section>;

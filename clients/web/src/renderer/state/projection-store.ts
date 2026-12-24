@@ -1,6 +1,7 @@
 import type { TeamsTransport, TeamsTransportEvent } from "../transport/teams-transport.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "./decision.js";
 import type { GitHubAppPort } from "./github-app.js";
+import type { PackageRegistryPort } from "./package-registries.js";
 import type { ProjectSettingsPort } from "./project-settings.js";
 import type { DevelopersPort } from "./developers.js";
 import type { ProjectSetupPort } from "./project-setup.js";
@@ -87,6 +88,7 @@ export class ProjectionStore {
 
   /** Present only when the transport serves run environments. */
   readonly runEnvironment: RunEnvironmentPort | undefined;
+  readonly registries: PackageRegistryPort | undefined;
 
   /** Present only when the transport lists runs. */
   readonly runs: RunsPort | undefined;
@@ -120,6 +122,7 @@ export class ProjectionStore {
     this.settings = transport.settings;
     this.developers = transport.developers;
     this.runEnvironment = transport.runEnvironment;
+    this.registries = transport.registries;
     this.runs = transport.runs;
     this.health = transport.health;
     this.docker = transport.docker;

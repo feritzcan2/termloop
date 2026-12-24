@@ -58,9 +58,10 @@ describe("the words of an environment", () => {
 
   it("name what was tried, but not an agent that was never there", () => {
     expect(of("proj-orders").attempts.map(({ words }) => words)).toEqual(["The usual way: the packages could not be downloaded", "Basic tools only: the tools could not be installed"]);
-    expect(of("proj-infra").attempts).toEqual([{ words: "The usual way: the server does not know node 0.10 (package.json)", output: null }]);
+    const unknown: ProjectEnvironmentAutomationDto = { state: "general", explanation: "x", attempts: [{ source: "recipe", failure: "notRecognised", detail: "node 0.10 (package.json)" }, { source: "agent", failure: "agentUnavailable" }], canRetry: true };
+    expect(environmentState({ automation: unknown })!.attempts).toEqual([{ words: "The usual way: the server does not know node 0.10 (package.json)", output: null }]);
     // What failed on the way to the one that is on is over; what failed after it is not.
-    expect(of("proj-notify").attempts).toHaveLength(1);
+    expect(environmentState({ automation: { ...unknown, state: "ready", level: "recipe" } })!.attempts).toHaveLength(1);
     const made: ProjectEnvironmentAutomationDto = { state: "ready", level: "agent", explanation: "x", attempts: [{ source: "recipe", failure: "buildFailed" }], canRetry: true };
     expect(environmentState({ automation: made })!.attempts).toEqual([]);
   });
@@ -131,7 +132,7 @@ describe("the pages", () => {
     expect(line()!.textContent).toBe("Preparing: installing packages");
     await open("#/projects/proj-checkout/workflow");
     expect(line()!.querySelector("[role=status]")!.textContent).toBe("Agents can write code here, but not test it. Why?");
-    for (const id of ["payments", "billing", "search", "mailer", "notify"]) { await open(`#/projects/proj-${id}`); expect(line(), id).toBeNull(); }
+    for (const id of ["payments", "billing", "search", "mailer"]) { await open(`#/projects/proj-${id}`); expect(line(), id).toBeNull(); }
     // Its own section says it there.
     await open("#/projects/proj-checkout/settings");
     expect(line()).toBeNull();
@@ -181,9 +182,9 @@ describe("the pages", () => {
 
   it("say every state in the settings, with no form for the environment", async () => {
     for (const [id, said, again] of [
-      ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "could not be made because it took too long", "Prepare again"],
+      ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "wrong or expired", "Replace password"],
       ["billing", "only documents", undefined], ["search", "Set up by hand.", undefined], ["mailer", "Turned off.", undefined], ["catalog", "Not prepared yet", "Try again"],
-      ["infra", "no recipe for node 0.10", "Try again"], ["ledger", "Preparing: installing packages", undefined],
+      ["infra", "Packages come from pkgs.acme.example.", "Add password"], ["checkout", "own build did not work", "Try again"], ["ledger", "Preparing: installing packages", undefined],
     ] as const) {
       await open(`#/projects/proj-${id}/settings`);
       expect(section().textContent, id).toContain(said);
@@ -197,9 +198,9 @@ describe("the pages", () => {
 
   it("say when the server does not begin anew", async () => {
     const retry = vi.fn<RunEnvironmentPort["retry"]>(async () => ({ ok: true, value: { accepted: false, refusal: "alreadyRunning" } }));
-    await open("#/projects/proj-infra/settings", "admin", { retry });
+    await open("#/projects/proj-checkout/settings", "admin", { retry });
     await press(section(), "Try again");
-    expect(retry).toHaveBeenCalledWith("proj-infra");
+    expect(retry).toHaveBeenCalledWith("proj-checkout");
     expect(section().querySelector("[role=alert]")!.textContent).toBe("The server is preparing it already.");
     retry.mockResolvedValue({ ok: true, value: { accepted: true } });
     await press(section(), "Try again");

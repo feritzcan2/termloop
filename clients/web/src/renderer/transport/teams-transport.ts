@@ -5,6 +5,7 @@ import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
 import type { DevelopersPort } from "../state/developers.js";
 import type { GitHubAppPort } from "../state/github-app.js";
+import type { PackageRegistryPort } from "../state/package-registries.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { RequestsPort } from "../state/requests.js";
@@ -60,6 +61,7 @@ export interface TeamsTransport {
   settings?: ProjectSettingsPort;
   developers?: DevelopersPort;
   runEnvironment?: RunEnvironmentPort;
+  registries?: PackageRegistryPort;
   runs?: RunsPort;
   health?: HealthPort;
   docker?: DockerPort;

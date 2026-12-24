@@ -28,7 +28,7 @@ export function placeOf(route: Route): Place | null {
       return "settings";
     case "teamAgents": case "teamAgent": case "teamTools": case "teamRuntimes":
       return "agents";
-    case "github": case "slack": case "teamMembers": case "health": case "docker":
+    case "github": case "slack": case "packages": case "teamMembers": case "health": case "docker":
       return "server";
     case "addProject":
       return null;
@@ -75,11 +75,11 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
 
 type ServerTab = Readonly<{ label: string; href: string; current: boolean; /** What is wrong there, or null. */ warning: string | null }>;
 
-/** The pages about the server, as tabs of one. Docker is there once it is
-    known, which it never is to a viewer. */
-function serverTabs(route: Route, docker: string | null | undefined): readonly ServerTab[] {
-  const tab = (label: string, view: "github" | "slack" | "teamMembers" | "health" | "docker", warning: string | null = null): ServerTab => ({ label, href: routeHref({ view }), current: route.view === view, warning });
-  return [tab("GitHub", "github"), tab("Slack", "slack"), tab("Members", "teamMembers"), tab("Health", "health"), ...docker === undefined ? [] : [tab("Docker", "docker", docker)]];
+/** The pages about the server, as tabs of one. Packages is for admins,
+    and Docker is there once it is known, which it never is to a viewer. */
+function serverTabs(route: Route, docker: string | null | undefined, packages: boolean): readonly ServerTab[] {
+  const tab = (label: string, view: "github" | "slack" | "packages" | "teamMembers" | "health" | "docker", warning: string | null = null): ServerTab => ({ label, href: routeHref({ view }), current: route.view === view, warning });
+  return [tab("GitHub", "github"), tab("Slack", "slack"), ...packages ? [tab("Packages", "packages")] : [], tab("Members", "teamMembers"), tab("Health", "health"), ...docker === undefined ? [] : [tab("Docker", "docker", docker)]];
 }
 
 /** What all Projects share. The server's row leads to what is wrong there. */
@@ -146,7 +146,7 @@ function readOpen(): boolean {
 }
 
 /** The menu with the Project switch at its top, and the page beside it. */
-export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; /** What is wrong with Docker, or null for nothing; absent for a viewer and while it is not known. */ docker?: string | null | undefined; canAddProject: boolean; children: ReactNode }) {
+export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; /** What is wrong with Docker, or null for nothing; absent for a viewer and while it is not known. */ docker?: string | null | undefined; /** Its passwords for packages can be seen. */ packages?: boolean; canAddProject: boolean; children: ReactNode }) {
   const { state, route, projectId } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const narrow = useMediaQuery(NARROW);
@@ -162,7 +162,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
 
   const chosenName = routeProject(route) === projectId ? model?.projects.find((project) => project.projectId === projectId)?.name : undefined;
   const place = placeOf(route);
-  const tabs = useMemo(() => serverTabs(route, props.docker), [route, props.docker]);
+  const tabs = useMemo(() => serverTabs(route, props.docker, props.packages === true), [route, props.docker]);
   const control = useMemo<MenuControl>(() => ({
     open,
     narrow,

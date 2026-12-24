@@ -11,6 +11,7 @@ import { fixtureRequestFlows, fixtureRequestsPort } from "./fixture-requests.js"
 import { fixtureCapacity, fixtureDocker, type FixtureDocker } from "./fixture-docker.js";
 import { fixtureHealthPort, type FixtureHealth } from "./fixture-health.js";
 import { fixtureRunsPort } from "./fixture-runs.js";
+import { fixturePackageRegistries, type FixtureRegistries } from "./fixture-package-registries.js";
 import { fixtureRunEnvironment } from "./fixture-run-environment.js";
 import { fixtureProjectSetup } from "./fixture-setup.js";
 import { fixtureSlack } from "./fixture-slack.js";
@@ -49,6 +50,7 @@ export type FixtureTransportOptions = Readonly<{
   docker?: FixtureDocker;
   programs?: FixturePrograms;
   github?: FixtureGitHub;
+  registries?: FixtureRegistries;
   /** Injected clock and timers so tests run instantly and deterministically. */
   now?: () => number;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
@@ -95,6 +97,7 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
     current = { ...current, projects: known ? current.projects.map((value) => value.project.id === project.project.id ? project : value) : [...current.projects, project] };
     for (const listener of listeners) listener({ kind: "projectChanged", observedAtEpochMs: at, project });
   };
+  const registries = fixturePackageRegistries(now, options.registries);
   const github = fixtureGitHubApp(admin, options.github);
   const agentSetup = fixtureAgentSetup({ admin: admin, now, programs: options.programs });
   const setup = fixtureProjectSetup(putProject, now, github, agentSetup.agents, (options.github ?? "connected") === "connected");
@@ -175,8 +178,8 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
   const work = fixtureAgentWork(admin, (id) => current?.teamAgents?.agents.find((agent) => agent.id === id)?.name ?? "Agent");
 
   return {
-    ...(admin ? { decide, setup, settings, developers } : {}),
-    ...(admin || viewer ? { team, github, runEnvironment: fixtureRunEnvironment(admin, undefined, fixtureCapacity(options.docker ?? "ok", now()).runtime), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), docker: fixtureDocker(options.docker ?? "ok", now, options.answerAfterMs), work, slack: fixtureSlack(admin, now), requests: fixtureRequestsPort(admin, now, flows), workflow: fixtureWorkflow({ flows, admin: admin, actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
+    ...(admin ? { decide, setup, settings, developers, registries } : {}),
+    ...(admin || viewer ? { team, github, runEnvironment: fixtureRunEnvironment(admin, undefined, fixtureCapacity(options.docker ?? "ok", now()).runtime, registries.givenAt), runs: fixtureRunsPort(now, work.all), health: fixtureHealthPort(options.health ?? "steady", now), docker: fixtureDocker(options.docker ?? "ok", now, options.answerAfterMs), work, slack: fixtureSlack(admin, now), requests: fixtureRequestsPort(admin, now, flows), workflow: fixtureWorkflow({ flows, admin: admin, actor: FIXTURE_ADMIN, playbookOf, putPlaybook, putAgents, now, ...(options.answerAfterMs === undefined ? {} : { answerAfterMs: options.answerAfterMs }) }) } : {}),
     subscribe(listener: TeamsTransportListener) {
       let active = true;
       listeners.add(listener);

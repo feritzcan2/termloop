@@ -1,4 +1,4 @@
-import type { ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep } from "@termloop/contract/current";
+import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep } from "@termloop/contract/current";
 import type { RunEnvironmentStatus } from "../state/run-environment.js";
 import { cleanLine } from "./untrusted.js";
 
@@ -12,6 +12,7 @@ const WAITS: Record<ProjectEnvironmentWait, string> = {
   disk: "Docker's disk is full",
   download: "a download did not work",
   server: "other work comes first",
+  registryPassword: "its packages need a password",
 };
 
 /** Each follows a name and a colon. */
@@ -33,15 +34,24 @@ const FAILURES: Record<ProjectRunEnvironmentSetUpFailure, string> = {
   agentUnavailable: "it was not available",
   agentGaveUp: "it found no way",
   interrupted: "the server stopped several times",
+  registryPasswordNeeded: "its packages need a password",
+  registryPasswordRejected: "the password for its packages was not accepted",
 };
 
 const TRIED: Record<ProjectEnvironmentLevel, string> = { recipe: "The usual way", agent: "Setup agent", general: "Basic tools only", nothingToBuild: "Basic tools only" };
 
 function problemOf({ failure, detail }: ProjectEnvironmentAttemptDto): string {
-  return failure === "notRecognised" && detail ? `the server does not know ${cleanLine(detail, 400)}` : FAILURES[failure] ?? "it did not work";
+  const named = detail && cleanLine(detail, 400);
+  if (named && failure === "notRecognised") return `the server does not know ${named}`;
+  if (named && failure === "registryPasswordNeeded") return `${named} needs a password`;
+  if (named && failure === "registryPasswordRejected") return `${named} did not accept the password`;
+  return FAILURES[failure] ?? "it did not work";
 }
 
 export type EnvironmentAttemptView = Readonly<{ words: string; /** What it printed; the server sends it to admins only. */ output: string | null }>;
+
+/** A private package registry that needs a password, or a new one. */
+export type EnvironmentRegistry = Readonly<{ host: string; kind?: PackageRegistryKind | undefined; reason: "missing" | "rejected" }>;
 
 export type EnvironmentState = Readonly<{
   /** The one line about it. */
@@ -58,6 +68,8 @@ export type EnvironmentState = Readonly<{
   again: "Try again" | "Prepare again" | null;
   /** The page about Docker is where it is mended. */
   docker: boolean;
+  /** What an admin has to give a password for, whatever else is on. */
+  registry: EnvironmentRegistry | null;
 }>;
 
 /** An agent that was never there is not something that was tried. */
@@ -78,12 +90,20 @@ export function environmentState({ automation, setUp }: Pick<RunEnvironmentStatu
   if (!automation) return null;
   const { state, level, waitingFor, canRetry } = automation;
   const said = cleanLine(automation.explanation, 1_200);
-  const plain = { open: false, working: false, why: null, attempts: [], again: null, docker: false } as const;
+  const plain = { open: false, working: false, why: null, attempts: [], again: null, docker: false, registry: null } as const;
   const works = { ...plain, open: true, working: true } as const;
   const again = canRetry ? "Try again" : null;
   // Another try, while agents already have a place to write.
   if (state === "settingUp" || state === "general" && runs(setUp)) return { ...works, line: preparing(runs(setUp) ? setUp : undefined, automation.attempts) };
   const attempts = attemptViews(automation.attempts);
+  // Also while agents build and test: only its packages are not renewed.
+  const { registry } = automation;
+  if (registry && state !== "queued") {
+    const host = cleanLine(registry.host, 260);
+    const rejected = registry.reason === "rejected";
+    // The server goes on by itself once it has the password.
+    return { ...plain, open: true, line: rejected ? `The password for ${host} is wrong or expired.` : `Packages come from ${host}.`, why: said, attempts, registry: { host: registry.host, kind: registry.kind, reason: rejected ? "rejected" : "missing" } };
+  }
   switch (state) {
     case "queued": return { ...works, line: "Preparing: waiting for its turn" };
     case "waiting": return { ...plain, open: true, line: `Not prepared yet: ${(waitingFor && WAITS[waitingFor]) ?? "the server cannot begin"}`, again, docker: waitingFor === "docker" || waitingFor === "dockerUnsupported" || waitingFor === "disk" };
