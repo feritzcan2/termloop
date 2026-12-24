@@ -3,9 +3,10 @@
 use termloop_domain::RunWorkspaceStorage;
 
 use super::super::arguments::{LABEL_RUN, LABEL_SERVER};
+use super::super::images::ImageFailure;
 use super::super::proxy::{
-    AllowListState, PROXY_LISTENS, RUN_PROXY_IMAGE_DEFAULT, network_arguments, proxy_arguments,
-    squid_configuration,
+    AllowListState, BUILT_PROXY_DOCKERFILE, BUILT_PROXY_IMAGE, PROXY_LISTENS,
+    RUN_PROXY_IMAGE_DEFAULT, network_arguments, proxy_arguments, squid_configuration,
 };
 use super::*;
 
@@ -64,7 +65,7 @@ fn the_network_the_proxy_and_the_run_have_exactly_these_arguments() {
         ]
         .concat()
     );
-    let user = container_user(termloop_platform::path_owner(&configuration));
+    let user = container_user(termloop_platform::path_owner(&configuration), false);
     let mount = format!(
         "type=bind,source={},target=/etc/termloop/squid.conf,readonly",
         configuration.display()
@@ -117,6 +118,7 @@ fn the_network_the_proxy_and_the_run_have_exactly_these_arguments() {
                 environment,
                 ..request.clone()
             },
+            false,
         )
         .unwrap()
     };
@@ -241,6 +243,74 @@ fn a_run_starts_after_its_proxy_and_takes_all_of_it_along() {
         ]
     );
     assert!(!configuration.exists());
+}
+
+#[test]
+fn a_rootless_engine_runs_the_commands_but_not_the_proxy_as_its_root() {
+    let users = |security: &'static str| {
+        let folders = Folders::new();
+        let cli = engine(move |call| exited(0, if call[0] == "info" { security } else { "" }));
+        runtime(&folders, cli.clone())
+            .start(&request(&folders, listed()))
+            .unwrap();
+        cli.calls_of("run")
+            .iter()
+            .filter(|call| call[1] == "--detach")
+            .map(|call| {
+                let at = call.iter().position(|part| part == "--user").unwrap();
+                call[at + 1].clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let own = users(r#"["name=seccomp,profile=builtin"]"#);
+    assert_eq!(own.len(), 2);
+    assert!(own.iter().all(|user| user != "0:0"));
+    let rootless = users(r#"["name=seccomp,profile=builtin","name=rootless"]"#);
+    assert_eq!(rootless, [own[0].as_str(), "0:0"]);
+}
+
+#[test]
+fn a_proxy_image_the_engine_cannot_take_is_made_here() {
+    let folders = Folders::new();
+    let built = Arc::new(Mutex::new(false));
+    let made = built.clone();
+    let cli = engine(move |call| match call[0].as_str() {
+        "pull" => failed("failed to Lchown"),
+        "build" => {
+            *made.lock().unwrap() = true;
+            exited(0, "")
+        }
+        "image" if call.last().unwrap() == RUN_PROXY_IMAGE_DEFAULT => failed("No such image"),
+        "image" if call.last().unwrap() == BUILT_PROXY_IMAGE && !*made.lock().unwrap() => {
+            failed("No such image")
+        }
+        _ => exited(0, ""),
+    });
+    let runtime = runtime(&folders, cli.clone());
+    assert_eq!(
+        runtime.allow_list_state(),
+        AllowListState::ProxyImageMissing
+    );
+    assert!(runtime.ensure_proxy_image().is_ok());
+    assert!(*built.lock().unwrap());
+    assert_eq!(*cli.inputs.lock().unwrap(), [BUILT_PROXY_DOCKERFILE]);
+    assert_eq!(runtime.allow_list_state(), AllowListState::Available);
+    runtime.start(&request(&folders, listed())).unwrap();
+    assert!(cli.calls_of("run")[0].contains(&BUILT_PROXY_IMAGE.to_owned()));
+
+    // An admin's own choice is not exchanged, and the first reason is told.
+    let cli = engine(|call| match call[0].as_str() {
+        "pull" => failed("no such tag"),
+        "image" => failed("No such image"),
+        _ => exited(0, ""),
+    });
+    let chosen = ContainerRuntime::with_cli(ContainerProgram::Docker, &folders.0, cli.clone())
+        .with_proxy_image("acme/squid:1".into());
+    assert_eq!(
+        chosen.ensure_proxy_image(),
+        Err(ImageFailure::Failed("no such tag".into()))
+    );
+    assert!(cli.calls_of("build").is_empty());
 }
 
 #[test]

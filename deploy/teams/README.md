@@ -1,6 +1,45 @@
-# TermLoop Teams in a container
+# TermLoop Teams on your own server
 
-This runs the TermLoop Teams server and its web dashboard behind a bundled
+There are two ways to install it:
+
+| | One command on a Linux host | Container |
+| --- | --- | --- |
+| Review pull requests and follow merges | yes | yes |
+| Agents that build, test and write code | **yes** | no |
+| Needs | Docker, Git, systemd | Docker with Compose |
+
+## Install on a Linux host
+
+Everything is built in Docker, so nothing else has to be installed. It takes
+about 10 minutes, 4 GB of memory and 15 GB of disk space the first time.
+
+```sh
+git clone https://github.com/feritzcan2/termloop.git
+cd termloop/deploy/teams
+./install.sh
+```
+
+Run it as the user who will own the server, not as root. A user of its own
+is best, because the agents can read what that user can. If something is missing, the script says what
+to do and stops before it changes anything.
+
+It ends with the four steps that are left: open the dashboard, enter a one-time
+code, sign the agent in, and connect GitHub. After that:
+
+- **Another port:** `./install.sh --port 9000`.
+- **Behind your own TLS proxy:** `./install.sh --origin https://teams.example.com`,
+  and forward that address to `http://127.0.0.1:8480` with WebSocket upgrades
+  and the `Origin` header unchanged.
+- **Upgrade:** `git pull && ./install.sh`. It keeps your settings, and a copy of
+  the state from before the upgrade in `~/.local/share/termloop-teams`.
+- **Manage it:** with `~/.local/bin/termloopctl`, as the dashboard shows.
+- **Log:** `journalctl --user -u termloop-teams`.
+
+The rest of this page is about the container.
+
+## In a container
+
+This runs the server and its web dashboard behind a bundled
 reverse proxy (Caddy). The daemon listens on loopback only; the two containers
 share one network namespace, and only the proxy is published, on
 `127.0.0.1:8480` by default.
@@ -33,8 +72,8 @@ that once; what you change later with `termloopctl access` is kept.
 ### Teams mode
 
 A TermLoop daemon runs TermLoop Teams only when it starts with
-`TERMLOOP_PRODUCT=teams`. The image sets it, so there is nothing to do here.
-Set it yourself for a server you install without this image: in the environment
+`TERMLOOP_PRODUCT=teams`. The image and `install.sh` set it, so there is nothing to do here.
+Set it yourself for a server you install in another way: in the environment
 of the daemon's service, before it starts. Without it the daemon is a Desktop
 one. It then keeps everything Teams stored, but runs none of it and serves no
 dashboard, until it is started with the setting again.
@@ -178,7 +217,7 @@ The `proxy-data` volume holds only TLS certificates, which can be issued again.
 Agents with the `run` or `write` permission need a container engine to start a
 separate container for each run, and this image has none. Mounting the host's
 Docker socket would give this container control of the host, so do not do it;
-install TermLoop natively on a host with Docker or Podman to use those agents.
+use [the installation on a Linux host](#install-on-a-linux-host) for those agents.
 
 Such steps wait with "container runtime unavailable". Read-only agents, the
 dashboard, the GitHub App and published verdicts work without an engine.

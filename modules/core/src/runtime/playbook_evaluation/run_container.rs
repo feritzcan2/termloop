@@ -16,6 +16,7 @@ use termloop_platform::{Cancellation, CommandOutputTail, CommandRequest, Command
 
 mod arguments;
 pub mod cache;
+mod cache_layer;
 pub(crate) mod changed_files;
 mod desktop;
 mod disk;
@@ -38,7 +39,8 @@ use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
     volume_arguments, writable_volumes,
 };
-use cache::{COPY_CACHE, RunCacheMount, cache_volume_arguments};
+use cache::{COPY_CACHE, RunCacheMount};
+use cache_layer::{CHANGES_FOLDER, CacheLayer, NotCreated, SharedLayerSupport};
 use disk::DiskBudget;
 use images::SetupLimits;
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
@@ -291,6 +293,7 @@ pub struct ContainerRuntime {
     availability: Mutex<Option<(Instant, ContainerRuntimeState)>>,
     measures: Arc<Measures>,
     gate: Arc<MemoryGate>,
+    layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
     limits: SetupLimits,
 }
@@ -329,6 +332,7 @@ impl ContainerRuntime {
             availability: Mutex::default(),
             measures: Arc::default(),
             gate: Arc::default(),
+            layer_support: Arc::default(),
             limits: SetupLimits::default(),
         }
     }
@@ -408,23 +412,28 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
-        if request.environment.network == RunNetwork::AllowList {
-            self.check_allow_list()?;
-        }
-        if let RunCacheMount::ReadOnly(volume) = &request.cache
-            && !self.has_volume(volume)?
-        {
-            return Err(RunContainerFailure::CacheMissing);
-        }
+        let proxy_image = match request.environment.network {
+            RunNetwork::AllowList => Some(self.check_allow_list()?),
+            _ => None,
+        };
+        let rootless = self.is_rootless();
         let name = format!(
             "{}{}",
             self.name_prefix,
             termloop_platform::generate_uuid_v4()
         );
-        let parts = self.parts_of(&name, request);
+        let layer = self.plan_cache_layer(&name, request, rootless)?;
+        let mut parts = self.parts_of(&name, request, layer);
         self.measures
             .begin(&request.run_id, parts.measured(&name).collect());
-        let created = self.create_parts(&server_id, &name, request);
+        let created = self.create_all(
+            &server_id,
+            &name,
+            request,
+            proxy_image,
+            rootless,
+            &mut parts,
+        );
         if let Err(failure) = created {
             self.measures.begin(&request.run_id, vec![]);
             // A failed or slow answer does not say that nothing was created.
@@ -440,8 +449,12 @@ impl ContainerRuntime {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
             name,
+            disk: DiskBudget::new(
+                folders,
+                parts.layer.is_some(),
+                request.environment.effective_disk_mb(),
+            ),
             parts,
-            disk: DiskBudget::new(folders, request.environment.effective_disk_mb()),
             environment: request.environment.clone(),
             reads_cache: request.cache.is_for_reading(),
             ends_at_epoch_ms: termloop_platform::current_epoch_ms()
@@ -469,28 +482,36 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
-    ) -> Result<(), RunContainerFailure> {
-        let arguments = create_arguments(self.program, server_id, name, request)
+        proxy_image: Option<&str>,
+        rootless: bool,
+        layer: Option<&CacheLayer>,
+    ) -> Result<(), NotCreated> {
+        let arguments = create_arguments(self.program, server_id, name, request, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
-        if request.environment.network == RunNetwork::AllowList {
-            self.start_proxy(server_id, name, request)?;
+        if let Some(image) = proxy_image {
+            self.start_proxy(server_id, name, request, image)?;
         }
         for (volume, _) in run_volumes(name, request) {
             self.created(&volume_arguments(server_id, &volume, request))?;
         }
-        if let RunCacheMount::Fill(volume) = &request.cache {
-            self.created(&cache_volume_arguments(
-                server_id,
-                volume,
-                &request.environment.project_id,
-            ))?;
+        self.create_filled_cache(server_id, request, rootless)?;
+        let mut volumes = writable_volumes(name, request);
+        if let Some(layer) = layer {
+            self.create_layer(server_id, request, layer)?;
+            volumes.push((layer.changes.clone(), CHANGES_FOLDER));
         }
-        let volumes = writable_volumes(name, request);
         if !volumes.is_empty() {
             self.created(&prepare_arguments(server_id, name, request, &volumes))?;
         }
-        self.created(&arguments)?;
-        let copies_cache = request.cache.is_for_reading() && request.environment.copies_cache();
+        match layer {
+            Some(layer) => {
+                self.create_on_layer(layer, arguments)?;
+                self.try_layer(name)?;
+            }
+            None => self.created(&arguments)?,
+        }
+        let copies_cache =
+            layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
         [Some(COPY), copies_cache.then_some(COPY_CACHE)]
             .into_iter()
             .flatten()
@@ -499,7 +520,7 @@ impl ContainerRuntime {
                     .is_some_and(|answer| answer.success())
             })
             .then_some(())
-            .ok_or(RunContainerFailure::CopyFailed)
+            .ok_or(RunContainerFailure::CopyFailed.into())
     }
 
     fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
@@ -513,6 +534,21 @@ impl ContainerRuntime {
             .call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
             .filter(ContainerAnswer::success)
             .map(|_| ())
+    }
+
+    /// Whether the engine runs as the server's own user, who is then root in
+    /// its containers. Podman is told to keep the user's number instead.
+    fn is_rootless(&self) -> bool {
+        self.program == ContainerProgram::Docker
+            && self
+                .call(
+                    &["info", "--format", "{{json .SecurityOptions}}"],
+                    INSPECT_TIMEOUT,
+                )
+                .filter(ContainerAnswer::success)
+                .is_some_and(|answer| {
+                    String::from_utf8_lossy(&answer.stdout).contains("name=rootless")
+                })
     }
 
     /// Whether the engine holds this image. None is ever pulled.

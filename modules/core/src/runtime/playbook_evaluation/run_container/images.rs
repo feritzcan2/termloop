@@ -16,6 +16,7 @@ use termloop_domain::ProjectRunEnvironment;
 use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
 
 use super::arguments::{LABEL_SERVER, PROXY_VARIABLES};
+use super::proxy::{BUILT_PROXY_DOCKERFILE, BUILT_PROXY_IMAGE, RUN_PROXY_IMAGE_DEFAULT};
 use super::{
     ContainerAnswer, ContainerCli, ContainerProgram, ContainerRuntime, INSPECT_TIMEOUT,
     bounded_output, lock,
@@ -159,6 +160,7 @@ impl ContainerRuntime {
             availability: Mutex::default(),
             measures: self.measures.clone(),
             gate: self.gate.clone(),
+            layer_support: self.layer_support.clone(),
             limits,
         }))
     }
@@ -289,7 +291,13 @@ impl ContainerRuntime {
         let answer = self
             .cli
             .call_with(
-                &build_arguments(&server_id, &name, hash),
+                &build_arguments(
+                    &name,
+                    &[
+                        format!("{LABEL_SERVER}={server_id}"),
+                        format!("{LABEL_ENVIRONMENT}={hash}"),
+                    ],
+                ),
                 Some(text.as_bytes()),
                 &Cancellation::default(),
                 BUILD_TIMEOUT,
@@ -302,11 +310,12 @@ impl ContainerRuntime {
         Err(ImageFailure::Failed(printed(&answer)))
     }
 
-    /// Downloads the image of the hosts' proxy when it is not there.
+    /// Downloads the image of the hosts' proxy when it is not there, or makes
+    /// it here when the engine cannot take the download.
     pub(crate) fn ensure_proxy_image(&self) -> Result<(), ImageFailure> {
-        match self.has_image(&self.proxy_image) {
-            Ok(true) => return Ok(()),
-            Ok(false) => {}
+        match self.present_proxy_image() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => {}
             Err(_) => return Err(ImageFailure::RuntimeUnavailable),
         }
         let answer = self
@@ -318,10 +327,23 @@ impl ContainerRuntime {
             )
             .ok_or(ImageFailure::RuntimeUnavailable)?;
         if answer.success() {
-            Ok(())
-        } else {
-            Err(ImageFailure::Failed(printed(&answer)))
+            return Ok(());
         }
+        let refused = ImageFailure::Failed(printed(&answer));
+        if self.proxy_image != RUN_PROXY_IMAGE_DEFAULT {
+            return Err(refused);
+        }
+        let built = self
+            .cli
+            .call_with(
+                &build_arguments(BUILT_PROXY_IMAGE, &[]),
+                Some(BUILT_PROXY_DOCKERFILE.as_bytes()),
+                &Cancellation::default(),
+                PULL_TIMEOUT,
+                BUILD_OUTPUT_MAX_BYTES,
+            )
+            .is_some_and(|answer| answer.success());
+        if built { Ok(()) } else { Err(refused) }
     }
 
     /// The images setups of this server made. `None` when the engine does not
@@ -373,7 +395,7 @@ fn printed(answer: &ContainerAnswer) -> String {
 /// The one command line that makes an image. The text comes on its standard
 /// input. The program's configuration may name proxies, whose addresses can
 /// hold a password; given as empty, they stay out of the build.
-fn build_arguments(server_id: &str, name: &str, hash: &str) -> Vec<String> {
+fn build_arguments(name: &str, labels: &[String]) -> Vec<String> {
     let mut arguments = [
         "build",
         "--pull=false",
@@ -384,11 +406,8 @@ fn build_arguments(server_id: &str, name: &str, hash: &str) -> Vec<String> {
     ]
     .map(str::to_owned)
     .to_vec();
-    for label in [
-        format!("{LABEL_SERVER}={server_id}"),
-        format!("{LABEL_ENVIRONMENT}={hash}"),
-    ] {
-        arguments.extend(["--label".into(), label]);
+    for label in labels {
+        arguments.extend(["--label".into(), label.clone()]);
     }
     for variable in PROXY_VARIABLES {
         arguments.extend(["--build-arg".into(), format!("{variable}=")]);

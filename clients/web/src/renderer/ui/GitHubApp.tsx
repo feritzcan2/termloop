@@ -141,7 +141,7 @@ export function GitHubAppState(props: { status: Loaded<GitHubAppStatus>; admin: 
       </section> : null}
       <section className="detail-section">
         <h3 className="section-title">Personal login</h3>
-        <p>{tokens.length ? "For repositories of other owners, this" : "This"} server uses the GitHub login of the person who set it up, so results on pull requests appear under that name. With that login it reads and reports, and pushes nothing.</p>
+        <p>{tokens.length ? "For repositories of other owners, this" : "This"} server uses the GitHub login of the person who set it up, if they signed in there. Results on pull requests then appear under that name. With that login it reads and reports, and pushes nothing.</p>
         {viewerHint}
       </section>
       {canAdd ? <section className="detail-section">

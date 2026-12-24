@@ -126,6 +126,9 @@ describe("the pages", () => {
     expect(details().open).toBe(false);
     await press("Set up");
     expect(host.querySelector(".setup-steps li.now")!.textContent).toContain("Download the tools");
+    expect(host.querySelectorAll(".setup-steps .spinner")).toHaveLength(1);
+    expect(host.querySelector(".setup-steps li.now .spinner")).not.toBeNull();
+    expect(host.textContent).toContain("Working for ");
     expect(button("Set up")).toBeUndefined();
     expect(host.querySelector<HTMLButtonElement>(".environment-details button[type=submit]")!.disabled).toBe(true);
     expect(onSaved).not.toHaveBeenCalled();

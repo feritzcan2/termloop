@@ -43,6 +43,10 @@ fn engine(
     )
 }
 
+fn user(folders: &Folders) -> String {
+    container_user(termloop_platform::path_owner(&folders.source()), false)
+}
+
 fn mounts(call: &[String]) -> Vec<&str> {
     call.windows(2)
         .filter(|pair| matches!(pair[0].as_str(), "--volume" | "--tmpfs"))
@@ -60,6 +64,7 @@ fn a_run_finds_the_cache_read_only_or_not_at_all() {
             "server-1",
             "name-1",
             &reading(&folders, cache, false),
+            false,
         )
         .unwrap()
     };
@@ -192,6 +197,8 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
             &format!("dev.termloop.server={server}"),
             "--label",
             "dev.termloop.cache=project-1",
+            "--label",
+            &format!("dev.termloop.cache-user={}", user(&folders)),
             "--",
             VOLUME
         ]]
@@ -215,7 +222,7 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
     stripped.drain(at - 1..=at);
     assert_eq!(
         stripped,
-        create_arguments(ContainerProgram::Docker, &server, name, &plain).unwrap()
+        create_arguments(ContainerProgram::Docker, &server, name, &plain, false).unwrap()
     );
     // Its containers are removed; the volume is what it was for.
     assert_eq!(cli.calls_of("rm").len(), 2);
@@ -316,7 +323,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
     let small = |storage, commands: &[&str], cache| RunContainerRequest {
         run_id: "termloop-test-cache".into(),
         environment: ProjectRunEnvironment {
-            image: "alpine".into(),
+            image: real_image(),
             memory_mb: 1_024,
             cpus: 1,
             command_timeout_seconds: 60,
