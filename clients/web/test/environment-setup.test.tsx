@@ -229,7 +229,7 @@ describe("the pages", () => {
       const environment = fixtureRunEnvironment(admin);
       return render(createElement(WorkflowView, {
         key: `${projectId}${admin}`, project: project(projectId), agents: SNAPSHOT.teamAgents!.agents, now: NOW,
-        access: { port: { ...workflow, assistant: async () => ({ ok: true, value: { projectId, messages: [], proposal: fixtureBuildProposal(on) } }) }, admin, connected: true },
+        access: { port: { ...workflow, assistant: async () => ({ ok: true as const, value: { projectId, messages: [], proposal: fixtureBuildProposal(on) } }) }, admin, connected: true },
         requests: { port: fixtureRequestsPort(admin, () => NOW, flows), slack: null, admin, connected: true }, runEnvironment: { port: environment, admin, connected: true },
       }), admin);
     };

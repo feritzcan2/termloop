@@ -381,6 +381,18 @@
         "$ref": "#/$defs/projectRunCacheWarmResult"
       }
     },
+    "project.runEnvironmentDetect": {
+      "params": { "$ref": "#/$defs/projectIdParams" },
+      "result": { "$ref": "#/$defs/projectRunEnvironmentDetectResult" }
+    },
+    "project.runEnvironmentSetUp": {
+      "params": { "$ref": "#/$defs/projectRunEnvironmentSetUpParams" },
+      "result": { "$ref": "#/$defs/projectRunEnvironmentSetUpResult" }
+    },
+    "project.runEnvironmentSetUpCancel": {
+      "params": { "$ref": "#/$defs/projectIdParams" },
+      "result": { "$ref": "#/$defs/projectRunEnvironmentSetUpResult" }
+    },
     "project.worktreeSummary": {
       "params": {
         "$ref": "#/$defs/projectIdParams"
@@ -2766,6 +2778,9 @@
         "project.runEnvironmentGet",
         "project.runEnvironmentSet",
         "project.runCacheWarm",
+        "project.runEnvironmentDetect",
+        "project.runEnvironmentSetUp",
+        "project.runEnvironmentSetUpCancel",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -5604,8 +5619,428 @@
         "runtime": { "$ref": "#/$defs/containerRuntimeDto" },
           "cache": {
             "$ref": "#/$defs/projectRunCacheDto"
+          },
+          "setUp": {
+            "description": "The newest setup by button, under way or over. Omitted while there was none. Changes arrive as an invalidation of the project topic.",
+            "$ref": "#/$defs/projectRunEnvironmentSetUpDto"
           }
       }
+    },
+    "projectRunEnvironmentDetectResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentDetectResult",
+      "description": "What the server found at the tip of the Project's first tracked branch. An admin's method: it reads the repository's remote and asks the container engine. Without a proposal, missing says why, and the environment can only be set by hand. With one, missing names what it leaves out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "proposal": {
+          "$ref": "#/$defs/projectRunEnvironmentProposalDto"
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectRunEnvironmentMissingDto"
+          }
+        }
+      }
+    },
+    "projectRunEnvironmentProposalDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentProposalDto",
+      "description": "Everything project.runEnvironmentSetUp does for this hash, and nothing else. The image is made from a text of the server's own; of the repository it holds only tool names from a closed list and checked version numbers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hash",
+        "branch",
+        "commit",
+        "tools",
+        "downloads",
+        "configuration",
+        "notes"
+      ],
+      "properties": {
+        "hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "tools": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectRunEnvironmentToolDto"
+          }
+        },
+        "downloads": {
+          "type": "array",
+          "maxItems": 40,
+          "items": {
+            "$ref": "#/$defs/projectRunEnvironmentDownloadDto"
+          }
+        },
+        "configuration": {
+          "description": "The environment it saves, turned on.",
+          "$ref": "#/$defs/projectRunEnvironmentDto"
+        },
+        "notes": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectRunEnvironmentSetUpNote"
+          }
+        }
+      }
+    },
+    "projectRunEnvironmentToolName": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentToolName",
+      "description": "The tools a setup can install.",
+      "type": "string",
+      "enum": [
+        "node",
+        "npm",
+        "pnpm",
+        "yarn",
+        "rust",
+        "python",
+        "pip",
+        "uv",
+        "go",
+        "dotnet",
+        "java",
+        "maven",
+        "gradle"
+      ]
+    },
+    "projectRunEnvironmentToolDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentToolDto",
+      "description": "One tool the environment has.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/projectRunEnvironmentToolName"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "foundIn": {
+          "description": "The file that said so, relative to the repository. Omitted when no file names a version and the server chose its default.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      }
+    },
+    "projectRunEnvironmentDownloadDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentDownloadDto",
+      "description": "Something the setup downloads.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "what",
+        "from"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/projectRunEnvironmentDownloadKind"
+        },
+        "what": {
+          "description": "An image, or a tool and its version. For dependencies the tool that fetches them.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "from": {
+          "description": "The host it comes from.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "sizeMb": {
+          "description": "Roughly, compressed.",
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "projectRunEnvironmentSetUpNote": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpNote",
+      "description": "replacesEnvironment: an environment is on and would be replaced. versionNotStated: a tool without foundIn has the server's default version. memoryTight, cpusTight: the server has less than the languages found usually need. diskUnknown: the free disk space of the container engine could not be read. noLockfile: without a lockfile the dependencies of a found language are not prepared. folderSkipped: a folder was left out for its name or because there are too many. imageReady: the image is already on the server.",
+      "type": "string",
+      "enum": [
+        "replacesEnvironment",
+        "versionNotStated",
+        "memoryTight",
+        "cpusTight",
+        "diskUnknown",
+        "noLockfile",
+        "folderSkipped",
+        "imageReady"
+      ]
+    },
+    "projectRunEnvironmentMissingDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentMissingDto",
+      "description": "Something a setup cannot provide.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "$ref": "#/$defs/projectRunEnvironmentMissingReason"
+        },
+        "tool": {
+          "description": "From a list of the server's own.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "version": {
+          "description": "As the repository says it. Untrusted display text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "foundIn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      }
+    },
+    "projectRunEnvironmentMissingReason": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentMissingReason",
+      "description": "nothingRecognised: no file names a language the server knows. versionUnsupported, versionUnreadable: of the named tool. toolUnsupported: recognised, but the server cannot install it. noTrackedBranch: the Project tracks no branch. repositoryUnreadable: the branch could not be read. containerRuntimeUnavailable: the engine does not answer. containerEngineUnsupported: the engine cannot hold a container to named hosts, which a setup needs.",
+      "type": "string",
+      "enum": [
+        "nothingRecognised",
+        "versionUnsupported",
+        "versionUnreadable",
+        "toolUnsupported",
+        "noTrackedBranch",
+        "repositoryUnreadable",
+        "containerRuntimeUnavailable",
+        "containerEngineUnsupported"
+      ]
+    },
+    "projectRunEnvironmentSetUpParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpParams",
+      "description": "Sets up exactly the proposal with this hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "proposalHash"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "proposalHash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "projectRunEnvironmentSetUpResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpResult",
+      "description": "refusal is there exactly when accepted is false.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "refusal": {
+          "$ref": "#/$defs/projectRunEnvironmentSetUpRefusal"
+        }
+      }
+    },
+    "projectRunEnvironmentSetUpRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpRefusal",
+      "description": "proposalChanged: the repository, the server or the environment is no longer what was shown; ask again. alreadyRunning: for this Project. serverBusy: another Project is being set up, or no place for a container is free. notEnoughDisk. notPossible: there is no proposal any more. notRunning: nothing to cancel, or too late.",
+      "type": "string",
+      "enum": [
+        "proposalChanged",
+        "alreadyRunning",
+        "serverBusy",
+        "notEnoughDisk",
+        "notPossible",
+        "notRunning"
+      ]
+    },
+    "projectRunEnvironmentSetUpDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpDto",
+      "description": "One setup. Only succeeded turned an environment on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "step",
+        "startedAtEpochMs",
+        "tools"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/projectRunEnvironmentSetUpState"
+        },
+        "step": {
+          "description": "Where it is, or where it ended.",
+          "$ref": "#/$defs/projectRunEnvironmentSetUpStep"
+        },
+        "startedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "finishedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "failure": {
+          "$ref": "#/$defs/projectRunEnvironmentSetUpFailure"
+        },
+        "output": {
+          "description": "The end of what failed printed. For admins only. Untrusted display text.",
+          "type": "string",
+          "maxLength": 8192
+        },
+        "tools": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/projectRunEnvironmentToolDto"
+          }
+        },
+        "build": {
+          "$ref": "#/$defs/projectRunEnvironmentBuildDto"
+        }
+      }
+    },
+    "projectRunEnvironmentSetUpState": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpState",
+      "description": "interrupted: the server restarted meanwhile.",
+      "type": "string",
+      "enum": [
+        "running",
+        "succeeded",
+        "failed",
+        "cancelled",
+        "interrupted"
+      ]
+    },
+    "projectRunEnvironmentSetUpStep": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpStep",
+      "description": "image: downloading and making the image. cache: filling the dependency cache. trial: every tool answers, then the Project is built once.",
+      "type": "string",
+      "enum": [
+        "image",
+        "cache",
+        "trial"
+      ]
+    },
+    "projectRunEnvironmentSetUpFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentSetUpFailure",
+      "description": "downloadFailed: the image of the hosts' proxy. imageFailed: the image could not be made, a failed download included. cacheFailed: a command that fetches the dependencies failed. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
+      "type": "string",
+      "enum": [
+        "containerRuntimeUnavailable",
+        "downloadFailed",
+        "imageFailed",
+        "repositoryUnreadable",
+        "cacheFailed",
+        "toolFailed",
+        "containerFailed",
+        "diskLimit",
+        "timedOut",
+        "configurationChanged"
+      ]
+    },
+    "projectRunEnvironmentBuildDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentBuildDto",
+      "description": "How the Project's own build went in the new environment, which is on whatever it said.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "outcome"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "outcome": {
+          "$ref": "#/$defs/projectRunEnvironmentBuildOutcome"
+        },
+        "output": {
+          "description": "Its end when it did not succeed. For admins only. Untrusted display text.",
+          "type": "string",
+          "maxLength": 8192
+        }
+      }
+    },
+    "projectRunEnvironmentDownloadKind": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentDownloadKind",
+      "description": "image: a container image. tool: a program. dependencies: what the Project's own lockfiles name.",
+      "type": "string",
+      "enum": [
+        "image",
+        "tool",
+        "dependencies"
+      ]
+    },
+    "projectRunEnvironmentBuildOutcome": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentBuildOutcome",
+      "type": "string",
+      "enum": [
+        "succeeded",
+        "failed",
+        "timedOut"
+      ]
     },
     "projectRunEnvironmentSetParams": {
       "x-codegen": true,

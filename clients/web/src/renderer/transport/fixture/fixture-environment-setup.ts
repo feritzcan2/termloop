@@ -1,7 +1,7 @@
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentToolDto } from "@termloop/contract/current";
 import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
 
-const TOOLS: readonly ProjectRunEnvironmentToolDto[] = [
+const TOOLS: ProjectRunEnvironmentToolDto[] = [
   { name: "node", version: "22", foundIn: ".nvmrc" },
   { name: "pnpm", version: "10.14.0", foundIn: "package.json" },
   { name: "rust", version: "1.90", foundIn: "rust-toolchain.toml" },

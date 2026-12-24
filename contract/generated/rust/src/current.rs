@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9ce728a593d658897b26180b6eff968be5ee76bd2bb9a8d9ae908ffc57a240e7";
+    "sha256:7fc1afd424aad461bac400f80eb1b93e2a280bf2da53f2fdab7f63e11fef89d6";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -316,6 +316,9 @@ pub const METHODS: &[&str] = &[
     "project.runEnvironmentGet",
     "project.runEnvironmentSet",
     "project.runCacheWarm",
+    "project.runEnvironmentDetect",
+    "project.runEnvironmentSetUp",
+    "project.runEnvironmentSetUpCancel",
     "project.worktreeSummary",
     "project.worktreeChangeList",
     "project.worktreeDiff",
@@ -3342,6 +3345,258 @@ pub struct ProjectRunEnvironmentGetResult {
     pub runtime: ContainerRuntimeDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<ProjectRunCacheDto>,
+    #[serde(rename = "setUp", skip_serializing_if = "Option::is_none")]
+    pub set_up: Option<ProjectRunEnvironmentSetUpDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentDetectResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<ProjectRunEnvironmentProposalDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<ProjectRunEnvironmentMissingDto>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentProposalDto {
+    pub hash: String,
+    pub branch: String,
+    pub commit: String,
+    pub tools: Vec<ProjectRunEnvironmentToolDto>,
+    pub downloads: Vec<ProjectRunEnvironmentDownloadDto>,
+    pub configuration: ProjectRunEnvironmentDto,
+    pub notes: Vec<ProjectRunEnvironmentSetUpNote>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentToolName {
+    #[serde(rename = "node")]
+    Node,
+    #[serde(rename = "npm")]
+    Npm,
+    #[serde(rename = "pnpm")]
+    Pnpm,
+    #[serde(rename = "yarn")]
+    Yarn,
+    #[serde(rename = "rust")]
+    Rust,
+    #[serde(rename = "python")]
+    Python,
+    #[serde(rename = "pip")]
+    Pip,
+    #[serde(rename = "uv")]
+    Uv,
+    #[serde(rename = "go")]
+    Go,
+    #[serde(rename = "dotnet")]
+    Dotnet,
+    #[serde(rename = "java")]
+    Java,
+    #[serde(rename = "maven")]
+    Maven,
+    #[serde(rename = "gradle")]
+    Gradle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentToolDto {
+    pub name: ProjectRunEnvironmentToolName,
+    pub version: String,
+    #[serde(rename = "foundIn", skip_serializing_if = "Option::is_none")]
+    pub found_in: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentDownloadDto {
+    pub kind: ProjectRunEnvironmentDownloadKind,
+    pub what: String,
+    pub from: String,
+    #[serde(rename = "sizeMb", skip_serializing_if = "Option::is_none")]
+    pub size_mb: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentSetUpNote {
+    #[serde(rename = "replacesEnvironment")]
+    ReplacesEnvironment,
+    #[serde(rename = "versionNotStated")]
+    VersionNotStated,
+    #[serde(rename = "memoryTight")]
+    MemoryTight,
+    #[serde(rename = "cpusTight")]
+    CpusTight,
+    #[serde(rename = "diskUnknown")]
+    DiskUnknown,
+    #[serde(rename = "noLockfile")]
+    NoLockfile,
+    #[serde(rename = "folderSkipped")]
+    FolderSkipped,
+    #[serde(rename = "imageReady")]
+    ImageReady,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentMissingDto {
+    pub reason: ProjectRunEnvironmentMissingReason,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(rename = "foundIn", skip_serializing_if = "Option::is_none")]
+    pub found_in: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentMissingReason {
+    #[serde(rename = "nothingRecognised")]
+    NothingRecognised,
+    #[serde(rename = "versionUnsupported")]
+    VersionUnsupported,
+    #[serde(rename = "versionUnreadable")]
+    VersionUnreadable,
+    #[serde(rename = "toolUnsupported")]
+    ToolUnsupported,
+    #[serde(rename = "noTrackedBranch")]
+    NoTrackedBranch,
+    #[serde(rename = "repositoryUnreadable")]
+    RepositoryUnreadable,
+    #[serde(rename = "containerRuntimeUnavailable")]
+    ContainerRuntimeUnavailable,
+    #[serde(rename = "containerEngineUnsupported")]
+    ContainerEngineUnsupported,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentSetUpParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "proposalHash")]
+    pub proposal_hash: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentSetUpResult {
+    pub accepted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<ProjectRunEnvironmentSetUpRefusal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentSetUpRefusal {
+    #[serde(rename = "proposalChanged")]
+    ProposalChanged,
+    #[serde(rename = "alreadyRunning")]
+    AlreadyRunning,
+    #[serde(rename = "serverBusy")]
+    ServerBusy,
+    #[serde(rename = "notEnoughDisk")]
+    NotEnoughDisk,
+    #[serde(rename = "notPossible")]
+    NotPossible,
+    #[serde(rename = "notRunning")]
+    NotRunning,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentSetUpDto {
+    pub state: ProjectRunEnvironmentSetUpState,
+    pub step: ProjectRunEnvironmentSetUpStep,
+    #[serde(rename = "startedAtEpochMs")]
+    pub started_at_epoch_ms: u64,
+    #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub finished_at_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ProjectRunEnvironmentSetUpFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    pub tools: Vec<ProjectRunEnvironmentToolDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub build: Option<ProjectRunEnvironmentBuildDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentSetUpState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentSetUpStep {
+    #[serde(rename = "image")]
+    Image,
+    #[serde(rename = "cache")]
+    Cache,
+    #[serde(rename = "trial")]
+    Trial,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentSetUpFailure {
+    #[serde(rename = "containerRuntimeUnavailable")]
+    ContainerRuntimeUnavailable,
+    #[serde(rename = "downloadFailed")]
+    DownloadFailed,
+    #[serde(rename = "imageFailed")]
+    ImageFailed,
+    #[serde(rename = "repositoryUnreadable")]
+    RepositoryUnreadable,
+    #[serde(rename = "cacheFailed")]
+    CacheFailed,
+    #[serde(rename = "toolFailed")]
+    ToolFailed,
+    #[serde(rename = "containerFailed")]
+    ContainerFailed,
+    #[serde(rename = "diskLimit")]
+    DiskLimit,
+    #[serde(rename = "timedOut")]
+    TimedOut,
+    #[serde(rename = "configurationChanged")]
+    ConfigurationChanged,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRunEnvironmentBuildDto {
+    pub command: String,
+    pub outcome: ProjectRunEnvironmentBuildOutcome,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentDownloadKind {
+    #[serde(rename = "image")]
+    Image,
+    #[serde(rename = "tool")]
+    Tool,
+    #[serde(rename = "dependencies")]
+    Dependencies,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectRunEnvironmentBuildOutcome {
+    #[serde(rename = "succeeded")]
+    Succeeded,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "timedOut")]
+    TimedOut,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -14121,6 +14376,9 @@ pub type ProjectTaskAutomationGetResult = ProjectTaskAutomationResult;
 pub type ProjectTaskAutomationSetResult = ProjectTaskAutomationResult;
 pub type ProjectRunEnvironmentGetParams = ProjectIdParams;
 pub type ProjectRunCacheWarmParams = ProjectIdParams;
+pub type ProjectRunEnvironmentDetectParams = ProjectIdParams;
+pub type ProjectRunEnvironmentSetUpCancelParams = ProjectIdParams;
+pub type ProjectRunEnvironmentSetUpCancelResult = ProjectRunEnvironmentSetUpResult;
 pub type ProjectWorktreeSummaryParams = ProjectIdParams;
 pub type ProjectWorktreeSummaryResult = ProjectWorktreeSummaryDto;
 pub type ProjectWorktreeChangeListParams = ProjectIdParams;
@@ -14961,6 +15219,9 @@ fn validate_method(value: &Value) -> bool {
             "project.runEnvironmentGet",
             "project.runEnvironmentSet",
             "project.runCacheWarm",
+            "project.runEnvironmentDetect",
+            "project.runEnvironmentSetUp",
+            "project.runEnvironmentSetUpCancel",
             "project.worktreeSummary",
             "project.worktreeChangeList",
             "project.worktreeDiff",
@@ -21368,10 +21629,532 @@ fn validate_project_run_environment_get_result(value: &Value) -> bool {
             && object
                 .get("cache")
                 .is_none_or(|field| validate_project_run_cache_dto(field))
+            && object
+                .get("setUp")
+                .is_none_or(|field| validate_project_run_environment_set_up_dto(field))
             && object.keys().all(|key| {
-                ["configuration", "stateRevision", "runtime", "cache"].contains(&key.as_str())
+                [
+                    "configuration",
+                    "stateRevision",
+                    "runtime",
+                    "cache",
+                    "setUp",
+                ]
+                .contains(&key.as_str())
             })
     })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_detect_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("proposal")
+            .is_none_or(|field| validate_project_run_environment_proposal_dto(field))
+            && object.get("missing").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items
+                            .iter()
+                            .all(|item| validate_project_run_environment_missing_dto(item))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["proposal", "missing"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_proposal_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("hash").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{64}$", text))
+        }) && object.get("branch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("commit").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{40}([0-9a-f]{24})?$", text))
+        }) && object.get("tools").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 20
+                    && items
+                        .iter()
+                        .all(|item| validate_project_run_environment_tool_dto(item))
+            })
+        }) && object.get("downloads").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 40
+                    && items
+                        .iter()
+                        .all(|item| validate_project_run_environment_download_dto(item))
+            })
+        }) && object
+            .get("configuration")
+            .is_some_and(|field| validate_project_run_environment_dto(field))
+            && object.get("notes").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items
+                            .iter()
+                            .all(|item| validate_project_run_environment_set_up_note(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "hash",
+                    "branch",
+                    "commit",
+                    "tools",
+                    "downloads",
+                    "configuration",
+                    "notes",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_tool_name(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "node", "npm", "pnpm", "yarn", "rust", "python", "pip", "uv", "go", "dotnet", "java",
+            "maven", "gradle",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_tool_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("name")
+            .is_some_and(|field| validate_project_run_environment_tool_name(field))
+            && object.get("version").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("foundIn").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+            })
+            && object
+                .keys()
+                .all(|key| ["name", "version", "foundIn"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_download_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_project_run_environment_download_kind(field))
+            && object.get("what").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+            })
+            && object.get("from").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 253)
+            })
+            && object.get("sizeMb").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "what", "from", "sizeMb"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_note(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "replacesEnvironment",
+            "versionNotStated",
+            "memoryTight",
+            "cpusTight",
+            "diskUnknown",
+            "noLockfile",
+            "folderSkipped",
+            "imageReady",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_missing_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("reason")
+            .is_some_and(|field| validate_project_run_environment_missing_reason(field))
+            && object.get("tool").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("version").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
+            && object.get("foundIn").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 300)
+            })
+            && object
+                .keys()
+                .all(|key| ["reason", "tool", "version", "foundIn"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_missing_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "nothingRecognised",
+            "versionUnsupported",
+            "versionUnreadable",
+            "toolUnsupported",
+            "noTrackedBranch",
+            "repositoryUnreadable",
+            "containerRuntimeUnavailable",
+            "containerEngineUnsupported",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("proposalHash").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| contract_pattern_matches("^[0-9a-f]{64}$", text))
+        }) && object
+            .keys()
+            .all(|key| ["projectId", "proposalHash"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("accepted")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .get("refusal")
+                .is_none_or(|field| validate_project_run_environment_set_up_refusal(field))
+            && object
+                .keys()
+                .all(|key| ["accepted", "refusal"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_refusal(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "proposalChanged",
+            "alreadyRunning",
+            "serverBusy",
+            "notEnoughDisk",
+            "notPossible",
+            "notRunning",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("state")
+            .is_some_and(|field| validate_project_run_environment_set_up_state(field))
+            && object
+                .get("step")
+                .is_some_and(|field| validate_project_run_environment_set_up_step(field))
+            && object.get("startedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("finishedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("failure")
+                .is_none_or(|field| validate_project_run_environment_set_up_failure(field))
+            && object.get("output").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 8192)
+            })
+            && object.get("tools").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items
+                            .iter()
+                            .all(|item| validate_project_run_environment_tool_dto(item))
+                })
+            })
+            && object
+                .get("build")
+                .is_none_or(|field| validate_project_run_environment_build_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "state",
+                    "step",
+                    "startedAtEpochMs",
+                    "finishedAtEpochMs",
+                    "failure",
+                    "output",
+                    "tools",
+                    "build",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        ["running", "succeeded", "failed", "cancelled", "interrupted"].contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_step(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["image", "cache", "trial"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_set_up_failure(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "containerRuntimeUnavailable",
+            "downloadFailed",
+            "imageFailed",
+            "repositoryUnreadable",
+            "cacheFailed",
+            "toolFailed",
+            "containerFailed",
+            "diskLimit",
+            "timedOut",
+            "configurationChanged",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_build_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("command").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+        }) && object
+            .get("outcome")
+            .is_some_and(|field| validate_project_run_environment_build_outcome(field))
+            && object.get("output").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 8192)
+            })
+            && object
+                .keys()
+                .all(|key| ["command", "outcome", "output"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_download_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["image", "tool", "dependencies"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_run_environment_build_outcome(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["succeeded", "failed", "timedOut"].contains(&text))
 }
 
 #[allow(
@@ -51593,6 +52376,18 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<ProjectRunCacheWarmParams>(params.clone()).is_ok()
                 && validate_project_id_params(params)
         }
+        "project.runEnvironmentDetect" => {
+            serde_json::from_value::<ProjectRunEnvironmentDetectParams>(params.clone()).is_ok()
+                && validate_project_id_params(params)
+        }
+        "project.runEnvironmentSetUp" => {
+            serde_json::from_value::<ProjectRunEnvironmentSetUpParams>(params.clone()).is_ok()
+                && validate_project_run_environment_set_up_params(params)
+        }
+        "project.runEnvironmentSetUpCancel" => {
+            serde_json::from_value::<ProjectRunEnvironmentSetUpCancelParams>(params.clone()).is_ok()
+                && validate_project_id_params(params)
+        }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryParams>(params.clone()).is_ok()
                 && validate_project_id_params(params)
@@ -52772,6 +53567,18 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "project.runCacheWarm" => {
             serde_json::from_value::<ProjectRunCacheWarmResult>(result.clone()).is_ok()
                 && validate_project_run_cache_warm_result(result)
+        }
+        "project.runEnvironmentDetect" => {
+            serde_json::from_value::<ProjectRunEnvironmentDetectResult>(result.clone()).is_ok()
+                && validate_project_run_environment_detect_result(result)
+        }
+        "project.runEnvironmentSetUp" => {
+            serde_json::from_value::<ProjectRunEnvironmentSetUpResult>(result.clone()).is_ok()
+                && validate_project_run_environment_set_up_result(result)
+        }
+        "project.runEnvironmentSetUpCancel" => {
+            serde_json::from_value::<ProjectRunEnvironmentSetUpCancelResult>(result.clone()).is_ok()
+                && validate_project_run_environment_set_up_result(result)
         }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryResult>(result.clone()).is_ok()
