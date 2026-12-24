@@ -112,8 +112,21 @@ impl CoreRuntime {
         self.enabled_run_environment(project_id).is_err() && self.may_run_commands(team_agent_id)
     }
 
-    /// The Project's run environment, as far as it decides how commands run.
+    /// The Project's run environment, as far as it decides how commands run,
+    /// when the Project is built and tested there.
     pub(crate) fn enabled_run_environment(
+        &self,
+        project_id: &str,
+    ) -> Result<ProjectRunEnvironment, &'static str> {
+        self.environment_for_changes(project_id)
+            .ok()
+            .filter(ProjectRunEnvironment::is_tried)
+            .ok_or(RUN_ENVIRONMENT_MISSING)
+    }
+
+    /// The same for writing a change, for which the usual tools are enough:
+    /// the company's own CI then says whether it builds.
+    pub(crate) fn environment_for_changes(
         &self,
         project_id: &str,
     ) -> Result<ProjectRunEnvironment, &'static str> {
@@ -150,7 +163,7 @@ impl CoreRuntime {
         // An admin who takes the permission or the environment away stops the
         // commands of runs already under way.
         match self.run_requirement(&evaluation.capability.project_id, &evaluation.assignment) {
-            Some(environment) if environment.runs_like(container.environment()) => Ok(container),
+            Some(environment) if environment.lets_go_on(container.environment()) => Ok(container),
             _ => Err(refused()),
         }
     }

@@ -1269,6 +1269,7 @@ mod tests {
             "project.runEnvironmentDetect",
             "project.runEnvironmentSetUp",
             "project.runEnvironmentSetUpCancel",
+            "project.runEnvironmentRetry",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [

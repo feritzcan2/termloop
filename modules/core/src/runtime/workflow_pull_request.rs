@@ -166,7 +166,7 @@ impl CoreRuntime {
             return Err(Obstacle::Wait(PlaybookActionReason::BranchNotTracked));
         }
         let team_agent_name = self.pull_request_writer(action)?;
-        if self.enabled_run_environment(&run.project_id).is_err() {
+        if self.environment_for_changes(&run.project_id).is_err() {
             return Err(Obstacle::Wait(PlaybookActionReason::RunEnvironmentOff));
         }
         if !self.github_may_write() {

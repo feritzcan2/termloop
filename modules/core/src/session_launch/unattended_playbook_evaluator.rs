@@ -135,7 +135,7 @@ impl CoreRuntime {
         let given = prepared.run.as_ref().map(|run| run.container.environment());
         let is_given = match (&required, given) {
             (None, None) => true,
-            (Some(required), Some(given)) => required.runs_like(given),
+            (Some(required), Some(given)) => required.lets_go_on(given),
             _ => false,
         };
         if !is_given {

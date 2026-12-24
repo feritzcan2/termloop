@@ -110,6 +110,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         project_run_caches,
         shared_run_limits,
         environment_setups,
+        environment_automations,
         playbook_fixer_runs,
         playbook_action_runs,
         agent_work,
@@ -137,6 +138,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         || !project_run_caches.is_empty()
         || shared_run_limits.is_some()
         || !environment_setups.is_empty()
+        || !environment_automations.is_empty()
         || !playbook_fixer_runs.is_empty()
         || !playbook_action_runs.is_empty()
         || !agent_work.is_empty()

@@ -200,6 +200,9 @@ impl Store {
             .environment_setups
             .retain(|setup| setup.project_id != project_id);
         self.state
+            .environment_automations
+            .retain(|automation| automation.project_id != project_id);
+        self.state
             .playbook_fixer_runs
             .retain(|run| run.project_id != project_id);
         self.state

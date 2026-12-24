@@ -31,11 +31,17 @@ const RUST: [(&str, &str); 3] = [
     ),
 ];
 
+const GRADLE: &str = "GRADLE";
+
 fn tree(files: &[(&str, &str)]) -> TreeFiles {
     TreeFiles {
         files: files
             .iter()
             .map(|(path, text)| ((*path).to_owned(), Some(text.as_bytes().to_vec())))
+            .collect(),
+        blobs: files
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), sha256_hex(text.as_bytes())))
             .collect(),
         truncated: false,
     }
@@ -66,7 +72,7 @@ fn a_node_and_rust_repository_becomes_exactly_this_image() {
         ]
     );
     assert_eq!(
-        recipe.dockerfile(),
+        recipe.image_plan().text(),
         r#"FROM buildpack-deps:bookworm
 COPY --from=rust:1.90-slim-bookworm /usr/local/rustup/ /usr/local/rustup/
 COPY --from=rust:1.90-slim-bookworm /usr/local/cargo/ /usr/local/cargo/
@@ -78,8 +84,12 @@ ENV CARGO_HOME="/home/termloop/cache/cargo"
 ENV CARGO_NET_OFFLINE="true"
 ENV RUSTUP_HOME="/usr/local/rustup"
 ENV RUSTUP_TOOLCHAIN="1.90.0"
+ENV npm_config_cache_dir="/home/termloop/cache/pnpm-meta"
 ENV npm_config_manage_package_manager_versions="false"
 ENV npm_config_store_dir="/home/termloop/cache/pnpm"
+ENV pnpm_config_cache_dir="/home/termloop/cache/pnpm-meta"
+ENV pnpm_config_manage_package_manager_versions="false"
+ENV pnpm_config_store_dir="/home/termloop/cache/pnpm"
 ENV PATH="/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 "#
     );
@@ -87,7 +97,7 @@ ENV PATH="/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
         recipe.warm_up,
         [
             "CARGO_HOME=/cache/cargo CARGO_NET_OFFLINE=false cargo fetch --locked",
-            "pnpm install --frozen-lockfile --ignore-scripts --store-dir /cache/pnpm",
+            "pnpm install --frozen-lockfile --ignore-scripts --store-dir /cache/pnpm --cache-dir /cache/pnpm-meta",
         ]
     );
     assert_eq!(
@@ -135,7 +145,7 @@ fn each_language_is_recognised_by_its_own_files() {
             ],
             vec![
                 (EnvironmentTool::Python, "3.12", Some("pyproject.toml")),
-                (EnvironmentTool::Uv, "0.8.22", None),
+                (EnvironmentTool::Uv, "0.14.0", None),
             ],
             "python:3.12-slim-bookworm",
             "UV_CACHE_DIR=/cache/uv uv sync --frozen",
@@ -180,24 +190,31 @@ fn each_language_is_recognised_by_its_own_files() {
                 (EnvironmentTool::Gradle, "8.14.3", None),
             ],
             "eclipse-temurin:17-jdk",
-            "GRADLE_USER_HOME=/cache/gradle gradle --no-daemon -Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128 dependencies",
+            GRADLE,
         ),
     ] {
         let recipe = of(&files);
         assert!(!recipe.impossible, "{files:?}");
         assert_eq!(tools(&recipe), expected);
         assert!(
-            recipe.dockerfile().contains(&format!("--from={image} ")),
+            recipe
+                .image_plan()
+                .text()
+                .contains(&format!("--from={image} ")),
             "{image}"
         );
-        assert_eq!(recipe.warm_up, [command]);
+        if command == GRADLE {
+            assert!(recipe.warm_up[0].ends_with("termloopFetch assemble"));
+        } else {
+            assert_eq!(recipe.warm_up, [command]);
+        }
     }
     let maven = of(&[("pom.xml", "<java.version>1.8</java.version>")]);
     assert_eq!(
         tools(&maven)[0],
-        (EnvironmentTool::Java, "8", Some("pom.xml"))
+        (EnvironmentTool::Java, "17", Some("pom.xml"))
     );
-    assert!(maven.warm_up[0].ends_with("dependency:go-offline"));
+    assert!(maven.warm_up[0].contains("dependency:go-offline"));
     assert!(maven.warm_up[0].len() <= termloop_domain::RUN_SETUP_COMMAND_MAX_BYTES);
 }
 
@@ -318,14 +335,14 @@ fn hostile_text_never_reaches_the_image_or_a_command() {
                 .map(|(path, text)| (*path, text.as_str()))
                 .collect::<Vec<_>>();
             let recipe = of(&files);
-            let mut all = recipe.dockerfile();
+            let mut all = recipe.image_plan().text();
             for part in [&recipe.warm_up, &recipe.set_up] {
                 all.push_str(&part.join("\n"));
             }
             all.push_str(recipe.build.as_deref().unwrap_or_default());
             all.push_str(&recipe.hosts.iter().copied().collect::<String>());
             assert!(!all.contains("evil"), "{files:?}\n{all}");
-            assert!(!recipe.dockerfile().contains("RUN curl"));
+            assert!(!recipe.image_plan().text().contains("RUN curl"));
         }
     }
 }
@@ -365,6 +382,7 @@ fn a_folder_with_an_unusual_name_or_a_huge_file_is_left_out() {
 struct Repository {
     folder: PathBuf,
     files: Mutex<TreeFiles>,
+    commit: Mutex<String>,
 }
 
 impl EvaluationWorkspaceProvider for Repository {
@@ -389,7 +407,18 @@ impl EvaluationWorkspaceProvider for Repository {
         _project_folder: &std::path::Path,
         _branch: &str,
     ) -> Result<(String, TreeFiles), EvaluationWorkspaceFailure> {
-        Ok((COMMIT.into(), self.files.lock().unwrap().clone()))
+        Ok((
+            self.commit.lock().unwrap().clone(),
+            self.files.lock().unwrap().clone(),
+        ))
+    }
+
+    fn source_size(&self, _: &std::path::Path, _: &str) -> Option<files::SourceSize> {
+        let mut size = files::SourceSize::default();
+        for path in self.files.lock().unwrap().files.keys() {
+            size.add(path, 10);
+        }
+        Some(size)
     }
 }
 
@@ -411,8 +440,9 @@ const ENGINE: Engine = Engine {
 };
 
 fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) -> Arc<FakeCli> {
-    let built = Mutex::new(engine.label.map(str::to_owned));
+    let built = Mutex::new(std::collections::BTreeMap::new());
     let has_proxy = Mutex::new(engine.proxy);
+    let pulled = Mutex::new(std::collections::BTreeSet::new());
     let cli = FakeCli::new(move |call| {
         let all = call.join(" ");
         let absent = || {
@@ -438,19 +468,26 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
             "version" => exited(0, "28.1.0"),
             "info" => exited(0, engine.facts),
             "pull" => {
-                *has_proxy.lock().unwrap() = true;
+                if all.contains("ubuntu/squid") {
+                    *has_proxy.lock().unwrap() = true;
+                }
+                pulled.lock().unwrap().insert(call.last().unwrap().clone());
                 exited(0, "")
             }
-            "build" => {
+            "commit" => {
                 let labels = call
                     .iter()
-                    .filter_map(|part| part.split_once('='))
-                    .filter(|(name, _)| name.starts_with("dev.termloop."))
+                    .filter_map(|part| part.strip_prefix("LABEL dev.termloop."))
+                    .filter_map(|label| label.split_once('='))
                     .map(|(_, value)| value)
                     .collect::<Vec<_>>();
-                *built.lock().unwrap() = Some(labels.join("\t"));
+                built
+                    .lock()
+                    .unwrap()
+                    .insert(call.last().unwrap().clone(), labels.join("\t"));
                 exited(0, "")
             }
+            "container" if all.contains("SizeRw") => exited(0, "1024"),
             "image" if all.contains("termloop-run-proxy") => absent(),
             "image" if all.contains("ubuntu/squid") => {
                 if *has_proxy.lock().unwrap() {
@@ -459,9 +496,16 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                     absent()
                 }
             }
-            "image" => match &*built.lock().unwrap() {
+            "image" if call[1] == "inspect" && !all.contains("termloop-env/") => {
+                if pulled.lock().unwrap().contains(call.last().unwrap()) {
+                    exited(0, "id")
+                } else {
+                    absent()
+                }
+            }
+            "image" => match built.lock().unwrap().get(call.last().unwrap()) {
                 Some(labels) => exited(0, labels),
-                None => absent(),
+                None => engine.label.map_or_else(absent, |label| exited(0, label)),
             },
             "exec" if all.contains("du -sk") => {
                 let folders = call.iter().skip_while(|part| *part != "termloop").skip(1);
@@ -472,6 +516,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 match call.last().unwrap().as_str() {
                     "node --version" => "v22.4.1\n",
                     "pnpm --version" => "10.14.0\n",
+                    "git --version" => "git version 2.39.5\n",
                     _ => "",
                 },
             ),
@@ -493,6 +538,7 @@ pub(crate) fn set_up_project(runtime: &mut CoreRuntime, root: &std::path::Path, 
     runtime.configure_evaluation_workspaces(Arc::new(Repository {
         folder: root.join("checkout"),
         files: Mutex::new(tree(&NODE)),
+        commit: Mutex::new(COMMIT.into()),
     }));
     let detected = runtime
         .plan_environment_detection(&json!({"projectId": project}))
@@ -519,6 +565,7 @@ impl Setting {
         let repository = Arc::new(Repository {
             folder: run.root.join("checkout"),
             files: Mutex::new(tree(&NODE)),
+            commit: Mutex::new(COMMIT.into()),
         });
         run.runtime
             .configure_evaluation_workspaces(repository.clone());
@@ -628,7 +675,7 @@ fn a_proposal_says_everything_the_press_will_do() {
         json!(["registry.npmjs.org"])
     );
     // Looking changes nothing on the engine.
-    for verb in ["build", "pull", "run"] {
+    for verb in ["commit", "pull", "run"] {
         assert!(setting.run.cli.calls_of(verb).is_empty());
     }
 }
@@ -705,51 +752,47 @@ fn a_press_makes_the_image_fills_the_cache_tries_it_and_turns_it_on() {
     );
     assert_eq!(setting.leases(), 0);
 
-    // The image: exactly these arguments, and the text on standard input.
-    let builds = setting.run.cli.calls_of("build");
+    // The image: what the builder held, with this server's labels and no trace
+    // of the builder's proxy.
     let server = image
         .strip_prefix("termloop-env/")
         .and_then(|rest| rest.split_once(':'))
         .unwrap();
-    let mut expected = [
-        "build",
-        "--pull=false",
-        "--network",
-        "default",
-        "--tag",
-        image,
-        "--label",
-        &format!("dev.termloop.server={}", server.0),
-        "--label",
-        &format!("dev.termloop.environment={}", server.1),
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    for variable in [
-        "HTTP_PROXY",
-        "http_proxy",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "FTP_PROXY",
-        "ftp_proxy",
-        "NO_PROXY",
-        "no_proxy",
-        "ALL_PROXY",
-        "all_proxy",
+    let commits = setting.run.cli.calls_of("commit");
+    let [commit] = commits.as_slice() else {
+        panic!("{commits:?}")
+    };
+    assert_eq!(commit.last().unwrap(), image);
+    for change in [
+        format!("LABEL dev.termloop.server={}", server.0),
+        format!("LABEL dev.termloop.environment={}", server.1),
+        "ENV HTTPS_PROXY=\"\"".into(),
+        "ENV RUSTUP_HOME".into(),
     ] {
-        expected.extend(["--build-arg".into(), format!("{variable}=")]);
+        let is_there = commit.iter().any(|part| part.starts_with(&change));
+        assert_eq!(is_there, change != "ENV RUSTUP_HOME", "{change}");
     }
-    expected.push("-".into());
-    assert_eq!(builds, [expected]);
-    let inputs = setting.run.cli.inputs.lock().unwrap().clone();
-    assert_eq!(inputs, [of(&NODE).dockerfile()]);
-    assert_eq!(sha256_hex(inputs[0].as_bytes()), server.1);
-    // The one image that is pulled by name is the proxy's, and no container
-    // may pull.
+    // Nothing is built, so no build cache of the engine grows.
+    assert!(setting.run.cli.calls_of("build").is_empty());
     assert_eq!(
-        setting.run.cli.calls_of("pull"),
-        [["pull", "--quiet", "--", "ubuntu/squid:7.2-26.04_stable"]]
+        setting
+            .run
+            .cli
+            .calls_of("pull")
+            .iter()
+            .map(|call| call.last().unwrap().as_str())
+            .collect::<Vec<_>>(),
+        [
+            "ubuntu/squid:7.2-26.04_stable",
+            "buildpack-deps:bookworm",
+            "node:22-bookworm-slim"
+        ]
     );
+    // The run's user has a name and a home there.
+    let named = setting.run.cli.calls_of("exec");
+    assert!(named.iter().any(|call| {
+        call.join(" ").contains("/etc/passwd") && call.last().unwrap() == "/home/termloop"
+    }));
     let runs = setting.run.cli.calls_of("run");
     assert!(
         runs.iter()
@@ -772,7 +815,7 @@ fn a_press_makes_the_image_fills_the_cache_tries_it_and_turns_it_on() {
         json!(["replacesEnvironment", "diskUnknown", "imageReady"])
     );
     assert!(setting.set_up());
-    assert_eq!(setting.run.cli.calls_of("build").len(), 1);
+    assert_eq!(setting.run.cli.calls_of("commit").len(), 1);
     // Its first cache goes.
     assert!(setting.run.runtime.cache_collection_is_due());
 }
@@ -811,7 +854,7 @@ fn only_what_was_shown_is_set_up() {
         .begin_environment_set_up(&project, &hash, detected)
         .unwrap();
     assert!(matches!(begun, Err("proposalChanged")));
-    assert!(setting.run.cli.calls_of("build").is_empty());
+    assert!(setting.run.cli.calls_of("commit").is_empty());
     assert!(setting.status().get("setUp").is_none());
     assert_eq!(setting.leases(), 0);
 }
@@ -861,16 +904,23 @@ fn one_runs_at_a_time_and_none_without_room() {
 #[test]
 fn a_failure_turns_nothing_on_and_says_where_it_was() {
     for (fails, step, failure, output) in [
+        ("commit --change", "image", "imageFailed", Some("it broke")),
         (
-            "build --pull=false",
+            "pull --quiet|termloop-run-proxy",
+            "image",
+            "downloadFailed",
+            Some("it broke"),
+        ),
+        (
+            "npm install --global",
             "image",
             "imageFailed",
             Some("it broke"),
         ),
         (
-            "pull --quiet|termloop-run-proxy",
-            "image",
-            "downloadFailed",
+            "--offline --store-dir",
+            "trial",
+            "installFailed",
             Some("it broke"),
         ),
         (
@@ -880,7 +930,7 @@ fn a_failure_turns_nothing_on_and_says_where_it_was() {
             Some("it broke"),
         ),
         ("pnpm --version", "trial", "toolFailed", Some("it broke")),
-        ("volume create", "cache", "containerFailed", None),
+        ("dev.termloop.cache=", "cache", "containerFailed", None),
     ] {
         let mut setting = Setting::new();
         setting.engine(Engine {
@@ -960,8 +1010,9 @@ fn a_cancelled_or_interrupted_one_leaves_nothing_on() {
     let end = plan.run(|_| ());
     assert!(!setting.finish(&run_id, end));
     assert_eq!(setting.status()["setUp"]["state"], "cancelled");
-    assert!(setting.run.cli.calls_of("build").is_empty());
-    assert!(setting.run.cli.calls_of("run").is_empty());
+    assert!(setting.run.cli.calls_of("commit").is_empty());
+    let runs = setting.run.cli.calls_of("run");
+    assert!(!runs.iter().any(|call| call[1] == "--detach"));
 
     // Called off after the work, before the end was recorded.
     let plan = setting.started();
@@ -991,7 +1042,11 @@ fn a_cancelled_or_late_setup_stops_what_runs_and_still_cleans_up() {
     use std::time::{Duration, Instant};
     use termloop_platform::Cancellation;
 
-    let setting = Setting::new();
+    let mut setting = Setting::new();
+    setting.engine(Engine {
+        proxy: false,
+        ..ENGINE
+    });
     let runtime = setting.run.runtime.run_containers().unwrap();
     let cancelled = Cancellation::default();
     let limited = runtime
@@ -1002,10 +1057,10 @@ fn a_cancelled_or_late_setup_stops_what_runs_and_still_cleans_up() {
         .limited(&Cancellation::default(), Instant::now())
         .unwrap();
     for limited in [limited, late] {
-        assert!(limited.build_environment_image("ab", "FROM x").is_err());
+        assert!(limited.ensure_proxy_image().is_err());
         assert!(limited.remove_cache_volume("termloop-run-1-cache"));
     }
-    assert!(setting.run.cli.calls_of("build").is_empty());
+    assert!(setting.run.cli.calls_of("pull").is_empty());
     assert_eq!(setting.run.cli.calls_of("volume").len(), 2 + 1);
 }
 
@@ -1018,7 +1073,7 @@ fn an_image_without_our_label_is_neither_used_replaced_nor_removed() {
     });
     assert!(!setting.set_up());
     assert_eq!(setting.status()["setUp"]["failure"], "imageFailed");
-    assert!(setting.run.cli.calls_of("build").is_empty());
+    assert!(setting.run.cli.calls_of("commit").is_empty());
     let runtime = setting.run.runtime.run_containers().unwrap();
     let own = runtime.environment_image_name("ab").unwrap();
     for image in [own.as_str(), "node:22", "termloop-env/other:ab"] {
@@ -1075,7 +1130,14 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
     let long = kept(&format!("{}é the end", "é".repeat(8_000))).unwrap();
     assert!(long.len() <= termloop_domain::ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES);
     assert!(long.ends_with("the end"));
-    let secret = format!("token ghp_{} {}", "a".repeat(36), "x".repeat(9_000));
-    assert_eq!(kept(&secret), None);
+    let secret = format!("npm error 404\ntoken ghp_{}\nnot found", "a".repeat(36));
+    assert_eq!(
+        kept(&secret).unwrap(),
+        "npm error 404\n[a line that may hold a secret was left out]\nnot found"
+    );
+    let key = "it broke\n-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----";
+    assert!(!kept(key).unwrap().contains("MII"));
     assert_eq!(kept(" \n"), None);
 }
+
+mod automation;

@@ -1,15 +1,91 @@
-//! Setting up a Project's run environment with one button. Reading the
+//! Setting up Projects' run environments, by button and by itself. Reading the
 //! repository and everything the container engine does block, so both run on
 //! blocking workers and never under the core lock.
 
 use serde_json::{Value, json};
+use std::time::Duration;
 use termloop_contract::current::{
     ProjectIdParams, ProjectRunEnvironmentSetUpParams, ProjectionTopic,
 };
-use termloop_core::{ContainerRuntime, CoreError, DetectedEnvironment, EnvironmentSetupEnd};
+
+use termloop_core::{
+    AutomaticStep, ContainerRuntime, CoreError, DetectedEnvironment, EnvironmentSetupEnd,
+};
 
 use super::AppState;
 use super::playbook_run_command::{invalidate, remove_ended_containers};
+
+/// How soon a new Project, or a Docker that was started, is noticed.
+const LOOK_EVERY: Duration = Duration::from_secs(20);
+
+/// Prepares the environments of all Projects, one at a time, for as long as the
+/// server runs.
+pub(super) fn watch(state: &AppState) {
+    let state = state.clone();
+    let mut shutdown = state.resume_shutdown.clone();
+    tokio::spawn(async move {
+        state.core.lock().await.prepare_environments_automatically();
+        while !*shutdown.borrow() {
+            let worked = match prepare_next(&state).await {
+                Ok(worked) => worked,
+                Err(error) => {
+                    tracing::warn!(%error, "an environment could not be prepared");
+                    false
+                }
+            };
+            if worked {
+                continue;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(LOOK_EVERY) => {}
+                () = state.environment_setup_wake.notified() => {}
+                _ = shutdown.wait_for(|stops| *stops) => return,
+            }
+        }
+    });
+}
+
+/// Looks at the next Project that is due and does what follows. Whether
+/// there was one.
+async fn prepare_next(state: &AppState) -> Result<bool, CoreError> {
+    let due = state
+        .core
+        .lock()
+        .await
+        .due_environment_look(termloop_platform::current_epoch_ms());
+    let Some((project_id, detection)) = due else {
+        return Ok(false);
+    };
+    let detected = tokio::task::spawn_blocking(move || detection.run())
+        .await
+        .unwrap_or_else(|_| DetectedEnvironment::lost());
+    let step = state
+        .core
+        .lock()
+        .await
+        .begin_automatic_set_up(&project_id, detected)?;
+    match step {
+        AutomaticStep::Nothing => invalidate(state, vec![ProjectionTopic::Project]).await,
+        AutomaticStep::SetUp(plan) => carry_out(*plan, state.clone()).await,
+        AutomaticStep::WarmUp => {
+            let started =
+                super::playbook_run_command::warm_cache(json!({ "projectId": project_id }), state)
+                    .await?;
+            if started["started"] != true {
+                tracing::info!(reason = %started["reason"], "a dependency cache was not refreshed");
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// `project.runEnvironmentRetry`.
+pub(super) async fn retry(params: Value, state: &AppState) -> Result<Value, CoreError> {
+    let answered = state.core.lock().await.retry_environment(&params)?;
+    state.environment_setup_wake.notify_one();
+    invalidate(state, vec![ProjectionTopic::Project]).await;
+    Ok(answered)
+}
 
 fn answer(refusal: Option<&str>) -> Value {
     match refusal {
@@ -98,10 +174,10 @@ async fn carry_out(plan: termloop_core::EnvironmentSetupPlan, state: AppState) {
         .lock()
         .await
         .finish_environment_set_up(&run_id, end);
-    let is_on = finished.unwrap_or_else(|error| {
+    if let Err(error) = finished {
         tracing::warn!(%error, "the end of an environment setup could not be recorded");
-        false
-    });
+    }
+    state.environment_setup_wake.notify_one();
     invalidate(
         &state,
         vec![
@@ -113,9 +189,8 @@ async fn carry_out(plan: termloop_core::EnvironmentSetupPlan, state: AppState) {
     .await;
     remove_ended_containers(&state).await;
     state.tracker_runtime_wake.notify_one();
-    if is_on {
-        remove_unneeded_images(&state).await;
-    }
+    // One that did not work may have left an image, too.
+    remove_unneeded_images(&state).await;
 }
 
 /// Removes the images of earlier setups that no Project names any more.
@@ -162,6 +237,14 @@ pub(super) fn without_output(environment: &mut Value) {
             build.remove("output");
         }
     }
+    let attempts = environment
+        .pointer_mut("/automation/attempts")
+        .and_then(Value::as_array_mut);
+    for attempt in attempts.into_iter().flatten() {
+        if let Some(attempt) = attempt.as_object_mut() {
+            attempt.remove("output");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -174,11 +257,15 @@ mod tests {
             "state": "succeeded",
             "output": "secret",
             "build": {"command": "npm run build", "outcome": "failed", "output": "secret"},
-        }});
+        }, "automation": {"attempts": [{"failure": "cacheFailed", "output": "secret"}]}});
         without_output(&mut environment);
         assert_eq!(
             environment["setUp"],
             json!({"state": "succeeded", "build": {"command": "npm run build", "outcome": "failed"}})
+        );
+        assert_eq!(
+            environment["automation"]["attempts"],
+            json!([{"failure": "cacheFailed"}])
         );
         let mut never = json!({"cache": {"output": "kept"}});
         without_output(&mut never);

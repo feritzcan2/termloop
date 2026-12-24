@@ -246,6 +246,11 @@ pub struct EngineResize {
     runtime: Mutex<ContainerRuntimeState>,
 }
 
+/// Where Docker Desktop on this computer keeps the disk of its machine.
+pub(crate) fn desktop_disk_folder() -> Option<PathBuf> {
+    settings::disk_folder(&termloop_platform::docker_desktop_settings_file()?)
+}
+
 impl EngineResize {
     /// Reads what an earlier server left.
     pub fn open(state_directory: &Path) -> Self {

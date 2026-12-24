@@ -20,6 +20,7 @@ mod cache_layer;
 pub(crate) mod changed_files;
 mod desktop;
 mod disk;
+pub(crate) mod image_build;
 pub(crate) mod images;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
@@ -449,6 +450,7 @@ impl ContainerRuntime {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
             name,
+            makes_image: request.makes_image,
             disk: DiskBudget::new(
                 folders,
                 parts.layer.is_some(),
@@ -510,6 +512,11 @@ impl ContainerRuntime {
             }
             None => self.created(&arguments)?,
         }
+        if request.makes_image {
+            return self
+                .copy_into_builder(name, &request.source)
+                .ok_or(RunContainerFailure::CopyFailed.into());
+        }
         let copies_cache =
             layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
         [Some(COPY), copies_cache.then_some(COPY_CACHE)]
@@ -538,7 +545,7 @@ impl ContainerRuntime {
 
     /// Whether the engine runs as the server's own user, who is then root in
     /// its containers. Podman is told to keep the user's number instead.
-    fn is_rootless(&self) -> bool {
+    pub(crate) fn is_rootless(&self) -> bool {
         self.program == ContainerProgram::Docker
             && self
                 .call(
@@ -552,7 +559,7 @@ impl ContainerRuntime {
     }
 
     /// Whether the engine holds this image. None is ever pulled.
-    fn has_image(&self, image: &str) -> Result<bool, RunContainerFailure> {
+    pub(crate) fn has_image(&self, image: &str) -> Result<bool, RunContainerFailure> {
         match self.call(
             &["image", "inspect", "--format", "{{.Id}}", "--", image],
             INSPECT_TIMEOUT,
@@ -572,6 +579,9 @@ pub struct RunContainerRequest {
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
     pub cache: RunCacheMount,
+    /// Its commands are root in a container that can become an image, see
+    /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
+    pub makes_image: bool,
 }
 
 /// A container ready for its evaluator, with how its setup went.
@@ -659,6 +669,7 @@ pub struct RunContainer {
     /// `None` when nothing of it is on disk.
     disk: Option<DiskBudget>,
     environment: ProjectRunEnvironment,
+    makes_image: bool,
     reads_cache: bool,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -706,6 +717,22 @@ impl RunContainer {
             command_timeout_seconds: self.environment.command_timeout_seconds,
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
+            unbuilt: self.unbuilt(),
+        }
+    }
+
+    pub(crate) fn unbuilt_source(&self) -> Option<termloop_domain::RunEnvironmentSource> {
+        self.environment.source.filter(|source| !source.is_tried())
+    }
+
+    /// Why nothing it holds was built or tested there, if so.
+    pub(crate) fn unbuilt(&self) -> Option<termloop_invocation::UnbuiltReason> {
+        use termloop_domain::RunEnvironmentSource as Source;
+        use termloop_invocation::UnbuiltReason;
+        match self.environment.source? {
+            Source::Recipe | Source::Agent => None,
+            Source::General => Some(UnbuiltReason::NotPrepared),
+            Source::NothingToBuild => Some(UnbuiltReason::NothingToBuild),
         }
     }
 

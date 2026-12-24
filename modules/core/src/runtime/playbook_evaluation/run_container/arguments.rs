@@ -112,6 +112,23 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
     ]
 }
 
+/// The same for a container that makes an image: it may write its own files
+/// and give them owners, as installing programs takes, and nothing more.
+pub(super) fn setup_confinement(request: &RunContainerRequest) -> Vec<String> {
+    let mut arguments = confinement(request);
+    arguments.retain(|argument| argument != "--read-only");
+    for capability in [
+        "CHOWN",
+        "DAC_OVERRIDE",
+        "FOWNER",
+        "SETGID",
+        "SETUID",
+    ] {
+        arguments.push(format!("--cap-add={capability}"));
+    }
+    arguments
+}
+
 pub(super) fn volume_arguments(
     server_id: &str,
     volume: &str,
@@ -168,7 +185,15 @@ pub(super) fn create_arguments(
     rootless: bool,
 ) -> Option<Vec<String>> {
     let environment = &request.environment;
-    let source = mountable(&request.source)?;
+    let mounted = if request.makes_image {
+        vec![]
+    } else {
+        let source = mountable(&request.source)?;
+        vec![
+            "--mount".to_owned(),
+            format!("type=bind,source={source},target=/source,readonly"),
+        ]
+    };
     // Folders in memory count towards its limit, which bounds them together.
     // Each one's own bound keeps a full disk an error the command sees
     // instead of the end of its processes.
@@ -197,9 +222,17 @@ pub(super) fn create_arguments(
             RunNetwork::AllowList => network_name(name),
         },
         "--user".into(),
-        run_user(request, rootless),
+        if request.makes_image {
+            "0:0".into()
+        } else {
+            run_user(request, rootless)
+        },
     ]);
-    arguments.extend(confinement(request));
+    arguments.extend(if request.makes_image {
+        setup_confinement(request)
+    } else {
+        confinement(request)
+    });
     if run_volumes(name, request).is_empty() {
         for path in ["/workspace", HOME] {
             arguments.extend(["--tmpfs".into(), folder(path, 2)]);
@@ -219,11 +252,9 @@ pub(super) fn create_arguments(
             format!("{volume}:{CACHE_FOLDER}:ro,nocopy"),
         ]),
     }
+    arguments.extend(["--tmpfs".into(), folder("/tmp", 4)]);
+    arguments.extend(mounted);
     arguments.extend([
-        "--tmpfs".into(),
-        folder("/tmp", 4),
-        "--mount".into(),
-        format!("type=bind,source={source},target=/source,readonly"),
         "--workdir".into(),
         "/workspace".into(),
         "--env".into(),

@@ -124,6 +124,12 @@ pub(super) fn choose(range: &str, known: &[Version]) -> Choice {
         .map_or(Choice::Unsupported, |line| Choice::Version(line.clone()))
 }
 
+/// The oldest version in `range`, when it says one.
+pub(super) fn oldest(range: &str) -> Option<Version> {
+    let first = spans(range)?.into_iter().map(|span| span.0).min()?;
+    (first != ALL.0).then(|| Version::of(&first))
+}
+
 fn spans(range: &str) -> Option<Vec<Span>> {
     if range.len() > 200 {
         return None;

@@ -913,6 +913,7 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         cache: termloop_invocation::PlaybookEvaluatorRunCache::Copied,
         command_timeout_seconds: 600,
         commands_max: 60,
+        unbuilt: None,
         setup: vec![
             command("npm ci", Outcome::Exited(0), "added 3 packages"),
             command(

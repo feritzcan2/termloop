@@ -5,23 +5,23 @@
 //! Its images are official ones of Docker Hub and of mcr.microsoft.com; other
 //! programs come from the registry of their own makers, pinned by version,
 //! through an installer that checks what it got against the checksum that
-//! registry publishes. No step runs a shell.
+//! registry publishes. No step of a recipe runs a shell.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use termloop_domain::{EnvironmentTool, InstalledTool, RUN_SETUP_COMMANDS_MAX};
 
+use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::trial::Probe;
 
 /// Compilers, Git, and the headers most native packages need.
-const BASE_IMAGE: &str = "buildpack-deps:bookworm";
+pub(crate) const BASE_IMAGE: &str = "buildpack-deps:bookworm";
 const BASE_IMAGE_MB: u32 = 350;
 pub(super) const DOCKER_HUB: &str = "docker.io";
 pub(super) const MICROSOFT: &str = "mcr.microsoft.com";
 /// Where runs find their own copy of the cache; a warm-up fills `/cache`.
 pub(super) const RUN_CACHE: &str = "/home/termloop/cache";
-const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -97,6 +97,8 @@ pub(crate) struct Recipe {
     /// Something without which the Project's own language does not work, so
     /// there is nothing to propose.
     pub(crate) impossible: bool,
+    /// Some of its dependencies are not there in a run.
+    pub(crate) unfetched: bool,
     pub(crate) notes: BTreeSet<Note>,
     pub(crate) downloads: Vec<Download>,
     /// Folders of images to copy, in order.
@@ -116,6 +118,13 @@ pub(crate) struct Recipe {
 }
 
 impl Recipe {
+    /// The usual tools and nothing of the Project.
+    pub(super) fn general() -> Self {
+        let mut recipe = Self::default();
+        recipe.answers("git --version", "git version".into());
+        recipe
+    }
+
     pub(super) fn tool(
         &mut self,
         name: EnvironmentTool,
@@ -259,22 +268,35 @@ impl Recipe {
         );
     }
 
-    pub(crate) fn dockerfile(&self) -> String {
-        let mut text = format!("FROM {BASE_IMAGE}\n");
-        for (image, folder) in &self.copies {
-            text.push_str(&format!("COPY --from={image} {folder}/ {folder}/\n"));
+    pub(crate) fn image_plan(&self) -> ImagePlan {
+        let owned = |(name, value): (&&str, &String)| ((*name).to_owned(), value.clone());
+        ImagePlan {
+            base: BASE_IMAGE.into(),
+            copies: self
+                .copies
+                .iter()
+                .map(|(image, folder)| (image.clone(), (*folder).to_owned()))
+                .collect(),
+            commands: self.installs.clone(),
+            script: None,
+            environment: self.environment.iter().map(owned).collect(),
+            paths: self.paths.iter().map(|path| (*path).to_owned()).collect(),
         }
-        for command in &self.installs {
-            let words = serde_json::to_string(command).expect("strings serialize");
-            text.push_str(&format!("RUN {words}\n"));
-        }
-        for (variable, value) in &self.environment {
-            text.push_str(&format!("ENV {variable}=\"{value}\"\n"));
-        }
-        let mut paths = self.paths.clone();
-        paths.push(DEFAULT_PATH);
-        text.push_str(&format!("ENV PATH=\"{}\"\n", paths.join(":")));
-        text
+    }
+
+    /// Whether it covers what the repository is written in. A language at its
+    /// root without a recipe is not made up for by another one.
+    pub(crate) fn is_complete(&self) -> bool {
+        let at_root = |missing: &Missing| {
+            missing
+                .found_in
+                .as_deref()
+                .is_none_or(|path| !path.contains('/'))
+        };
+        !self.impossible
+            && !self.unfetched
+            && !self.tools.is_empty()
+            && !self.missing.iter().any(at_root)
     }
 }
 

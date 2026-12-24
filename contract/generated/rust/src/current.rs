@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:6cc1b64dcf79795124a3a7b0717150f1c3b9eb9e4a85be2b55db08826bfbfdd8";
+    "sha256:ee6b4e603681d7d85b8ed42055bc438784334138dc8aaf48e353de22da2a2849";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -319,6 +319,7 @@ pub const METHODS: &[&str] = &[
     "project.runEnvironmentDetect",
     "project.runEnvironmentSetUp",
     "project.runEnvironmentSetUpCancel",
+    "project.runEnvironmentRetry",
     "project.worktreeSummary",
     "project.worktreeChangeList",
     "project.worktreeDiff",
@@ -3584,6 +3585,8 @@ pub struct AgentRunDto {
     pub channel_name: Option<String>,
     #[serde(rename = "requestFailure", skip_serializing_if = "Option::is_none")]
     pub request_failure: Option<RequestFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unbuilt: Option<ProjectEnvironmentLevel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -3998,6 +4001,95 @@ pub struct ProjectRunEnvironmentGetResult {
     pub cache: Option<ProjectRunCacheDto>,
     #[serde(rename = "setUp", skip_serializing_if = "Option::is_none")]
     pub set_up: Option<ProjectRunEnvironmentSetUpDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<ProjectEnvironmentAutomationDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectEnvironmentLevel {
+    #[serde(rename = "recipe")]
+    Recipe,
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "general")]
+    General,
+    #[serde(rename = "nothingToBuild")]
+    NothingToBuild,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectEnvironmentAutomationState {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "nothingToBuild")]
+    NothingToBuild,
+    #[serde(rename = "general")]
+    General,
+    #[serde(rename = "manual")]
+    Manual,
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "settingUp")]
+    SettingUp,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectEnvironmentWait {
+    #[serde(rename = "docker")]
+    Docker,
+    #[serde(rename = "dockerUnsupported")]
+    DockerUnsupported,
+    #[serde(rename = "trackedBranch")]
+    TrackedBranch,
+    #[serde(rename = "repository")]
+    Repository,
+    #[serde(rename = "disk")]
+    Disk,
+    #[serde(rename = "download")]
+    Download,
+    #[serde(rename = "server")]
+    Server,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEnvironmentAttemptDto {
+    pub source: ProjectEnvironmentLevel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<ProjectRunEnvironmentSetUpStep>,
+    pub failure: ProjectRunEnvironmentSetUpFailure,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEnvironmentAutomationDto {
+    pub state: ProjectEnvironmentAutomationState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<ProjectEnvironmentLevel>,
+    pub explanation: String,
+    #[serde(rename = "waitingFor", skip_serializing_if = "Option::is_none")]
+    pub waiting_for: Option<ProjectEnvironmentWait>,
+    pub attempts: Vec<ProjectEnvironmentAttemptDto>,
+    #[serde(rename = "canRetry")]
+    pub can_retry: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectEnvironmentAutomationAnswer {
+    pub accepted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4177,6 +4269,8 @@ pub struct ProjectRunEnvironmentSetUpDto {
     pub tools: Vec<ProjectRunEnvironmentToolDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub build: Option<ProjectRunEnvironmentBuildDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<ProjectEnvironmentLevel>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -4225,6 +4319,20 @@ pub enum ProjectRunEnvironmentSetUpFailure {
     TimedOut,
     #[serde(rename = "configurationChanged")]
     ConfigurationChanged,
+    #[serde(rename = "installFailed")]
+    InstallFailed,
+    #[serde(rename = "buildFailed")]
+    BuildFailed,
+    #[serde(rename = "noSpace")]
+    NoSpace,
+    #[serde(rename = "notRecognised")]
+    NotRecognised,
+    #[serde(rename = "agentUnavailable")]
+    AgentUnavailable,
+    #[serde(rename = "agentGaveUp")]
+    AgentGaveUp,
+    #[serde(rename = "interrupted")]
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -15108,6 +15216,8 @@ pub type ProjectRunCacheWarmParams = ProjectIdParams;
 pub type ProjectRunEnvironmentDetectParams = ProjectIdParams;
 pub type ProjectRunEnvironmentSetUpCancelParams = ProjectIdParams;
 pub type ProjectRunEnvironmentSetUpCancelResult = ProjectRunEnvironmentSetUpResult;
+pub type ProjectRunEnvironmentRetryParams = ProjectIdParams;
+pub type ProjectRunEnvironmentRetryResult = ProjectEnvironmentAutomationAnswer;
 pub type ProjectWorktreeSummaryParams = ProjectIdParams;
 pub type ProjectWorktreeSummaryResult = ProjectWorktreeSummaryDto;
 pub type ProjectWorktreeChangeListParams = ProjectIdParams;
@@ -15963,6 +16073,7 @@ fn validate_method(value: &Value) -> bool {
             "project.runEnvironmentDetect",
             "project.runEnvironmentSetUp",
             "project.runEnvironmentSetUpCancel",
+            "project.runEnvironmentRetry",
             "project.worktreeSummary",
             "project.worktreeChangeList",
             "project.worktreeDiff",
@@ -22973,6 +23084,9 @@ fn validate_agent_run_dto(value: &Value) -> bool {
             && object
                 .get("requestFailure")
                 .is_none_or(|field| validate_request_failure(field))
+            && object
+                .get("unbuilt")
+                .is_none_or(|field| validate_project_environment_level(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -22996,6 +23110,7 @@ fn validate_agent_run_dto(value: &Value) -> bool {
                     "requestId",
                     "channelName",
                     "requestFailure",
+                    "unbuilt",
                 ]
                 .contains(&key.as_str())
             })
@@ -23960,6 +24075,9 @@ fn validate_project_run_environment_get_result(value: &Value) -> bool {
             && object
                 .get("setUp")
                 .is_none_or(|field| validate_project_run_environment_set_up_dto(field))
+            && object
+                .get("automation")
+                .is_none_or(|field| validate_project_environment_automation_dto(field))
             && object.keys().all(|key| {
                 [
                     "configuration",
@@ -23967,9 +24085,186 @@ fn validate_project_run_environment_get_result(value: &Value) -> bool {
                     "runtime",
                     "cache",
                     "setUp",
+                    "automation",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_level(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["recipe", "agent", "general", "nothingToBuild"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_automation_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "ready",
+            "nothingToBuild",
+            "general",
+            "manual",
+            "off",
+            "settingUp",
+            "waiting",
+            "queued",
+            "failed",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_wait(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "docker",
+            "dockerUnsupported",
+            "trackedBranch",
+            "repository",
+            "disk",
+            "download",
+            "server",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_attempt_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("source")
+            .is_some_and(|field| validate_project_environment_level(field))
+            && object
+                .get("step")
+                .is_none_or(|field| validate_project_run_environment_set_up_step(field))
+            && object
+                .get("failure")
+                .is_some_and(|field| validate_project_run_environment_set_up_failure(field))
+            && object.get("detail").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+            })
+            && object.get("output").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() <= 8192)
+            })
+            && object.keys().all(|key| {
+                ["source", "step", "failure", "detail", "output"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_automation_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("state")
+            .is_some_and(|field| validate_project_environment_automation_state(field))
+            && object
+                .get("level")
+                .is_none_or(|field| validate_project_environment_level(field))
+            && object.get("explanation").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1200)
+            })
+            && object
+                .get("waitingFor")
+                .is_none_or(|field| validate_project_environment_wait(field))
+            && object.get("attempts").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 12
+                        && items
+                            .iter()
+                            .all(|item| validate_project_environment_attempt_dto(item))
+                })
+            })
+            && object
+                .get("canRetry")
+                .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "state",
+                    "level",
+                    "explanation",
+                    "waitingFor",
+                    "attempts",
+                    "canRetry",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_environment_automation_answer(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("accepted")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("refusal").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["alreadyRunning", "notManaged"].contains(&text))
+            })
+            && object
+                .keys()
+                .all(|key| ["accepted", "refusal"].contains(&key.as_str()))
     })
 }
 
@@ -24359,6 +24654,9 @@ fn validate_project_run_environment_set_up_dto(value: &Value) -> bool {
             && object
                 .get("build")
                 .is_none_or(|field| validate_project_run_environment_build_dto(field))
+            && object
+                .get("source")
+                .is_none_or(|field| validate_project_environment_level(field))
             && object.keys().all(|key| {
                 [
                     "state",
@@ -24369,6 +24667,7 @@ fn validate_project_run_environment_set_up_dto(value: &Value) -> bool {
                     "output",
                     "tools",
                     "build",
+                    "source",
                 ]
                 .contains(&key.as_str())
             })
@@ -24427,6 +24726,13 @@ fn validate_project_run_environment_set_up_failure(value: &Value) -> bool {
             "diskLimit",
             "timedOut",
             "configurationChanged",
+            "installFailed",
+            "buildFailed",
+            "noSpace",
+            "notRecognised",
+            "agentUnavailable",
+            "agentGaveUp",
+            "interrupted",
         ]
         .contains(&text)
     })
@@ -54987,6 +55293,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<ProjectRunEnvironmentSetUpCancelParams>(params.clone()).is_ok()
                 && validate_project_id_params(params)
         }
+        "project.runEnvironmentRetry" => {
+            serde_json::from_value::<ProjectRunEnvironmentRetryParams>(params.clone()).is_ok()
+                && validate_project_id_params(params)
+        }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryParams>(params.clone()).is_ok()
                 && validate_project_id_params(params)
@@ -56222,6 +56532,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "project.runEnvironmentSetUpCancel" => {
             serde_json::from_value::<ProjectRunEnvironmentSetUpCancelResult>(result.clone()).is_ok()
                 && validate_project_run_environment_set_up_result(result)
+        }
+        "project.runEnvironmentRetry" => {
+            serde_json::from_value::<ProjectRunEnvironmentRetryResult>(result.clone()).is_ok()
+                && validate_project_environment_automation_answer(result)
         }
         "project.worktreeSummary" => {
             serde_json::from_value::<ProjectWorktreeSummaryResult>(result.clone()).is_ok()

@@ -321,6 +321,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
         }
     }
     let small = |storage, commands: &[&str], cache| RunContainerRequest {
+        makes_image: false,
         run_id: "termloop-test-cache".into(),
         environment: ProjectRunEnvironment {
             image: real_image(),

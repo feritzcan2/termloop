@@ -29,6 +29,9 @@ pub struct TreeFiles {
     /// By path below the folder that was read. `None` for a file over its
     /// limit.
     pub files: BTreeMap<String, Option<Vec<u8>>>,
+    /// The same for the content of each, whatever its size: two files with the
+    /// same one are equal.
+    pub blobs: BTreeMap<String, String>,
     /// A limit left a folder or a file out.
     pub truncated: bool,
 }
@@ -101,6 +104,9 @@ impl GitRunner {
                 )?;
                 Some(read.stdout)
             };
+            found
+                .blobs
+                .insert(entry.path.clone(), entry.oid.as_hex().to_owned());
             found.files.insert(entry.path, content);
         }
         Ok(found)

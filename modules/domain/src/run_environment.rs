@@ -60,6 +60,27 @@ pub enum RunWorkspaceStorage {
     Disk,
 }
 
+/// How the server came to an environment it set up itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunEnvironmentSource {
+    /// A recipe the server knows.
+    Recipe,
+    /// A setup agent wrote it, and the server repeated and tried it.
+    Agent,
+    /// The usual tools only: a change can be written there, not built.
+    General,
+    /// The same tools, for a repository in which nothing is built.
+    NothingToBuild,
+}
+
+impl RunEnvironmentSource {
+    /// Whether the Project itself was built or installed there.
+    pub fn is_tried(self) -> bool {
+        matches!(self, Self::Recipe | Self::Agent)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectRunEnvironment {
@@ -110,6 +131,9 @@ pub struct ProjectRunEnvironment {
     /// The same for the warm-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warm_up_allowed_hosts: Option<Vec<String>>,
+    /// `None` when a person wrote it. The server renews only its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<RunEnvironmentSource>,
 }
 
 impl ProjectRunEnvironment {
@@ -135,6 +159,7 @@ impl ProjectRunEnvironment {
             cache_copy: None,
             allowed_hosts: None,
             warm_up_allowed_hosts: None,
+            source: None,
         }
     }
 
@@ -214,9 +239,22 @@ impl ProjectRunEnvironment {
             command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
             total_seconds: RUN_TOTAL_DEFAULT_SECONDS,
             disk_mb: None,
+            source: None,
             ..environment.for_commands()
         };
         without_limits(self) == without_limits(other)
+    }
+
+    /// Whether a run that began in `begun` may go on now that the Project has
+    /// this one. The server renews its own environments in the background,
+    /// which ends no run; what a person changed does.
+    pub fn lets_go_on(&self, begun: &Self) -> bool {
+        self.runs_like(begun) || (self.enabled && self.source.is_some() && begun.source.is_some())
+    }
+
+    /// Whether the Project is built and tested there.
+    pub fn is_tried(&self) -> bool {
+        self.source.is_none_or(RunEnvironmentSource::is_tried)
     }
 
     pub fn is_valid(&self) -> bool {

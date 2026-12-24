@@ -1,6 +1,6 @@
-//! Setting up a Project's run environment with one button. The server reads
-//! the repository, proposes what it found, and does exactly that once an
-//! admin pressed for it.
+//! Setting up a Project's run environment. The server reads the repository and
+//! prepares what it found by itself, see `automation.rs`; an admin can also
+//! look at the proposal and press for exactly that.
 //!
 //! The repository contributes version numbers and names from closed lists,
 //! and nothing else: see `versions.rs` for the numbers, `files.rs` for the
@@ -11,9 +11,11 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    EnvironmentTool, ProjectRunEnvironment, RunNetwork, RunWorkspaceStorage, SharedRunLimits,
+    EnvironmentTool, ProjectRunEnvironment, RunEnvironmentSource, RunNetwork, RunWorkspaceStorage,
+    SharedRunLimits,
 };
 
+use super::run_container::image_build::ImagePlan;
 use super::run_container::images::{EngineMachine, EnvironmentImage};
 use super::run_container::proxy::AllowListState;
 use super::run_container::{ContainerProgram, ContainerRuntime, ContainerRuntimeState};
@@ -24,11 +26,14 @@ use crate::container_engine::sizing::{self, Need};
 use crate::project_run_environment::with_effective_settings;
 use crate::task_source::pull_request_verdicts::sha256_hex;
 use crate::{CoreError, CoreRuntime, required_string};
-use files::Files;
+use files::{Files, SourceSize};
 use recipe::{DOCKER_HUB, Download, DownloadKind, Missing, MissingReason, Note, Recipe};
+use termloop_gitio::TreeFiles;
 
+pub(crate) mod automation;
 mod compiled;
 pub(crate) mod files;
+mod hosts;
 mod java;
 mod node;
 mod python;
@@ -44,6 +49,10 @@ const WORK_DISK_MB: u64 = 10_240;
 const UNPACKED: u64 = 4;
 const PROXY_IMAGE_MB: u32 = 90;
 const MISSING_MAX: usize = 20;
+/// Changes when the server makes images in another way, which renews them.
+const IMAGE_LAYOUT: u32 = 1;
+/// The usual tools without any of the Project's.
+const GENERAL_MEMORY_MB: u32 = 1_024;
 
 /// Languages the server sees but has no recipe for.
 const NOT_SUPPORTED: [(&str, &str); 17] = [
@@ -84,6 +93,30 @@ pub struct EnvironmentDetection {
 pub struct DetectedEnvironment {
     proposal: Option<Proposal>,
     missing: Vec<Missing>,
+    survey: Option<Survey>,
+}
+
+/// What decides about an environment nobody asks for.
+pub(super) struct Survey {
+    commit: String,
+    /// Of everything in the repository that decides the environment.
+    fingerprint: String,
+    /// Of its lockfiles, by which the dependency cache can be out of date.
+    dependencies: String,
+    /// Whether the recipe covers all the repository is written in.
+    is_complete: bool,
+    has_nothing_to_build: bool,
+    /// The Project's saved image is not on the engine any more.
+    lost_image: bool,
+    general: Option<Proposal>,
+}
+
+/// What the engine has for all proposals of one look.
+struct Engine<'a> {
+    containers: &'a ContainerRuntime,
+    machine: EngineMachine,
+    allow_list: AllowListState,
+    free_mb: Option<u64>,
 }
 
 pub(super) struct Proposal {
@@ -91,7 +124,7 @@ pub(super) struct Proposal {
     branch: String,
     commit: String,
     recipe: Recipe,
-    dockerfile: String,
+    plan: ImagePlan,
     image_hash: String,
     environment: ProjectRunEnvironment,
     /// What was saved when it was made.
@@ -105,6 +138,7 @@ impl DetectedEnvironment {
         Self {
             proposal: None,
             missing: vec![Missing::because(reason)],
+            survey: None,
         }
     }
 
@@ -131,43 +165,82 @@ impl EnvironmentDetection {
         let Some(branch) = &self.branch else {
             return DetectedEnvironment::without(MissingReason::NoTrackedBranch);
         };
+        let engine = match self.engine() {
+            Ok(engine) => engine,
+            Err(reason) => return DetectedEnvironment::without(reason),
+        };
         let read = self.provider.as_ref().and_then(|provider| {
-            provider
+            let (commit, found) = provider
                 .read_branch(&self.project_id, &self.project_folder, branch)
-                .ok()
+                .ok()?;
+            let size = provider.source_size(&self.project_folder, &commit);
+            Some((commit, found, size))
         });
-        let Some((commit, found)) = read else {
+        let Some((commit, found, size)) = read else {
             return DetectedEnvironment::without(MissingReason::RepositoryUnreadable);
         };
+        let dependencies = dependencies_of(&found);
         let mut recipe = recognise(&Files::new(found));
-        let mut missing = std::mem::take(&mut recipe.missing);
+        let mut missing = recipe.missing.clone();
         missing.truncate(MISSING_MAX);
-        if recipe.tools.is_empty() && missing.is_empty() {
-            return DetectedEnvironment::without(MissingReason::NothingRecognised);
-        }
-        if recipe.impossible || recipe.tools.is_empty() {
-            return DetectedEnvironment {
-                proposal: None,
+        let is_complete = recipe.is_complete();
+        let is_possible = !recipe.impossible && !recipe.tools.is_empty();
+        let has_nothing_to_build = recipe.tools.is_empty()
+            && missing.is_empty()
+            && size.is_some_and(|size| size.working_files == 0);
+        let fingerprint = sha256_hex(
+            json!([
+                engine.image_hash(&recipe.image_plan()),
+                recipe.warm_up,
+                recipe.set_up,
+                recipe.hosts,
+                recipe.build,
                 missing,
-            };
+                has_nothing_to_build,
+            ])
+            .to_string()
+            .as_bytes(),
+        );
+        recipe.missing.clear();
+        let look = (branch.as_str(), commit.as_str(), size.as_ref());
+        let proposal = is_possible
+            .then(|| self.propose(&engine, look, recipe, RunEnvironmentSource::Recipe))
+            .transpose();
+        let proposal = match proposal {
+            Ok(proposal) => proposal,
+            Err(reason) => return DetectedEnvironment::without(reason),
+        };
+        let level = if has_nothing_to_build {
+            RunEnvironmentSource::NothingToBuild
+        } else {
+            RunEnvironmentSource::General
+        };
+        let general = self.propose(&engine, look, Recipe::general(), level).ok();
+        if proposal.is_none() && missing.is_empty() {
+            missing.push(Missing::because(MissingReason::NothingRecognised));
         }
-        match self.propose(branch, commit, recipe) {
-            Ok(proposal) => DetectedEnvironment {
-                proposal: Some(proposal),
-                missing,
-            },
-            Err(reason) => DetectedEnvironment::without(reason),
+        DetectedEnvironment {
+            proposal,
+            missing,
+            survey: Some(Survey {
+                fingerprint,
+                dependencies,
+                is_complete,
+                has_nothing_to_build,
+                lost_image: self.saved.as_ref().is_some_and(|saved| {
+                    saved.enabled
+                        && saved.source.is_some()
+                        && engine.containers.has_image(&saved.image) == Ok(false)
+                }),
+                general,
+                commit,
+            }),
         }
     }
 
-    fn propose(
-        &self,
-        branch: &str,
-        commit: String,
-        mut recipe: Recipe,
-    ) -> Result<Proposal, MissingReason> {
+    fn engine(&self) -> Result<Engine<'_>, MissingReason> {
         let unavailable = MissingReason::ContainerRuntimeUnavailable;
-        let containers = self.containers.as_ref().ok_or(unavailable)?;
+        let containers = self.containers.as_deref().ok_or(unavailable)?;
         if containers.program() != ContainerProgram::Docker {
             return Err(MissingReason::ContainerEngineUnsupported);
         }
@@ -180,8 +253,30 @@ impl EnvironmentDetection {
         }
         let machine = containers.machine().ok_or(unavailable)?;
         containers.note_machine(Some(machine));
-        let dockerfile = recipe.dockerfile();
-        let image_hash = sha256_hex(dockerfile.as_bytes());
+        Ok(Engine {
+            containers,
+            machine,
+            allow_list,
+            free_mb: containers.free_disk_mb(machine),
+        })
+    }
+
+    fn propose(
+        &self,
+        engine: &Engine<'_>,
+        (branch, commit, size): (&str, &str, Option<&SourceSize>),
+        mut recipe: Recipe,
+        source: RunEnvironmentSource,
+    ) -> Result<Proposal, MissingReason> {
+        let unavailable = MissingReason::ContainerRuntimeUnavailable;
+        let Engine {
+            containers,
+            machine,
+            allow_list,
+            free_mb,
+        } = *engine;
+        let plan = recipe.image_plan();
+        let image_hash = engine.image_hash(&plan);
         let image = containers
             .environment_image_name(&image_hash)
             .ok_or(unavailable)?;
@@ -205,16 +300,16 @@ impl EnvironmentDetection {
                 size_mb: Some(PROXY_IMAGE_MB),
             });
         }
-        let environment = self.environment(branch, image, &mut recipe, machine);
+        let mut environment = self.environment(branch, image, &mut recipe, machine);
+        environment.source = Some(source);
         // Everything in it is this server's own, so this cannot happen; if it
         // does, nothing is proposed.
         if environment.problem().is_some() {
             return Err(MissingReason::NothingRecognised);
         }
-        let free_mb = machine.free_disk_mb.or_else(|| {
+        if free_mb.is_none() {
             recipe.notes.insert(Note::DiskUnknown);
-            containers.free_state_disk_mb()
-        });
+        }
         let needed_mb = recipe
             .downloads
             .iter()
@@ -241,20 +336,21 @@ impl EnvironmentDetection {
         // commit does not: a push that changes nothing here is no other
         // proposal.
         let hash = sha256_hex(
-            json!([shown, dockerfile, recipe.build, self.saved])
+            json!([shown, image_hash, recipe.build, self.saved])
                 .to_string()
                 .as_bytes(),
         );
         // Advice, and no part of what is done.
         let need = self.measured.clone().unwrap_or_else(|| {
-            let size = self
-                .provider
-                .as_ref()
-                .and_then(|provider| provider.source_size(&self.project_folder, &commit));
             sizing::guess(
-                recipe.memory_mb.iter().copied().max().unwrap_or_default(),
+                recipe
+                    .memory_mb
+                    .iter()
+                    .copied()
+                    .max()
+                    .unwrap_or(GENERAL_MEMORY_MB),
                 recipe.tools.iter().filter_map(|tool| language(tool.name)),
-                size.as_ref(),
+                size,
             )
         });
         shown["sizing"] = json!(sizing::sizing(
@@ -268,9 +364,9 @@ impl EnvironmentDetection {
         Ok(Proposal {
             hash,
             branch: branch.to_owned(),
-            commit,
+            commit: commit.to_owned(),
             recipe,
-            dockerfile,
+            plan,
             image_hash,
             environment,
             replaces: self.saved.clone(),
@@ -363,6 +459,40 @@ fn recognise(files: &Files) -> Recipe {
     recipe
 }
 
+/// Of the files a dependency cache is filled from.
+fn dependencies_of(found: &TreeFiles) -> String {
+    const LOCKFILES: [&str; 11] = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "Cargo.lock",
+        "uv.lock",
+        "requirements.txt",
+        "go.mod",
+        "pom.xml",
+        "build.gradle",
+        "build.gradle.kts",
+    ];
+    let locked = found
+        .blobs
+        .iter()
+        .filter(|(path, _)| {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            LOCKFILES.contains(&name) || files::is_dotnet_file(name)
+        })
+        .collect::<Vec<_>>();
+    sha256_hex(json!(locked).to_string().as_bytes())
+}
+
+impl Engine<'_> {
+    /// Of all that is in the image, also who runs there.
+    fn image_hash(&self, plan: &ImagePlan) -> String {
+        let user = self.containers.image_user();
+        sha256_hex(format!("{}LAYOUT {IMAGE_LAYOUT}\nUSER {user}\n", plan.text()).as_bytes())
+    }
+}
+
 fn registry_of(image: &str) -> &str {
     image
         .split_once('/')
@@ -377,7 +507,10 @@ impl CoreRuntime {
         &self,
         params: &Value,
     ) -> Result<EnvironmentDetection, CoreError> {
-        let project_id = required_string(params, "projectId")?;
+        self.environment_detection(required_string(params, "projectId")?)
+    }
+
+    fn environment_detection(&self, project_id: String) -> Result<EnvironmentDetection, CoreError> {
         let project_folder = self.project_folder(&project_id)?;
         let pool = &self.playbook_evaluation.workspaces;
         Ok(EnvironmentDetection {

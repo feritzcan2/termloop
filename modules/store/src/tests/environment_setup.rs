@@ -21,6 +21,7 @@ fn setup(project_id: &str, state: EnvironmentSetupState) -> EnvironmentSetup {
             found_in: Some("package.json".into()),
         }],
         build: None,
+        source: None,
     }
 }
 
@@ -134,4 +135,53 @@ fn a_setup_is_recorded_with_what_it_made_or_not_at_all() {
         .unwrap();
     assert_eq!(reopened.environment_setup("two"), None);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn what_was_tried_survives_a_restart() {
+    use termloop_domain::{
+        EnvironmentAttempt, EnvironmentAutomation, EnvironmentSetupFailure, RunEnvironmentSource,
+    };
+    let known = EnvironmentAutomation {
+        next: Some(RunEnvironmentSource::Agent),
+        begun: 1,
+        attempts: vec![EnvironmentAttempt {
+            source: RunEnvironmentSource::Recipe,
+            step: None,
+            failure: EnvironmentSetupFailure::NotRecognised,
+            detail: Some("Ruby (Gemfile)".into()),
+            output: None,
+        }],
+        ..EnvironmentAutomation::new("one")
+    };
+    let path = std::env::temp_dir().join(format!(
+        "termloop-environment-automation-{}.json",
+        termloop_platform::generate_opaque_id()
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    // Not of a Project there is none of.
+    assert!(
+        store
+            .keep_environment_automation(&authority, known.clone())
+            .is_err()
+    );
+    let project = ProjectRecord {
+        id: "one".into(),
+        name: "one".into(),
+        folder_path: "/tmp/one".into(),
+    };
+    store.insert_project(&authority, project).unwrap();
+    store
+        .keep_environment_automation(&authority, known.clone())
+        .unwrap();
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.environment_automation("one"), Some(&known));
+    std::fs::remove_file(&path).unwrap();
+    let spoiled = EnvironmentAutomation {
+        fingerprint: Some("two\nlines".into()),
+        ..known
+    };
+    assert!(!spoiled.is_valid());
 }

@@ -96,6 +96,8 @@ pub struct SourceSize {
     pub(crate) crates: usize,
     pub(crate) modules: usize,
     pub(crate) source_bytes: u64,
+    /// Files that are more than a document or a picture.
+    pub(crate) working_files: usize,
 }
 
 impl SourceSize {
@@ -103,6 +105,7 @@ impl SourceSize {
     /// be written by a person.
     pub(crate) fn add(&mut self, path: &str, bytes: usize) {
         let (folder, name) = split(path);
+        self.working_files += usize::from(!is_document(folder, name));
         if folder
             .split('/')
             .any(|folder| NOT_ENTERED.contains(&folder))
@@ -122,6 +125,61 @@ impl SourceSize {
     }
 }
 
+/// Whether nothing is ever built of this file: a document, a picture, a list of
+/// what Git ignores, or the settings of the place that hosts the repository.
+fn is_document(folder: &str, name: &str) -> bool {
+    const ENDINGS: [&str; 24] = [
+        "adoc",
+        "asciidoc",
+        "bmp",
+        "csv",
+        "docx",
+        "editorconfig",
+        "gif",
+        "gitattributes",
+        "gitignore",
+        "gitkeep",
+        "ico",
+        "jpeg",
+        "jpg",
+        "markdown",
+        "md",
+        "odt",
+        "org",
+        "pdf",
+        "png",
+        "rst",
+        "svg",
+        "tsv",
+        "txt",
+        "webp",
+    ];
+    const NAMES: [&str; 11] = [
+        "AUTHORS",
+        "CHANGELOG",
+        "CODEOWNERS",
+        "CONTRIBUTING",
+        "CONTRIBUTORS",
+        "COPYING",
+        "LICENCE",
+        "LICENSE",
+        "NOTICE",
+        "README",
+        "UNLICENSE",
+    ];
+    let is_known = match name.rsplit_once('.') {
+        // One a tool reads its instructions from.
+        _ if matches!(name, "CMakeLists.txt" | "requirements.txt") => false,
+        Some((_, ending)) => ENDINGS.contains(&ending.to_ascii_lowercase().as_str()),
+        None => NAMES.contains(&name),
+    };
+    is_known
+        || folder
+            .split('/')
+            .next()
+            .is_some_and(|top| matches!(top, ".github" | ".gitlab"))
+}
+
 /// Whether leaving this folder out is worth saying: only its name is why.
 pub(crate) fn is_left_out(name: &str) -> bool {
     !plain(name) && !name.starts_with('.')
@@ -135,7 +193,7 @@ pub(super) fn is_dotnet_project(name: &str) -> bool {
     name.ends_with(".csproj") || name.ends_with(".fsproj")
 }
 
-fn is_dotnet_file(name: &str) -> bool {
+pub(super) fn is_dotnet_file(name: &str) -> bool {
     is_solution(name) || is_dotnet_project(name)
 }
 

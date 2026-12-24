@@ -37,6 +37,7 @@ fn context() -> PlaybookFixerContext {
                 cache: termloop_invocation::PlaybookEvaluatorRunCache::Copied,
                 command_timeout_seconds: 300,
                 commands_max: 40,
+                unbuilt: None,
                 setup: vec![],
             }),
         },

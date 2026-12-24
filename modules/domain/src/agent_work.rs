@@ -273,6 +273,38 @@ pub fn is_workflow_branch(branch: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(WORKFLOW_BRANCH))
 }
 
+/// Whether a person's address stands in `word`. What package managers write
+/// looks the same but for its end: `left-pad@1.3.0`.
+fn holds_an_address(word: &str) -> bool {
+    let ends_name =
+        |character: char| !(character.is_ascii_alphanumeric() || ".-".contains(character));
+    word.match_indices('@').any(|(at, _)| {
+        let host = &word[at + 1..];
+        // An address in another alphabet is one, too.
+        let host = match host.find(ends_name) {
+            Some(end) if host[end..].starts_with(|next: char| !next.is_ascii()) => host,
+            Some(end) => &host[..end],
+            None => host,
+        };
+        let is_named = !word[..at].is_empty() && !word[..at].ends_with('/');
+        is_named
+            && host.split('.').filter(|part| !part.is_empty()).count() > 1
+            && !is_release_number(host)
+    })
+}
+
+/// `1.2`, `v1.2.3`, or `1.2.3-beta.4`. Four numbers are a computer's address.
+fn is_release_number(text: &str) -> bool {
+    let text = text.strip_prefix('v').unwrap_or(text);
+    let (numbers, named) = text.split_once('-').unwrap_or((text, ""));
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut stage = named.split('.');
+    (2..=3).contains(&numbers.split('.').count())
+        && numbers.split('.').all(is_number)
+        && stage.next().is_some()
+        && stage.all(is_number)
+}
+
 /// Whether `text` seems to hold a credential or an address of a person, so it
 /// must not become public. It knows usual forms only.
 pub fn may_not_be_public(text: &str) -> bool {
@@ -291,18 +323,13 @@ pub fn may_not_be_public(text: &str) -> bool {
         "eyJ",
         "AIza",
     ];
-    let address = |word: &str| {
-        word.split_once('@').is_some_and(|(name, host)| {
-            !name.is_empty() && host.split('.').filter(|part| !part.is_empty()).count() > 1
-        })
-    };
     text.contains("-----BEGIN")
         || text
             .split(|character: char| {
                 character.is_whitespace() || "\"'`=:;,()[]{}<>|".contains(character)
             })
             .any(|word| {
-                address(word)
+                holds_an_address(word)
                     || (word.len() >= 16 && STARTS.iter().any(|start| word.starts_with(start)))
             })
         || text.contains("://")
@@ -448,6 +475,13 @@ mod tests {
             "clone https://me:secret@example.com/x",
             "-----BEGIN PRIVATE KEY-----",
             "asked by dana@example.com",
+            "mailto:dana@mail.example.com/x",
+            "dana@example.com_old",
+            "root@10.0.0.12",
+            "dana@1.2.3-mail.example.com",
+            "dana@1.example.com",
+            "/src/left-pad@1.3.0_dana@example.com",
+            "dana@bücher.example",
         ] {
             assert!(may_not_be_public(text), "{text}");
         }
@@ -455,6 +489,10 @@ mod tests {
             "Read the limit from the settings instead of 10",
             "Update @acme/widgets to 2.1",
             "Skip sk- prefixed ids",
+            "npm error left-pad@1.3.0 failed",
+            "@acme/widgets@2.0.0-beta.4 needs actions/checkout@v4.1.2",
+            "node_modules/.pnpm/vue@3.5.1_typescript@5.9.2/node_modules/vue",
+            "left-pad@^1.3.0 and left-pad@npm:1.3.0",
         ] {
             assert!(!may_not_be_public(text), "{text}");
         }
