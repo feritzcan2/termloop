@@ -4,59 +4,60 @@ import { describe, expect, it } from "vitest";
 import { overview } from "../src/renderer/model/board-model.js";
 import { nextActor } from "../src/renderer/model/next-actor.js";
 import type { ProjectionState } from "../src/renderer/state/projection-store.js";
-import { routeHref, type Route } from "../src/renderer/state/route.js";
+import { parseRoute, type Route } from "../src/renderer/state/route.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { areaOf, Shell, type ShellOffers } from "../src/renderer/ui/Shell.js";
+import { Shell } from "../src/renderer/ui/Shell.js";
 
 const SNAPSHOT = demoSnapshot(Date.UTC(2026, 11, 22, 12, 0));
-const PROJECT = SNAPSHOT.projects[0]!.project.id;
+const PROJECT = "proj-catalog";
 const STATE: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "unreported" } };
-const NO_OFFERS: ShellOffers = { addProject: false, addAgent: false, giveWork: false };
 
-function shell(route: Route, offers: ShellOffers = NO_OFFERS): string {
-  return renderToStaticMarkup(createElement(Shell, { state: STATE, route, account: undefined, offers, children: null }));
+function shell(route: Route, projectId: string | null): string {
+  return renderToStaticMarkup(createElement(Shell, { state: STATE, route, projectId, account: undefined, canAddProject: false, children: null }));
 }
+const labels = (html: string) => [...html.matchAll(/class="nav-item"[^>]*><span class="nav-label">([^<]+)/g)].map(([, label]) => label);
+const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><span class="nav-label">([^<]+)/g)].map(([, how, label]) => [how, label]);
 
-describe("the shell", () => {
-  it("opens the area a page belongs to and marks that page", () => {
-    const places: readonly [Route, string][] = [
-      [{ view: "overview" }, "changes"],
-      [{ view: "board", projectId: PROJECT, attentionOnly: false }, "changes"],
-      [{ view: "developers", projectId: PROJECT }, "changes"],
-      [{ view: "workflow", projectId: PROJECT }, "workflow"],
-      [{ view: "teamAgents" }, "agents"],
-      [{ view: "teamTools" }, "agents"],
-      [{ view: "runs", filter: {} }, "runs"],
-      [{ view: "runs", filter: { projectId: PROJECT } }, "runs"],
-      [{ view: "teamMembers" }, "settings"],
-      [{ view: "teamRuntimes" }, "settings"],
-      [{ view: "projectSettings", projectId: PROJECT }, "settings"],
-      [{ view: "github" }, "settings"],
-    ];
-    for (const [route, area] of places) {
-      expect(areaOf(route)).toBe(area);
-      const html = shell(route);
-      expect(html).toContain(`href="${routeHref(route)}" aria-current="page"`);
-      expect(html.match(/aria-current="true"/g)).toHaveLength(1);
-    }
+describe("the menu", () => {
+  it("lists one Project's pages, or what there is for all, above the server's", () => {
+    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members"]);
+    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members"]);
   });
 
-  it("names its five places in order", () => {
-    const rail = shell({ view: "overview" }).split("</nav>")[0]!;
-    expect([...rail.matchAll(/<\/svg>([A-Z][a-z]+)/g)].map(([, name]) => name)).toEqual(["Changes", "Workflow", "Agents", "Runs", "Settings"]);
+  it.each<[string, string | null, string[] | null]>([
+    ["#/", null, ["page", "Overview"]],
+    [`#/projects/${PROJECT}`, PROJECT, ["page", "Changes"]],
+    [`#/projects/${PROJECT}?attention&list&step=works`, PROJECT, ["page", "Changes"]],
+    [`#/projects/${PROJECT}/changes/task-1`, PROJECT, ["true", "Changes"]],
+    [`#/projects/${PROJECT}/workflow?change=task-1`, PROJECT, ["page", "Workflow"]],
+    [`#/projects/${PROJECT}/developers`, PROJECT, ["page", "Developers"]],
+    [`#/projects/${PROJECT}/settings`, PROJECT, ["page", "Project settings"]],
+    ["#/runs", null, ["page", "Runs"]],
+    ["#/work", null, ["page", "Runs"]],
+    [`#/runs?project=${PROJECT}&result=running`, PROJECT, ["page", "Runs"]],
+    [`#/runs/${PROJECT}/check/r1`, PROJECT, ["true", "Runs"]],
+    ["#/runs/new", PROJECT, ["true", "Runs"]],
+    ["#/agents", PROJECT, ["page", "Agents"]],
+    ["#/team", null, ["page", "Agents"]],
+    ["#/team/agents/pr-reviewer", null, ["true", "Agents"]],
+    ["#/tools", null, ["true", "Agents"]],
+    ["#/team/runtimes", null, ["true", "Agents"]],
+    ["#/github", null, ["page", "GitHub"]],
+    ["#/team/members", null, ["page", "Members"]],
+    ["#/add-project", null, null],
+  ])("marks where %s belongs", (hash, projectId, row) => {
+    expect(marked(shell(parseRoute(hash), projectId))).toEqual(row ? [row] : []);
   });
 
-  it("offers adding a Project, an agent or work only to those who may", () => {
-    const project = `href="${routeHref({ view: "addProject" })}"`;
-    const agent = `href="${routeHref({ view: "workflow", projectId: PROJECT, ask: "new-agent" })}"`;
-    expect(shell({ view: "overview" })).not.toContain(project);
-    expect(shell({ view: "teamAgents" })).not.toContain(agent);
-    const offers = { addProject: true, addAgent: true, giveWork: true };
-    expect(shell({ view: "overview" }, offers)).toContain(project);
-    expect(shell({ view: "teamAgents" }, offers)).toContain(agent);
-    const work = `href="${routeHref({ view: "newWork" })}"`;
-    expect(shell({ view: "runs", filter: {} })).not.toContain(work);
-    expect(shell({ view: "runs", filter: {} }, offers)).toContain(work);
+  it("says what its numbers count", () => {
+    const html = shell({ view: "board", projectId: PROJECT, attentionOnly: false }, PROJECT);
+    const project = overview(SNAPSHOT).projects.find((value) => value.projectId === PROJECT)!;
+    expect(html).toContain(`, ${project.changeCount} open</span>`);
+    expect(html).toContain(`, ${project.attentionCount} needs a person</span>`);
+    expect(html).toContain(", 11 opened a pull request</span>");
+    expect(shell({ view: "overview" }, null)).toContain(`, ${overview(SNAPSHOT).needsPerson.length} need a person</span>`);
+    // Everyone's pull requests are worked on there, so nobody is listed.
+    expect(shell({ view: "board", projectId: "proj-orders", attentionOnly: false }, "proj-orders")).not.toContain("opened a pull request");
   });
 });
 

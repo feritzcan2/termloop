@@ -3,7 +3,6 @@ import type { TaskSourcePullRequestDto, TeamAgentDto } from "@termloop/contract/
 import { formatAgo } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
 import { PUBLISH_RESULTS_HINT, type ProjectSettingsPort } from "../state/project-settings.js";
-import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { GitHubAppAccess } from "./GitHubApp.js";
 import { PageHead } from "./parts.js";
@@ -29,15 +28,10 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
   const [environmentSaves, setEnvironmentSaves] = useState(0);
   const { project } = props.project;
   const sources = props.project.pullRequestSources;
-  const name = cleanLine(project.name, 120) || "Unnamed Project";
   return <>
-    <PageHead crumbs={[
-      { label: "Overview", href: routeHref({ view: "overview" }) },
-      { label: name, href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
-      { label: "Settings" },
-    ]} />
+    <PageHead crumbs={[{ label: "Project settings" }]} />
     <div className="settings-page">
-      <h2 className="visually-hidden">Settings</h2>
+      <h2 className="visually-hidden">Project settings</h2>
       <section className="detail-section">
         <h3 className="section-title">Pull requests</h3>
         {sources.length === 0

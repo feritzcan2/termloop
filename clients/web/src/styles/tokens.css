@@ -24,8 +24,7 @@
   --control-height: 2rem;
   --control-height-small: 1.7143rem;
   --bar-height: 3.1429rem;
-  --rail-width: 4.4286rem;
-  --panel-width: 17.5rem;
+  --menu-width: 16rem;
   --space-1: .2857rem;
   --space-2: .5714rem;
   --space-3: .8571rem;
@@ -44,9 +43,8 @@
   --radius-xl: .5714rem;
   --radius-full: 999px;
 
-  /* Surfaces, from the rail up. */
+  /* Surfaces, from the menu up. */
   --app-shell: #0b0b0c;
-  --panel: #111112;
   --page-canvas: #111112;
   --surface: #161617;
   --surface-hover: #1b1b1d;
@@ -94,7 +92,6 @@
 :root[data-appearance="light"] {
   color-scheme: light;
   --app-shell: #efeff1;
-  --panel: #f8f8f9;
   --page-canvas: #ffffff;
   --surface: #fafafa;
   --surface-hover: #f4f4f5;

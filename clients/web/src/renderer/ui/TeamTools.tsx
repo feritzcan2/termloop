@@ -3,10 +3,9 @@ import type { OutsideToolListResult } from "@termloop/contract/current";
 import { FAILURES, serviceViews, toolParts, type ServiceView } from "../model/outside-tools.js";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
-import { routeHref } from "../state/route.js";
 import { StatusIcon } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Loaded } from "./parts.js";
-import type { TeamAccess } from "./TeamAgent.js";
+import { AGENTS_CRUMB, type TeamAccess } from "./TeamAgent.js";
 
 /** What the server's agent account can do outside TermLoop, and what an
     admin lets agents use of it. */
@@ -32,7 +31,7 @@ export function TeamToolsView(props: { access: TeamAccess }) {
     if (result.ok) setList({ kind: "ready", value: { ...list.value, ...result.value } });
   };
   return <>
-    <PageHead crumbs={[{ label: "Agents", href: routeHref({ view: "teamAgents" }) }, { label: "Outside tools" }]}>
+    <PageHead crumbs={[AGENTS_CRUMB, { label: "Outside tools" }]}>
       {port && admin ? <button type="button" className="button" disabled={!connected || saving || list.kind === "loading"} onClick={() => read(true)}>Check again</button> : null}
     </PageHead>
     <h2 className="visually-hidden">Outside tools</h2>

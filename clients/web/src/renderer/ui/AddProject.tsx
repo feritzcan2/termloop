@@ -24,7 +24,6 @@ import { PublishResultsOption } from "./ProjectSettings.js";
 import { CheckRow } from "./readiness.js";
 import type { WorkflowAccess } from "./Workflow.js";
 
-const CRUMBS = [{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: "Add project" }] as const;
 
 /** Whether the server is ready enough to add a Project: GitHub is not known
     to be signed out and at least one agent can run. */
@@ -109,7 +108,7 @@ export function AddProjectView(props: { setup: ProjectSetupPort; github?: GitHub
   };
 
   return <>
-    <PageHead crumbs={CRUMBS} />
+    <PageHead crumbs={[{ label: "Add project" }]} />
     <div className="settings-page">
       <h2 className="visually-hidden">Add project</h2>
       <ReadinessPanel readiness={readiness} onRecheck={check} />

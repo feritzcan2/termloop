@@ -24,8 +24,9 @@ export function permissionLabel(permission: string): string {
 }
 
 /** Where an agent is changed, or a new one asked for: the assistant of a
-    Project that uses it, or of the first one. Null without a Project. */
-export function askAboutAgents(snapshot: TeamsSnapshot, agent: TeamAgentDto | null): string | null {
-  const projectId = agent?.attachments.find((attachment) => attachment.active)?.projectId ?? snapshot.projects[0]?.project.id;
+    Project that uses it, else of the chosen or the first one. Null without a
+    Project. */
+export function askAboutAgents(snapshot: TeamsSnapshot, agent: TeamAgentDto | null, chosen: string | null = null): string | null {
+  const projectId = agent?.attachments.find((attachment) => attachment.active)?.projectId ?? chosen ?? snapshot.projects[0]?.project.id;
   return projectId ? routeHref({ view: "workflow", projectId, ask: agent ? { kind: "teamAgent", id: agent.id } : "new-agent" }) : null;
 }

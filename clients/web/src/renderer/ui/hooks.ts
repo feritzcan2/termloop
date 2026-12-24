@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import type { AgentWorkPort } from "../state/agent-work.js";
 import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, PositionDecision } from "../state/decision.js";
@@ -10,7 +10,9 @@ import type { ProjectSetupPort } from "../state/project-setup.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
 import type { TeamPort } from "../state/team.js";
 import type { WorkflowPort } from "../state/workflow.js";
-import { parseRoute, type Route } from "../state/route.js";
+import { chosenProject, homeRoute, keepProject, readProject, rememberedProject, routeProject } from "../state/project-choice.js";
+import { parseRoute, routeHref, type Route } from "../state/route.js";
+import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 
 /** What the views need from the projection: the store shape, not the store
     class, so tests can hand in a fixed state. */
@@ -55,6 +57,47 @@ function currentHash(): string {
 export function useRoute(): Route {
   const hash = useSyncExternalStore(subscribeHash, currentHash, () => "");
   return parseRoute(hash);
+}
+
+/** The chosen Project, or null for all. The one last looked at opens when the
+    dashboard was opened without a Project in its address. */
+export function useProjectChoice(route: Route, snapshot: TeamsSnapshot | null): string | null {
+  const [remembered, setRemembered] = useState(readProject);
+  const opening = useRef(true);
+  const known = useMemo(() => snapshot?.projects.map(({ project }) => project.id) ?? null, [snapshot]);
+  useLayoutEffect(() => {
+    if (!known) return;
+    const start = opening.current && route.view === "overview" ? rememberedProject(remembered, known) : null;
+    opening.current = false;
+    if (start !== null) {
+      // Not a step of its own: going back leaves the dashboard.
+      window.history.replaceState(null, "", routeHref(homeRoute(start)));
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      return;
+    }
+    const named = routeProject(route);
+    const next = route.view === "overview" ? null : named !== null && known.includes(named) ? named : remembered;
+    if (next === remembered) return;
+    setRemembered(next);
+    keepProject(next);
+  }, [known, route, remembered]);
+  return chosenProject(route, remembered, known);
+}
+
+/** Closes what is open once a press or the focus goes elsewhere. */
+export function useCloseOutside(root: RefObject<HTMLElement | null>, open: boolean, close: () => void): void {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: Event) => { if (event.target instanceof Node && !root.current?.contains(event.target)) latest.current(); };
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("focusin", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("focusin", away);
+    };
+  }, [root, open]);
 }
 
 /** Whether a media query matches now. */
