@@ -1,5 +1,6 @@
 import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpResult } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
+import { DOCKER_REFUSALS } from "../model/wait-remedy.js";
 
 /** How one Project's agents run commands, as the server has it, and whether
     the server could run any now. */
@@ -77,7 +78,7 @@ const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
   branchNotTracked: "The Project does not track the branch the warm-up should run at. Choose another one, or connect a pull request source.",
   alreadyWarming: "The cache is being warmed already.",
   evaluationCapacity: "Every place for a run is taken on the server. Try again when one has ended.",
-  engineMemory: "Docker has no memory free for it now. Try again when a run has ended.",
+  ...DOCKER_REFUSALS,
   containerRuntimeUnavailable: "This server cannot run containers now.",
 };
 

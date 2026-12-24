@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentProposalDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
-import { downloadLabel, downloadsLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel } from "../model/environment-setup.js";
+import { downloadLabel, downloadsLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel, type SetUpStep } from "../model/environment-setup.js";
 import { setUpSizing } from "../model/docker-model.js";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
@@ -95,14 +95,14 @@ export function SetUpProgress(props: { setUp: ProjectRunEnvironmentSetUpDto; pro
   };
   return <>
     <p role="status"><strong>Setting it up{setUp.tools.length ? ` with ${toolsLabel(setUp.tools)}` : ""}.</strong> This can take several minutes. You can leave this page.</p>
-    <SetUpSteps setUp={setUp} />
+    <SetUpSteps steps={setUpSteps(setUp)} />
     {port ? <div className="access-actions"><button type="button" className="button" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={cancel}>Cancel</button></div> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
   </>;
 }
 
-function SetUpSteps(props: { setUp: ProjectRunEnvironmentSetUpDto }) {
-  return <ol className="setup-steps">{setUpSteps(props.setUp).map((step) => <li key={step.label} className={step.standing} aria-current={step.standing === "now" ? "step" : undefined}>
+export function SetUpSteps(props: { steps: readonly SetUpStep[] }) {
+  return <ol className="setup-steps">{props.steps.map((step) => <li key={step.label} className={step.standing} aria-current={step.standing === "now" ? "step" : undefined}>
     {step.label}{standingWord(step) ? <span>{standingWord(step)}</span> : null}
   </li>)}</ol>;
 }
@@ -113,7 +113,7 @@ export function SetUpResult(props: { setUp: ProjectRunEnvironmentSetUpDto; /** T
   if (setUpRuns(setUp)) return null;
   if (setUp.state !== "succeeded") return <>
     <p className="access-notice" role="status">{setUpEnd(setUp)}{on ? " What was on before stays on." : ""}</p>
-    {setUp.state === "failed" ? <SetUpSteps setUp={setUp} /> : null}
+    {setUp.state === "failed" ? <SetUpSteps steps={setUpSteps(setUp)} /> : null}
     {admin ? <Output summary="The end of what it said" text={setUp.output} /> : null}
   </>;
   const { build } = setUp;

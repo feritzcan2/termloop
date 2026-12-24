@@ -20,7 +20,6 @@ import { SetUpEnvironment } from "./SetUpEnvironment.js";
 import { TerminalsSection } from "./TerminalPanel.js";
 import { TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
 import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
-import { ENGINE_MEMORY_WAIT } from "../model/wait-remedy.js";
 
 export type { DecisionControls } from "./DecisionPanel.js";
 
@@ -265,7 +264,7 @@ function StepItem(props: { projectId: string; step: StepView; index: number; sto
       {step.decidedBy && step.state !== "notReached"
         ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
         : null}
-      {step.waitsForMemory ? <p className="field-hint" role="status">{ENGINE_MEMORY_WAIT}<SetUpEnvironment projectId={props.projectId} remedy="docker" /></p> : null}
+      {step.dockerWait ? <p className="field-hint" role="status">{step.dockerWait}<SetUpEnvironment projectId={props.projectId} remedy="docker" /></p> : null}
       {step.readingOnly ? <p className="field-hint">{step.readingOnly}<SetUpEnvironment projectId={props.projectId} remedy={step.readingOnly === READS_ONLY_HERE ? "runEnvironment" : null} /></p> : null}
       {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
       {step.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div> : null}

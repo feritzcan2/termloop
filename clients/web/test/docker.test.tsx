@@ -2,9 +2,11 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ContainerCapacityDto, ContainerCapacityReasonDto, ContainerRunDto, ContainerSizingDto } from "@termloop/contract/current";
+import type { ContainerCapacityDto, ContainerCapacityReasonDto, ContainerEngineChangeDto, ContainerEngineResizeDto, ContainerRunDto, ContainerSizingDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
-import { dockerFinding, dockerProposal, dockerRuns, memoryUse, setUpSizing, sizingBasis } from "../src/renderer/model/docker-model.js";
+import { dockerFinding, dockerProposal, dockerQuestions, dockerRuns, dockerWarning, memoryUse, setUpSizing, sizingBasis } from "../src/renderer/model/docker-model.js";
+import { otherContainersLine, resizeEnd, resizeProblem, resizeSteps, resizeTarget } from "../src/renderer/model/docker-resize.js";
+import { dockerWait, waitRemedy } from "../src/renderer/model/wait-remedy.js";
 import { formatMemory } from "../src/renderer/model/health-model.js";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import type { DockerPort } from "../src/renderer/state/docker.js";
@@ -28,41 +30,50 @@ describe("what is wrong, with the numbers", () => {
 
   it("says each reason in one sentence", () => {
     expect(said({ count: 2, lastAtEpochMs: NOW - 120 * MINUTE }).text).toBe("Docker ran out of memory in 2 runs of Payments API, last 2h ago.");
-    expect(said({ code: "waitedForMemory", count: 5, waitedMs: 41 * MINUTE, waitingNow: 1 }).text).toBe("5 runs of Payments API waited for memory, 41m in all. 1 run waits for memory now.");
-    expect(said({ code: "waitedForMemory", waitingNow: 2 }).text).toBe("2 runs wait for memory now.");
-    expect(said({ code: "runDoesNotFit", neededMb: 9.2 * GB }).text).toBe("One run of Payments API needs about 9.2 GB, and Docker has 7.8 GB.");
-    expect(said({ code: "runDoesNotFit", neededMb: 7.5 * GB }).text).toBe("One run of Payments API needs about 7.5 GB. Docker has 7.8 GB, and needs some of it itself.");
-    expect(said({ code: "limitTooLow", limitMb: 2 * GB, neededMb: 3 * GB })).toEqual({ text: "Runs of Payments API reach their limit of 2 GB and need about 3 GB.", fix: { label: "Change the limit", href: "#/projects/proj-payments/settings/run-environment" } });
+    expect(said({ code: "waitedForMemory", count: 5, waitedMs: 41 * MINUTE, waitingNow: 1 }).text).toBe("Commands in 5 runs of Payments API waited for memory, 41m in all. A command waits for memory now.");
+    expect(said({ code: "waitedForMemory", waitingNow: 2 }).text).toBe("Commands of 2 runs wait for memory now.");
+    expect(said({ code: "runDoesNotFit", neededMb: 9.2 * GB }).text).toBe("The heaviest command of Payments API needs about 9.2 GB, and Docker has 7.8 GB.");
+    expect(said({ code: "runDoesNotFit", neededMb: 7.5 * GB }).text).toBe("The heaviest command of Payments API needs about 7.5 GB. Docker has 7.8 GB, and keeps 512 MB of it for itself.");
+    expect(said({ code: "limitTooLow", count: 3, killedCount: 2, limitMb: 2 * GB, neededMb: 3 * GB })).toEqual({ text: "The memory per run of Payments API is too low: 2 runs were stopped at their limit of 2 GB. It should be about 3 GB.", fix: { label: "Change the limit", href: "#/projects/proj-payments/settings/run-environment" } });
     expect(said({ code: "diskLow", projectIds: [], freeDiskMb: 3 * GB }).text).toContain("Docker has 3 GB of disk space left.");
     // A Project this client does not know, and a word of a later server.
     expect(said({ projectIds: ["gone"], count: 1 }).text).toBe("Docker ran out of memory in 1 run of A removed Project.");
     expect(said({ code: "later" as never }).text).toBe("later of Payments API.");
   });
 
+  it("does not ask for a larger Docker when only a Project's own limit is too low", () => {
+    const capacity = fixtureCapacity("limit", NOW);
+    expect(capacity.sizing!.recommendedMb).toBeDefined();
+    expect(dockerFinding(capacity, SNAPSHOT, NOW)).toMatchObject({ others: [], advice: null, steps: [] });
+    expect(dockerWarning(capacity)).toBe("Memory limit too low");
+    expect(dockerQuestions(capacity)).not.toContain("How do I give Docker more memory?");
+    expect(dockerWarning({ state: "tight", reasons: [{ code: "diskLow", projectIds: [] }] })).toBe("Docker's disk is nearly full");
+  });
+
   it("says when nothing is wrong, and when nobody knows", () => {
     const headline = (kind: FixtureDocker) => dockerFinding(fixtureCapacity(kind, NOW), SNAPSHOT, NOW).headline.text;
-    expect(headline("ok")).toBe("Docker has 16 GB. Four runs fit at once.");
+    expect(headline("ok")).toBe("Docker has 16 GB. Four heavy commands fit at once.");
     expect(headline("new")).toBe("Docker did not say how much memory it has.");
     expect(headline("unused")).toBe("No Project uses Docker yet.");
   });
 
   it("says what to set it to, for this engine, and only what its maker documents", () => {
     const finding = (kind: FixtureDocker) => dockerFinding(fixtureCapacity(kind, NOW), SNAPSHOT, NOW);
-    expect(finding("tooSmall").advice).toBe("Set its memory from 7.8 GB to 16 GB. Then four runs fit at once.");
+    expect(finding("tooSmall").advice).toBe("Set its memory from 7.8 GB to 16 GB. Then four heavy commands fit at once.");
     expect(finding("tooSmall").steps.at(-1)!.text).toBe("Set the memory limit to 16 GB and apply it.");
     expect(finding("colima").steps.at(-1)!.tools).toEqual([{ tool: "Colima", command: "colima stop && colima start --memory 16" }, { tool: "OrbStack", words: "Settings, Memory limit" }]);
-    expect(finding("smallComputer").advice).toBe("Set its memory from 4 GB to 9 GB. That is the most this computer with 16 GB can spare: one run fits at a time.");
-    expect(finding("linux")).toMatchObject({ steps: [], advice: "This computer with 8 GB cannot give it more: one run fits at a time. More need a larger computer." });
+    expect(finding("smallComputer").advice).toBe("Set its memory from 4 GB to 9 GB. That is the most this computer with 16 GB can spare: one heavy command fits at a time.");
+    expect(finding("linux")).toMatchObject({ steps: [], advice: "This computer with 8 GB cannot give it more: one heavy command fits at a time. More need a larger computer." });
     expect(finding("ok")).toMatchObject({ steps: [], advice: null });
   });
 });
 
 it("says on the setup what Docker has and what this Project needs", () => {
-  expect(setUpSizing(fixtureSizing())).toBe("Docker has 7.8 GB. This Project needs about 3.4 GB per run; for four at once give it 16 GB.");
-  expect(setUpSizing(fixtureSizing({ recommendedMb: 9 * GB, runsThatFit: 2, largerComputerNeeded: true }))).toBe("Docker has 7.8 GB. This Project needs about 3.4 GB per run. Give it 9 GB, the most this computer can spare: two runs fit at once.");
-  expect(setUpSizing(without(fixtureSizing({ engineMemoryMb: 16 * GB }), "recommendedMb"))).toBe("Docker has 16 GB. This Project needs about 3.4 GB per run, so four runs fit at once.");
-  expect(setUpSizing(without(fixtureSizing({ runsThatFit: 0, largerComputerNeeded: true }), "recommendedMb"))).toBe("Docker has 7.8 GB. This Project needs about 3.4 GB per run, which does not fit, and this computer cannot give Docker more.");
-  expect(setUpSizing(without(fixtureSizing(), "recommendedMb", "engineMemoryMb", "runsThatFit"))).toBe("This Project needs about 3.4 GB per run.");
+  expect(setUpSizing(fixtureSizing())).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB; for four at once give it 16 GB.");
+  expect(setUpSizing(fixtureSizing({ recommendedMb: 9 * GB, runsThatFit: 2, largerComputerNeeded: true }))).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB. Give it 9 GB, the most this computer can spare: two heavy commands fit at once.");
+  expect(setUpSizing(without(fixtureSizing({ engineMemoryMb: 16 * GB }), "recommendedMb"))).toBe("Docker has 16 GB. This Project's heaviest command needs about 3.4 GB, so four heavy commands fit at once.");
+  expect(setUpSizing(without(fixtureSizing({ runsThatFit: 0, largerComputerNeeded: true }), "recommendedMb"))).toBe("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB, which does not fit, and this computer cannot give Docker more.");
+  expect(setUpSizing(without(fixtureSizing(), "recommendedMb", "engineMemoryMb", "runsThatFit"))).toBe("This Project's heaviest command needs about 3.4 GB.");
 });
 
 describe("the numbers below it", () => {
@@ -89,14 +100,59 @@ describe("the numbers below it", () => {
     const run = (change: Partial<ContainerRunDto>) => dockerRuns({ ...fixtureEngine("ok", "day", NOW), runs: [{ id: "x", kind: "run", projectId: "proj-payments", startedAtEpochMs: NOW - 10 * MINUTE, commandCount: 0, ...change }] }, SNAPSHOT)[0]!;
     expect(run({})).toMatchObject({ title: "A run", href: null, about: "Payments API", memory: "", killed: false, result: "Running" });
     expect(run({ title: "<b>x</b>\u202e", run: { kind: "check", id: "run-01" }, finishedAtEpochMs: NOW - 5 * MINUTE, outcome: "passed", memoryPeakMb: GB, memoryLimitMb: 2 * GB, waitedMs: 14 * MINUTE + 9_000, waitReason: "engineMemory", killedForMemory: true }))
-      .toMatchObject({ title: "<b>x</b>", href: "#/runs/proj-payments/check/run-01", about: "Payments API, waited 14m for memory, took 5m", memory: "1 GB of 2 GB", killed: true, tone: "passed" });
+      .toMatchObject({ title: "<b>x</b>", href: "#/runs/proj-payments/check/run-01", about: "Payments API, commands waited 14m for memory, took 5m", memory: "1 GB of 2 GB", killed: true, tone: "passed" });
+    expect(run({ waitingSinceEpochMs: NOW - 2 * MINUTE, waitedMs: 5 * MINUTE, waitReason: "engineMemory" })).toMatchObject({ about: "Payments API, a command has waited 2m for memory", result: "Running" });
     expect(run({ finishedAtEpochMs: NOW }).result).toBe("Not known");
     expect(run({ kind: "cacheWarmUp", outcome: "later", finishedAtEpochMs: NOW })).toMatchObject({ title: "Filling the dependency cache", result: "Did not finish" });
   });
 
   it("shows a proposal as what is now and what would be", () => {
     const proposal = { id: "p", title: "Raise it", kind: "limits", projectId: "proj-payments", state: "open", stale: false, limits: { memoryMb: 4 * GB, totalSeconds: 3_600 }, before: { memoryMb: 2 * GB } } as const;
-    expect(dockerProposal(proposal, SNAPSHOT)).toMatchObject({ project: "Payments API", act: "Apply", numbers: [{ label: "Memory per run", before: "2 GB", after: "4 GB" }, { label: "Time per run", before: null, after: "1h" }] });
+    expect(dockerProposal(proposal, SNAPSHOT)).toMatchObject({ does: "Payments API. Nothing changes until you apply it.", act: "Apply", numbers: [{ label: "Memory per run", before: "2 GB", after: "4 GB" }, { label: "Time per run", before: null, after: "1h" }] });
+  });
+});
+
+describe("letting the server set Docker's memory", () => {
+  const resize = (change: Partial<ContainerEngineResizeDto> = {}): ContainerEngineResizeDto => ({ possible: true, currentMb: 8 * GB, maximumMb: 24 * GB, history: [], ...change });
+  const change = (value: Partial<ContainerEngineChangeDto>): ContainerEngineChangeDto => ({ id: "c", state: "working", fromMb: 8 * GB, toMb: 16 * GB, requestedBy: {} as never, startedAtEpochMs: NOW, ...value });
+
+  it("offers what is advised, within what this computer allows, and only more", () => {
+    expect(resizeTarget(resize(), fixtureSizing())).toBe(16 * GB);
+    expect(resizeTarget(resize({ maximumMb: 12 * GB }), fixtureSizing())).toBe(12 * GB);
+    expect(resizeTarget(resize({ currentMb: 16 * GB }), fixtureSizing())).toBeNull();
+    expect(resizeTarget(resize({ possible: false }), fixtureSizing())).toBeNull();
+    expect(resizeTarget(resize({ change: change({}) }), fixtureSizing())).toBeNull();
+    expect(resizeTarget(resize(), without(fixtureSizing(), "recommendedMb"))).toBeNull();
+    expect(resizeTarget(undefined, fixtureSizing())).toBeNull();
+    expect(resizeProblem(resize({ possible: false, problem: "dockerTooOld" }))).toContain("4.37");
+    expect(resizeProblem(resize({ possible: false, problem: "notDockerDesktop" }))).toBeNull();
+  });
+
+  it("says each step as it happens", () => {
+    const steps = (value: Partial<ContainerEngineChangeDto>) => resizeSteps(change(value), NOW).map(({ label, standing }) => `${label}: ${standing}`);
+    expect(steps({ step: "waitingForRuns", runsLeft: 2, waitsUntilEpochMs: NOW + 28 * MINUTE })).toEqual(["Let 2 runs finish, given up in 28m: now", "Restart Docker: next", "Check what it has: next"]);
+    expect(steps({ step: "stopping" })).toEqual(steps({ step: "starting" }));
+    expect(steps({ step: "checking" })).toEqual(["Let running work finish: done", "Restart Docker: done", "Check what it has: now"]);
+    expect(steps({ step: "takingBack" }).at(-1)).toBe("Put 8 GB back and start Docker again: now");
+  });
+
+  it("says how it ended", () => {
+    const end = (value: Partial<ContainerEngineChangeDto>) => resizeEnd(change({ finishedAtEpochMs: NOW - 2 * MINUTE, ...value }), NOW);
+    expect(end({ state: "succeeded" })).toEqual({ text: "The server set Docker from 8 GB to 16 GB, 2m ago.", failed: false });
+    expect(end({ state: "cancelled" })).toEqual({ text: "Setting Docker to 16 GB was called off, 2m ago.", failed: false });
+    expect(end({ state: "cancelled", failure: "runsDidNotEnd" })).toEqual({ text: "The server did not set Docker to 16 GB, 2m ago: runs were still at work after 30 minutes. Docker was not touched.", failed: true });
+    expect(end({ state: "takenBack", failure: "wrongMemory" })).toEqual({ text: "Setting Docker to 16 GB did not work, 2m ago: it came back with another memory. It has 8 GB again.", failed: true });
+    expect(end({ state: "failed", failure: "dockerDidNotStart" }).text).toContain("Docker is not running. Start it on the server's computer.");
+  });
+
+  it("names every other container, cleaned", () => {
+    expect(otherContainersLine({ count: 3, names: ["a\u202eb", "redis"] })).toBe("Also stops: ab, redis and 1 more.");
+  });
+
+  it("says what waits for it, with the way to the page", () => {
+    expect(dockerWait("engineRestarting")).toBe("Docker is being given more memory. It starts after that.");
+    expect(waitRemedy("engineRestarting")).toBe("docker");
+    expect(dockerWait("evaluationCapacity")).toBeNull();
   });
 });
 
@@ -108,15 +164,27 @@ describe("asking the server", () => {
 
   it("sends nothing for a viewer", async () => {
     const { call, port } = live("viewer");
-    for (const ask of [port.capacity(), port.get("day"), port.assistant(), port.send("x"), port.cancel("x"), port.apply("x"), port.discard("x"), port.clear()]) expect(await ask).toMatchObject({ ok: false, message: "Only an admin can see this." });
+    for (const ask of [port.capacity(), port.get("day"), port.resize(1), port.resizeCancel("x"), port.assistant(), port.send("x"), port.cancel("x"), port.apply("x"), port.discard("x"), port.clear()]) expect(await ask).toMatchObject({ ok: false, message: "Only an admin can see this." });
     expect(call).not.toHaveBeenCalled();
-    expect(DOCKER_ADMIN_METHODS).toHaveLength(8);
+    expect(DOCKER_ADMIN_METHODS).toHaveLength(10);
   });
 
   it("says why it was refused, and how things stand", async () => {
     const assistant = { messages: [] };
-    expect(await live("full", { accepted: false, refusal: "movedOn", assistant }).port.apply("p")).toEqual({ ok: false, message: "The Project's run environment changed since this was proposed. Nothing was applied.", standing: assistant });
+    expect(await live("full", { accepted: false, refusal: "movedOn", assistant }).port.apply("p")).toEqual({ ok: false, message: "What this rests on changed since it was proposed. Nothing was applied.", standing: assistant });
     expect(await live("full", { accepted: true, setUpProjectId: "proj-payments", assistant }).port.apply("p")).toEqual({ ok: true, value: assistant, setUpProjectId: "proj-payments" });
+  });
+
+  it("sends the names an admin agreed to only when there are any", async () => {
+    const resize = { possible: true, history: [] };
+    const otherContainers = { count: 1, names: ["db"] };
+    const refused = live("full", { accepted: false, refusal: "otherContainers", otherContainers, resize, assistant: { messages: [] } });
+    expect(await refused.port.resize(2_048)).toMatchObject({ ok: false, otherContainers });
+    expect(await refused.port.apply("p", ["db"])).toMatchObject({ ok: false, otherContainers });
+    await refused.port.resize(2_048, ["db"]);
+    await refused.port.resizeCancel("c");
+    expect(refused.call.mock.calls).toEqual([["containerEngine.resize", { memoryMb: 2_048 }], ["containerAssistant.apply", { proposalId: "p", confirmedOtherContainers: ["db"] }], ["containerEngine.resize", { memoryMb: 2_048, confirmedOtherContainers: ["db"] }], ["containerEngine.resizeCancel", { changeId: "c" }]]);
+    expect(await live("full", { accepted: false, refusal: "tooLate", resize }).port.resizeCancel("c")).toEqual({ ok: false, message: "Docker is being stopped already, so it can no longer be called off." });
   });
 });
 
@@ -196,8 +264,8 @@ describe("in the dashboard", () => {
   it("offers questions only while the conversation is empty, and a question only fills the box", async () => {
     await open(admin("tooSmall"));
     expect(chat().querySelectorAll(".chat-start li")).toHaveLength(3);
-    await press("Why do runs wait?");
-    expect(chat().querySelector("textarea")!.value).toBe("Why do runs wait?");
+    await press("Why do commands wait?");
+    expect(chat().querySelector("textarea")!.value).toBe("Why do commands wait?");
     expect(chat().querySelectorAll(".message")).toHaveLength(0);
     await press("Ask");
     expect(chat().querySelector(".chat-start")).toBeNull();
@@ -235,6 +303,82 @@ describe("in the dashboard", () => {
     expect(button("Discard")).toBeDefined();
   });
 
+  const finding = () => main().querySelector<HTMLElement>(".docker-finding")!;
+  const pressAbove = async (label: string) => { act(() => [...finding().querySelectorAll("button")].find(({ textContent }) => textContent === label)!.click()); await settle(0); };
+
+  it("enlarges Docker at one press, step by step, and offers the way back", async () => {
+    await open(admin("tooSmall"));
+    expect(finding().querySelector("details")!.open).toBe(false);
+    expect(finding().textContent).toContain("Docker restarts for this.");
+    await pressAbove("Set Docker to 16 GB");
+    expect(finding().querySelector("h3")!.textContent).toBe("Setting Docker from 8 GB to 16 GB.");
+    expect(finding().querySelector("li.now")!.textContent).toContain("Let 2 runs finish");
+    expect(finding().textContent).toContain("Call off");
+    await settle(13_000);
+    expect(finding().querySelector("li.now")!.textContent).toContain("Restart Docker");
+    expect(finding().textContent).not.toContain("Call off");
+    await settle(20_000);
+    expect(finding().textContent).toContain("The server set Docker from 8 GB to 16 GB");
+    expect(finding().textContent).toContain("Set it back to 8 GB");
+    expect(row()!.textContent).toBe("Docker");
+    expect(main().querySelector("#docker-changes")).not.toBeNull();
+  });
+
+  it("can be called off until Docker is stopped", async () => {
+    await open(admin("tooSmall"));
+    await pressAbove("Set Docker to 16 GB");
+    await pressAbove("Call off");
+    await settle(0);
+    expect(finding().textContent).toContain("was called off");
+    expect(finding().textContent).toContain("Set Docker to 16 GB");
+  });
+
+  it("opens the steps by hand when it did not work", async () => {
+    await open(admin("resizeFails"));
+    await pressAbove("Set Docker to 16 GB");
+    await settle(40_000);
+    expect(finding().querySelector(".access-notice")!.textContent).toContain("It has 8 GB again.");
+    expect(finding().querySelector("details")!.open).toBe(true);
+  });
+
+  it.each(["old", "colima", "linux", "limit"] as const)("has no button for %s", async (kind) => {
+    await open(admin(kind));
+    expect(finding().textContent).not.toContain("Set Docker to");
+    expect(finding().querySelector("details")).toBeNull();
+    expect(finding().querySelector(".docker-steps") !== null).toBe(kind === "old" || kind === "colima");
+  });
+
+  it("stops containers of others only after an admin agreed to exactly those", async () => {
+    const source = admin("foreign");
+    const resize = vi.spyOn(source.docker!, "resize");
+    await open(source);
+    await pressAbove("Set Docker to 16 GB");
+    expect(finding().textContent).toContain("Also stops: postgres-dev, redis-cache.");
+    resize.mockResolvedValueOnce({ ok: false, message: "", otherContainers: { count: 1, names: ["mysql"] } });
+    await pressAbove("Set Docker to 16 GB and stop these 2");
+    expect(resize).toHaveBeenLastCalledWith(16 * GB, ["postgres-dev", "redis-cache"]);
+    expect(finding().textContent).toContain("Other containers run now than a moment ago.");
+    await pressAbove("Set Docker to 16 GB and stop it");
+    expect(resize).toHaveBeenLastCalledWith(16 * GB, ["mysql"]);
+    await pressAbove("Back");
+    expect(finding().textContent).not.toContain("Also stops");
+  });
+
+  it("does the same for the agent's proposal, once an admin applies it", async () => {
+    const source = admin("foreign");
+    const apply = vi.spyOn(source.docker!, "apply");
+    await open(source);
+    await ask("Enlarge Docker");
+    await answered();
+    expect(chat().querySelector(".docker-proposal dl")!.textContent).toBe("Docker's memory8 GB → 16 GB");
+    await press("Set Docker to 16 GB");
+    expect(chat().textContent).toContain("Also stops: postgres-dev, redis-cache.");
+    await press("Set Docker to 16 GB and stop these 2");
+    expect(apply).toHaveBeenLastCalledWith("docker-resize", ["postgres-dev", "redis-cache"]);
+    expect(chat().querySelector(".message-proposal")!.textContent).toContain("Started");
+    expect(finding().querySelector("h3")!.textContent).toContain("Setting Docker from 8 GB to 16 GB.");
+  });
+
   it("leads to the setup of the Project", async () => {
     await open(admin("tooSmall"));
     await ask("set up");
@@ -246,16 +390,16 @@ describe("in the dashboard", () => {
   it("leads from the setup and from a run that waits to the page", async () => {
     await open(admin("tooSmall"), "#/projects/proj-catalog/settings/run-environment");
     await settle(3_000);
-    expect(main().textContent).toContain("Docker has 7.8 GB. This Project needs about 3.4 GB per run; for four at once give it 16 GB. See Docker");
+    expect(main().textContent).toContain("Docker has 7.8 GB. This Project's heaviest command needs about 3.4 GB; for four at once give it 16 GB. See Docker");
     act(() => { window.location.hash = "#/runs/proj-payments/work/run-29"; window.dispatchEvent(new HashChangeEvent("hashchange")); });
     await settle();
-    expect(main().textContent).toContain("Docker has no memory free for it now. It starts when there is enough.");
+    expect(main().textContent).toContain("Docker is being given more memory. It starts after that.");
     expect(main().querySelector('a[href="#/docker"]')!.textContent).toBe("See Docker");
   });
 
   it("gives a viewer the reason a run waits, without the link", async () => {
     await open(viewer(), "#/runs/proj-payments/work/run-29");
-    expect(main().textContent).toContain("Docker has no memory free for it now.");
+    expect(main().textContent).toContain("Docker is being given more memory.");
     expect(container.querySelector('a[href="#/docker"]')).toBeNull();
   });
 });

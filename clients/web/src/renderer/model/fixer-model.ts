@@ -2,7 +2,7 @@ import type { PlaybookFixerRunDto, PlaybookFixerWaitReason, PlaybookMilestoneDto
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
 import { cleanLine, githubCommitUrl, shortCommit } from "./untrusted.js";
-import { ENGINE_MEMORY_WAIT, waitRemedy, type WaitRemedy } from "./wait-remedy.js";
+import { DOCKER_WAITS, waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 
 /** The repository a change's pull request is in, as its source reported it. */
 export type ChangeRepository = Readonly<{ owner: string; name: string }>;
@@ -49,7 +49,7 @@ const OUTCOMES: Record<PlaybookFixerRunDto["outcome"], Readonly<{ label: string;
 
 const WAITS: Record<PlaybookFixerWaitReason, string> = {
   evaluationCapacity: "Every agent place on this server is in use. It starts when one is free.",
-  engineMemory: ENGINE_MEMORY_WAIT,
+  ...DOCKER_WAITS,
   teamAgentMissing: "The agent the step names as its fixer is not on this server. Name another in the Playbook.",
   teamAgentUnavailable: "The fixer's engine cannot run on this server. See Runtimes.",
   fixerCannotWrite: "The agent the step names as its fixer may not write code. Change its permission or name another.",
@@ -113,7 +113,7 @@ function taskRuns(taskId: string, snapshot: TeamsProjectSnapshot): PlaybookFixer
 }
 
 /** Waits of a fixer that end by themselves. */
-export const WAITS_ALONE: ReadonlySet<string | undefined> = new Set([undefined, "evaluationCapacity", "engineMemory", "githubUnavailable"]);
+export const WAITS_ALONE: ReadonlySet<string | undefined> = new Set([undefined, "evaluationCapacity", "engineMemory", "engineRestarting", "githubUnavailable"]);
 
 /** Whether a step's no is being fixed, or will be without a person. */
 export function fixes(taskId: string, milestoneId: string, { runtime }: TeamsProjectSnapshot): boolean {

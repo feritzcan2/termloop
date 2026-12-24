@@ -120,7 +120,7 @@ describe("the pages", () => {
     await showSection("proj-catalog", { onSaved });
     expect(page()).toContain("This Project uses Node 22, pnpm 10.14.0 and Rust 1.90.");
     // The numbers say it better than the note.
-    expect(page()).toContain("This Project needs about 3.4 GB per run");
+    expect(page()).toContain("This Project's heaviest command needs about 3.4 GB");
     expect(page()).not.toContain("less memory than these tools usually need");
     expect(page()).not.toMatch(/\b(image|container)\b/i);
     expect(details().open).toBe(false);

@@ -1,7 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ContainerCapacityState } from "@termloop/contract/current";
 import { overview, type Overview } from "../model/board-model.js";
-import { dockerWarning } from "../model/docker-model.js";
 import { homeRoute, routeProject, runsRoute } from "../state/project-choice.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { routeHref, type Route } from "../state/route.js";
@@ -80,8 +78,7 @@ const SERVER_ROWS: readonly Row[] = [
 ];
 
 /** Its label says what is wrong while Docker is too small. */
-function dockerRow(state: ContainerCapacityState): Row {
-  const warning = dockerWarning(state);
+function dockerRow(warning: string | null): Row {
   return { place: "docker", label: warning ?? "Docker", href: routeHref({ view: "docker" }), glyph: "container", warns: warning !== null };
 }
 
@@ -134,7 +131,7 @@ function readOpen(): boolean {
 }
 
 /** The menu with the Project switch at its top, and the page beside it. */
-export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; /** Whether Docker is big enough; null for a viewer and while it is not known. */ docker?: ContainerCapacityState | null; canAddProject: boolean; children: ReactNode }) {
+export function Shell(props: { state: ProjectionState; route: Route; /** The chosen Project, or null for all. */ projectId: string | null; account: AccountInfo | undefined; /** What is wrong with Docker, or null for nothing; absent for a viewer and while it is not known. */ docker?: string | null | undefined; canAddProject: boolean; children: ReactNode }) {
   const { state, route, projectId } = props;
   const model = useMemo(() => state.snapshot ? overview(state.snapshot) : null, [state.snapshot]);
   const narrow = useMediaQuery(NARROW);
@@ -152,7 +149,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
   const control = useMemo<MenuControl>(() => ({
     open,
     narrow,
-    warning: props.docker ? dockerWarning(props.docker) : null,
+    warning: props.docker ?? null,
     toggle: () => {
       if (narrow) { setDrawerRoute(open ? null : routeKey); return; }
       setMenuOpen(!open);
@@ -188,7 +185,7 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
         <nav className="side-nav" aria-label="Pages">
           <ul className="nav-list">{rows.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
           <h2 className="nav-section">Server</h2>
-          <ul className="nav-list">{[...SERVER_ROWS, ...props.docker ? [dockerRow(props.docker)] : []].map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
+          <ul className="nav-list">{[...SERVER_ROWS, ...props.docker === undefined ? [] : [dockerRow(props.docker)]].map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
           <h2 className="nav-section">Integrations</h2>
           <ul className="nav-list">{INTEGRATION_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
         </nav>

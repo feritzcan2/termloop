@@ -3,6 +3,7 @@ import type {
   ProjectRunEnvironmentSetUpRefusal, ProjectRunEnvironmentSetUpStep, ProjectRunEnvironmentToolDto, ProjectRunEnvironmentToolName,
 } from "@termloop/contract/current";
 import { cleanLine } from "./untrusted.js";
+import { DOCKER_REFUSALS } from "./wait-remedy.js";
 
 const TOOLS: Record<ProjectRunEnvironmentToolName, string> = {
   node: "Node", npm: "npm", pnpm: "pnpm", yarn: "Yarn", rust: "Rust", python: "Python", pip: "pip", uv: "uv", go: "Go", dotnet: ".NET", java: "Java", maven: "Maven", gradle: "Gradle",
@@ -122,7 +123,7 @@ const REFUSALS: Record<ProjectRunEnvironmentSetUpRefusal, string> = {
   proposalChanged: "Something changed since the server looked. Read what it proposes now, then press again.",
   alreadyRunning: "A setup of this Project is under way already.",
   serverBusy: "The server is busy with another setup or with runs. Try again in a while.",
-  engineMemory: "Docker has no memory free for it now. Try again when a run has ended.",
+  ...DOCKER_REFUSALS,
   notEnoughDisk: "The server has too little free disk space for this, so nothing was started.",
   notPossible: "The server can no longer set this Project up by itself.",
   notRunning: "The setup is over already.",

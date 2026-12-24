@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ContainerCapacityState } from "@termloop/contract/current";
+import type { ContainerCapacityDto } from "@termloop/contract/current";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { homeRoute, runsRoute } from "../state/project-choice.js";
@@ -14,6 +14,7 @@ import { UnavailableNotice, type AccountInfo } from "./AccountPanel.js";
 import { changePathOf } from "../model/change-path.js";
 import { flowChanges } from "../model/flow-changes.js";
 import { useNow, useProjection, useProjectChoice, useRoute, type ProjectionSource } from "./hooks.js";
+import { dockerWarning } from "../model/docker-model.js";
 import { DockerView, type DockerAccess } from "./Docker.js";
 import { HealthView, type HealthAccess } from "./Health.js";
 import { OverviewView } from "./Overview.js";
@@ -77,11 +78,11 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   }, [route, projectId]);
 
   const team = teamAccessFor(props.source, state);
-  const docker: DockerAccess = { ...team, port: props.source.docker ?? null };
-  const capacity = useDockerCapacity(docker, state.snapshot?.observedAtEpochMs);
+  const [capacity, onCapacity] = useDockerCapacity({ ...team, port: props.source.docker ?? null }, state.snapshot?.observedAtEpochMs);
+  const docker: DockerAccess = { ...team, port: props.source.docker ?? null, onCapacity };
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity} canAddProject={setupFor(props.source, state) !== null}><div className="page">
+    <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity ? dockerWarning(capacity) : undefined} canAddProject={setupFor(props.source, state) !== null}><div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
@@ -94,16 +95,17 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
 }
 
 /** Whether Docker is big enough, read again whenever the server reports a
-    change. Null for a viewer and while it is not known. */
-function useDockerCapacity({ port, admin, connected }: DockerAccess, changed: unknown): ContainerCapacityState | null {
-  const [known, setKnown] = useState<ContainerCapacityState | null>(null);
+    change, and set by the page about it, which reads more often. Null for a
+    viewer and while it is not known. */
+function useDockerCapacity({ port, admin, connected }: Omit<DockerAccess, "onCapacity">, changed: unknown): readonly [ContainerCapacityDto | null, (value: ContainerCapacityDto) => void] {
+  const [known, setKnown] = useState<ContainerCapacityDto | null>(null);
   useEffect(() => {
     if (!port || !connected || !admin || changed === undefined) return;
     let current = true;
-    void port.capacity().then((result) => { if (current && result.ok) setKnown(result.value.state); });
+    void port.capacity().then((result) => { if (current && result.ok) setKnown(result.value); });
     return () => { current = false; };
   }, [port, admin, connected, changed]);
-  return admin ? known : null;
+  return [admin ? known : null, setKnown];
 }
 
 /** A page that only holds a state panel (loading, error, not found). */

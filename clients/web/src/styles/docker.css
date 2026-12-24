@@ -17,6 +17,15 @@
 .docker-steps dl > div { display: contents; }
 .docker-steps dt { color: var(--muted-foreground); }
 .docker-steps dd { margin: 0; overflow-wrap: anywhere; }
+.docker-finding .setup-steps, .docker-finding .setup-steps + .access-actions { margin-top: var(--space-3); }
+.docker-resize { display: grid; justify-items: start; gap: .5714rem; margin-top: var(--space-3); font-size: var(--text-label); }
+.docker-resize > * { margin: 0; }
+.docker-resize summary { width: fit-content; color: var(--muted-foreground); cursor: pointer; }
+.docker-resize .docker-steps { margin-top: .5714rem; }
+.docker-others { display: grid; gap: .5714rem; }
+.docker-others p { margin: 0; overflow-wrap: anywhere; }
+.docker-others .docker-names { max-height: 9rem; overflow-y: auto; }
+.docker-others .access-actions { margin: 0; }
 .docker-finding .docker-ask { display: none; margin-top: var(--space-4); }
 
 .docker-key > span { width: 1.1429rem; height: 2px; border: 0; background: var(--status-waiting); }
