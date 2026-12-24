@@ -227,7 +227,7 @@ impl CoreRuntime {
         decision: termloop_domain::PlaybookHandDecision,
         decided_at_epoch_ms: u64,
     ) -> Result<Value, CoreError> {
-        let decision = hand_decision::admitted(decision)?;
+        let decision = hand_decision::admitted(self.product, decision)?;
         if expected_revision != self.store.revision() {
             return Err(CoreError::RevisionConflict);
         }
