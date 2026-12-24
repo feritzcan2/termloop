@@ -31,6 +31,10 @@ pub enum PostContent {
     Reply {
         text: String,
         questions: Vec<String>,
+        /// The agent lost its earlier conversation and read the thread again.
+        started_over: bool,
+        /// The definition shown before is as good as it was.
+        definition_stands: bool,
     },
     Definition(DefinitionContent),
     Approved {
@@ -42,7 +46,7 @@ pub enum PostContent {
         text: String,
     },
     Cancelled {
-        by: Option<String>,
+        by: String,
     },
     /// `why` is TermLoop's own fixed text.
     Failed {
@@ -221,8 +225,23 @@ fn line(text: &str) -> Vec<Value> {
 impl PostContent {
     fn blocks(&self) -> Vec<Value> {
         match self {
-            Self::Reply { text, questions } => {
+            Self::Reply {
+                text,
+                questions,
+                started_over,
+                definition_stands,
+            } => {
                 let mut blocks = line(text);
+                if *definition_stands {
+                    blocks.push(context(
+                        "The definition above still stands and can be approved.",
+                    ));
+                }
+                if *started_over {
+                    blocks.push(context(
+                        "I could not go on from where I was, so I read this thread again.",
+                    ));
+                }
                 if !questions.is_empty() {
                     blocks.extend(titled(
                         "Questions",
@@ -256,8 +275,7 @@ impl PostContent {
             Self::Definition(content) => format!("Definition to approve: {}", content.title),
             Self::Approved { by } => format!("{by} approved the definition."),
             Self::ChangeAsked { by, .. } => format!("{by} asked for a change."),
-            Self::Cancelled { by: Some(by) } => format!("{by} cancelled this request."),
-            Self::Cancelled { by: None } => "This request was cancelled.".into(),
+            Self::Cancelled { by } => format!("{by} cancelled this request."),
             Self::Failed { why } => why.clone(),
             Self::Notice(text) => text.clone(),
         }

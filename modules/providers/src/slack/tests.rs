@@ -275,15 +275,15 @@ fn nothing_anybody_wrote_can_ping_or_fake_a_link() {
         PostContent::Reply {
             text: hostile.into(),
             questions: vec![hostile.into()],
+            started_over: true,
+            definition_stands: true,
         },
         PostContent::ChangeAsked {
             by: hostile.into(),
             text: hostile.into(),
         },
         PostContent::Approved { by: hostile.into() },
-        PostContent::Cancelled {
-            by: Some(hostile.into()),
-        },
+        PostContent::Cancelled { by: hostile.into() },
     ] {
         for message in content.messages("p1") {
             let all = format!("{} {}", message.text, message.blocks);
@@ -326,6 +326,8 @@ fn a_long_text_is_split_within_slacks_limits_and_loses_nothing() {
     let content = PostContent::Reply {
         text: words.join(" "),
         questions: vec!["x".repeat(4_000)],
+        started_over: false,
+        definition_stands: false,
     };
     let messages = content.messages("p1");
     assert!(messages.len() > 1);

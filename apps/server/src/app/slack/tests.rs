@@ -1,4 +1,5 @@
 mod fake;
+pub(in crate::app) mod whole;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -6,12 +7,11 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use termloop_core::slack::{DefinitionContent, PostContent, SlackApi, SlackRefusal};
-use termloop_core::{CoreError, CoreRuntime};
+use termloop_core::{CoreError, CoreRuntime, RequestIntake};
 use tokio::sync::watch;
 
 use super::super::core_lock::MonitoredMutex;
 use super::incoming::{EARLIER_UNREAD, NOT_LINKED};
-use super::requests::RequestIntake;
 use super::{Pace, Slack};
 use fake::{APP_KEY, BOT_KEY, Desk, FakeSlack, Instead};
 
@@ -447,7 +447,10 @@ async fn linking_a_public_channel_and_nothing_else_makes_the_bot_join_it() {
     }
     assert_eq!(office.status().await["links"][1]["botInChannel"], false);
     assert_eq!(slack.world().count("conversations.join"), joined);
+    // Dana may still approve, wherever she is a member meanwhile.
+    let asked = slack.world().count("conversations.members");
     office.link("COPS", &["UDANA"]).await.unwrap();
+    assert_eq!(slack.world().count("conversations.members"), asked);
     assert_eq!(slack.world().count("conversations.join"), joined + 1);
     assert_eq!(office.status().await["links"][1]["botInChannel"], true);
 
@@ -785,6 +788,8 @@ async fn a_post_whose_answer_got_lost_is_not_sent_twice_and_the_order_holds() {
     let reply = |text: &str| PostContent::Reply {
         text: text.into(),
         questions: vec![],
+        started_over: false,
+        definition_stands: false,
     };
     office.desk.post("p1", &thread, reply("first <!channel>"));
     office.desk.post("p2", &thread, reply("second"));
@@ -822,7 +827,7 @@ async fn a_post_whose_answer_got_lost_is_not_sent_twice_and_the_order_holds() {
     assert_eq!(office.status().await["links"][0]["botInChannel"], false);
     let params = json!({ "channelId": "CPAY" });
     office.core.lock().await.remove_slack_link(&params).unwrap();
-    office.desk.post("p4", &thread, reply("fourth"));
+    office.desk.post("p4", "1700000000.000100", reply("fourth"));
     eventually("it is given up", || {
         *office.desk.given_up.lock().unwrap() == ["p4"]
     })
@@ -838,9 +843,13 @@ async fn only_an_approver_approves_exactly_what_is_shown() {
     office.acknowledged("e1").await;
     office.desk.post("p1", &thread, definition("d1"));
     office.desk.post("p2", &thread, definition("d2"));
-    office.desk.requests.lock().unwrap()[0].definition = Some("d2".into());
     eventually("both are there", || office.desk.delivered("p2")).await;
     let said = slack.world().said(&thread);
+    // As after a turn that failed.
+    slack.press("c0", "UDANA", &said[1], "Approve");
+    office.acknowledged("c0").await;
+    assert!(slack.whispers("UDANA")[0].contains("write in this thread to have it try again"));
+    office.desk.requests.lock().unwrap()[0].definition = Some("d2".into());
     assert!(!has_buttons(&said[0]) && has_buttons(&said[1]));
     assert!(
         said[0]["blocks"]

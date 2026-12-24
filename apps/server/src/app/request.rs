@@ -125,7 +125,9 @@ pub(super) async fn announce(state: &AppState) {
     state.tracker_runtime_wake.notify_one();
 }
 
-async fn invalidate(state: &AppState) {
+pub(super) async fn invalidate(state: &AppState) {
+    // Whatever changed may have left something to say in a thread.
+    state.request_posts.notify_one();
     let state_revision = state.core.lock().await.state_revision();
     super::invalidation::queue_invalidation(
         &state.invalidation_requests,

@@ -249,6 +249,12 @@ pub mod test_support {
         }
     }
 
+    /// Like `write_cli_fixture`, for a script that needs its arguments byte by
+    /// byte. False where the host has no POSIX shell.
+    pub fn write_posix_cli_fixture(directory: &Path, name: &str, body: &str) -> bool {
+        cfg!(unix) && write_cli_fixture(directory, name, body, "").is_ok()
+    }
+
     /// Runs a fixture script under a real shell that stays alive for PTY tests.
     /// Unix bodies must keep the process alive themselves (for example, read).
     pub fn persistent_shell_fixture(

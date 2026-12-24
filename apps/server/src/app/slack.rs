@@ -7,7 +7,7 @@ mod incoming;
 mod listening;
 mod requests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -21,7 +21,7 @@ use tokio::sync::{Notify, watch};
 use super::AppState;
 use super::core_lock::MonitoredMutex;
 use super::invalidation::InvalidationRequest;
-use requests::{NoRequests, Requests};
+use requests::{CoreRequests, Requests};
 
 /// How long to wait for Slack in each case. Only tests wait less.
 #[derive(Clone, Copy)]
@@ -134,8 +134,8 @@ pub(super) async fn run(state: AppState) {
     Slack {
         core: state.core.clone(),
         connection,
-        requests: Arc::new(NoRequests),
-        posts_due: Arc::default(),
+        requests: Arc::new(CoreRequests(state.clone())),
+        posts_due: state.request_posts.clone(),
         status_changed: Arc::new(move || publish_status(&state)),
         pace: Pace::default(),
     }

@@ -151,6 +151,8 @@ struct AppState {
     tracker_report_capabilities: Arc<StdMutex<tracker_runtime::TrackerReportCapabilityRegistry>>,
     steward_launch_gate: StewardLaunchGate,
     tracker_runtime_wake: Arc<tokio::sync::Notify>,
+    /// A request may have something to say in its thread.
+    request_posts: Arc<tokio::sync::Notify>,
     resume_shutdown: tokio::sync::watch::Receiver<bool>,
     provider_process_directory: Arc<PathBuf>,
     pty_process_directory: Arc<PathBuf>,
@@ -502,9 +504,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = core.configure_github_tokens(&state_directory) {
         tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
     }
-    if let Err(error) =
-        core.configure_slack(&state_directory, termloop_core::slack::SlackApi::default())
-    {
+    if let Err(error) = core.configure_slack(&state_directory, slack_api()) {
         tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
     }
     core.configure_evaluation_workspaces(Arc::new(
@@ -558,9 +558,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Ok(observer)) => Arc::new(observer),
             Ok(Err(_)) | Err(_) => Arc::new(termloop_core::UnavailableTaskSourceRefreshObserver),
         };
-    let secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore> = Arc::new(
-        termloop_platform::PersistentSecureCredentialStore::new(&state_directory),
-    );
+    let secure_credentials = secure_credentials(&state_directory);
     let voice = termloop_core::VoiceService::new(secure_credentials.clone());
     let voice_settings = voice::VoiceSettingsStore::open(&state_directory);
     let state = AppState {
@@ -616,6 +614,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )),
         steward_launch_gate: StewardLaunchGate::default(),
         tracker_runtime_wake: Arc::new(tokio::sync::Notify::new()),
+        request_posts: Arc::default(),
         resume_shutdown,
         provider_process_directory: Arc::new(provider_process_directory.clone()),
         pty_process_directory: Arc::new(pty_process_directory.clone()),
@@ -804,6 +803,28 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+#[cfg(not(test))]
+fn slack_api() -> termloop_core::slack::SlackApi {
+    Default::default()
+}
+
+#[cfg(not(test))]
+fn secure_credentials(
+    state_directory: &std::path::Path,
+) -> Arc<dyn termloop_platform::SecureCredentialStore> {
+    Arc::new(termloop_platform::PersistentSecureCredentialStore::new(
+        state_directory,
+    ))
+}
+
+/// A daemon under test talks to the fake Slack and opens no keychain.
+#[cfg(test)]
+use slack::tests::whole::slack_api;
+#[cfg(test)]
+fn secure_credentials(_: &std::path::Path) -> Arc<dyn termloop_platform::SecureCredentialStore> {
+    slack::tests::whole::no_credentials()
 }
 
 fn take_agent_restart_handoff(

@@ -11,15 +11,16 @@ use termloop_core::slack::{
     PostContent, SLACK_MISSED_MAX_MS, SlackChoice, SlackClick, SlackEvent, SlackFailure, SlackLink,
     SlackPerson, SlackPost, SlackSession, plain_message, slack_ts_epoch_ms, slack_ts_micros,
 };
+use termloop_core::{
+    EarlierRequestMessage, IncomingRequestMessage, OpenRequestThread, RequestChange, RequestIntake,
+    RequestPerson, RequestPersonKind, RequestRefusal,
+};
 use tokio::time::sleep;
 
 use super::Slack;
 use super::delivery::post_once;
 use super::listening::Later;
-use super::requests::{
-    ApprovalOutcome, EarlierRequestMessage, IncomingRequestMessage, OpenRequestThread,
-    RequestIntake, Requests, SlackAuthor,
-};
+use super::requests::Requests;
 
 /// Threads per channel that are searched for a missed mention.
 const MISSED_THREADS_MAX: usize = 20;
@@ -39,7 +40,8 @@ const TOO_MANY: &str =
 const NO_AGENT: &str =
     "No agent can take requests right now. Ask an admin to look at the TermLoop dashboard.";
 const NOT_OPEN: &str = "This definition is no longer open for approval.";
-const BUSY: &str = "The agent is working on this request right now. Try again in a moment.";
+const NOT_NOW: &str = "This definition cannot be approved right now. If the agent stopped, write in this thread to have it try again.";
+const BUSY: &str = "The agent is answering in this thread. Try again after its reply.";
 const ADMIN_ONLY: &str = "Only an admin can decide this, on the TermLoop dashboard.";
 const FILES: &str = "I cannot read files. Please write in this thread what matters in them.";
 pub(super) const EARLIER_UNREAD: &str = "I could not read the earlier messages of this thread. Please write here what matters from them.";
@@ -72,8 +74,9 @@ fn cut(mut text: String) -> String {
     text
 }
 
-fn author(person: &SlackPerson) -> SlackAuthor {
-    SlackAuthor {
+fn author(person: &SlackPerson) -> RequestPerson {
+    RequestPerson {
+        kind: RequestPersonKind::Slack,
         id: person.id.clone(),
         name: person.name.clone(),
     }
@@ -152,7 +155,8 @@ impl<'a, R: Requests> Listener<'a, R> {
     /// Something the whole thread is told once, however often it comes up.
     async fn note(&self, channel: &str, thread: &str, id: &str, line: String) {
         let content = PostContent::Notice(line);
-        let _ = post_once(self.slack, self.session, channel, thread, id, &content).await;
+        let place = (channel, thread);
+        let _ = post_once(self.slack, self.session, place, id, &content, None).await;
     }
 
     async fn message(
@@ -199,16 +203,17 @@ impl<'a, R: Requests> Listener<'a, R> {
         if !handled {
             let text = cut(plain_message(&post.text, self.bot()));
             let mut turned_down = false;
-            let answer = if text.is_empty() {
-                request.is_none().then_some(NO_TEXT)
+            let intake = if text.is_empty() && !mention {
+                None
             } else {
-                match self
-                    .receive(&link, post, &person, text, mention, known.as_ref())
+                self.receive(&link, post, &person, text, mention, known.as_ref())
                     .await?
-                {
+            };
+            let answer = match intake {
+                None => request.is_none().then_some(NO_TEXT),
+                Some(intake) => match intake {
                     RequestIntake::Recorded { request_id } => {
                         request = Some(request_id);
-                        self.slack.posts_due.notify_one();
                         None
                     }
                     RequestIntake::Duplicate | RequestIntake::NoSuchRequest => None,
@@ -220,7 +225,7 @@ impl<'a, R: Requests> Listener<'a, R> {
                             _ => NO_AGENT,
                         })
                     }
-                }
+                },
             };
             if turned_down {
                 self.slack
@@ -252,6 +257,8 @@ impl<'a, R: Requests> Listener<'a, R> {
         Ok(())
     }
 
+    /// `None` when there is nothing to ask for: a mention without a word, and
+    /// none before it in its thread.
     async fn receive(
         &self,
         link: &SlackLink,
@@ -260,7 +267,7 @@ impl<'a, R: Requests> Listener<'a, R> {
         text: String,
         starts: bool,
         known: Option<&OpenRequestThread>,
-    ) -> Result<RequestIntake, Later> {
+    ) -> Result<Option<RequestIntake>, Later> {
         let (channel, thread) = (link.channel_id.as_str(), post.thread_key());
         let begins = starts && known.is_none();
         // The envelope is acknowledged only after this. When that is too late
@@ -270,6 +277,9 @@ impl<'a, R: Requests> Listener<'a, R> {
         } else {
             Some(Vec::new())
         };
+        if begins && text.is_empty() && earlier.as_ref().is_none_or(Vec::is_empty) {
+            return Ok(None);
+        }
         let permalink = if begins {
             let api = self.slack.connection.api();
             let link = api.permalink(&self.session.keys, channel, &post.ts).await;
@@ -299,7 +309,7 @@ impl<'a, R: Requests> Listener<'a, R> {
             let id = format!("earlier-{request_id}");
             self.note(channel, thread, &id, EARLIER_UNREAD.into()).await;
         }
-        Ok(intake)
+        Ok(Some(intake))
     }
 
     /// What people wrote in the thread before `mention`, oldest first; `None`
@@ -421,13 +431,13 @@ impl<'a, R: Requests> Listener<'a, R> {
             .await
             .map_err(|_| Later(None))?;
         let line = match outcome {
-            ApprovalOutcome::Approved => {
-                self.slack.posts_due.notify_one();
-                return Ok(());
-            }
-            ApprovalOutcome::NotOpen | ApprovalOutcome::DefinitionReplaced => NOT_OPEN,
-            ApprovalOutcome::Busy => BUSY,
-            ApprovalOutcome::AgentUnavailable => NO_AGENT,
+            RequestChange::Made => return Ok(()),
+            RequestChange::Refused(refusal) => match refusal {
+                RequestRefusal::NotOpen => NOT_NOW,
+                RequestRefusal::DefinitionReplaced => NOT_OPEN,
+                RequestRefusal::Busy => BUSY,
+                RequestRefusal::AgentUnavailable => NO_AGENT,
+            },
         };
         self.whisper(channel, Some(thread), &person.id, line).await;
         Ok(())

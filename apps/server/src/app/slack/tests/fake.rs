@@ -13,12 +13,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use serde_json::{Value, json};
 use termloop_core::slack::PostContent;
+use termloop_core::{
+    IncomingRequestMessage, OpenRequestThread, RequestChange, RequestIntake, RequestPerson,
+    RequestPostRetry, RequestRefusal,
+};
 use tokio::sync::broadcast;
 
-use super::super::requests::{
-    ApprovalOutcome, IncomingRequestMessage, NotRecorded, OpenRequestThread, RequestIntake,
-    RequestPost, Requests, SlackAuthor,
-};
+use super::super::requests::{NotRecorded, Requests, ThreadPost};
 
 pub(super) const BOT_KEY: &str = "xoxb-invented-bot-key";
 pub(super) const APP_KEY: &str = "xapp-1-A0TERMLOOP-invented-app-key";
@@ -32,6 +33,8 @@ pub(super) enum Instead {
     Limit(u64),
     /// Does it, and then the answer gets lost.
     Lose,
+    /// Does it and never answers.
+    Hang,
 }
 
 #[derive(Default)]
@@ -225,9 +228,17 @@ async fn api(
     };
     assert_eq!(key, format!("Bearer {expected}"));
     assert!(!fields.values().any(|value| value.contains("invented")));
+    let instead = {
+        let mut world = slack.world();
+        world.calls.push((method.clone(), fields.clone()));
+        let waiting = world.instead.get_mut(&method);
+        waiting.and_then(VecDeque::pop_front)
+    };
+    if matches!(instead, Some(Instead::Hang)) {
+        slack.world().answer(&method, &fields, &slack.base);
+        std::future::pending::<()>().await;
+    }
     let mut world = slack.world();
-    world.calls.push((method.clone(), fields.clone()));
-    let instead = world.instead.get_mut(&method).and_then(VecDeque::pop_front);
     match instead {
         Some(Instead::Refuse(error)) => {
             return axum::Json(json!({ "ok": false, "error": error })).into_response();
@@ -240,7 +251,7 @@ async fn api(
             world.answer(&method, &fields, &slack.base);
             return StatusCode::BAD_GATEWAY.into_response();
         }
-        None => {}
+        Some(Instead::Hang) | None => {}
     }
     let answer = world.answer(&method, &fields, &slack.base);
     let scopes = [("x-oauth-scopes", world.scopes.clone())];
@@ -417,13 +428,13 @@ pub(super) struct Kept {
     pub(super) messages: Vec<IncomingRequestMessage>,
     pub(super) open: bool,
     pub(super) definition: Option<String>,
-    pub(super) approved_by: Option<SlackAuthor>,
+    pub(super) approved_by: Option<RequestPerson>,
 }
 
 #[derive(Default)]
 pub(super) struct Desk {
     pub(super) requests: Mutex<Vec<Kept>>,
-    pub(super) posts: Mutex<Vec<(RequestPost, u64)>>,
+    pub(super) posts: Mutex<Vec<(ThreadPost, u64)>>,
     pub(super) delivered: Mutex<Vec<(String, String)>>,
     pub(super) given_up: Mutex<Vec<String>>,
     /// So many of the next messages cannot be stored.
@@ -435,12 +446,13 @@ pub(super) struct Desk {
 impl Desk {
     pub(super) fn post(&self, id: &str, thread: &str, content: PostContent) {
         self.posts.lock().unwrap().push((
-            RequestPost {
+            ThreadPost {
                 id: id.into(),
                 channel_id: "CPAY".into(),
                 thread_key: thread.into(),
+                open_definition_id: content.definition_id().map(str::to_owned),
                 content,
-                created_at_epoch_ms: termloop_platform::current_epoch_ms(),
+                waiting_since_epoch_ms: termloop_platform::current_epoch_ms(),
             },
             0,
         ));
@@ -533,15 +545,18 @@ impl Requests for Desk {
         &self,
         request_id: &str,
         definition_id: &str,
-        person: SlackAuthor,
-    ) -> Result<ApprovalOutcome, NotRecorded> {
+        person: RequestPerson,
+    ) -> Result<RequestChange, NotRecorded> {
         let mut requests = self.requests.lock().unwrap();
         let kept = requests
             .iter_mut()
             .find(|kept| kept.id == request_id)
             .unwrap();
+        if kept.definition.is_none() {
+            return Ok(RequestChange::Refused(RequestRefusal::NotOpen));
+        }
         if kept.definition.as_deref() != Some(definition_id) {
-            return Ok(ApprovalOutcome::DefinitionReplaced);
+            return Ok(RequestChange::Refused(RequestRefusal::DefinitionReplaced));
         }
         kept.open = false;
         let by = person.name.clone();
@@ -549,39 +564,42 @@ impl Requests for Desk {
         let thread = kept.thread.clone();
         drop(requests);
         self.post("approved", &thread, PostContent::Approved { by });
-        Ok(ApprovalOutcome::Approved)
+        Ok(RequestChange::Made)
     }
 
-    async fn due_posts(&self, now: u64) -> Vec<RequestPost> {
+    async fn due_posts(&self, now: u64) -> Vec<ThreadPost> {
         let posts = self.posts.lock().unwrap();
+        let mut threads = std::collections::HashSet::new();
         posts
             .iter()
-            .filter(|(_, at)| *at <= now)
+            .filter(|(post, at)| threads.insert(post.thread_key.clone()) && *at <= now)
             .map(|(post, _)| post.clone())
             .collect()
     }
 
-    async fn delivered(&self, post_id: &str, message_key: &str) {
+    async fn delivered(&self, post_id: &str, message_key: &str) -> Result<(), NotRecorded> {
         self.posts
             .lock()
             .unwrap()
             .retain(|(post, _)| post.id != post_id);
         let mut delivered = self.delivered.lock().unwrap();
         delivered.push((post_id.into(), message_key.into()));
+        Ok(())
     }
 
-    async fn failed(&self, post_id: &str, retry_at: Option<u64>) {
+    async fn failed(&self, post_id: &str, retry: RequestPostRetry) -> Result<(), NotRecorded> {
         let mut posts = self.posts.lock().unwrap();
-        match retry_at {
-            Some(retry_at) => {
+        match retry {
+            RequestPostRetry::At(retry_at) => {
                 if let Some((_, at)) = posts.iter_mut().find(|(post, _)| post.id == post_id) {
                     *at = retry_at;
                 }
             }
-            None => {
+            RequestPostRetry::Never => {
                 posts.retain(|(post, _)| post.id != post_id);
                 self.given_up.lock().unwrap().push(post_id.into());
             }
         }
+        Ok(())
     }
 }

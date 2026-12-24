@@ -5,11 +5,12 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use termloop_core::RequestPostRetry;
 use termloop_core::slack::{PostContent, SlackFailure, SlackPost, SlackSession, settled};
 use tokio::time::{sleep, timeout};
 
 use super::Slack;
-use super::requests::{RequestPost, Requests};
+use super::requests::{Requests, ThreadPost};
 
 /// How long a post waits for a channel the bot cannot use to open again.
 const CHANNEL_PATIENCE_MS: u64 = 24 * 60 * 60 * 1_000;
@@ -23,76 +24,79 @@ pub(super) async fn run<R: Requests>(slack: &Slack<R>, session: &SlackSession) {
     }
 }
 
-/// Answers how long Slack wants no more posts, if it said so.
+/// Says what is due, one post after the other; a thread's next one is due
+/// once the one before is reported. Answers how long Slack wants no more
+/// posts, if it said so.
 async fn post_all<R: Requests>(slack: &Slack<R>, session: &SlackSession) -> Option<Duration> {
-    let now = termloop_platform::current_epoch_ms();
-    // Posts of one thread stay in order: after one that waits, the rest do.
-    let mut held = HashSet::new();
-    for post in slack.requests.due_posts(now).await {
-        let thread = (post.channel_id.clone(), post.thread_key.clone());
-        if held.contains(&thread) {
-            continue;
-        }
+    // One look at each: what cannot even be reported is not tried in a loop.
+    let mut seen = HashSet::new();
+    loop {
+        let now = termloop_platform::current_epoch_ms();
+        let due = slack.requests.due_posts(now).await;
+        let post = due.into_iter().find(|post| !seen.contains(&post.id))?;
+        seen.insert(post.id.clone());
         if slack.link(session, &post.channel_id).await.is_none() {
             // An admin took the channel away: nothing more is said there.
-            slack.requests.failed(&post.id, None).await;
+            let _ = slack
+                .requests
+                .failed(&post.id, RequestPostRetry::Never)
+                .await;
             continue;
         }
         let sent = post_once(
             slack,
             session,
-            &post.channel_id,
-            &post.thread_key,
+            (&post.channel_id, &post.thread_key),
             &post.id,
             &post.content,
+            post.open_definition_id.as_deref(),
         )
         .await;
         match sent {
             Ok(message_key) => {
                 slack.set_in_channel(session, &post.channel_id, true);
-                slack.requests.delivered(&post.id, &message_key).await;
+                let _ = slack.requests.delivered(&post.id, &message_key).await;
             }
             Err(failure) => {
-                held.insert(thread);
                 if failure == SlackFailure::ChannelClosed {
                     slack.set_in_channel(session, &post.channel_id, false);
                 }
-                let retry_at = retry_at(slack, &post, &failure);
-                slack.requests.failed(&post.id, retry_at).await;
+                let retry = retry(slack, &post, &failure);
+                let _ = slack.requests.failed(&post.id, retry).await;
                 if let SlackFailure::RateLimited { retry_after } = failure {
                     return Some(retry_after);
                 }
             }
         }
     }
-    None
 }
 
-fn retry_at<R>(slack: &Slack<R>, post: &RequestPost, failure: &SlackFailure) -> Option<u64> {
+fn retry<R>(slack: &Slack<R>, post: &ThreadPost, failure: &SlackFailure) -> RequestPostRetry {
     let now = termloop_platform::current_epoch_ms();
     let wait = match failure {
         SlackFailure::RateLimited { retry_after } => *retry_after,
         SlackFailure::Unreachable | SlackFailure::Unclear => slack.pace.unclear,
         SlackFailure::Rejected | SlackFailure::ScopeMissing(_) => slack.pace.refused,
         SlackFailure::ChannelClosed | SlackFailure::NotFound | SlackFailure::Refused => {
-            if now.saturating_sub(post.created_at_epoch_ms) > CHANNEL_PATIENCE_MS {
-                return None;
+            if now.saturating_sub(post.waiting_since_epoch_ms) > CHANNEL_PATIENCE_MS {
+                return RequestPostRetry::Never;
             }
             slack.pace.refused
         }
     };
-    Some(now + wait.as_millis() as u64)
+    RequestPostRetry::At(now + wait.as_millis() as u64)
 }
 
-/// Says `content` in the thread unless it is there already, and takes the
-/// buttons from every other definition. Answers the `ts` of its last message.
+/// Says `content` in the thread `(channel, ts)` unless it is there already,
+/// and takes the buttons from every definition but the open one. Answers the
+/// `ts` of its last message.
 pub(super) async fn post_once<R: Requests>(
     slack: &Slack<R>,
     session: &SlackSession,
-    channel: &str,
-    thread: &str,
+    (channel, thread): (&str, &str),
     post_id: &str,
     content: &PostContent,
+    open_definition: Option<&str>,
 ) -> Result<String, SlackFailure> {
     let (api, keys) = (slack.connection.api(), &session.keys);
     let (posts, whole) = api.thread(keys, channel, thread, None).await?;
@@ -107,9 +111,7 @@ pub(super) async fn post_once<R: Requests>(
         .collect();
     if !matches!(content, PostContent::Notice(_)) {
         for (post, mark) in &own {
-            if mark.definition_id.is_none()
-                || mark.definition_id.as_deref() == content.definition_id()
-            {
+            if mark.definition_id.is_none() || mark.definition_id.as_deref() == open_definition {
                 continue;
             }
             if let Some(body) = settled(&post.blocks, mark, &content.closing_line())

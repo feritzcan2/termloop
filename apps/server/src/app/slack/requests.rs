@@ -1,87 +1,39 @@
-//! What Slack needs from the requests, whoever keeps them.
+//! What Slack needs from the requests, and how Core gives it.
 
 use std::future::Future;
 
-use termloop_core::slack::PostContent;
+use termloop_core::slack::{DefinitionContent, PostContent};
+use termloop_core::{
+    CoreError, DueRequestPost, IncomingRequestMessage, OpenRequestThread, RequestAuthor,
+    RequestChange, RequestDecision, RequestFailure, RequestIntake, RequestPerson,
+    RequestPostContent, RequestPostRetry,
+};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SlackAuthor {
-    pub(super) id: String,
-    pub(super) name: String,
-}
+use super::super::{AppState, request};
 
-/// What somebody wrote in a linked channel. `message_key` and `thread_key`
-/// are Slack's `ts`.
+/// The next thing to say in a thread.
 #[derive(Clone)]
-#[allow(dead_code)] // Until the requests are joined.
-pub(super) struct IncomingRequestMessage {
-    pub(super) project_id: String,
-    pub(super) channel_id: String,
-    pub(super) channel_name: String,
-    pub(super) thread_key: String,
-    pub(super) message_key: String,
-    pub(super) permalink: Option<String>,
-    pub(super) person: SlackAuthor,
-    pub(super) text: String,
-    /// It mentions the bot, so it may start a request.
-    pub(super) starts: bool,
-    /// What people wrote in the thread before a request started in it, oldest
-    /// first.
-    pub(super) earlier: Vec<EarlierRequestMessage>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Until the requests are joined.
-pub(super) struct EarlierRequestMessage {
-    pub(super) message_key: String,
-    pub(super) person: SlackAuthor,
-    pub(super) text: String,
-    pub(super) sent_at_epoch_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)] // Until the requests are joined.
-pub(super) enum RequestIntake {
-    Recorded { request_id: String },
-    Duplicate,
-    Closed,
-    TooManyOpen,
-    NoSuchRequest,
-    AgentUnavailable,
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct OpenRequestThread {
-    pub(super) request_id: String,
-    pub(super) project_id: String,
-    pub(super) channel_id: String,
-    pub(super) thread_key: String,
-    pub(super) newest_message_key: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Until the requests are joined.
-pub(super) enum ApprovalOutcome {
-    Approved,
-    NotOpen,
-    DefinitionReplaced,
-    Busy,
-    AgentUnavailable,
-}
-
-#[derive(Clone)]
-pub(super) struct RequestPost {
+pub(super) struct ThreadPost {
     pub(super) id: String,
     pub(super) channel_id: String,
     pub(super) thread_key: String,
     pub(super) content: PostContent,
-    pub(super) created_at_epoch_ms: u64,
+    /// The definition nobody replaced or decided on yet; the buttons of any
+    /// other are taken away.
+    pub(super) open_definition_id: Option<String>,
+    pub(super) waiting_since_epoch_ms: u64,
 }
 
 /// It could not be made durable, so Slack must not be told that it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // Until the requests are joined.
 pub(super) struct NotRecorded;
+
+impl From<CoreError> for NotRecorded {
+    fn from(error: CoreError) -> Self {
+        tracing::warn!(%error, "a request could not be changed from Slack");
+        Self
+    }
+}
 
 pub(super) trait Requests: Send + Sync + 'static {
     /// Idempotent by channel and `message_key`; durable once it answers.
@@ -97,44 +49,155 @@ pub(super) trait Requests: Send + Sync + 'static {
         &self,
         request_id: &str,
         definition_id: &str,
-        person: SlackAuthor,
-    ) -> impl Future<Output = Result<ApprovalOutcome, NotRecorded>> + Send;
+        person: RequestPerson,
+    ) -> impl Future<Output = Result<RequestChange, NotRecorded>> + Send;
 
-    /// In order within each thread.
-    fn due_posts(&self, now: u64) -> impl Future<Output = Vec<RequestPost>> + Send;
+    /// At most one of each thread, the same until it is reported.
+    fn due_posts(&self, now: u64) -> impl Future<Output = Vec<ThreadPost>> + Send;
 
-    fn delivered(&self, post_id: &str, message_key: &str) -> impl Future<Output = ()> + Send;
+    fn delivered(
+        &self,
+        post_id: &str,
+        message_key: &str,
+    ) -> impl Future<Output = Result<(), NotRecorded>> + Send;
 
-    /// `retry_at` is `None` when it will never arrive.
-    fn failed(&self, post_id: &str, retry_at: Option<u64>) -> impl Future<Output = ()> + Send;
+    fn failed(
+        &self,
+        post_id: &str,
+        retry: RequestPostRetry,
+    ) -> impl Future<Output = Result<(), NotRecorded>> + Send;
 }
 
-/// A server that keeps no requests: nothing starts and nothing is posted.
-pub(super) struct NoRequests;
+pub(super) struct CoreRequests(pub(super) AppState);
 
-impl Requests for NoRequests {
-    async fn receive(&self, _: IncomingRequestMessage) -> Result<RequestIntake, NotRecorded> {
-        Ok(RequestIntake::AgentUnavailable)
+impl Requests for CoreRequests {
+    async fn receive(&self, message: IncomingRequestMessage) -> Result<RequestIntake, NotRecorded> {
+        let now = termloop_platform::current_epoch_ms();
+        let intake = self
+            .0
+            .core
+            .lock()
+            .await
+            .receive_request_message(message, now)?;
+        if matches!(intake, RequestIntake::Recorded { .. }) {
+            request::announce(&self.0).await;
+        }
+        Ok(intake)
     }
 
     async fn open_threads(&self) -> Vec<OpenRequestThread> {
-        Vec::new()
+        self.0.core.lock().await.open_request_threads()
     }
 
     async fn approve(
         &self,
-        _: &str,
-        _: &str,
-        _: SlackAuthor,
-    ) -> Result<ApprovalOutcome, NotRecorded> {
-        Ok(ApprovalOutcome::NotOpen)
+        request_id: &str,
+        definition_id: &str,
+        person: RequestPerson,
+    ) -> Result<RequestChange, NotRecorded> {
+        let now = termloop_platform::current_epoch_ms();
+        let change = self.0.core.lock().await.decide_request(
+            request_id,
+            definition_id,
+            RequestDecision::Approve,
+            person,
+            now,
+        )?;
+        if change == RequestChange::Made {
+            request::announce(&self.0).await;
+        }
+        Ok(change)
     }
 
-    async fn due_posts(&self, _: u64) -> Vec<RequestPost> {
-        Vec::new()
+    async fn due_posts(&self, now: u64) -> Vec<ThreadPost> {
+        let due = self.0.core.lock().await.due_request_posts(now);
+        due.into_iter().map(thread_post).collect()
     }
 
-    async fn delivered(&self, _: &str, _: &str) {}
+    async fn delivered(&self, post_id: &str, message_key: &str) -> Result<(), NotRecorded> {
+        self.0
+            .core
+            .lock()
+            .await
+            .request_post_delivered(post_id, message_key)?;
+        request::invalidate(&self.0).await;
+        Ok(())
+    }
 
-    async fn failed(&self, _: &str, _: Option<u64>) {}
+    async fn failed(&self, post_id: &str, retry: RequestPostRetry) -> Result<(), NotRecorded> {
+        self.0
+            .core
+            .lock()
+            .await
+            .request_post_failed(post_id, retry)?;
+        if retry == RequestPostRetry::Never {
+            request::invalidate(&self.0).await;
+        }
+        Ok(())
+    }
+}
+
+fn thread_post(post: DueRequestPost) -> ThreadPost {
+    ThreadPost {
+        content: match post.content {
+            RequestPostContent::Reply {
+                author: RequestAuthor::Person { person },
+                text,
+                ..
+            } => PostContent::ChangeAsked {
+                by: person.name,
+                text,
+            },
+            RequestPostContent::Reply {
+                author: RequestAuthor::Agent { .. },
+                text,
+                questions,
+                started_over,
+                definition_stands,
+            } => PostContent::Reply {
+                text,
+                questions,
+                started_over,
+                definition_stands,
+            },
+            RequestPostContent::Definition { definition } => {
+                PostContent::Definition(DefinitionContent {
+                    request_id: post.request_id,
+                    definition_id: definition.id,
+                    title: definition.title,
+                    goal: definition.goal,
+                    acceptance_criteria: definition.acceptance_criteria,
+                    out_of_scope: definition.out_of_scope,
+                    notes: definition.notes,
+                })
+            }
+            RequestPostContent::Approved { by, .. } => PostContent::Approved { by: by.name },
+            RequestPostContent::Cancelled { by } => PostContent::Cancelled { by: by.name },
+            // The detail is for an admin, on the dashboard.
+            RequestPostContent::Failed { failure, .. } => PostContent::Failed {
+                why: why(failure).into(),
+            },
+        },
+        id: post.post_id,
+        channel_id: post.channel_id,
+        thread_key: post.thread_key,
+        open_definition_id: post.open_definition_id,
+        waiting_since_epoch_ms: post.waiting_since_epoch_ms,
+    }
+}
+
+fn why(failure: RequestFailure) -> &'static str {
+    match failure {
+        RequestFailure::AgentUnavailable => {
+            "No agent can take requests right now. An admin can see why on the TermLoop dashboard."
+        }
+        RequestFailure::AgentCouldNotStart | RequestFailure::SignInMissing => {
+            "The agent could not start. An admin can see why on the TermLoop dashboard."
+        }
+        RequestFailure::AgentStopped | RequestFailure::ServerRestarted => {
+            "The agent stopped before it had an answer."
+        }
+        RequestFailure::NoAnswer => "The agent ended without an answer it can post here.",
+        RequestFailure::TimedOut => "The agent took too long.",
+    }
 }

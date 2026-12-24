@@ -17,6 +17,10 @@ pub struct DueRequestPost {
     pub channel_id: String,
     pub thread_key: String,
     pub content: RequestPostContent,
+    /// The definition nobody replaced or decided on yet, if there is one.
+    pub open_definition_id: Option<String>,
+    /// The request's last change: it has waited at least that long.
+    pub waiting_since_epoch_ms: u64,
 }
 
 /// Untrusted text throughout: of people, or of an agent that read what
@@ -84,6 +88,10 @@ impl CoreRuntime {
                     channel_id: request.thread.channel_id.clone(),
                     thread_key: request.thread.thread_key.clone(),
                     content: content(request, &post.kind)?,
+                    open_definition_id: request
+                        .open_definition()
+                        .map(|definition| definition.id.clone()),
+                    waiting_since_epoch_ms: request.updated_at_epoch_ms,
                 })
             })
             .collect()
