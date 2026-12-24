@@ -20,6 +20,7 @@ pub(crate) mod request;
 pub(crate) mod server_activity;
 mod session_retirement;
 pub(crate) mod steward_change;
+pub(crate) mod work_folders;
 pub(crate) mod workflow_pull_request;
 
 use crate::{CoreError, CoreRuntime};

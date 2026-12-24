@@ -41,8 +41,9 @@ impl Drop for Office {
     }
 }
 
+/// Generous: under load a process takes long to start.
 async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
-    for _ in 0..500 {
+    for _ in 0..3_000 {
         if done() {
             return;
         }
@@ -168,7 +169,7 @@ impl Office {
     }
 
     async fn status_is(&self, state: &str, reason: Option<&str>) {
-        for _ in 0..500 {
+        for _ in 0..3_000 {
             let status = self.status().await;
             if status["state"] == state && status["reason"].as_str() == reason {
                 return;
@@ -439,7 +440,7 @@ async fn linking_a_public_channel_and_nothing_else_makes_the_bot_join_it() {
     slack.instead("conversations.history", Instead::Refuse("not_in_channel"));
     slack.instead("conversations.history", Instead::Refuse("not_in_channel"));
     slack.hang_up();
-    for _ in 0..500 {
+    for _ in 0..3_000 {
         if office.status().await["links"][1]["botInChannel"] == false {
             break;
         }

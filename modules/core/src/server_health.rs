@@ -4,6 +4,7 @@
 //!
 //! Every call blocks and none may be made under the core lock.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -14,9 +15,12 @@ use termloop_observability::{
 };
 
 use crate::runtime::server_activity::{RunLabel, ServerActivity};
+use crate::runtime::work_folders::ProjectWorkFolders;
 use left_behind::{LeftBehind, LeftBehindItem, LeftBehindKind};
+use work_folders::ProjectFolder;
 
 mod left_behind;
+mod work_folders;
 
 const DIRECTORY: &str = "server-health.v1";
 const SAMPLES_FILE: &str = "samples.jsonl";
@@ -51,6 +55,8 @@ struct Known {
     sampled_minute: Option<u64>,
     /// Waits for the next sample.
     state_directory_bytes: Option<u64>,
+    /// As the last walk found them.
+    folder_bytes: HashMap<ProjectFolder, u64>,
     processes_listed: bool,
     containers: ContainerLook,
     looked_at_epoch_ms: Option<u64>,
@@ -101,6 +107,7 @@ impl ServerHealth {
             saved,
             sampled_minute: None,
             state_directory_bytes: None,
+            folder_bytes: HashMap::new(),
             processes_listed: false,
             containers: ContainerLook::NotAsked,
             looked_at_epoch_ms: None,
@@ -215,24 +222,39 @@ impl ServerHealth {
             known.left_behind.unmeasured_checkouts(now)
         };
         for name in unmeasured {
-            let bytes = walk(&self.state_directory.join(&name));
+            let bytes = walk(&self.state_directory.join(&name), &[]).map(|(bytes, _)| bytes);
             if let Some(known) = self.known().as_mut() {
                 known.left_behind.checkout_measured(name, bytes);
             }
         }
     }
 
-    /// Measures the state directory, for the next sample. It may take more
-    /// than a minute on a slow disk and holds nobody up either.
-    pub fn measure_state_directory(&self, now: u64) {
-        let bytes = walk(&self.state_directory);
-        self.known()
-            .get_or_insert_with(|| self.open(now))
-            .state_directory_bytes = bytes;
+    /// Measures the state directory, for the next sample, and each Project's
+    /// folders in it. It may take more than a minute on a slow disk and holds
+    /// nobody up either.
+    pub fn measure_state_directory(&self, activity: &ServerActivity, now: u64) {
+        let (folders, paths): (Vec<_>, Vec<_>) =
+            work_folders::project_folders(&self.state_directory, activity)
+                .into_iter()
+                .unzip();
+        let (bytes, parts) = walk(&self.state_directory, &paths).unzip();
+        let mut known = self.known();
+        let known = known.get_or_insert_with(|| self.open(now));
+        known.state_directory_bytes = bytes;
+        known.folder_bytes = folders
+            .into_iter()
+            .zip(parts.unwrap_or_default())
+            .filter_map(|(folder, bytes)| Some((folder, bytes?)))
+            .collect();
     }
 
     /// `serverHealth.get`. What nobody looked at yet is absent.
-    pub fn report(&self, span: ServerHealthSpan, now: u64) -> Value {
+    pub fn report(
+        &self,
+        span: ServerHealthSpan,
+        folders: &[ProjectWorkFolders],
+        now: u64,
+    ) -> Value {
         let span_ms = match span {
             ServerHealthSpan::Day => KEPT_MS / 7,
             ServerHealthSpan::Week => KEPT_MS,
@@ -245,6 +267,11 @@ impl ServerHealth {
             "restartsAtEpochMs": [],
             "measures": [],
             "leftBehind": { "items": [], "notChecked": [] },
+            "workFolders": work_folders::rows(
+                &self.state_directory,
+                folders,
+                known.as_ref().map(|known| &known.folder_bytes),
+            ),
         });
         let Some(known) = known.as_ref() else {
             return report;
@@ -301,9 +328,25 @@ impl ServerHealth {
     }
 }
 
-fn walk(directory: &Path) -> Option<u64> {
+/// Real folders only, and none that is hidden: those are work in progress.
+fn folders_in(directory: &Path) -> Vec<String> {
+    let mut folders = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| !name.starts_with('.'))
+        .collect::<Vec<_>>();
+    folders.sort_unstable();
+    folders
+}
+
+/// The size of `directory`, and of each of `parts` that is there.
+fn walk(directory: &Path, parts: &[PathBuf]) -> Option<(u64, Vec<Option<u64>>)> {
     termloop_platform::directory_disk_usage(
         directory,
+        parts,
         WALK_ENTRIES_MAX,
         Instant::now() + WALK_TIME_MAX,
     )
@@ -353,22 +396,21 @@ fn item(item: &LeftBehindItem) -> Value {
     if let Some(bytes) = item.bytes {
         row["bytes"] = json!(bytes);
     }
-    let RunLabel {
-        project_id,
-        kind,
-        id,
-        title,
-    } = &item.label;
-    if let Some(title) = title {
+    if let Some(project_id) = &item.label.project_id {
+        row["projectId"] = json!(project_id);
+    }
+    name_run(&mut row, &item.label);
+    row
+}
+
+/// The title of a run's change or work, and where the list of runs has it.
+fn name_run(row: &mut Value, label: &RunLabel) {
+    if let Some(title) = &label.title {
         row["title"] = json!(title);
     }
-    if let Some(project_id) = project_id {
-        row["projectId"] = json!(project_id);
-        if let (Some(kind), Some(id)) = (kind, id) {
-            row["run"] = json!({ "kind": kind, "id": id });
-        }
+    if let (Some(_), Some(kind), Some(id)) = (&label.project_id, label.kind, &label.id) {
+        row["run"] = json!({ "kind": kind, "id": id });
     }
-    row
 }
 
 #[cfg(test)]

@@ -2,9 +2,9 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TermLoopControlError, type ServerHealthGetResult, type ServerHealthMeasureDto } from "@termloop/contract/current";
+import { TermLoopControlError, type ServerHealthGetResult, type ServerHealthMeasureDto, type ServerHealthWorkFoldersDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
-import { axis, formatBytes, healthRows, leftBehindView, trendWords } from "../src/renderer/model/health-model.js";
+import { axis, formatBytes, healthRows, leftBehindView, trendWords, workFolderRows } from "../src/renderer/model/health-model.js";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import type { TeamsSnapshot } from "../src/renderer/state/teams-snapshot.js";
 import { daemonHealth } from "../src/renderer/transport/daemon/health.js";
@@ -90,6 +90,38 @@ describe("what was left behind", () => {
   });
 });
 
+describe("work folders", () => {
+  const folder = { projectId: "proj-payments", placeCount: 2, busy: [], waitingCount: 0, everUsed: true };
+  const row = (change: Partial<ServerHealthWorkFoldersDto>) => workFolderRows(health({ workFolders: [{ ...folder, ...change }] }), SNAPSHOT)![0]!;
+
+  it("counts the places and the runs that wait for one", () => {
+    const busy = { sinceEpochMs: NOW };
+    expect(row({}).places).toBe("2 places free");
+    expect(row({ busy: [busy], waitingCount: 1 }).places).toBe("1 of 2 places in use, 1 free, 1 run waiting");
+    expect(row({ busy: [busy, busy], waitingCount: 4 }).places).toBe("2 of 2 places in use, 4 runs waiting");
+    expect(row({ everUsed: false, placesBytes: 5 })).toMatchObject({ places: "Not used yet", sizes: [] });
+  });
+
+  it("names what a place is used for and links only a run that is listed", () => {
+    const since = NOW - 12 * 60_000;
+    const { busy, sizes } = row({ repositoryBytes: 5e6, busy: [
+      { sinceEpochMs: since, step: "PR review", title: "<b>x</b>\u202e", run: { kind: "check", id: "run-01" } },
+      { sinceEpochMs: NOW, title: "Add a page" },
+      { sinceEpochMs: NOW, cacheWarmUp: true },
+      { sinceEpochMs: NOW, run: { kind: "later" as never, id: "x" } },
+    ] });
+    expect(busy[0]).toMatchObject({ what: "PR review · <b>x</b>", href: "#/runs/proj-payments/check/run-01", elapsed: "for 12m" });
+    expect(busy.slice(1)).toMatchObject([{ what: "Add a page", href: null, elapsed: "just now" }, { what: "Filling the dependency cache", href: null }, { what: "A run", href: null }]);
+    // A size nobody measured is left out.
+    expect(sizes).toEqual(["Repository 5 MB"]);
+  });
+
+  it("is not claimed for a server that does not say, or a Project this client does not know", () => {
+    expect(workFolderRows(health(), SNAPSHOT)).toBeNull();
+    expect(workFolderRows(health({ workFolders: [{ ...folder, projectId: "gone" }] }), SNAPSHOT)).toEqual([]);
+  });
+});
+
 describe("reading it from the server", () => {
   const port = (code: string) => daemonHealth(() => ({ connection: { call: async () => { throw new TermLoopControlError("x", code as never, undefined); } } as unknown as ControlConnection }));
 
@@ -127,6 +159,8 @@ describe("the page", () => {
     await open(fixture("leaking"));
     expect([...main().querySelectorAll(".measure-row h4")].map((name) => name.textContent)).toEqual(["Server memory", "Agent memory", "Agent processes", "Open files", "Server data on disk", "Free disk space", "Free memory"]);
     expect(main().querySelectorAll(".left-row")).toHaveLength(4);
+    expect([...main().querySelectorAll("h3")].map((name) => name.textContent)).toEqual(["Left behind", "Work folders", "Use over time"]);
+    expect([...main().querySelectorAll(".folder-row h4")].map((name) => name.textContent)).toEqual(SNAPSHOT.projects.map(({ project }) => project.name));
     expect(main().querySelector(".measure-words.leaking")!.textContent).toBe("Rising: up 112 MB in the last 12 hours");
     expect([...main().querySelectorAll("button:not(.menu-toggle)")].map((button) => button.textContent)).toEqual(["24 hours", "7 days"]);
     expect(container.querySelector('.nav-item[aria-current="page"]')!.textContent).toBe("Health");
@@ -154,6 +188,12 @@ describe("the page", () => {
     expect(main().querySelector(".health-readout")!.textContent).toContain("2026-12-22");
     act(() => plot.blur());
     expect(main().querySelector(".health-readout")).toBeNull();
+  });
+
+  it("leaves the work folders out when the server does not say", async () => {
+    const { workFolders: _, ...older } = fixtureHealth("steady", "day", NOW);
+    await open({ ...fixture("steady"), health: { get: async () => ({ ok: true, value: older }) } });
+    expect([...main().querySelectorAll("h3")].map((name) => name.textContent)).toEqual(["Left behind", "Use over time"]);
   });
 
   it("says so when the server is older, and keeps what it knew when it stops answering", async () => {

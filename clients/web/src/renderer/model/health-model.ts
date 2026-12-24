@@ -1,4 +1,4 @@
-import type { ServerHealthGetResult, ServerHealthLeftBehindItemDto, ServerHealthMeasureDto, ServerHealthPointDto } from "@termloop/contract/current";
+import type { ServerHealthBusyPlaceDto, ServerHealthGetResult, ServerHealthLeftBehindItemDto, ServerHealthMeasureDto, ServerHealthPointDto, ServerHealthRunDto } from "@termloop/contract/current";
 import type { HealthSpan } from "../state/health.js";
 import { routeHref } from "../state/route.js";
 import { RUN_KINDS } from "../state/runs.js";
@@ -166,16 +166,20 @@ export type LeftBehindRow = Readonly<{
 
 const KINDS: Readonly<Record<string, string>> = { checkout: "Checkout", container: "Container", network: "Network" };
 
+/** The page of a run, unless it is of a kind this client does not know. */
+function runHref(projectId: string | undefined, run: ServerHealthRunDto | undefined): string | null {
+  return run && projectId && RUN_KINDS.includes(run.kind) ? routeHref({ view: "run", run: { projectId, kind: run.kind, id: run.id } }) : null;
+}
+
 function leftBehindRow(item: ServerHealthLeftBehindItemDto, snapshot: TeamsSnapshot, index: number): LeftBehindRow {
   const count = item.count ?? 1;
   const project = snapshot.projects.find((value) => value.project.id === item.projectId)?.project.name;
-  const run = item.run && RUN_KINDS.includes(item.run.kind) && item.projectId ? { projectId: item.projectId, kind: item.run.kind, id: item.run.id } : null;
   return {
     key: `${item.kind}:${item.name}:${index}`,
     what: item.kind === "processes" ? count === 1 ? "1 process" : `${count} processes` : KINDS[item.kind] ?? "Something else",
     name: cleanLine(item.name, 300),
     from: [cleanLine(item.title, 200), cleanLine(project, 100)].filter(Boolean).join(" · "),
-    href: run ? routeHref({ view: "run", run }) : null,
+    href: runHref(item.projectId, item.run),
     since: item.sinceEpochMs,
     size: item.bytes === undefined ? "" : item.kind === "processes" ? `${formatBytes(item.bytes)} memory` : formatBytes(item.bytes),
   };
@@ -192,4 +196,52 @@ export function leftBehindView(health: ServerHealthGetResult, snapshot: TeamsSna
   ];
   const nothing = rows.length ? [] : at === undefined ? ["Not checked yet."] : [`${missing.length ? "Nothing else found" : "Nothing found"}, checked ${formatAgo(at, health.nowEpochMs)}.`];
   return { rows, notes: [...missing, ...nothing] };
+}
+
+export type BusyPlaceRow = Readonly<{ what: string; href: string | null; since: number; elapsed: string }>;
+
+export type WorkFolderRow = Readonly<{
+  projectId: string;
+  project: string;
+  /** How many places are in use and free, and how many runs wait. */
+  places: string;
+  busy: readonly BusyPlaceRow[];
+  /** Of what is known. */
+  sizes: readonly string[];
+}>;
+
+function busyPlace(place: ServerHealthBusyPlaceDto, projectId: string, now: number): BusyPlaceRow {
+  const elapsed = formatElapsed(place.sinceEpochMs, now);
+  return {
+    what: place.cacheWarmUp ? "Filling the dependency cache" : [cleanLine(place.step, 200), cleanLine(place.title, 200)].filter(Boolean).join(" · ") || "A run",
+    href: runHref(projectId, place.run),
+    since: place.sinceEpochMs,
+    elapsed: elapsed === "just now" ? elapsed : `for ${elapsed}`,
+  };
+}
+
+/** A row for each Project, in the order of the Projects. Null when the server
+    is older and does not say. */
+export function workFolderRows(health: ServerHealthGetResult, snapshot: TeamsSnapshot): readonly WorkFolderRow[] | null {
+  const { workFolders: folders, nowEpochMs: now } = health;
+  if (!folders) return null;
+  return snapshot.projects.flatMap(({ project }) => {
+    const folder = folders.find((value) => value.projectId === project.id);
+    if (!folder) return [];
+    const { placeCount: count, busy, waitingCount: waiting } = folder;
+    const free = Math.max(0, count - busy.length);
+    return [{
+      projectId: project.id,
+      project: cleanLine(project.name, 100),
+      places: [
+        ...!folder.everUsed ? ["Not used yet"] : !busy.length ? [`${count} places free`] : [`${busy.length} of ${count} places in use`, ...free ? [`${free} free`] : []],
+        ...waiting ? [waiting === 1 ? "1 run waiting" : `${waiting} runs waiting`] : [],
+      ].join(", "),
+      busy: busy.map((place) => busyPlace(place, project.id, now)),
+      sizes: [
+        ...folder.everUsed && folder.placesBytes !== undefined ? [`Places ${formatBytes(folder.placesBytes)}`] : [],
+        ...folder.repositoryBytes !== undefined ? [`Repository ${formatBytes(folder.repositoryBytes)}`] : [],
+      ],
+    }];
+  });
 }

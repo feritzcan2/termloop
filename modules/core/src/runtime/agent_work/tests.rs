@@ -379,6 +379,19 @@ fn two_run_at_once_and_the_others_follow_in_order() {
     let states = |working: &Working| ids.clone().map(|id| working.row(&id)["state"].clone());
     assert_eq!(states(&working), ["working", "working", "queued", "queued"]);
     assert_eq!(working.row(&ids[2])["waitReason"], PROJECT_LIMIT);
+    let folders = working.run.runtime.work_folders().remove(0);
+    assert_eq!(folders.waiting, 2);
+    let places = folders.busy.iter().map(|place| {
+        assert_eq!(place.step, None);
+        (place.run.id.as_deref(), place.run.title.as_deref())
+    });
+    assert_eq!(
+        places.collect::<Vec<_>>(),
+        [
+            (Some(ids[0].as_str()), Some("Add page one")),
+            (Some(ids[1].as_str()), Some("Add page two")),
+        ]
+    );
     let now = termloop_platform::current_epoch_ms();
     assert!(working.run.runtime.next_agent_work_due_epoch_ms().unwrap() > now);
     assert!(working.start().is_empty());
@@ -388,6 +401,9 @@ fn two_run_at_once_and_the_others_follow_in_order() {
     // Its container is not removed yet, and still counts.
     assert!(working.start().is_empty());
     assert_eq!(working.row(&ids[2])["waitReason"], "evaluationCapacity");
+    // Nor is its place.
+    let folders = working.run.runtime.work_folders().remove(0);
+    assert_eq!((folders.busy.len(), folders.waiting), (2, 2));
     working.sweep();
     assert_eq!(working.start().len(), 1);
     assert_eq!(states(&working), ["failed", "working", "working", "queued"]);

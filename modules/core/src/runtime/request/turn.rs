@@ -36,6 +36,11 @@ pub(super) const LEAVING_BOUND_MS: u64 = 30_000;
 /// How soon to look again whether a stopped agent's Session is gone.
 const GONE_RECHECK_MS: u64 = 1_000;
 
+/// The places of a Project's worktrees that requests read in. They come after
+/// the evaluators' ones.
+pub(crate) const REQUEST_WORKSPACES: std::ops::Range<usize> =
+    EVALUATION_WORKSPACES_PER_PROJECT..EVALUATION_WORKSPACES_PER_PROJECT + REQUEST_RUNNING_MAX;
+
 #[derive(Default)]
 pub(crate) struct RequestRuntime {
     /// By turn. One stays until its Session is gone, so that nobody else
@@ -85,13 +90,17 @@ pub(super) struct RunningAgent {
 
 impl RequestRuntime {
     pub(crate) fn has_session(&self, session_id: &str) -> bool {
-        self.runs.values().any(|run| {
-            run.phase != Phase::Over
-                && run
-                    .agent
-                    .as_ref()
-                    .is_some_and(|agent| agent.session_id == session_id)
-        })
+        self.sessions().any(|(_, known)| known == session_id)
+    }
+
+    /// Those of turns that are not over.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.runs
+            .iter()
+            .filter(|(_, run)| run.phase != Phase::Over)
+            .filter_map(|(turn_id, run)| {
+                Some((turn_id.as_str(), run.agent.as_ref()?.session_id.as_str()))
+            })
     }
 
     fn agents(&mut self) -> impl Iterator<Item = &mut RunningAgent> {
@@ -303,9 +312,7 @@ impl CoreRuntime {
         };
         match request.workspace {
             Some(slot) => Some(slot).filter(is_free),
-            None => (EVALUATION_WORKSPACES_PER_PROJECT
-                ..EVALUATION_WORKSPACES_PER_PROJECT + REQUEST_RUNNING_MAX)
-                .find(is_free),
+            None => REQUEST_WORKSPACES.clone().find(is_free),
         }
     }
 

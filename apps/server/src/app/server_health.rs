@@ -27,9 +27,11 @@ pub(super) fn watch(state: &AppState) {
         CHECKOUTS_AND_CONTAINERS_EVERY,
         ServerHealth::look_at_checkouts_and_containers,
     );
-    look_every(state, STATE_DIRECTORY_EVERY, |health, _, now| {
-        health.measure_state_directory(now);
-    });
+    look_every(
+        state,
+        STATE_DIRECTORY_EVERY,
+        ServerHealth::measure_state_directory,
+    );
 }
 
 type Look = fn(&ServerHealth, &ServerActivity, u64);
@@ -76,13 +78,16 @@ pub(super) async fn get(params: Value, state: &AppState) -> Result<Value, CoreEr
         _ => ServerHealthSpan::Day,
     };
     let health = state.server_health.clone();
-    tokio::task::spawn_blocking(move || health.report(span, current_epoch_ms()))
+    let folders = state.core.lock().await.work_folders();
+    tokio::task::spawn_blocking(move || health.report(span, &folders, current_epoch_ms()))
         .await
         .map_err(|_| CoreError::Terminal("reading the server's health stopped".into()))
 }
 
 #[cfg(test)]
 mod tests {
+    use termloop_core::ProjectWorkFolders;
+
     use super::*;
 
     #[tokio::test]
@@ -100,7 +105,12 @@ mod tests {
         let activity = async || ServerActivity::default();
         look_once(&health, true, activity, ServerHealth::look).await;
         assert_eq!(files(), 1);
-        let report = health.report(ServerHealthSpan::Day, current_epoch_ms());
+        let folders = [ProjectWorkFolders {
+            project_id: "payments".into(),
+            busy: vec![],
+            waiting: 0,
+        }];
+        let report = health.report(ServerHealthSpan::Day, &folders, current_epoch_ms());
         assert_eq!(report["points"].as_array().unwrap().len(), 1);
         // What is sent is what the contract says.
         serde_json::from_value::<protocol::ServerHealthGetResult>(report).unwrap();

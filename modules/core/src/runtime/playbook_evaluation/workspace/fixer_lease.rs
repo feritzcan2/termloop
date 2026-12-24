@@ -4,17 +4,18 @@
 
 use std::sync::Arc;
 
-use termloop_domain::{PlaybookRunCommands, ProjectRunEnvironment};
+use termloop_domain::{AgentRunKind, AgentWorkRecord, PlaybookRunCommands, ProjectRunEnvironment};
 
 use super::{
-    EvaluationCommit, EvaluationWorkspacePlan, Lease, NO_FREE_WORKSPACE, PreparedEvaluation,
-    RunContainerPlan,
+    EvaluationCommit, EvaluationWorkspacePlan, Lease, LeaseUse, NO_FREE_WORKSPACE,
+    PreparedEvaluation, RunContainerPlan,
 };
 use crate::CoreRuntime;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, RunContainer,
 };
+use crate::runtime::server_activity::title;
 
 /// The wait reason when the checkout itself cannot be prepared.
 pub(crate) const FIXER_WORKSPACE_FAILED: &str = "workspaceFailed";
@@ -38,7 +39,15 @@ impl CoreRuntime {
         head: &str,
         environment: ProjectRunEnvironment,
     ) -> Result<EvaluationWorkspacePlan, &'static str> {
-        let feedback = self.watched_feedback_plan(self.fixer_milestone(project_id, milestone_id));
+        let milestone = self.fixer_milestone(project_id, milestone_id);
+        let feedback = self.watched_feedback_plan(milestone);
+        let used_for = LeaseUse::by_run(
+            project_id,
+            AgentRunKind::Fix,
+            run_id,
+            self.title_of_task(task_id),
+            milestone.map(|milestone| milestone.title.clone()),
+        );
         let plan = self.lease_change_workspace(
             run_id,
             project_id,
@@ -47,27 +56,34 @@ impl CoreRuntime {
                 head: Some(head.to_owned()),
             },
             environment,
+            used_for,
         )?;
         Ok(EvaluationWorkspacePlan { feedback, ..plan })
     }
 
-    /// The same at the newest commit of `branch`, for work no Task exists for.
+    /// The same at the newest commit of its base branch, for work no Task exists for.
     pub(crate) fn lease_work_workspace(
         &mut self,
         run_id: &str,
-        project_id: &str,
-        branch: &str,
+        work: &AgentWorkRecord,
         environment: ProjectRunEnvironment,
     ) -> Result<EvaluationWorkspacePlan, &'static str> {
         self.lease_change_workspace(
             run_id,
-            project_id,
+            &work.project_id,
             None,
             EvaluationCommit::Landed {
-                branch: branch.to_owned(),
+                branch: work.base_branch.clone(),
                 commit: None,
             },
             environment,
+            LeaseUse::by_run(
+                &work.project_id,
+                AgentRunKind::Work,
+                &work.id,
+                Some(title(&work.title)),
+                None,
+            ),
         )
     }
 
@@ -78,6 +94,7 @@ impl CoreRuntime {
         task_id: Option<&str>,
         commit: EvaluationCommit,
         environment: ProjectRunEnvironment,
+        used_for: LeaseUse,
     ) -> Result<EvaluationWorkspacePlan, &'static str> {
         let pool = &self.playbook_evaluation.workspaces;
         let containers = pool
@@ -115,6 +132,7 @@ impl CoreRuntime {
                 container: None,
                 ending: false,
                 commands: PlaybookRunCommands::default(),
+                used_for,
             },
         );
         Ok(EvaluationWorkspacePlan {

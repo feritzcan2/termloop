@@ -274,6 +274,20 @@ fn conversation_argument(turn: &Turn) -> (String, String) {
 }
 
 #[test]
+fn an_agent_at_a_turn_is_at_work_and_not_left_behind() {
+    let mut chat = Chat::new();
+    chat.open("1", "Export payments");
+    let turn = chat.start();
+    let activity = chat.runtime().server_activity();
+    let agent = activity
+        .agents
+        .iter()
+        .find(|agent| agent.key.starts_with(&turn.session_id))
+        .unwrap();
+    assert!(agent.at_work);
+}
+
+#[test]
 fn an_idea_becomes_an_approved_definition_over_questions_in_its_thread() {
     let mut chat = Chat::new();
     let id = chat.open("t1", "Export payments\nplease");

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
+use crate::project::MANAGED_REPOSITORIES_DIRECTORY;
 use crate::runtime::server_activity::AgentAtWork;
 
 const NOW: u64 = 1_800_000_000_000;
@@ -222,7 +223,7 @@ impl Drop for Folder {
 #[test]
 fn a_pooled_checkout_waits_for_its_next_run_and_is_not_left_behind() {
     let folder = Folder::new();
-    for slot in 0..=EVALUATION_WORKSPACES_PER_PROJECT {
+    for slot in 0..=REQUEST_WORKSPACES.end {
         let name = slot_name(slot);
         folder.add(&format!(
             "{EVALUATION_WORKTREES_DIRECTORY}/project-1/{name}"
@@ -233,7 +234,7 @@ fn a_pooled_checkout_waits_for_its_next_run_and_is_not_left_behind() {
         projects: vec![("project-1".into(), "/elsewhere".into())],
         ..ServerActivity::default()
     };
-    let beyond = slot_name(EVALUATION_WORKSPACES_PER_PROJECT);
+    let beyond = slot_name(REQUEST_WORKSPACES.end);
     assert_eq!(
         folder.unneeded(&activity),
         [

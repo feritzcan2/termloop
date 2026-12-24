@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ServerHealthGetResult } from "@termloop/contract/current";
 import { formatAgo, formatTimestamp } from "../model/duration.js";
-import { healthRows, leftBehindView, type HealthRow, type LeftBehindRow } from "../model/health-model.js";
+import { healthRows, leftBehindView, workFolderRows, type HealthRow, type LeftBehindRow, type WorkFolderRow } from "../model/health-model.js";
 import type { HealthPort, HealthSpan } from "../state/health.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import { MeasureChart } from "./HealthChart.js";
@@ -51,6 +51,7 @@ export function HealthView(props: { access: HealthAccess; snapshot: TeamsSnapsho
 export function HealthPage(props: { health: ServerHealthGetResult; span: HealthSpan; snapshot: TeamsSnapshot }) {
   const { health, span } = props;
   const left = leftBehindView(health, props.snapshot);
+  const folders = workFolderRows(health, props.snapshot);
   const now = health.nowEpochMs;
   const restart = health.restartsAtEpochMs.length > 0;
   return <div className="health">
@@ -59,6 +60,10 @@ export function HealthPage(props: { health: ServerHealthGetResult; span: HealthS
       {left.rows.length ? <ul className="rows">{left.rows.map((row) => <LeftBehind key={row.key} row={row} now={now} />)}</ul> : null}
       {left.notes.length ? <p className="health-said">{left.notes.join(" ")}</p> : null}
     </section>
+    {folders?.length ? <section aria-labelledby="health-folders">
+      <header className="group-head"><h3 id="health-folders">Work folders</h3></header>
+      <ul className="rows">{folders.map((row) => <WorkFolder key={row.projectId} row={row} />)}</ul>
+    </section> : null}
     <section aria-labelledby="health-use">
       <header className="group-head"><h3 id="health-use">Use over time</h3>{restart ? <span className="health-key"><span aria-hidden="true" />Server restarted</span> : null}</header>
       <ul className="rows">{healthRows(health, span).map((row) => <Measure key={row.measure} row={row} />)}</ul>
@@ -73,6 +78,18 @@ function LeftBehind({ row, now }: { row: LeftBehindRow; now: number }) {
     <p className="left-from">{row.href ? <a href={row.href}>{row.from || "Its run"}</a> : row.from}</p>
     <p className="left-size">{row.size}</p>
     <p className="left-since"><time dateTime={new Date(row.since).toISOString()} title={formatTimestamp(row.since)}>Left {formatAgo(row.since, now)}</time></p>
+  </li>;
+}
+
+function WorkFolder({ row }: { row: WorkFolderRow }) {
+  return <li className="folder-row">
+    <h4>{row.project}</h4>
+    <p className="folder-places">{row.places}</p>
+    {row.busy.length ? <ul className="folder-busy">{row.busy.map((place, index) => <li key={index}>
+      <span>{place.href ? <a href={place.href}>{place.what}</a> : place.what}</span>
+      <time dateTime={new Date(place.since).toISOString()} title={formatTimestamp(place.since)}>{place.elapsed}</time>
+    </li>)}</ul> : null}
+    {row.sizes.length ? <p className="folder-sizes">{row.sizes.map((size) => <span key={size}>{size}</span>)}</p> : null}
   </li>;
 }
 

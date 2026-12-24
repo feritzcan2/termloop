@@ -23,8 +23,8 @@ mod post;
 mod turn;
 
 pub use post::{DueRequestPost, RequestPostContent, RequestPostRetry};
-pub(crate) use turn::RequestRuntime;
 pub use turn::{PreparedRequestCheckout, RequestPreparation};
+pub(crate) use turn::{REQUEST_WORKSPACES, RequestRuntime};
 
 #[cfg(test)]
 mod tests;
