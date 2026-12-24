@@ -38,7 +38,7 @@ RUN --mount=type=cache,id=termloop-cargo-registry,target=/usr/local/cargo/regist
 # GitHub CLI: the official release archive, checked against its published
 # checksum. Only the archive for the target CPU is downloaded.
 FROM scratch AS gh-amd64
-ADD --checksum=sha256:009e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691 \
+ADD --checksum=sha256:09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e \
     https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.tar.gz /gh.tar.gz
 FROM scratch AS gh-arm64
 ADD --checksum=sha256:46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 \
@@ -47,6 +47,38 @@ FROM gh-${TARGETARCH} AS gh-archive
 FROM node:24.24.0-trixie-slim AS gh
 COPY --from=gh-archive /gh.tar.gz /tmp/gh.tar.gz
 RUN mkdir /out && tar -xzf /tmp/gh.tar.gz -C /out --strip-components=1 --no-same-owner
+
+# What install.sh puts on a host: static binaries, which run on every Linux
+# distribution, and the programs they need. Built only with --target native.
+FROM rust:1.90.0-slim-trixie AS rust-static
+ARG TARGETARCH
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends musl-tools \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY resources resources
+COPY contract contract
+COPY spikes/r0-terminal/server spikes/r0-terminal/server
+COPY modules modules
+COPY apps apps
+RUN --mount=type=cache,id=termloop-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=termloop-cargo-static-${TARGETARCH},target=/src/target,sharing=locked \
+    target="$(uname -m)-unknown-linux-musl" \
+ && rustup target add "$target" \
+ && cargo build --release --locked --target "$target" -p termloop-server -p termloop-companion \
+ && mkdir /out \
+ && cp "target/$target/release/termloop-server" "target/$target/release/termloop-companion" /out/
+
+FROM scratch AS native
+COPY --from=rust-static /out/ /bin/
+COPY --from=gh /out/bin/gh /bin/gh
+COPY --from=node:24.24.0-trixie-slim /usr/local/bin/node /bin/node
+# The server installs the agent CLIs with npm.
+COPY --from=node:24.24.0-trixie-slim /usr/local/lib/node_modules/npm /lib/node_modules/npm
+COPY --from=javascript /out/termloopctl.mjs /lib/termloopctl.mjs
+COPY --from=javascript /out/web /web
+COPY LICENSE /LICENSE
 
 FROM node:24.24.0-trixie-slim
 RUN apt-get update \

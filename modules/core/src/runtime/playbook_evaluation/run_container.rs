@@ -408,9 +408,10 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
-        if request.environment.network == RunNetwork::AllowList {
-            self.check_allow_list()?;
-        }
+        let proxy_image = match request.environment.network {
+            RunNetwork::AllowList => Some(self.check_allow_list()?),
+            _ => None,
+        };
         if let RunCacheMount::ReadOnly(volume) = &request.cache
             && !self.has_volume(volume)?
         {
@@ -424,7 +425,7 @@ impl ContainerRuntime {
         let parts = self.parts_of(&name, request);
         self.measures
             .begin(&request.run_id, parts.measured(&name).collect());
-        let created = self.create_parts(&server_id, &name, request);
+        let created = self.create_parts(&server_id, &name, request, proxy_image);
         if let Err(failure) = created {
             self.measures.begin(&request.run_id, vec![]);
             // A failed or slow answer does not say that nothing was created.
@@ -469,11 +470,13 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
+        proxy_image: Option<&str>,
     ) -> Result<(), RunContainerFailure> {
-        let arguments = create_arguments(self.program, server_id, name, request)
+        let rootless = self.is_rootless();
+        let arguments = create_arguments(self.program, server_id, name, request, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
-        if request.environment.network == RunNetwork::AllowList {
-            self.start_proxy(server_id, name, request)?;
+        if let Some(image) = proxy_image {
+            self.start_proxy(server_id, name, request, image)?;
         }
         for (volume, _) in run_volumes(name, request) {
             self.created(&volume_arguments(server_id, &volume, request))?;
@@ -513,6 +516,21 @@ impl ContainerRuntime {
             .call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
             .filter(ContainerAnswer::success)
             .map(|_| ())
+    }
+
+    /// Whether the engine runs as the server's own user, who is then root in
+    /// its containers. Podman is told to keep the user's number instead.
+    fn is_rootless(&self) -> bool {
+        self.program == ContainerProgram::Docker
+            && self
+                .call(
+                    &["info", "--format", "{{json .SecurityOptions}}"],
+                    INSPECT_TIMEOUT,
+                )
+                .filter(ContainerAnswer::success)
+                .is_some_and(|answer| {
+                    String::from_utf8_lossy(&answer.stdout).contains("name=rootless")
+                })
     }
 
     /// Whether the engine holds this image. None is ever pulled.

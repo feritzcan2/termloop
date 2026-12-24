@@ -89,7 +89,7 @@ const STEPS: readonly (readonly [ProjectRunEnvironmentSetUpStep, string])[] = [
 
 export type SetUpStep = Readonly<{ label: string; standing: "done" | "now" | "ended" | "next" }>;
 
-const STANDINGS: Record<SetUpStep["standing"], string> = { done: "done", now: "now", ended: "stopped here", next: "" };
+const STANDINGS: Record<SetUpStep["standing"], string> = { done: "done", now: "working", ended: "stopped here", next: "" };
 export const standingWord = (step: SetUpStep): string => STANDINGS[step.standing];
 
 export const setUpRuns = (setUp: ProjectRunEnvironmentSetUpDto | undefined): boolean => setUp?.state === "running";

@@ -88,8 +88,14 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         ]
         .concat()
     );
-    let created =
-        create_arguments(ContainerProgram::Docker, "server-1", "name-1", &request).unwrap();
+    let created = create_arguments(
+        ContainerProgram::Docker,
+        "server-1",
+        "name-1",
+        &request,
+        false,
+    )
+    .unwrap();
     let expected = [
         &[
             "run",
@@ -137,6 +143,7 @@ fn a_run_on_disk_is_built_in_order_and_removed_whole() {
     assert_eq!(
         made,
         [
+            "info --format",
             "volume create",
             "volume create",
             "run --rm",

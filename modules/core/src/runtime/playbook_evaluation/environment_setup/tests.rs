@@ -422,7 +422,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 ..Default::default()
             })
         };
-        if all.contains(engine.fails) {
+        if engine.fails.split('|').any(|part| all.contains(part)) {
             return Some(ContainerAnswer {
                 code: Some(7),
                 stdout: b"it broke".to_vec(),
@@ -451,6 +451,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 *built.lock().unwrap() = Some(labels.join("\t"));
                 exited(0, "")
             }
+            "image" if all.contains("termloop-run-proxy") => absent(),
             "image" if all.contains("ubuntu/squid") => {
                 if *has_proxy.lock().unwrap() {
                     exited(0, "id")
@@ -866,7 +867,12 @@ fn a_failure_turns_nothing_on_and_says_where_it_was() {
             "imageFailed",
             Some("it broke"),
         ),
-        ("pull --quiet", "image", "downloadFailed", Some("it broke")),
+        (
+            "pull --quiet|termloop-run-proxy",
+            "image",
+            "downloadFailed",
+            Some("it broke"),
+        ),
         (
             "--store-dir /cache/pnpm",
             "cache",

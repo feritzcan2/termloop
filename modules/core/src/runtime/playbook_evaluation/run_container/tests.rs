@@ -198,8 +198,14 @@ fn the_container_is_created_with_exactly_these_arguments() {
         source,
         cache: RunCacheMount::None,
     };
-    let arguments =
-        create_arguments(ContainerProgram::Docker, "server-1", "name-1", &request).unwrap();
+    let arguments = create_arguments(
+        ContainerProgram::Docker,
+        "server-1",
+        "name-1",
+        &request,
+        false,
+    )
+    .unwrap();
     let mut expected = [
         "run",
         "--detach",
@@ -273,7 +279,7 @@ fn only_the_network_and_podman_change_the_arguments() {
     let closed = request(&folders, environment());
     let mut open = closed.clone();
     open.environment.network = RunNetwork::Open;
-    let arguments = |program, request| create_arguments(program, "s", "n", request).unwrap();
+    let arguments = |program, request| create_arguments(program, "s", "n", request, false).unwrap();
     let docker = arguments(ContainerProgram::Docker, &closed);
     let differing = |other: &[String]| {
         other
@@ -302,7 +308,7 @@ fn nothing_that_widens_a_container_is_ever_passed() {
     let mut request = request(&folders, environment());
     request.environment.network = RunNetwork::Open;
     for program in [ContainerProgram::Docker, ContainerProgram::Podman] {
-        let arguments = create_arguments(program, "s", "n", &request).unwrap();
+        let arguments = create_arguments(program, "s", "n", &request, false).unwrap();
         for argument in &arguments {
             for forbidden in [
                 "--privileged",
@@ -341,10 +347,12 @@ fn nothing_that_widens_a_container_is_ever_passed() {
 
 #[test]
 fn commands_never_run_as_root() {
-    assert_eq!(container_user(Some((501, 20))), "501:20");
-    assert_eq!(container_user(Some((501, 0))), "501:501");
-    assert_eq!(container_user(Some((0, 0))), "10001:10001");
-    assert_eq!(container_user(None), "10001:10001");
+    assert_eq!(container_user(Some((501, 20)), false), "501:20");
+    assert_eq!(container_user(Some((501, 0)), false), "501:501");
+    assert_eq!(container_user(Some((0, 0)), false), "10001:10001");
+    assert_eq!(container_user(None, false), "10001:10001");
+    assert_eq!(container_user(Some((501, 20)), true), "0:0");
+    assert_eq!(container_user(None, true), "0:0");
 }
 
 #[test]
@@ -354,7 +362,7 @@ fn a_checkout_path_that_could_add_a_mount_option_is_refused() {
         let mut request = request(&folders, environment());
         request.source = path.into();
         assert_eq!(
-            create_arguments(ContainerProgram::Docker, "s", "n", &request),
+            create_arguments(ContainerProgram::Docker, "s", "n", &request, false),
             None,
             "{path}"
         );
@@ -425,6 +433,8 @@ fn a_run_starts_with_its_copy_and_its_setup_results() {
         calls[1],
         ["image", "inspect", "--format", "{{.Id}}", "--", "node:22"]
     );
+    assert_eq!(calls[2][0], "info");
+    let calls = &calls[1..];
     assert_eq!(calls[2][0], "run");
     assert_eq!(calls[3], ["exec", "--", &name, "sh", "-c", COPY]);
     assert_eq!(

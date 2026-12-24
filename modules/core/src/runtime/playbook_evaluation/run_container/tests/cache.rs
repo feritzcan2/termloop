@@ -60,6 +60,7 @@ fn a_run_finds_the_cache_read_only_or_not_at_all() {
             "server-1",
             "name-1",
             &reading(&folders, cache, false),
+            false,
         )
         .unwrap()
     };
@@ -215,7 +216,7 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
     stripped.drain(at - 1..=at);
     assert_eq!(
         stripped,
-        create_arguments(ContainerProgram::Docker, &server, name, &plain).unwrap()
+        create_arguments(ContainerProgram::Docker, &server, name, &plain, false).unwrap()
     );
     // Its containers are removed; the volume is what it was for.
     assert_eq!(cli.calls_of("rm").len(), 2);

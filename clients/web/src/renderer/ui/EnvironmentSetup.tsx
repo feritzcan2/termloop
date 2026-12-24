@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentProposalDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
 import { downloadLabel, downloadsLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel, type SetUpStep } from "../model/environment-setup.js";
 import { setUpSizing } from "../model/docker-model.js";
-import { formatTimestamp } from "../model/duration.js";
+import { formatDuration, formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
+import { useNow } from "./hooks.js";
+import { StatusIcon } from "./icons.js";
 import { loadedFrom, type Loaded } from "./parts.js";
 import { SeeDocker } from "./SetUpEnvironment.js";
 
@@ -95,15 +97,25 @@ export function SetUpProgress(props: { setUp: ProjectRunEnvironmentSetUpDto; pro
   };
   return <>
     <p role="status"><strong>Setting it up{setUp.tools.length ? ` with ${toolsLabel(setUp.tools)}` : ""}.</strong> This can take several minutes. You can leave this page.</p>
+    <WorkingFor since={setUp.startedAtEpochMs} />
     <SetUpSteps steps={setUpSteps(setUp)} />
     {port ? <div className="access-actions"><button type="button" className="button" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={cancel}>Cancel</button></div> : null}
     {error ? <p className="access-error" role="alert">{error}</p> : null}
   </>;
 }
 
+/** Counts on, so a long step does not look stuck. */
+function WorkingFor(props: { since: number }) {
+  const now = useNow(1_000);
+  return <p className="quiet">Working for {formatDuration(props.since, now)}</p>;
+}
+
+const STEP_TONES = { done: "passed", ended: "blocked", next: "pending" } as const;
+
 export function SetUpSteps(props: { steps: readonly SetUpStep[] }) {
   return <ol className="setup-steps">{props.steps.map((step) => <li key={step.label} className={step.standing} aria-current={step.standing === "now" ? "step" : undefined}>
-    {step.label}{standingWord(step) ? <span>{standingWord(step)}</span> : null}
+    {step.standing === "now" ? <i className="spinner" aria-hidden="true" /> : <StatusIcon tone={STEP_TONES[step.standing]} />}
+    <div>{step.label}{standingWord(step) ? <span>{standingWord(step)}</span> : null}</div>
   </li>)}</ol>;
 }
 

@@ -161,6 +161,7 @@ pub(super) fn create_arguments(
     server_id: &str,
     name: &str,
     request: &RunContainerRequest,
+    rootless: bool,
 ) -> Option<Vec<String>> {
     let environment = &request.environment;
     let source = mountable(&request.source)?;
@@ -192,7 +193,7 @@ pub(super) fn create_arguments(
             RunNetwork::AllowList => network_name(name),
         },
         "--user".into(),
-        container_user(termloop_platform::path_owner(&request.source)),
+        container_user(termloop_platform::path_owner(&request.source), rootless),
     ]);
     arguments.extend(confinement(request));
     if run_volumes(name, request).is_empty() {
@@ -273,9 +274,12 @@ pub(super) fn mountable(path: &Path) -> Option<&str> {
     })
 }
 
-/// Commands run as the checkout's owner, who can read it, and never as root.
-pub(super) fn container_user(owner: Option<(u32, u32)>) -> String {
+/// Commands run as the checkout's owner, who can read it, and never as the
+/// server's root. In a rootless engine that owner is called 0: every other
+/// number is a user of the engine's own, who can read none of its files.
+pub(super) fn container_user(owner: Option<(u32, u32)>, rootless: bool) -> String {
     match owner {
+        _ if rootless => "0:0".into(),
         Some((user, group)) if user != 0 => {
             format!("{user}:{}", if group == 0 { user } else { group })
         }

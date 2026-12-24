@@ -17,9 +17,14 @@ use super::{
 };
 use crate::runtime::playbook_fixer::submission::one_line;
 
-/// A widely used open source proxy as its distributor packages it. An admin
-/// pulls it; the daemon never does.
+/// A widely used open source proxy as its distributor packages it. Only a
+/// setup an admin started downloads it.
 pub const RUN_PROXY_IMAGE_DEFAULT: &str = "ubuntu/squid:7.2-26.04_stable";
+/// The same proxy from Debian's own packages. A setup makes it when the image
+/// above cannot be had: a rootless engine cannot unpack its high user IDs.
+pub(super) const BUILT_PROXY_IMAGE: &str = "termloop-run-proxy:debian-13";
+pub(super) const BUILT_PROXY_DOCKERFILE: &str = "FROM debian:trixie-slim\n\
+    RUN apt-get update && apt-get install --yes --no-install-recommends squid && rm -rf /var/lib/apt/lists/*\n";
 /// What the proxy is called on the run's network, so tools with settings of
 /// their own can be given a fixed address.
 pub(super) const PROXY_HOST: &str = "termloop-proxy";
@@ -86,13 +91,14 @@ impl ContainerRuntime {
     /// Blocking. Ask only while the engine answers.
     pub fn allow_list_state(&self) -> AllowListState {
         match self.check_allow_list() {
-            Ok(()) => AllowListState::Available,
+            Ok(_) => AllowListState::Available,
             Err(RunContainerFailure::ProxyImageMissing) => AllowListState::ProxyImageMissing,
             Err(_) => AllowListState::Unsupported,
         }
     }
 
-    pub(super) fn check_allow_list(&self) -> Result<(), RunContainerFailure> {
+    /// The image a run's proxy would be made from.
+    pub(super) fn check_allow_list(&self) -> Result<&str, RunContainerFailure> {
         if self.program != ContainerProgram::Docker {
             return Err(RunContainerFailure::NetworkUnavailable);
         }
@@ -111,10 +117,18 @@ impl ContainerRuntime {
         if major.is_none_or(|major| major < DOCKER_MAJOR_MIN) {
             return Err(RunContainerFailure::NetworkUnavailable);
         }
-        if !self.has_image(&self.proxy_image)? {
-            return Err(RunContainerFailure::ProxyImageMissing);
+        self.present_proxy_image()?
+            .ok_or(RunContainerFailure::ProxyImageMissing)
+    }
+
+    pub(super) fn present_proxy_image(&self) -> Result<Option<&str>, RunContainerFailure> {
+        if self.has_image(&self.proxy_image)? {
+            return Ok(Some(&self.proxy_image));
         }
-        Ok(())
+        // An image the admin chose is never exchanged for another.
+        let built =
+            self.proxy_image == RUN_PROXY_IMAGE_DEFAULT && self.has_image(BUILT_PROXY_IMAGE)?;
+        Ok(built.then_some(BUILT_PROXY_IMAGE))
     }
 
     pub(super) fn configuration_path(&self, name: &str) -> PathBuf {
@@ -127,6 +141,7 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
+        image: &str,
     ) -> Result<(), RunContainerFailure> {
         let failed = RunContainerFailure::ProxyFailed;
         let hosts = request
@@ -154,8 +169,7 @@ impl ContainerRuntime {
         let proxy = proxy_name(name);
         self.run_proxy(
             &proxy,
-            &proxy_arguments(server_id, name, request, &configuration, &self.proxy_image)
-                .ok_or(failed)?,
+            &proxy_arguments(server_id, name, request, &configuration, image).ok_or(failed)?,
         )
         .ok_or(failed)?;
         self.answered_or_warned(
@@ -303,7 +317,8 @@ pub(super) fn proxy_arguments(
             "--network-alias",
             PROXY_HOST,
             "--user",
-            &container_user(termloop_platform::path_owner(configuration)),
+            // Anyone may read its file, and it refuses to be root anywhere.
+            &container_user(termloop_platform::path_owner(configuration), false),
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--pids-limit",
