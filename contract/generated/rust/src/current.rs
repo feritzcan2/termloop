@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:342b453487c20c0078b5d3bca134d3a711ab99daccb237a6306b43ba2351795e";
+    "sha256:7504fa6d400c4817b0dc2cca4d12cd1802ee01f476c4b0ebe13db938ca6dcd0d";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2390,6 +2390,8 @@ pub struct ContainerCapacityReasonDto {
     pub last_at_epoch_ms: Option<u64>,
     #[serde(rename = "waitedMs", skip_serializing_if = "Option::is_none")]
     pub waited_ms: Option<u64>,
+    #[serde(rename = "killedCount", skip_serializing_if = "Option::is_none")]
+    pub killed_count: Option<u32>,
     #[serde(rename = "waitingNow", skip_serializing_if = "Option::is_none")]
     pub waiting_now: Option<u32>,
     #[serde(rename = "limitMb", skip_serializing_if = "Option::is_none")]
@@ -19491,6 +19493,12 @@ fn validate_container_capacity_reason_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object.get("killedCount").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
             && object.get("waitingNow").is_none_or(|field| {
                 field.as_number().is_some_and(|number| {
                     (number.as_i64().is_some() || number.as_u64().is_some())
@@ -19522,6 +19530,7 @@ fn validate_container_capacity_reason_dto(value: &Value) -> bool {
                     "count",
                     "lastAtEpochMs",
                     "waitedMs",
+                    "killedCount",
                     "waitingNow",
                     "limitMb",
                     "neededMb",
