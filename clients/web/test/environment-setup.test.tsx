@@ -3,7 +3,7 @@ import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
-import { downloadLabel, missingLabel, setUpEnd, setUpSteps, toolsLabel } from "../src/renderer/model/environment-setup.js";
+import { downloadLabel, downloadsLabel, missingLabel, setUpEnd, setUpSteps, toolsLabel } from "../src/renderer/model/environment-setup.js";
 import { stepActionRuns } from "../src/renderer/model/action-model.js";
 import { environmentUse } from "../src/renderer/model/workflow-proposal.js";
 import { parseRoute, routeHref } from "../src/renderer/state/route.js";
@@ -36,6 +36,13 @@ describe("the words of a setup", () => {
       "What the Project depends on (pnpm), from registry.npmjs.org", "What the Project depends on (Rust), from static.crates.io",
     ]);
     expect(downloadLabel({ kind: "tool", what: "x\u202ey", from: "mcr.microsoft.com", sizeMb: 1_250 })).toBe("xy, from Microsoft (mcr.microsoft.com), about 1.3 GB");
+  });
+
+  it("sum the downloads up in one sentence", () => {
+    const { downloads } = PROPOSED.proposal!;
+    expect(downloadsLabel(downloads)).toBe("Setting it up downloads about 734 MB of tools from their official sources, and what the Project depends on.");
+    expect(downloadsLabel(downloads.filter(({ kind }) => kind === "dependencies"))).toBe("Setting it up downloads what the Project depends on.");
+    expect(downloadsLabel([{ kind: "tool", what: "x", from: "y" }])).toBe("Setting it up downloads tools from their official sources.");
   });
 
   it("say what is missing instead of guessing", () => {

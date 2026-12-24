@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentProposalDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
-import { downloadLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel } from "../model/environment-setup.js";
+import { downloadLabel, downloadsLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel } from "../model/environment-setup.js";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
@@ -46,10 +46,7 @@ export function SetUpProposal(props: {
   };
   return <>
     <p><strong>This Project uses {toolsLabel(proposal.tools)}.</strong></p>
-    {proposal.downloads.length ? <div>
-      <p>Setting it up downloads to the server:</p>
-      <ul className="setup-downloads">{proposal.downloads.map((download, index) => <li key={index}>{downloadLabel(download)}</li>)}</ul>
-    </div> : <p>Everything it needs is on the server already.</p>}
+    {proposal.downloads.length ? <p>{downloadsLabel(proposal.downloads)}</p> : <p>Everything it needs is on the server already.</p>}
     {props.found.missing?.length ? <div className="access-notice" role="status">
       {props.found.missing.map((value, index) => <p key={index}>{missingLabel(value)}</p>)}
       <p>The setup leaves this out. Agents cannot build or test what needs it.</p>
@@ -60,8 +57,12 @@ export function SetUpProposal(props: {
       <button type="button" className="button primary" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={press}>{props.repeats ? "Try again" : "Set up"}</button>
     </div>
     <details>
-      <summary>Where the server found this</summary>
+      <summary>What exactly, and where the server found it</summary>
       <ul className="team-list">{proposal.tools.map((tool, index) => <li key={index}><span>{toolLabel(tool)}</span><span>{tool.foundIn ? cleanLine(tool.foundIn, 300) : "No file names a version, so the server chose this one."}</span></li>)}</ul>
+      {proposal.downloads.length ? <>
+        <p className="field-hint">Downloads</p>
+        <ul className="setup-downloads">{proposal.downloads.map((download, index) => <li key={index}>{downloadLabel(download)}</li>)}</ul>
+      </> : null}
     </details>
   </>;
 }

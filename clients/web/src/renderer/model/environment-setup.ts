@@ -30,8 +30,21 @@ function downloadName({ kind, what }: ProjectRunEnvironmentDownloadDto): string 
 
 export function downloadLabel(download: ProjectRunEnvironmentDownloadDto): string {
   const { from, sizeMb } = download;
-  const size = sizeMb === undefined ? "" : sizeMb < 1_000 ? `, about ${sizeMb} MB` : `, about ${(sizeMb / 1_000).toFixed(1)} GB`;
-  return `${downloadName(download)}, from ${ORIGINS[from] ?? cleanLine(from, 253)}${size}`;
+  return `${downloadName(download)}, from ${ORIGINS[from] ?? cleanLine(from, 253)}${sizeMb === undefined ? "" : `, ${sizeLabel(sizeMb)}`}`;
+}
+
+function sizeLabel(sizeMb: number): string {
+  return sizeMb < 1_000 ? `about ${sizeMb} MB` : `about ${(sizeMb / 1_000).toFixed(1)} GB`;
+}
+
+/** All of them in one sentence. What the Project depends on has no known
+    size. */
+export function downloadsLabel(downloads: readonly ProjectRunEnvironmentDownloadDto[]): string {
+  const known = downloads.reduce((sum, { sizeMb }) => sum + (sizeMb ?? 0), 0);
+  const what = known ? `${sizeLabel(known)} of tools` : "tools";
+  const depends = downloads.some(({ kind }) => kind === "dependencies");
+  return downloads.every(({ kind }) => kind === "dependencies") ? "Setting it up downloads what the Project depends on."
+    : `Setting it up downloads ${what} from their official sources${depends ? ", and what the Project depends on" : ""}.`;
 }
 
 /** Null where the page says it in another place. */
