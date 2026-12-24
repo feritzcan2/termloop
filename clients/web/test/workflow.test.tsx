@@ -308,6 +308,20 @@ describe("the lines", () => {
     expect([side(), escape.defaultPrevented]).toEqual([null, true]);
   });
 
+  it("says beside a step what it could not do, for which change and why", async () => {
+    await show({ project: MOBILE, admin: false });
+    await press(beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!);
+    const errors = side()!.querySelector(".action-errors")!;
+    // As many as the cards count.
+    expect(said(errors.querySelector("h4"))).toBe("Technical errors 2");
+    expect([...errors.querySelectorAll(".action-error-what")].map(said)).toEqual(["Comment on yes", "Tell Dana in Chat, on yes"]);
+    expect(errors.textContent).toContain("Its agent took too long and was stopped, so it may have happened.");
+    expect(errors.querySelector("a")!.getAttribute("href")).toContain("#/projects/proj-mobile/changes/task-push");
+    expect(errors.querySelector("button")).toBeNull();
+    await open(0);
+    expect(side()!.querySelector(".action-errors")).toBeNull();
+  });
+
   it("lets a viewer look at everything and ask for nothing", async () => {
     await show({ project: MOBILE, admin: false });
     await open(0);

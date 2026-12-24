@@ -58,6 +58,10 @@ main > .workflow { flex: 1 1 0; }
 .step-change[open] .step-change-brief { display: none; }
 .step-change-more { padding: 0 0 .5714rem 1.5714rem; font-size: var(--text-label); color: var(--muted-foreground); }
 .step-change-full { white-space: pre-wrap; }
+.action-errors li { display: flex; gap: .5714rem; padding: .3571rem 0; font-size: var(--text-label); color: var(--muted-foreground); }
+.action-errors li > .status-icon { flex: none; margin-top: .2143rem; }
+.action-errors li > div { min-width: 0; }
+.action-error-what { color: var(--foreground); }
 .step-how { padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .step-how > * + * { margin-top: var(--space-3); }
 .step-exits { display: grid; gap: .5714rem; margin-bottom: 0; }

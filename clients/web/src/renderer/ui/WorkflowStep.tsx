@@ -4,15 +4,17 @@ import { READS_ONLY_HERE } from "../model/change-model.js";
 import type { CardAnswer, CountedChange, CountedPart } from "../model/line-changes.js";
 import type { FlowRelease } from "../model/flow-changes.js";
 import { addRequest, noRequest, stepByline, stepStory, type AddOffer } from "../model/flow-words.js";
+import type { ActionError } from "../model/action-errors.js";
 import type { StepGroup } from "../model/step-groups.js";
 import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { routeHref } from "../state/route.js";
+import { ActionErrors } from "./ActionErrors.js";
 import { StatusIcon } from "./icons.js";
 import type { Loaded } from "./parts.js";
 import { SetUpEnvironment } from "./SetUpEnvironment.js";
 import { StepChanges } from "./StepChanges.js";
-import { TryAgain } from "./TryAgain.js";
+import { TryAgain, type ActAgain } from "./TryAgain.js";
 
 /** Facts the story above them tells already. */
 const TOLD: ReadonlySet<string> = new Set(["Needs", "Answered by", "If yes", "Does on no", "If no", "If not fixed"]);
@@ -36,6 +38,10 @@ export function StepPanel(props: Readonly<{
   independent: boolean;
   /** Its changes, by what came of them. */
   groups: readonly StepGroup[];
+  /** What it was to do after an answer, and could not. */
+  errors: readonly ActionError[];
+  /** Has one of those done again. */
+  onActAgain: ActAgain | null;
   /** The release pull requests that lead to the branch it waits for. */
   releases: readonly FlowRelease[];
   /** Its agent may run commands, but only reads in this Project. */
@@ -55,7 +61,7 @@ export function StepPanel(props: Readonly<{
   // What it stands at here is said once, in the list below.
   const listed = props.groups.some((group) => group.key !== "off" && group.changes.some((change) => change.state && change.taskId === props.followed?.taskId));
   // Where nothing stands there is nothing else to read.
-  const [explained] = useState(!props.groups.length && !props.releases.length);
+  const [explained] = useState(!props.groups.length && !props.errors.length && !props.releases.length);
   return <div className="step-panel">
     <p className="step-byline">{stepByline(step, agents, props.path)}</p>
     {props.readingOnly ? <p className="step-note"><StatusIcon tone="error" /><span>Cannot run tests here<SetUpEnvironment projectId={props.projectId} /></span></p> : null}
@@ -63,6 +69,7 @@ export function StepPanel(props: Readonly<{
       <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>{props.followed.answer.parts.length ? `: ${props.followed.answer.parts.map((part) => part.text).join(", ")}` : null}</h4>
       {props.followed.answer.reason ? <p className="quiet">{props.followed.answer.reason}</p> : null}
     </section> : null}
+    <ActionErrors errors={props.errors} projectId={props.projectId} onActAgain={props.onActAgain} />
     <StepChanges groups={props.groups} projectId={props.projectId} />
     {props.releases.map((release) => <ReleaseCarries key={release.number} release={release} projectId={props.projectId} />)}
     <details className="step-how" open={explained}>
