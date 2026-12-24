@@ -10,6 +10,7 @@ import { Face, Mark } from "./FlowMark.js";
 import { MarkWord } from "./FlowParts.js";
 import { StatusIcon } from "./icons.js";
 import { usePolled, type RequestsAccess } from "./Requests.js";
+import { SetUpEnvironment } from "./SetUpEnvironment.js";
 
 type RequestFlowRead = Readonly<{ flow: RequestFlow; requests: readonly RequestSummary[] }>;
 
@@ -68,7 +69,7 @@ export function RequestLine(props: RequestFlowRead & Readonly<{ proposed: Propos
 }
 
 /** One step, and nested in it what follows, as the tree of a line is. */
-function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** Under the numbers. */ notes?: readonly string[]; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; who: React.ReactNode; /** The step after it. */ children?: React.ReactNode }>) {
+function Step(props: Readonly<{ projectId: string; step: RequestStep; title: string; counts: readonly StepCount[]; /** Under the numbers. */ notes?: ReturnType<typeof heldReasons>; /** On the arrow that leads here. */ word?: string; mark?: ChangeMark | undefined; after?: React.ReactNode; who: React.ReactNode; /** The step after it. */ children?: React.ReactNode }>) {
   const { counts, mark } = props;
   const id = useId();
   const link = ({ part, count }: StepCount, text: React.ReactNode, tone?: string) => <a className={tone ? `says-${tone}` : undefined} href={routeHref({ view: "requests", projectId: props.projectId, only: part })} aria-label={`${count} ${PARTS[part].word}: ${PARTS[part].label}`}>{text}</a>;
@@ -85,7 +86,7 @@ function Step(props: Readonly<{ projectId: string; step: RequestStep; title: str
           {props.who}
           {counts.length ? <div className="line-answer">
             {others.length ? <ul className="line-counts">{others.map((value) => <li key={value.part}>{link(value, <><strong>{value.count}</strong> {PARTS[value.part].word}</>, PARTS[value.part].tone)}</li>)}</ul> : null}
-            {props.notes?.map((note) => <p key={note}>{note}</p>)}
+            {props.notes?.map((note) => <p key={note.text}>{note.text}<SetUpEnvironment projectId={props.projectId} missing={note.environmentMissing} /></p>)}
             {failed ? <p className="line-error"><StatusIcon tone="error" /><span>{link(failed, `${failed.count} failed`)}</span></p> : null}
           </div> : null}
         </article>

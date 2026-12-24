@@ -5,7 +5,7 @@ import { cleanLine, cleanText } from "./untrusted.js";
 
 /** Why a step could not be answered: neither a yes nor a no. A person fixes
     the cause and has it tried again. Both read on after "Technical error:". */
-export type TechnicalError = Readonly<{ message: string; /** The same for a card. */ cause: string }>;
+export type TechnicalError = Readonly<{ message: string; /** The same for a card. */ cause: string; /** Setting up the Project's run environment ends it. */ environmentMissing?: true }>;
 
 export const FALLBACK_LABELS: Record<PlaybookDeterministicFallbackReason, string> = {
   noTaskBranch: "the Task has no branch",
@@ -53,9 +53,10 @@ function noAccessTo(reference: string | null | undefined): string {
 export function technicalErrorOf(progress: PlaybookStepProgressDto | undefined, evaluation: PlaybookEvaluationDto | undefined): TechnicalError | null {
   const told = (message: string, cause = message): TechnicalError => ({ message, cause });
   const reported = progress?.verdict === "passed" ? undefined : progress?.technicalError;
-  if (reported) return told(cleanText(reported.message, 600) || "no reason was given", reported.needs ? noAccessTo(reported.needs) : cleanLine(reported.message, 600) || "no reason was given");
+  const missing = evaluation?.reason === "runEnvironmentMissing" ? { environmentMissing: true as const } : {};
+  if (reported) return { ...missing, ...told(cleanText(reported.message, 600) || "no reason was given", reported.needs ? noAccessTo(reported.needs) : cleanLine(reported.message, 600) || "no reason was given") };
   const waits = evaluation?.reason ? WAIT_REASONS[evaluation.reason] : undefined;
-  if (waits) return told(waits);
+  if (waits) return { ...missing, ...told(waits) };
   if (progress?.waitingOn?.kind === "connector") return told(noAccessTo(progress.waitingOn.reference));
   return progress?.deterministicFallback && STUCK_FALLBACKS.has(progress.deterministicFallback) ? told(FALLBACK_LABELS[progress.deterministicFallback]) : null;
 }

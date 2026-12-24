@@ -19,7 +19,7 @@ const CACHE = fixtureCache("proj-payments", Date.UTC(2026, 11, 22));
 const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, cache: CACHE };
 
 function render(status: RunEnvironmentStatus, admin: boolean): string {
-  return renderToStaticMarkup(createElement(RunEnvironmentSettings, { status, access: { port: fixtureRunEnvironment(admin), admin, connected: true } }));
+  return renderToStaticMarkup(createElement(RunEnvironmentSettings, { status, access: { port: fixtureRunEnvironment(admin), admin, connected: true }, onSaved: () => {}, onChanged: async () => {} }));
 }
 
 function port(identity: ConnectionIdentity, answer: (method: string) => unknown) {
@@ -43,7 +43,7 @@ describe("the run environment section", () => {
     expect(html).toContain("node:22-bookworm");
     expect(html).toContain("This server can run containers (docker).");
     expect(html).toContain("Commands can reach the internet and this server&#x27;s network.");
-    expect(html).toContain("TermLoop never downloads it");
+    expect(html).toContain("Saving it here downloads nothing");
     expect(html).toContain("Save run environment");
   });
 
@@ -167,6 +167,25 @@ describe("saving a run environment", () => {
     expect(runEnvironmentAllowed("project.runEnvironmentSet", "readOnly", ADMIN)).toBe(false);
     expect(runEnvironmentAllowed("project.runEnvironmentSet", "full", null)).toBe(false);
     expect(runEnvironmentAllowed("project.delete", "full", ADMIN)).toBe(false);
+  });
+
+  it("sends a setup only for an admin, and passes on how it stands", async () => {
+    const setUp = { state: "running", step: "cache", startedAtEpochMs: 1, tools: [] };
+    expect(await port(VIEWER, () => ({ ...got, setUp })).environment.read("p")).toMatchObject({ value: { setUp } });
+    const { environment, sent } = port(ADMIN, () => ({ accepted: false, refusal: "proposalChanged" }));
+    await environment.detect("p");
+    expect(await environment.setUp("p", "a1")).toEqual({ ok: true, value: { accepted: false, refusal: "proposalChanged" } });
+    await environment.cancelSetUp("p");
+    expect(sent).toEqual([
+      { method: "project.runEnvironmentDetect", params: { projectId: "p" } },
+      { method: "project.runEnvironmentSetUp", params: { projectId: "p", proposalHash: "a1" } },
+      { method: "project.runEnvironmentSetUpCancel", params: { projectId: "p" } },
+    ]);
+    const viewer = port(VIEWER, () => ({ accepted: true }));
+    for (const result of [viewer.environment.detect("p"), viewer.environment.setUp("p", "a1"), viewer.environment.cancelSetUp("p")]) expect((await result).ok).toBe(false);
+    expect(viewer.sent).toEqual([]);
+    // A server from before says so by not knowing the method.
+    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.detect("p")).toEqual({ ok: true, value: null });
   });
 
   it("warms the cache for an admin and says why the server did not", async () => {

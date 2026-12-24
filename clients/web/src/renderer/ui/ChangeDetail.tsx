@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import type { ChangeRouteView, StopView } from "../model/route-model.js";
-import type { ChangeView, LandingView, ManualMoveView, StepView } from "../model/change-model.js";
+import { READS_ONLY_HERE, type ChangeView, type LandingView, type ManualMoveView, type StepView } from "../model/change-model.js";
 import type { FlowUnmatched } from "../model/flow-changes.js";
 import { MATCH_WORDS, personHasTo, sameChangeWords, type LaterPullRequest } from "../model/later-pull-request.js";
 import { sentWords } from "../model/developer-message.js";
@@ -16,6 +16,7 @@ import { developersHref } from "./Developers.js";
 import { needsYou } from "../model/line-changes.js";
 import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
+import { SetUpEnvironment } from "./SetUpEnvironment.js";
 import { TerminalsSection } from "./TerminalPanel.js";
 import { TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
 import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
@@ -225,11 +226,11 @@ function Steps(props: { change: ChangeView; first: number; end: number; now: num
   const { change, first } = props;
   return <ol className="path" start={first + 1}>{change.steps.slice(first, props.end).map((step, at) => {
     const standing = change.standings.find((value) => value.index === first + at);
-    return <StepItem key={step.milestoneId} step={step} index={first + at} stopped={standing?.stopped ?? false} off={change.off} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} onTry={step.error && props.onCheckAgain ? () => props.onCheckAgain!({ projectId: change.projectId, taskId: change.taskId, milestoneId: step.milestoneId }) : null} nested={change.lines.length > 1} />;
+    return <StepItem key={step.milestoneId} projectId={change.projectId} step={step} index={first + at} stopped={standing?.stopped ?? false} off={change.off} asks={Boolean(standing?.attention && !standing.fixing)} working={standing?.verdict === "evaluating" && step.gate !== "deterministic"} now={props.now} onActAgain={props.onActAgain} onTry={step.error && props.onCheckAgain ? () => props.onCheckAgain!({ projectId: change.projectId, taskId: change.taskId, milestoneId: step.milestoneId }) : null} nested={change.lines.length > 1} />;
   })}</ol>;
 }
 
-function StepItem(props: { step: StepView; index: number; stopped: boolean; /** Its developer is. */ off: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Has it asked now. */ onTry: (() => Promise<string | null>) | null; /** Under a line's own heading. */ nested: boolean }) {
+function StepItem(props: { projectId: string; step: StepView; index: number; stopped: boolean; /** Its developer is. */ off: boolean; asks: boolean; working: boolean; now: number; onActAgain: ActAgain | null; /** Has it asked now. */ onTry: (() => Promise<string | null>) | null; /** Under a line's own heading. */ nested: boolean }) {
   const { step, now } = props;
   const Heading = props.nested ? "h5" : "h4";
   // It stands here, but nobody waits for an answer.
@@ -244,7 +245,7 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; /** 
         {step.isCurrent ? <span className={`current-tag${props.off ? " off" : ""}`}>{props.stopped ? "Stopped here" : "Current step"}</span> : step.walked ? <span className="walked-tag">On its path</span> : null}
       </header>
       {step.error ? <div className="step-error">
-        <p><strong>Technical error:</strong> {step.error.message}</p>
+        <p><strong>Technical error:</strong> {step.error.message}<SetUpEnvironment projectId={props.projectId} missing={step.error.environmentMissing ?? false} /></p>
         {props.onTry ? <TryAgain act={props.onTry} /> : null}
       </div> : null}
       <dl className="path-facts">
@@ -263,11 +264,11 @@ function StepItem(props: { step: StepView; index: number; stopped: boolean; /** 
       {step.decidedBy && step.state !== "notReached"
         ? <p className="attribution"><strong>{VERDICT_WORDS[step.state] ?? "Answered"} by {step.decidedBy}</strong>{step.decisionReason ? <>: <span className="attribution-reason">{step.decisionReason}</span></> : null}</p>
         : null}
-      {step.readingOnly ? <p className="field-hint">{step.readingOnly}</p> : null}
+      {step.readingOnly ? <p className="field-hint">{step.readingOnly}<SetUpEnvironment projectId={props.projectId} missing={step.readingOnly === READS_ONLY_HERE} /></p> : null}
       {step.fixer?.fix ? <PushedFix run={step.fixer.fix} now={now} /> : null}
       {step.evidence ? <div className="evidence"><span className="visually-hidden">Evidence: </span>{step.evidence}</div> : null}
-      {step.fixer ? <StepFixer fixer={step.fixer} now={now} /> : null}
-      {step.actions.length ? <StepActionRuns runs={step.actions} now={now} onActAgain={props.onActAgain} /> : null}
+      {step.fixer ? <StepFixer projectId={props.projectId} fixer={step.fixer} now={now} /> : null}
+      {step.actions.length ? <StepActionRuns projectId={props.projectId} runs={step.actions} now={now} onActAgain={props.onActAgain} /> : null}
     </div>
   </li>;
 }
@@ -292,14 +293,14 @@ function PushedFix(props: { run: FixerRunView; now: number; showStep?: boolean }
 }
 
 /** What the step posted, or could not post, about its answers. */
-function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; onActAgain: ActAgain | null }) {
+function StepActionRuns(props: { projectId: string; runs: readonly ActionRunView[]; now: number; onActAgain: ActAgain | null }) {
   return <ul className="team-runs" aria-label="What this step did">
     {props.runs.map((run) => <li key={run.key}>
       <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>
       <div className="team-run-main">
         <p>{run.sentTo ? sentWords(run.sentTo) : run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
-        {run.reason ? <p className="team-run-evidence">{run.reason}</p> : null}
+        {run.reason ? <p className="team-run-evidence">{run.reason}<SetUpEnvironment projectId={props.projectId} missing={run.environmentMissing} /></p> : null}
         {run.repeatId && props.onActAgain ? <TryAgain act={() => props.onActAgain!(run.repeatId!)} warning={run.mayRepeat ? "TermLoop does not repeat it by itself. If it did happen, trying again does it twice." : undefined} /> : null}
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />
@@ -309,14 +310,14 @@ function StepActionRuns(props: { runs: readonly ActionRunView[]; now: number; on
 
 /** The step's fixer and what each of its runs did. Agent text and paths are
     untrusted and render as text. */
-function StepFixer(props: { fixer: StepFixerView; now: number }) {
+function StepFixer(props: { projectId: string; fixer: StepFixerView; now: number }) {
   const { fixer, now } = props;
   // A single pushed run is already told in full by `PushedFix`.
   const listed = fixer.fix && fixer.runs.length === 1 ? [] : fixer.runs;
   if (fixer.fix && !listed.length && !fixer.waiting) return null;
   return <div className="step-fixer">
     <p className="field-hint">{fixer.agentName ? <><strong>{fixer.agentName}</strong> may change the pull request when this step is blocked.</> : listed.length ? "Fixes tried at this step" : "An agent may change the pull request when this step is blocked."}</p>
-    {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}</p> : null}
+    {fixer.waiting ? <p className="stale-note" role="status">The fixer has not started. {fixer.waiting}<SetUpEnvironment projectId={props.projectId} missing={fixer.environmentMissing} /></p> : null}
     {listed.length ? <ul className="team-runs" aria-label="Fixer runs">
       {listed.map((run) => <li key={run.key}>
         <span className="status-chip"><StatusIcon tone={run.tone} />{run.label}</span>

@@ -1,21 +1,25 @@
-import { TermLoopControlError, type AccessDeviceScope } from "@termloop/contract/current";
+import { TermLoopControlError, type AccessDeviceScope, type ParamsFor, type ResultFor } from "@termloop/contract/current";
 import type { ControlConnection } from "../../access/access-connection.js";
 import { cleanLine } from "../../model/untrusted.js";
 import type { ConnectionIdentity } from "../../state/decision.js";
-import { sameRunEnvironment, warmRefusal, type RunEnvironmentPort } from "../../state/run-environment.js";
+import { sameRunEnvironment, warmRefusal, type RunEnvironmentPort, type RunEnvironmentResult } from "../../state/run-environment.js";
 
 /** Open to a viewer, like the rest of a Project's settings. */
 export const RUN_ENVIRONMENT_READ_METHODS = ["project.runEnvironmentGet"] as const;
 
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends it, and the daemon refuses it for any other. */
-export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet", "project.runCacheWarm"] as const;
+export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet", "project.runCacheWarm", "project.runEnvironmentDetect", "project.runEnvironmentSetUp", "project.runEnvironmentSetUpCancel"] as const;
 
 export type RunEnvironmentMethod = (typeof RUN_ENVIRONMENT_READ_METHODS)[number] | (typeof RUN_ENVIRONMENT_ADMIN_METHODS)[number];
 
 type Live = Readonly<{ connection: ControlConnection; identity: ConnectionIdentity | null }>;
 
 const NOT_CONNECTED = { ok: false, message: "Not connected to the TermLoop server." } as const;
+
+type SetUpMethod = "project.runEnvironmentDetect" | "project.runEnvironmentSetUp" | "project.runEnvironmentSetUpCancel";
+
+const TOO_OLD = { ok: false, message: "This server runs an older version that cannot set it up by itself." } as const;
 
 export function runEnvironmentAllowed(method: string, connectionScope: AccessDeviceScope, identity: ConnectionIdentity | null): method is RunEnvironmentMethod {
   return (RUN_ENVIRONMENT_READ_METHODS as readonly string[]).includes(method)
@@ -34,13 +38,24 @@ function failure(error: unknown, what: string): Readonly<{ ok: false; message: s
 
 /** The run environment port on one live connection. */
 export function daemonRunEnvironment(current: () => Live | null): RunEnvironmentPort {
+  /** Null when the server does not know the method. */
+  const forSetUp = async <M extends SetUpMethod>(method: M, params: ParamsFor<M>, what: string): Promise<RunEnvironmentResult<ResultFor<M>> | null> => {
+    const live = current();
+    if (!live) return NOT_CONNECTED;
+    if (!runEnvironmentAllowed(method, live.connection.scope, live.identity)) return { ok: false, message: "This device can only view, so it cannot set up the run environment." };
+    try {
+      return { ok: true, value: await live.connection.call(method, params) };
+    } catch (error) {
+      return error instanceof TermLoopControlError && error.code === "methodNotFound" ? null : failure(error, what);
+    }
+  };
   return {
     read: async (projectId) => {
       const live = current();
       if (!live) return NOT_CONNECTED;
       try {
-        const { configuration, runtime, cache } = await live.connection.call("project.runEnvironmentGet", { projectId });
-        return { ok: true, value: { configuration, runtime, ...(cache ? { cache } : {}) } };
+        const { configuration, runtime, cache, setUp } = await live.connection.call("project.runEnvironmentGet", { projectId });
+        return { ok: true, value: { configuration, runtime, ...(cache ? { cache } : {}), ...(setUp ? { setUp } : {}) } };
       } catch (error) {
         return failure(error, "Reading the run environment");
       }
@@ -73,5 +88,12 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
         return failure(error, "Warming the cache");
       }
     },
+    detect: async (projectId) => {
+      const found = await forSetUp("project.runEnvironmentDetect", { projectId }, "Looking at the repository");
+      // A server from before does not know the method.
+      return found ?? { ok: true, value: null };
+    },
+    setUp: async (projectId, proposalHash) => await forSetUp("project.runEnvironmentSetUp", { projectId, proposalHash }, "Setting it up") ?? TOO_OLD,
+    cancelSetUp: async (projectId) => await forSetUp("project.runEnvironmentSetUpCancel", { projectId }, "Cancelling the setup") ?? TOO_OLD,
   };
 }

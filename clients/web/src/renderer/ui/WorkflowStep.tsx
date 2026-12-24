@@ -8,6 +8,7 @@ import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
 import { routeHref } from "../state/route.js";
 import type { Loaded } from "./parts.js";
+import { SetUpEnvironment } from "./SetUpEnvironment.js";
 import { TryAgain } from "./TryAgain.js";
 
 /** Facts the story above them tells already. */
@@ -52,7 +53,7 @@ export function StepPanel(props: Readonly<{
   const listed = props.here.slice(0, NAMED).some((change) => change.taskId === props.followed?.taskId);
   return <div className="step-panel">
     <p className="step-story">{story.who}</p>
-    {props.readingOnly ? <p className="step-note">{READS_ONLY_HERE}</p> : null}
+    {props.readingOnly ? <p className="step-note">{READS_ONLY_HERE}<SetUpEnvironment projectId={props.projectId} /></p> : null}
     <dl className="step-exits">
       <div className="yes"><dt>Yes</dt><dd>{story.yes}</dd></div>
       <div className="no"><dt>{story.unclear === null ? "No" : "Work is missing"}</dt><dd>{story.no}</dd></div>
