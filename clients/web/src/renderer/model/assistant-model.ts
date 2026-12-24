@@ -59,8 +59,11 @@ export function messageAuthor(message: Pick<WorkflowAssistantMessageDto, "author
   return message.actor ? capitalized(actorLabel(message.actor)) : "An admin";
 }
 
+/** For one that is no longer open. */
+export const proposalState = (state: WorkflowProposalDto["state"]): string => state === "discarded" ? "Discarded" : "Applied";
+
 export function proposalStanding(proposal: WorkflowProposalDto): string {
-  if (proposal.state === "discarded") return "Discarded";
-  if (proposal.state === "applied") return proposal.appliedBy ? `Applied by ${actorLabel(proposal.appliedBy)}` : "Applied";
+  if (proposal.state === "discarded") return proposalState("discarded");
+  if (proposal.state === "applied") return proposal.appliedBy ? `Applied by ${actorLabel(proposal.appliedBy)}` : proposalState("applied");
   return proposal.movedOn ? "Open, but the workflow changed since" : "Open, drawn on the flow";
 }

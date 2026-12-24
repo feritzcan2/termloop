@@ -77,11 +77,13 @@ const WARM_REFUSALS: Readonly<Record<ProjectRunCacheWarmRefusal, string>> = {
   branchNotTracked: "The Project does not track the branch the warm-up should run at. Choose another one, or connect a pull request source.",
   alreadyWarming: "The cache is being warmed already.",
   evaluationCapacity: "Every place for a run is taken on the server. Try again when one has ended.",
+  engineMemory: "Docker has no memory free for it now. Try again when a run has ended.",
   containerRuntimeUnavailable: "This server cannot run containers now.",
 };
 
-export function warmRefusal(reason: ProjectRunCacheWarmRefusal | undefined): string {
-  return (reason && WARM_REFUSALS[reason]) || "The server did not start it.";
+/** Null for a reason this client does not know. */
+export function warmRefusal(reason: string | undefined): string | null {
+  return reason !== undefined && Object.hasOwn(WARM_REFUSALS, reason) ? WARM_REFUSALS[reason as ProjectRunCacheWarmRefusal] : null;
 }
 
 const WARM_UP_OUTCOMES: Readonly<Record<ProjectRunCacheWarmUpOutcome, string>> = {

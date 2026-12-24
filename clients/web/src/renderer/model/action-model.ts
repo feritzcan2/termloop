@@ -5,6 +5,7 @@ import { actionName } from "./workflow-actions.js";
 import { sentTo, type SentTo } from "./developer-message.js";
 import { workWaitLabel } from "./work-model.js";
 import { cleanLine, cleanText, httpsUrl, shortCommit } from "./untrusted.js";
+import { waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 
 /** One thing a step did, or has to do, about an answer of one change. */
 export type ActionRunView = Readonly<{
@@ -21,7 +22,7 @@ export type ActionRunView = Readonly<{
   /** What the acting agent said about it, its own words. */
   message: string;
   /** What it waits for or failed on is the Project's run environment. */
-  environmentMissing: boolean;
+  remedy: WaitRemedy | null;
   /** It could not be done, or nobody knows whether it was. */
   error: boolean;
   /** Trying it again may do it twice. */
@@ -194,7 +195,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         on: acts ? `${actionName(run)}, on ${run.answer}` : run.answer === "yes" ? "Comment on yes" : "Comment on no",
         headCommit: shortCommit(run.headCommit),
         reason: waits,
-        environmentMissing: (run.reason ?? run.waitReason) === "runEnvironmentOff" || !run.reason && opens && run.waitReason === "runEnvironmentMissing",
+        remedy: waitRemedy(run.reason ?? (opens ? run.waitReason : null)),
         message: cleanText(run.message, 600),
         error: state.tone === "error",
         // An agent that says it failed may have done a part of it.

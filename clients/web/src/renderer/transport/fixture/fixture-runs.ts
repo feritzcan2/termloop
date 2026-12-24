@@ -41,6 +41,8 @@ const SEEDS: readonly Seed[] = [
   { ...OWNER, id: "run-24", result: "waiting", outcome: "defined", requestId: "req-partial-refunds", title: "Refund part of a payment", ago: 5 * HOUR, took: 4 * MINUTE + 2_000, detail: { conversation: "continued" } },
   { ...OWNER, id: "run-25", result: "failed", outcome: "failed", requestFailure: "agentStopped", requestId: "req-webhook", title: "Tell merchants when a webhook keeps failing", ago: 7 * HOUR, took: 21_000 },
   { ...OWNER, id: "run-26", result: "failed", outcome: "failed", requestFailure: "noAnswer", requestId: "req-partial-refunds", title: "Refund part of a payment", ago: 2 * DAY + 20 * MINUTE, took: 2 * MINUTE, detail: { conversation: "startedOver" } },
+  { id: "run-28", kind: "containerHelp", projectId: "proj-payments", agentName: "Claude", provider: "claude", result: "yes", outcome: "replied", title: "Why do runs wait?", ago: 6 * HOUR, took: 47_000, detail: { asked: "Why do runs wait?", summary: "Docker has 7.8 GB and one run of Payments API needs 3.4 GB, so two fit." } },
+  { id: "run-29", kind: "work", projectId: "proj-payments", ...FIXER, result: "waiting", outcome: "queued", title: "Show the payout day in the merchant's own time zone", workState: "queued", ago: 4 * MINUTE, unstarted: true, detail: { asked: "Show the payout day in the merchant's own time zone.", waitReason: "engineMemory", baseBranch: "main" } },
   // From before turns were kept.
   { ...OWNER, id: "run-27", result: "waiting", outcome: "defined", requestId: "req-export", title: "Export settlements as CSV", ago: 5 * DAY - 12 * MINUTE, took: 0, unstarted: true },
   // From before anything but the record itself was kept.

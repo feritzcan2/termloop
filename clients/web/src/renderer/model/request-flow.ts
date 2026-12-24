@@ -3,6 +3,7 @@ import type { RequestFlow, RequestSummary } from "../state/requests.js";
 import { channelLabel, personName } from "./slack-model.js";
 import { cleanLine } from "./untrusted.js";
 import { waitNeedsPerson, workWaitLabel } from "./work-model.js";
+import { waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 
 /** The steps every request goes through. The last only where a Project has
     approved requests built. */
@@ -50,9 +51,9 @@ export function requestCounts(requests: readonly RequestSummary[]): Readonly<{ o
 }
 
 /** Why builds cannot start, each reason once. */
-export function heldReasons(requests: readonly RequestSummary[]): readonly Readonly<{ text: string; environmentMissing: boolean }>[] {
+export function heldReasons(requests: readonly RequestSummary[]): readonly Readonly<{ text: string; remedy: WaitRemedy | null }>[] {
   const reasons = new Set(requests.filter((request) => requestPart(request) === "buildHeld").map((request) => request.build?.waitReason));
-  return [...reasons].map((reason) => ({ text: workWaitLabel(reason), environmentMissing: reason === "runEnvironmentMissing" }));
+  return [...reasons].map((reason) => ({ text: workWaitLabel(reason), remedy: waitRemedy(reason) }));
 }
 
 /** Who may approve, one line for all channels, or one for each group of

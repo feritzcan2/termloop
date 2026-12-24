@@ -13,6 +13,7 @@ import { channelLabel } from "./slack-model.js";
 import { providerLabel } from "./team-model.js";
 import { cleanLine, cleanText, githubCommitUrl, githubPullRequestUrl, shortCommit } from "./untrusted.js";
 import { projectRepository, workFailureLabel, workSourceLabel, workWaitLabel } from "./work-model.js";
+import { waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 
 /** One run as a row of a list. All texts are cleaned. */
 export type RunView = Readonly<{
@@ -72,7 +73,7 @@ const REQUEST_FAILURES: Record<NonNullable<AgentRunDto["requestFailure"]>, strin
   serverRestarted: "Interrupted",
 };
 
-const UNTITLED: Partial<Record<AgentRunDto["kind"], string>> = { work: "Untitled work", request: "Untitled request" };
+const UNTITLED: Partial<Record<AgentRunDto["kind"], string>> = { work: "Untitled work", request: "Untitled request", containerHelp: "A question about Docker" };
 
 export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Not yet", failed: "Failed" };
 
@@ -89,9 +90,14 @@ function agentNameOf(run: AgentRunDto): string {
   return run.provider ? providerLabel(run.provider) : "Agent";
 }
 
+/** What came of a run, in the server's word for it. */
+export function outcomeOf(outcome: string): Readonly<{ label: string; tone: StatusTone }> {
+  return OUTCOMES[outcome as AgentRunOutcome] ?? { label: cleanLine(outcome, 40), tone: "notRecorded" };
+}
+
 export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number): RunView {
   const project = projectOf(snapshot, run.projectId);
-  const outcome = OUTCOMES[run.outcome] ?? { label: cleanLine(run.outcome, 40), tone: "notRecorded" as const };
+  const outcome = outcomeOf(run.outcome);
   const over = run.finishedAtEpochMs !== undefined;
   const cancellable = run.workState === "queued" || run.workState === "preparing" || run.workState === "working" ? run.workState : null;
   const key = { projectId: run.projectId, kind: run.kind, id: run.id };
@@ -101,13 +107,15 @@ export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number):
     mark: providerMark(run.provider),
     agentName: agentNameOf(run),
     agentId: snapshot.teamAgents?.agents.some((agent) => agent.id === run.teamAgentId) ? run.teamAgentId! : null,
-    projectName: cleanLine(project?.project.name, 120) || "Unnamed Project",
+    // The chat about Docker belongs to none.
+    projectName: run.kind === "containerHelp" ? "" : cleanLine(project?.project.name, 120) || "Unnamed Project",
     title: cleanLine(run.title, 200) || (UNTITLED[run.kind] ?? "Untitled change"),
     pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
     taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
-    at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : ""),
+    at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : run.kind === "containerHelp" ? "Docker setup" : ""),
     label: (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? outcome.label,
-    tone: outcome.tone,
+    // Nobody has to act on an answer in a chat.
+    tone: run.kind === "containerHelp" && run.outcome === "replied" ? "passed" : outcome.tone,
     over,
     atEpochMs: run.atEpochMs,
     duration: run.startedAtEpochMs === undefined ? "" : formatDuration(run.startedAtEpochMs, run.finishedAtEpochMs ?? now),
@@ -155,8 +163,8 @@ export type RunDetailView = RunView & Readonly<{
   said: string;
   /** Why it waits, failed or changed nothing. */
   why: string;
-  /** Because the Project has no run environment. */
-  environmentMissing: boolean;
+  /** What ends the wait. */
+  remedy: WaitRemedy | null;
   criteria: readonly CriterionView[];
   commands: string;
   model: string;
@@ -181,6 +189,7 @@ function causeOf(detail: AgentRunGetResult): string {
   if (workflow) return `The workflow asked for it, after "${step}" was answered ${workflow.answer} for #${workflow.pullRequestNumber}.`;
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
   if (detail.conversation) return detail.conversation === "continued" ? "The agent went on with its earlier conversation." : "The earlier conversation could not be continued, so the agent read the whole thread again.";
+  if (run.kind === "containerHelp") return "Asked on the Docker page.";
   if (run.kind === "fix") return `"${step}" was answered no${detail.attempt ? `. This was attempt ${detail.attempt} to fix it` : ""}.`;
   if (run.kind === "action" && detail.answer) return `"${step}" was answered ${detail.answer}.`;
   return "";
@@ -199,7 +208,7 @@ function whyOf(detail: AgentRunGetResult): string {
   ].filter(Boolean).join(" ");
 }
 
-const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked" };
+const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked", containerHelp: "What was asked" };
 
 export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot, now: number): RunDetailView {
   const { run } = detail;
@@ -217,7 +226,7 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     asked: cleanText(detail.asked, 8_192),
     said: cleanText(detail.evidence ?? detail.summary, 1_000),
     why: whyOf(detail),
-    environmentMissing: run.outcome === "queued" ? detail.waitReason === "runEnvironmentMissing" : detail.actionReason === "runEnvironmentOff",
+    remedy: waitRemedy(run.outcome === "queued" ? detail.waitReason : detail.actionReason),
     criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({
       criterion: cleanLine(criterion, 300), evidence: cleanText(evidence, 600), ...(CRITERIA[status] ?? { label: cleanLine(status, 40), tone: "notRecorded" as const }),
     })),

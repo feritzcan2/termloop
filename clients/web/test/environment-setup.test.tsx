@@ -119,7 +119,9 @@ describe("the pages", () => {
     const onSaved = vi.fn();
     await showSection("proj-catalog", { onSaved });
     expect(page()).toContain("This Project uses Node 22, pnpm 10.14.0 and Rust 1.90.");
-    expect(page()).toContain("less memory than these tools usually need");
+    // The numbers say it better than the note.
+    expect(page()).toContain("This Project needs about 3.4 GB per run");
+    expect(page()).not.toContain("less memory than these tools usually need");
     expect(page()).not.toMatch(/\b(image|container)\b/i);
     expect(details().open).toBe(false);
     await press("Set up");
@@ -255,8 +257,9 @@ describe("the pages", () => {
 it("knows which actions wait for the run environment", () => {
   const payments = project("proj-payments");
   const run = { id: "r1", taskId: "t", milestoneId: "m", milestoneTitle: "M", answer: "no", createdAtEpochMs: NOW };
-  const view = (value: object) => stepActionRuns("m", "t", { ...payments, runtime: { ...payments.runtime!, actionRuns: [{ ...run, ...value }] } } as unknown as typeof payments, null)[0]!.environmentMissing;
-  expect(view({ kind: "pullRequest", state: "waiting", waitReason: "runEnvironmentMissing" })).toBe(true);
-  expect(view({ kind: "pullRequest", state: "failed", reason: "runEnvironmentOff" })).toBe(true);
-  expect(view({ kind: "comment", state: "failed", reason: "permissionDenied" })).toBe(false);
+  const view = (value: object) => stepActionRuns("m", "t", { ...payments, runtime: { ...payments.runtime!, actionRuns: [{ ...run, ...value }] } } as unknown as typeof payments, null)[0]!.remedy;
+  expect(view({ kind: "pullRequest", state: "waiting", waitReason: "runEnvironmentMissing" })).toBe("runEnvironment");
+  expect(view({ kind: "pullRequest", state: "failed", reason: "runEnvironmentOff" })).toBe("runEnvironment");
+  expect(view({ kind: "pullRequest", state: "waiting", waitReason: "engineMemory" })).toBe("docker");
+  expect(view({ kind: "comment", state: "failed", reason: "permissionDenied" })).toBeNull();
 });

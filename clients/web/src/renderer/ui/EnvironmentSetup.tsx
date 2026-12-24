@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentProposalDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
 import { downloadLabel, downloadsLabel, missingLabel, noteLabels, refusalLabel, setUpEnd, setUpRuns, setUpSteps, standingWord, toolLabel, toolsLabel } from "../model/environment-setup.js";
+import { setUpSizing } from "../model/docker-model.js";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
 import { loadedFrom, type Loaded } from "./parts.js";
+import { SeeDocker } from "./SetUpEnvironment.js";
 
 /** What the server finds in the repository, once `wanted`. The value is null
     on a server that cannot look. Another `changed` looks again. */
@@ -51,7 +53,8 @@ export function SetUpProposal(props: {
       {props.found.missing.map((value, index) => <p key={index}>{missingLabel(value)}</p>)}
       <p>The setup leaves this out. Agents cannot build or test what needs it.</p>
     </div> : null}
-    {noteLabels(proposal.notes).map((note) => <p key={note}>{note}</p>)}
+    {proposal.sizing ? <p>{setUpSizing(proposal.sizing)} <SeeDocker /></p> : null}
+    {noteLabels(proposal.notes.filter((note) => note !== "memoryTight" || !proposal.sizing)).map((note) => <p key={note}>{note}</p>)}
     {props.replaces ? <p>This replaces the run environment that is saved now.</p> : null}
     <div className="access-actions">
       <button type="button" className="button primary" disabled={busy || !props.connected} aria-busy={busy || undefined} onClick={press}>{props.repeats ? "Try again" : "Set up"}</button>

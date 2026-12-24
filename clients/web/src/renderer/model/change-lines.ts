@@ -19,6 +19,8 @@ export type Standing = Readonly<{
   attention: Attention | null;
   /** Why there is no answer, and nothing goes on until a person acts. */
   error: TechnicalError | null;
+  /** Docker has no memory free for it now. */
+  waitsForMemory: boolean;
   /** It answered no, and its fixer works on that or is about to. */
   fixing: boolean;
   sinceEpochMs: number;
