@@ -184,6 +184,12 @@ pub mod test_support {
     pub use crate::secure_credentials::test_support::MemorySecureCredentialStore;
     use crate::{PlatformError, ResolvedExecutable};
 
+    /// From here on this process does not wait for the disk after a write.
+    /// Only a crash of the whole machine could tell the difference.
+    pub fn skip_disk_waits() {
+        crate::fs::skip_disk_waits();
+    }
+
     pub fn resolved_executable(path: &Path) -> Result<ResolvedExecutable, PlatformError> {
         crate::process::resolved_executable_from_path(path)
     }
