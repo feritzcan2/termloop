@@ -66,6 +66,7 @@ impl PlaybookJob {
                 instructions: instructions.clone(),
                 tools: tools.clone(),
                 recipient: None,
+                outside_services: Vec::new(),
             }),
             PlaybookJobContent::Do { .. }
             | PlaybookJobContent::Tell { .. }

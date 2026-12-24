@@ -24,8 +24,7 @@ pub(crate) mod fixer_lease;
 use serde_json::{Value, json};
 use termloop_domain::{
     AgentRunKind, IssueLinkProvider, PlaybookConfiguration, PlaybookRunCommands,
-    PlaybookStepVerdict, PlaybookWaitingOn, PlaybookWaitingOnKind, ProjectRunEnvironment,
-    github_pull_request_repository,
+    PlaybookStepVerdict, ProjectRunEnvironment, github_pull_request_repository,
 };
 
 use super::change_comparison;
@@ -38,7 +37,6 @@ use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
     RunContainerFailure, RunContainerRequest,
 };
-use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
@@ -835,20 +833,12 @@ impl CoreRuntime {
         let retry_delay_ms = self
             .claimed_step_milestone(capability)
             .map_or(0, |step| step.retry_delay_seconds.saturating_mul(1_000));
-        let recorded = self.apply_playbook_step_verdicts(
+        let recorded = self.record_technical_error(
             capability,
-            vec![StewardStepVerdict {
-                task_id: task_id.to_owned(),
-                verdict: PlaybookStepVerdict::Waiting,
-                evidence: failure.evidence(),
-                due_in_seconds: None,
-                waiting_on: Some(PlaybookWaitingOn {
-                    kind: PlaybookWaitingOnKind::Other,
-                    reference: None,
-                    watch_id: None,
-                }),
-            }],
-            termloop_platform::generate_opaque_id(),
+            task_id,
+            PlaybookStepVerdict::Waiting,
+            failure.evidence(),
+            None,
             now,
         );
         match recorded {

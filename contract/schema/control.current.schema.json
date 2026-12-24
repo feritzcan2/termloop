@@ -1785,13 +1785,13 @@
       "params": { "$ref": "#/$defs/outsideToolUpdateParams" },
       "result": { "$ref": "#/$defs/outsideToolUpdateResult" }
     },
-    "playbook.actionRunAgain": {
-      "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
-      "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
-    },
     "playbook.checkAgain": {
       "params": { "$ref": "#/$defs/playbookCheckAgainParams" },
       "result": { "$ref": "#/$defs/playbookCheckAgainResult" }
+    },
+    "playbook.actionRunAgain": {
+      "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
+      "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
     },
     "developer.list": {
       "params": { "$ref": "#/$defs/developerListParams" },
@@ -2897,8 +2897,8 @@
         "teamAgent.delete",
         "outsideTool.list",
         "outsideTool.update",
-        "playbook.actionRunAgain",
         "playbook.checkAgain",
+        "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
         "developer.contactSet",
@@ -4402,7 +4402,7 @@
         "reasoning": { "anyOf": [{"type": "string", "enum": ["default", "low", "medium", "high", "xhigh", "max"]}, {"type": "null"}] },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
         "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "Services by the name people use, all of whose tools the agent may use as those above. Absent: none.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } }
+        "outsideServices": { "description": "Services of the server's Claude account the agent may use as a whole while it decides a step, by the name people use, because their tools were not known. A run gets their exact tools. Absent: none. Each only while an admin allows it for the server.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
       }
     },
     "workflowProposalContentDto": {
@@ -4420,8 +4420,8 @@
           "items": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" }
         },
         "teamAgents": { "description": "The Team agents that are added or replaced.", "type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/workflowProposalTeamAgentDto"} },
-        "outsideTools": { "description": "Exact names of outside tools that are not allowed yet and that applying allows.", "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "Services by the name people use whose tools are not known yet, as the account is not connected to them. Applying allows each whole service.", "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } }
+        "outsideTools": { "description": "Exact names of outside tools that are not allowed on the server yet and that applying the proposal allows. The server reads them from the content above; absent when there are none.", "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
+        "outsideServices": { "description": "The same for whole services, by the name people use, whose tools are not known because the account is not connected.", "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
       }
     },
     "workflowProposalAttentionKind": {
@@ -19588,8 +19588,8 @@
         "teamAgentId": { "description": "For agent: the Team agent whose provider and model it runs with; that agent's own instructions are not used. Absent runs Claude with its defaults. Required for pullRequest: the Team agent that writes, whose permission is write.", "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" },
         "instructions": { "description": "For agent and pullRequest, and required there when it is saved: what an admin told it to do, in plain text. A connection that only reads does not get it.", "type": "string", "minLength": 1, "maxLength": 4096, "x-utf8-max-bytes": 4096 },
         "waits": { "description": "Present exactly for pullRequest. true: the change stays at its step after a no, or does not reach the next step's check after a yes, until that pull request landed. After a no it also says that the pull request fixes the cause: the agent looks for the cause first and opens nothing when the change did not cause it. false: the change goes on without it.", "type": "boolean" },
-        "tools": { "description": "Present exactly for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Empty only with repository or outsideServices.", "type": "array", "minItems": 0, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "For agent: services by the name people use, all of whose tools it may use.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "tools": { "description": "Only for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Absent or empty only with outsideServices or repository.", "type": "array", "minItems": 0, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
+        "outsideServices": { "description": "For agent: services it uses as a whole, by the name people use, because their tools were not known. With it tools may be absent. A run gets their exact tools, and fails while a service is not connected.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "repository": { "description": "Only for agent. true: the agent also gets a private checkout and bounded git and GitHub tools. Absent: it works only with its outside tools.", "type": "boolean" },
         "recipient": { "description": "Only for agent. It writes to this person and nobody else, looked up for each pull request.", "$ref": "#/$defs/playbookActionRecipient" }
       }
@@ -19730,6 +19730,30 @@
         }
       }
     },
+    "playbookCheckAgainParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckAgainParams",
+      "description": "Asks the step a Task stands at again now, without waiting for its retry time. Asking twice before the check starts changes nothing; while it runs it is refused.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "taskId", "milestoneId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expectedRevision": { "description": "The state revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookCheckAgainResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookCheckAgainResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stateRevision"],
+      "properties": {
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
     "playbookActionRunAgainParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionRunAgainParams",
@@ -19745,30 +19769,6 @@
     "playbookActionRunAgainResult": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionRunAgainResult",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["stateRevision"],
-      "properties": {
-        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
-      }
-    },
-    "playbookCheckAgainParams": {
-      "x-codegen": true,
-      "x-codegen-name": "PlaybookCheckAgainParams",
-      "description": "Asks a step about a Task now, after a person fixed what kept it from being answered.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["projectId", "taskId", "milestoneId"],
-      "properties": {
-        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "expectedRevision": { "description": "The Playbook revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
-      }
-    },
-    "playbookCheckAgainResult": {
-      "x-codegen": true,
-      "x-codegen-name": "PlaybookCheckAgainResult",
       "type": "object",
       "additionalProperties": false,
       "required": ["stateRevision"],
@@ -19834,7 +19834,7 @@
       "properties": {
         "revision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "allowed": { "description": "Every allowed tool, also one its service does not offer now.", "type": "array", "maxItems": 200, "items": { "type": "string", "minLength": 1, "maxLength": 200 } },
-        "allowedServices": { "description": "Services all of whose tools are allowed, by the name people use, also one the account is not connected to.", "type": "array", "maxItems": 100, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "allowedServices": { "description": "Services allowed as a whole, by the name people use.", "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "accountName": { "description": "The agent account that was read.", "type": "string", "minLength": 1, "maxLength": 200 },
         "services": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/outsideToolServiceDto" } },
         "skills": { "description": "The skills installed for that agent. Workflow agents do not use them.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/outsideToolSkillDto" } },
@@ -19851,7 +19851,7 @@
       "required": ["allowed", "expectedRevision"],
       "properties": {
         "allowed": { "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "allowedServices": { "description": "The complete list of wholly allowed services. Absent leaves them as they are.", "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "allowedServices": { "description": "The complete list of services allowed as a whole. Absent leaves them as they are.", "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "expectedRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
@@ -20174,12 +20174,11 @@
     "playbookTechnicalErrorDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookTechnicalErrorDto",
-      "description": "Why a step could not be answered. It is neither a yes nor a no.",
       "type": "object",
       "additionalProperties": false,
       "required": ["message", "sinceEpochMs"],
       "properties": {
-        "message": { "description": "Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "message": { "description": "Untrusted display text.", "type": "string", "maxLength": 600, "x-utf8-max-bytes": 600 },
         "needs": { "description": "The service or tool that was missing.", "type": "string", "minLength": 1, "maxLength": 120 },
         "sinceEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
@@ -20228,10 +20227,6 @@
           "minimum": 1,
           "x-rust-type": "u64"
         },
-        "technicalError": {
-          "description": "Present while the step's newest answer is that it could not be answered.",
-          "$ref": "#/$defs/playbookTechnicalErrorDto"
-        },
         "waitingOn": {
           "description": "The one thing this unpassed step waits for, as its evaluator named it.",
           "$ref": "#/$defs/playbookWaitingOnDto"
@@ -20259,6 +20254,10 @@
           "minLength": 40,
           "maxLength": 64,
           "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+        },
+        "technicalError": {
+          "description": "Present while the step's newest answer is that it could not be answered. Not a no: none of the no's exits or actions follow from it.",
+          "$ref": "#/$defs/playbookTechnicalErrorDto"
         },
         "readingOnly": {
           "description": "True when the agent that gave this answer may run commands but the Project had no run environment turned on, so it only read and ran nothing. Omitted otherwise.",
@@ -21629,7 +21628,7 @@
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
         "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "Services by the name people use, all of whose tools the agent may use as those above. Absent: none.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "outsideServices": { "description": "Services of the server's Claude account the agent may use as a whole while it decides a step, by the name people use, because their tools were not known. A run gets their exact tools. Absent: none. Each only while an admin allows it for the server.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/teamAgentAttachmentDto" } }
       }
     },
@@ -21791,7 +21790,7 @@
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
         "outsideTools": { "description": "Exact names of tools of the server's Claude account that the agent may use while it decides a step, and only then. Absent: none. Claude only, and each only while an admin allows it for the server.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "Services by the name people use, all of whose tools the agent may use as those above. Absent: none.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "outsideServices": { "description": "Services of the server's Claude account the agent may use as a whole while it decides a step, by the name people use, because their tools were not known. A run gets their exact tools. Absent: none. Each only while an admin allows it for the server.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
       }
     },
@@ -21828,7 +21827,7 @@
         },
         "permission": { "$ref": "#/$defs/teamAgentPermission" },
         "outsideTools": { "description": "As in teamAgentDto. Absent keeps the tools the agent has; an empty list takes them away.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
-        "outsideServices": { "description": "As in teamAgentDto. Absent keeps the services the agent has; an empty list takes them away.", "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 120 } },
+        "outsideServices": { "description": "As in teamAgentDto. Absent keeps the services the agent has; an empty list takes them away.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "expectedRevision": { "description": "The Team agent list revision the caller last read.", "type": "integer", "minimum": 0 }
       }
     },

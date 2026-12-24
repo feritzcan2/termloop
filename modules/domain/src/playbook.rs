@@ -22,6 +22,7 @@ pub const PLAYBOOK_RETRY_DELAY_MAX_SECONDS: u64 = 86_400;
 /// One short factual sentence per verdict. Evidence explains an answer; it is
 /// never a place to park raw external content.
 pub const PLAYBOOK_EVIDENCE_MAX_BYTES: usize = 600;
+pub const PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES: usize = 120;
 /// A Git branch name a deterministic pull-request check may filter by.
 pub const PLAYBOOK_BASE_BRANCH_MAX_BYTES: usize = 255;
 /// The condition under which a step sends its Task back to an earlier step.
@@ -564,6 +565,21 @@ pub struct PlaybookStepProgress {
     /// long as none of that changes, also across a daemon restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_for: Option<PlaybookAnsweredFor>,
+    /// Set while this unpassed row says that the step could not be answered,
+    /// which is no answer to its question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub technical_error: Option<PlaybookTechnicalError>,
+}
+
+/// Why the step's evidence is a technical problem a person has to fix.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaybookTechnicalError {
+    /// The service or tool that was missing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs: Option<String>,
+    /// Since when every try ended this way.
+    pub since_epoch_ms: u64,
 }
 
 /// Hashes of what one answer depended on. They only ever say "the same" or
@@ -664,6 +680,13 @@ impl PlaybookStepProgress {
                 .steward_request
                 .as_ref()
                 .is_none_or(PlaybookStewardRequest::is_valid)
+            && self.technical_error.as_ref().is_none_or(|error| {
+                self.verdict != PlaybookStepVerdict::Passed
+                    && error.needs.as_deref().is_none_or(|needs| {
+                        !needs.trim().is_empty()
+                            && needs.len() <= PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES
+                    })
+            })
             && self
                 .reviewed_head_oid
                 .as_deref()
@@ -1011,6 +1034,7 @@ mod tests {
             waiting_on: None,
             waiting_since_epoch_ms: None,
             answered_for: None,
+            technical_error: None,
         }
     }
 

@@ -162,6 +162,13 @@ impl Run {
             .unwrap();
     }
 
+    fn tells_a_technical_error(&self) {
+        let rows = self.runtime.store.playbook_step_progress();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].technical_error.is_some());
+        assert_eq!(rows[0].verdict, PlaybookStepVerdict::Waiting);
+    }
+
     /// The first step, as every client reads it.
     fn step(&self) -> serde_json::Value {
         self.runtime
@@ -383,7 +390,7 @@ fn a_step_that_cannot_run_commands_waits_with_a_typed_reason() {
         // It neither started an agent nor kept the workspace.
         assert!(run.runtime.playbook_evaluation.evaluations.is_empty());
         assert!(run.runtime.playbook_evaluation.workspaces.leases.is_empty());
-        assert!(run.runtime.store.playbook_step_progress().is_empty());
+        run.tells_a_technical_error();
         run.enable();
         assert!(run.claim("next").capability.is_some(), "{reason}");
     }
@@ -601,9 +608,9 @@ fn a_run_over_its_disk_budget_ends_and_its_step_waits_with_the_reason() {
         .map(|wait| wait.reason.as_str())
         .collect::<Vec<_>>();
     assert_eq!(waits, [RUN_DISK_LIMIT]);
-    // No verdict was recorded for the change, and its container is handed
+    // The change got a technical error and no answer, and its container is handed
     // over for removal like any ended run's.
-    assert!(run.runtime.store.playbook_step_progress().is_empty());
+    run.tells_a_technical_error();
     run.runtime
         .playbook_evaluation
         .workspaces

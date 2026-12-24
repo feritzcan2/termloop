@@ -39,8 +39,8 @@ pub use playbook_fixer::{
     PLAYBOOK_FIXER_MCP_TOOLS, PlaybookFixerContext, PlaybookFixerFinding, playbook_fixer_headless,
 };
 pub use workflow_assistant::{
-    BuiltInJobInstructions, WORKFLOW_ASSISTANT_MCP_TOOLS, built_in_job_instructions,
-    workflow_assistant_headless,
+    BuiltInJobInstructions, WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION, WORKFLOW_ASSISTANT_MCP_TOOLS,
+    built_in_job_instructions, workflow_assistant_headless,
 };
 mod project_workflow;
 mod pull_request;
@@ -354,6 +354,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
         playbook_fixer::PLAYBOOK_FIXER_JOB_TEMPLATE,
         workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
+        workflow_assistant::WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,

@@ -502,6 +502,7 @@ fn tell_on(walk: &mut Walk, branch: &str) {
             instructions: "Write Dana that it arrived.".into(),
             tools: vec![SEND.into()],
             recipient: None,
+            outside_services: vec![],
         },
     )];
     let revision = walk.runtime.state_revision();

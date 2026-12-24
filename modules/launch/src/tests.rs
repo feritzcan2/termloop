@@ -1110,7 +1110,7 @@ fn template_body_drops_only_the_leading_provenance_header() {
 }
 
 #[test]
-fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
+fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
     let template = PromptTemplate {
         id: "builtin.test.print",
         version: 1,
@@ -1120,6 +1120,7 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
         tools: &["Read", "Bash"],
         allowed_rules: &["Bash(git log *)"],
         denied_rules: &["Edit", "Bash(git *--ou*)"],
+        may_resume: false,
     };
     let request = |agent_id| LaunchRequest {
         permission: "plan",
@@ -1200,6 +1201,28 @@ fn claude_print_policy_is_exact_and_only_for_a_fresh_read_only_claude_launch() {
         })
         .is_err()
     );
+    // Where the policy allows it, a resumed run has the very same limits.
+    let resuming = |conversation| {
+        resolve(LaunchRequest {
+            conversation,
+            claude_print: Some(ClaudePrintPolicy {
+                may_resume: true,
+                ..policy
+            }),
+            ..request("claude")
+        })
+    };
+    let resumed = resuming(handle.resume()).unwrap().into_payload();
+    let (conversation, limits): (Vec<_>, Vec<_>) = resumed
+        .args()
+        .iter()
+        .partition(|argument| argument.contains("resume") || argument.contains("123e4567"));
+    assert_eq!(
+        conversation,
+        ["--resume", "123e4567-e89b-42d3-a456-426614174000"]
+    );
+    assert_eq!(limits, payload.args().iter().collect::<Vec<_>>());
+    assert!(resuming(handle.fork()).is_err());
     // A rule that could smuggle another rule or flag in is refused.
     for rule in ["", "Bash(a),Bash(b)", "Bash(a\nb)"] {
         let allowed = [rule];

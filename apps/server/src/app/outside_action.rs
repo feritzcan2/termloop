@@ -29,6 +29,9 @@ pub(super) async fn advance(state: &AppState) {
         let ended = core.end_finished_outside_actions(now);
         let (due, changed) = core.plan_due_outside_actions(now);
         lookups = core.take_commit_author_lookups();
+        if core.take_wanted_outside_services() {
+            tokio::spawn(look_for_waiting_actions(state.clone()));
+        }
         (ended || changed, due)
     };
     for lookup in lookups {
@@ -50,6 +53,40 @@ async fn look_up_author(state: AppState, lookup: CommitAuthorLookup) {
         .unwrap_or_default();
     state.core.lock().await.note_commit_author(&run_id, author);
     state.tracker_runtime_wake.notify_one();
+}
+
+/// Whoever waits for a look at the account waits for one at a time: a second
+/// one started meanwhile takes the first one's outcome.
+async fn look_for_waiting_actions(state: AppState) {
+    let asked = Instant::now();
+    note_services(&state, &[], asked).await;
+    state.tracker_runtime_wake.notify_one();
+}
+
+/// Tells core what the agent's account has now, for a run or an answer that
+/// needs it. A look that ended after `since` is new enough; an older one only
+/// while it has all of `needed`. It takes up to `READING_BOUND` of core.
+pub(super) async fn note_services(state: &AppState, needed: &[String], since: Instant) {
+    let last = state.outside_tools.lock().await.clone();
+    let reading = match last {
+        Some(reading)
+            if reading.finished >= since
+                || (!needed.is_empty()
+                    && reading.finished.elapsed() < READING_KEPT
+                    && reading
+                        .outcome
+                        .as_ref()
+                        .is_ok_and(|reading| reading.has_services(needed))) =>
+        {
+            reading
+        }
+        _ => current_reading(state, true).await,
+    };
+    state
+        .core
+        .lock()
+        .await
+        .note_outside_services(reading.outcome, reading.checked_at_epoch_ms);
 }
 
 async fn launch(state: AppState, run_id: String, plan: Box<AgentLaunchPlan>) {
@@ -106,7 +143,12 @@ pub(super) async fn list(params: Value, state: &AppState) -> Result<Value, CoreE
     let (reading, skills) = tokio::join!(reading, skills);
     let reading =
         reading.map_err(|_| CoreError::Terminal("reading the agent's tools stopped".into()))?;
-    let mut result = state.core.lock().await.allowed_outside_tools();
+    let mut result = {
+        let core = state.core.lock().await;
+        let mut result = core.allowed_outside_tools();
+        result["allowedServices"] = core.allowed_outside_services();
+        result
+    };
     result["skills"] = skills;
     result["checkedAtEpochMs"] = json!(reading.checked_at_epoch_ms);
     result["services"] = json!([]);

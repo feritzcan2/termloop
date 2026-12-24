@@ -107,7 +107,7 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
     if matches!(plan.mcp_role, super::AgentMcpRole::WorkflowAssistant { .. }) {
         return super::workflow_assistant::workflow_assistant_launch(
             plan,
-            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            super::launch_conversation(None, None, plan.resume_ref.as_ref()),
             observation,
             mcp.unwrap(),
         )
@@ -344,5 +344,64 @@ fn a_step_waits_while_a_tool_of_its_agent_is_not_allowed_and_goes_on_once_it_is(
         launch(&mut runtime, &project),
         PlaybookEvaluationLaunch::Fresh { .. }
     ));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_deciding_agent_gets_exact_tools_of_its_service_or_reports_a_technical_error() {
+    use crate::outside_services::tests::{DELETE, QUERY as LOGS, account};
+    let (mut runtime, root, project) = runtime_with_step_agent(Some("pr-reviewer"));
+    let agent = json!({
+        "id": "pr-reviewer", "name": "Usage Checker", "description": "Looks at logs",
+        "instructions": "Look for calls.", "provider": "claude", "model": null,
+        "reasoning": null, "outsideServices": ["New Logs"], "expectedRevision": 0,
+    });
+    runtime
+        .handle(
+            "outsideTool.update",
+            json!({"allowed": [], "allowedServices": ["New Logs"], "expectedRevision": 0}),
+        )
+        .unwrap();
+    runtime.handle("teamAgent.update", agent).unwrap();
+    runtime.note_outside_services(Ok(account("needs-auth")), 1);
+    let error = |runtime: &CoreRuntime| {
+        let steps = runtime
+            .playbook_runtime(json!({"projectId": project}))
+            .unwrap();
+        steps["steps"][0]["progress"][0].clone()
+    };
+    // The reason clients know, and the error with the service's name.
+    assert_eq!(
+        wait_reason(&mut runtime, &project),
+        team_agents::TEAM_AGENT_UNAVAILABLE
+    );
+    let row = error(&runtime);
+    assert_eq!(row["verdict"], "waiting");
+    assert_eq!(row["technicalError"]["needs"], "New Logs");
+    assert!(
+        row["technicalError"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("New Logs")
+    );
+    let task = row["taskId"].clone();
+
+    // It is connected, and an admin asks again.
+    assert!(claim(&mut runtime, &project).capability.is_none());
+    runtime.note_outside_services(Ok(account("connected")), 2);
+    let step = runtime.playbook_value(&project).unwrap()["milestones"][0]["id"].clone();
+    runtime
+        .handle(
+            "playbook.checkAgain",
+            json!({"projectId": project, "taskId": task, "milestoneId": step}),
+        )
+        .unwrap();
+    let PlaybookEvaluationLaunch::Fresh { plan, .. } = launch(&mut runtime, &project) else {
+        panic!("the step starts its agent");
+    };
+    let arguments = delivered(&plan).args().join(" ");
+    assert!(arguments.contains(LOGS) && arguments.contains(DELETE));
+    assert!(!arguments.contains("New_Logs__*"));
+    runtime.revalidate_playbook_evaluator_launch(&plan).unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

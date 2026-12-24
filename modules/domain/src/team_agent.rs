@@ -56,6 +56,10 @@ pub struct TeamAgent {
     /// hold each of them too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside_tools: Vec<String>,
+    /// Services it uses as a whole while it decides a step, see
+    /// `OutsideToolSettings`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outside_services: Vec<String>,
 }
 
 impl TeamAgent {
@@ -80,7 +84,7 @@ impl TeamAgent {
     /// What is wrong with its outside tools by themselves. Whether each is
     /// allowed is up to the server.
     pub fn outside_tools_problem(&self) -> Option<&'static str> {
-        if self.outside_tools.is_empty() {
+        if self.outside_tools.is_empty() && self.outside_services.is_empty() {
             return None;
         }
         if self.provider != "claude" {
@@ -95,6 +99,14 @@ impl TeamAgent {
         {
             return Some(
                 "a Team agent can have at most 12 outside tools, each once and by its exact name mcp__service__tool",
+            );
+        }
+        if !crate::outside_action::valid_services(
+            &self.outside_services,
+            crate::OUTSIDE_ACTION_SERVICES_MAX,
+        ) {
+            return Some(
+                "a Team agent can name at most 4 outside services, each once and in plain words",
             );
         }
         None
@@ -163,6 +175,7 @@ mod tests {
             reasoning: None,
             permission: TeamAgentPermission::Read,
             outside_tools: Vec::new(),
+            outside_services: Vec::new(),
         }
     }
 

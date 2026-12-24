@@ -63,13 +63,18 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         return Err(InvocationError::InvalidPromptBinding);
     }
     // A fresh print run may carry the Session id Core assigned it
-    // (`--session-id`); it never resumes or forks a conversation.
-    if claude_print.is_some()
+    // (`--session-id`). It resumes a conversation only where its policy says
+    // so, and never forks one.
+    if let Some(print) = claude_print
         && (agent_id != "claude"
             || permission != "plan"
             || read_only_workspace
             || execution.is_some()
-            || !matches!(conversation, AgentConversationLaunch::Fresh { .. }))
+            || !match conversation {
+                AgentConversationLaunch::Fresh { .. } => true,
+                AgentConversationLaunch::Resume { .. } => print.may_resume,
+                _ => false,
+            })
     {
         return Err(InvocationError::InvalidPromptBinding);
     }

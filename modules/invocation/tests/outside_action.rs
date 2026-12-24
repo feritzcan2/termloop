@@ -124,6 +124,7 @@ fn it_has_exactly_the_named_tools_and_its_report() {
 fn it_is_told_the_instructions_and_the_facts_as_data() {
     let launch = launch("claude", "plan", &context()).unwrap();
     let prompt = launch.delivered_prompt().unwrap();
+    assert!(prompt.contains("the technical reason why it did not work"));
     // What an admin wrote is never read as a placeholder.
     assert!(prompt.contains("Write Dana in Chat that the change arrived. {{facts}}"));
     assert!(prompt.contains(r#""pullRequestNumber":42"#));

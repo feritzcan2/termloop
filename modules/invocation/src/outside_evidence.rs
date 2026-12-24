@@ -28,7 +28,7 @@ pub(super) fn append_outside_tools(
     if tools.is_empty() {
         return Ok(None);
     }
-    if tools.len() > termloop_domain::OUTSIDE_ACTION_TOOLS_MAX
+    if tools.len() > termloop_domain::OUTSIDE_RUN_TOOLS_MAX
         || !tools
             .iter()
             .all(|tool| termloop_domain::valid_outside_tool(tool))

@@ -12,6 +12,8 @@ use super::AppState;
 
 /// The only two tools of its agent.
 pub(super) const READ_TOOL: &str = "workflow_assistant_read";
+/// How long the assistant answers from one look at the agent's account.
+const SERVICES_KEPT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 pub(super) const REPLY_TOOL: &str = "workflow_assistant_reply";
 
 /// `workflowAssistant.*` except `get`, which only reads. `actor` is who the
@@ -70,6 +72,12 @@ pub(super) async fn change(
 
 /// Ends the answers that are over and starts the ones whose turn it is.
 pub(super) async fn advance(state: &AppState) {
+    // A process that was let go may still write the conversation the next
+    // message goes on with.
+    let waits = state.core.lock().await.waits_for_an_ending_assistant_run();
+    if waits {
+        super::playbook_evaluation::reap_obsolete_evaluators(state).await;
+    }
     let (changed, due, counts) = {
         let mut core = state.core.lock().await;
         let now = termloop_platform::current_epoch_ms();
@@ -106,7 +114,25 @@ async fn count_changes(state: AppState, turn_id: String, count: ChangeHistoryCou
     state.tracker_runtime_wake.notify_one();
 }
 
+async fn look_at_services(state: &AppState) {
+    if let Some(since) = std::time::Instant::now().checked_sub(SERVICES_KEPT) {
+        super::outside_action::note_services(state, &[], since).await;
+    }
+}
+
+/// What the assistant answers from, with what the agent's account has. That
+/// is looked at from the moment its agent starts, so this waits for the rest
+/// of it at most.
+pub(super) async fn read(token: &str, state: &AppState) -> Result<Value, CoreError> {
+    // Whoever may not read does not start anything either.
+    state.core.lock().await.read_workflow_assistant(token)?;
+    look_at_services(state).await;
+    state.core.lock().await.read_workflow_assistant(token)
+}
+
 async fn launch(state: AppState, turn_id: String, plan: Box<AgentLaunchPlan>) {
+    let looking = state.clone();
+    tokio::spawn(async move { look_at_services(&looking).await });
     if let Err(error) = super::agent_launch::execute_agent_launch(&state, *plan).await {
         tracing::warn!(%error, "the workflow assistant could not start");
         state

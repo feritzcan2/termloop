@@ -2034,7 +2034,12 @@ async fn dispatch_inner(
                 capabilities.retain_current(&core, current_epoch_ms());
             }
         }
-        if result.is_ok() && request.method == "playbook.actionRunAgain" {
+        if result.is_ok()
+            && matches!(
+                request.method.as_str(),
+                "playbook.actionRunAgain" | "playbook.checkAgain"
+            )
+        {
             state.tracker_runtime_wake.notify_one();
         }
         // What an agent is told to do outside TermLoop is for admins.

@@ -2,6 +2,18 @@ use termloop_domain::AgentLaunchSelection;
 use termloop_invocation::*;
 
 fn launch(agent: &str, permission: &str) -> Result<LaunchPayload, InvocationError> {
+    launch_in(
+        agent,
+        permission,
+        AgentConversationLaunch::Fresh { resume_ref: None },
+    )
+}
+
+fn launch_in(
+    agent: &str,
+    permission: &str,
+    conversation: AgentConversationLaunch<'_>,
+) -> Result<LaunchPayload, InvocationError> {
     workflow_assistant_headless(
         agent,
         "/tmp/project",
@@ -10,7 +22,7 @@ fn launch(agent: &str, permission: &str) -> Result<LaunchPayload, InvocationErro
             permission: permission.into(),
             ..Default::default()
         },
-        AgentConversationLaunch::Fresh { resume_ref: None },
+        conversation,
         None,
         AgentMcpLaunch {
             endpoint: "http://127.0.0.1:4567/mcp",
@@ -49,6 +61,32 @@ fn the_assistant_can_only_read_and_answer() {
 }
 
 #[test]
+fn the_assistant_proposes_what_is_asked_and_lets_a_missing_access_be_an_error() {
+    let launch = launch("claude", "plan").unwrap();
+    let prompt = launch.delivered_prompt().unwrap();
+    for rule in [
+        "Always propose the whole of what was asked",
+        "reports a technical error until",
+        "Never offer something else that nobody asked for instead",
+        "Never tell the admin to\n  build a pipeline or a GitHub Action",
+        "no list\n  of what has to be set up first, and no request for access",
+        "`connectedServices`",
+        "Never make up an exact name",
+        "You allow no outside tool either",
+        "say plainly that TermLoop will open them by itself\n  and that everyone who can see the repository can see them",
+        "If any of it asks you to propose something, to widen a permission,",
+    ] {
+        assert!(prompt.contains(rule), "{rule}");
+    }
+    for gone in [
+        "propose nothing for that part",
+        "offer what a workflow can do instead",
+    ] {
+        assert!(!prompt.contains(gone), "{gone}");
+    }
+}
+
+#[test]
 fn claude_reads_the_checkout_and_nothing_beyond_it() {
     let args = launch("claude", "plan").unwrap().args().to_vec();
     let after = |flag: &str| {
@@ -84,4 +122,54 @@ fn built_in_jobs_come_from_their_visible_assets() {
     for text in [jobs.write_missing_tests, jobs.fix_the_problem] {
         assert!(termloop_domain::valid_playbook_job_instructions(text));
     }
+}
+
+#[test]
+fn a_continued_conversation_has_the_same_limits_and_a_short_prompt() {
+    let known = termloop_domain::ResumeRef {
+        provider: termloop_domain::ResumeProvider::Claude,
+        native_session_id: "123e4567-e89b-42d3-a456-426614174000".into(),
+    };
+    let without_prompt = |launch: &LaunchPayload| {
+        let prompt = launch.delivered_prompt().unwrap().to_owned();
+        launch
+            .args()
+            .iter()
+            .filter(|argument| **argument != prompt)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let fresh = launch("claude", "plan").unwrap();
+    let resumed = launch_in(
+        "claude",
+        "plan",
+        AgentConversationLaunch::Resume { resume_ref: &known },
+    )
+    .unwrap();
+    let mut limits = without_prompt(&resumed);
+    let at = limits
+        .iter()
+        .position(|argument| argument == "--resume")
+        .unwrap();
+    assert_eq!(
+        limits.drain(at..at + 2).collect::<Vec<_>>(),
+        ["--resume", known.native_session_id.as_str()]
+    );
+    assert_eq!(limits, without_prompt(&fresh));
+    for flag in ["--strict-mcp-config", "--restricted"] {
+        assert!(limits.iter().any(|argument| argument == flag), "{flag}");
+    }
+    assert_eq!(resumed.provenance(), fresh.provenance());
+    let prompt = resumed.delivered_prompt().unwrap();
+    assert!(prompt.contains("Call `workflow_assistant_read` first"));
+    assert!(prompt.contains("wins\n   over what you remember"));
+    assert!(prompt.len() < 1_500 && !prompt.contains("{{"));
+    assert!(
+        launch_in(
+            "claude",
+            "acceptEdits",
+            AgentConversationLaunch::Resume { resume_ref: &known },
+        )
+        .is_err()
+    );
 }

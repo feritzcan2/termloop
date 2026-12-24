@@ -10,7 +10,7 @@ use super::*;
 
 pub(super) const OUTSIDE_ACTION_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.outside-action",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.outside-action.md"),
 };
 
@@ -63,7 +63,7 @@ pub fn outside_action_headless(
 ) -> Result<LaunchPayload, InvocationError> {
     if !termloop_domain::valid_outside_action_instructions(&context.instructions)
         || context.tools.is_empty()
-        || context.tools.len() > termloop_domain::OUTSIDE_ACTION_TOOLS_MAX
+        || context.tools.len() > termloop_domain::OUTSIDE_RUN_TOOLS_MAX
         || !context
             .tools
             .iter()
@@ -182,6 +182,7 @@ fn account_services_launch<'a>(
             tools: &[TOOL_SEARCH],
             allowed_rules: &[TOOL_SEARCH],
             denied_rules: &[],
+            may_resume: false,
         }),
         claude_account_services: true,
         ..termloop_launch::LaunchRequest::interactive(agent_id, cwd, template)

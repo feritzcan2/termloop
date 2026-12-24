@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:d364f82ccb4ba54f56743a922ca71e2cbadb96cdab4a4e41641c40abbb3cc16d";
+    "sha256:080bda0989c8407b20c8fafc58fbc0e71ef95f063ac29c35c8d5626b0a461237";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -499,8 +499,8 @@ pub const METHODS: &[&str] = &[
     "teamAgent.delete",
     "outsideTool.list",
     "outsideTool.update",
-    "playbook.actionRunAgain",
     "playbook.checkAgain",
+    "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",
     "developer.contactSet",
@@ -9885,22 +9885,6 @@ pub struct PlaybookActionRunDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct PlaybookActionRunAgainParams {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
-    #[serde(rename = "actionRunId")]
-    pub action_run_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct PlaybookActionRunAgainResult {
-    #[serde(rename = "stateRevision")]
-    pub state_revision: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct PlaybookCheckAgainParams {
     #[serde(rename = "projectId")]
     pub project_id: String,
@@ -9915,6 +9899,22 @@ pub struct PlaybookCheckAgainParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PlaybookCheckAgainResult {
+    #[serde(rename = "stateRevision")]
+    pub state_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookActionRunAgainParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "actionRunId")]
+    pub action_run_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookActionRunAgainResult {
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
 }
@@ -10272,8 +10272,6 @@ pub struct PlaybookStepProgressDto {
     pub rewind_count: Option<u32>,
     #[serde(rename = "pullRequestNumber", skip_serializing_if = "Option::is_none")]
     pub pull_request_number: Option<u64>,
-    #[serde(rename = "technicalError", skip_serializing_if = "Option::is_none")]
-    pub technical_error: Option<PlaybookTechnicalErrorDto>,
     #[serde(rename = "waitingOn", skip_serializing_if = "Option::is_none")]
     pub waiting_on: Option<PlaybookWaitingOnDto>,
     #[serde(
@@ -10287,6 +10285,8 @@ pub struct PlaybookStepProgressDto {
     pub decision_reason: Option<String>,
     #[serde(rename = "reviewedHeadOid", skip_serializing_if = "Option::is_none")]
     pub reviewed_head_oid: Option<String>,
+    #[serde(rename = "technicalError", skip_serializing_if = "Option::is_none")]
+    pub technical_error: Option<PlaybookTechnicalErrorDto>,
     #[serde(rename = "readingOnly", skip_serializing_if = "Option::is_none")]
     pub reading_only: Option<bool>,
     #[serde(rename = "taskId")]
@@ -14487,8 +14487,8 @@ fn validate_method(value: &Value) -> bool {
             "teamAgent.delete",
             "outsideTool.list",
             "outsideTool.update",
-            "playbook.actionRunAgain",
             "playbook.checkAgain",
+            "playbook.actionRunAgain",
             "developer.list",
             "developer.setEnabled",
             "developer.contactSet",
@@ -17380,11 +17380,11 @@ fn validate_workflow_proposal_team_agent_dto(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 12
+                    items.len() <= 4
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -17464,11 +17464,11 @@ fn validate_workflow_proposal_content_dto(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 100
+                    items.len() <= 50
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -38263,11 +38263,11 @@ fn validate_playbook_step_action_dto(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 12
+                    items.len() <= 4
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -38606,6 +38606,62 @@ fn validate_playbook_action_run_dto(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_check_again_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("expectedRevision").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            ["projectId", "taskId", "milestoneId", "expectedRevision"].contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_check_again_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("stateRevision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["stateRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_action_run_again_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("projectId").is_some_and(|field| {
@@ -38632,62 +38688,6 @@ fn validate_playbook_action_run_again_params(value: &Value) -> bool {
     clippy::redundant_closure
 )]
 fn validate_playbook_action_run_again_result(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.get("stateRevision").is_some_and(|field| {
-            field.as_number().is_some_and(|number| {
-                (number.as_i64().is_some() || number.as_u64().is_some())
-                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
-            })
-        }) && object
-            .keys()
-            .all(|key| ["stateRevision"].contains(&key.as_str()))
-    })
-}
-
-#[allow(
-    dead_code,
-    unused_comparisons,
-    unused_parens,
-    unused_variables,
-    clippy::absurd_extreme_comparisons,
-    clippy::len_zero,
-    clippy::redundant_closure
-)]
-fn validate_playbook_check_again_params(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.get("projectId").is_some_and(|field| {
-            field
-                .as_str()
-                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
-        }) && object.get("taskId").is_some_and(|field| {
-            field
-                .as_str()
-                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
-        }) && object.get("milestoneId").is_some_and(|field| {
-            field
-                .as_str()
-                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
-        }) && object.get("expectedRevision").is_none_or(|field| {
-            field.as_number().is_some_and(|number| {
-                (number.as_i64().is_some() || number.as_u64().is_some())
-                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
-            })
-        }) && object.keys().all(|key| {
-            ["projectId", "taskId", "milestoneId", "expectedRevision"].contains(&key.as_str())
-        })
-    })
-}
-
-#[allow(
-    dead_code,
-    unused_comparisons,
-    unused_parens,
-    unused_variables,
-    clippy::absurd_extreme_comparisons,
-    clippy::len_zero,
-    clippy::redundant_closure
-)]
-fn validate_playbook_check_again_result(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("stateRevision").is_some_and(|field| {
             field.as_number().is_some_and(|number| {
@@ -38844,10 +38844,11 @@ fn validate_outside_tool_list_result(value: &Value) -> bool {
             })
         }) && object.get("allowedServices").is_none_or(|field| {
             field.as_array().is_some_and(|items| {
-                items.len() <= 100
+                items.len() <= 50
+                    && json_array_unique(items)
                     && items.iter().all(|item| {
                         item.as_str().is_some_and(|text| {
-                            text.chars().count() >= 1 && text.chars().count() <= 120
+                            text.chars().count() >= 1 && text.chars().count() <= 80
                         })
                     })
             })
@@ -38922,11 +38923,11 @@ fn validate_outside_tool_update_params(value: &Value) -> bool {
             })
         }) && object.get("allowedServices").is_none_or(|field| {
             field.as_array().is_some_and(|items| {
-                items.len() <= 100
+                items.len() <= 50
                     && json_array_unique(items)
                     && items.iter().all(|item| {
                         item.as_str().is_some_and(|text| {
-                            text.chars().count() >= 1 && text.chars().count() <= 120
+                            text.chars().count() >= 1 && text.chars().count() <= 80
                         })
                     })
             })
@@ -39619,9 +39620,9 @@ fn validate_playbook_step_verdict(value: &Value) -> bool {
 fn validate_playbook_technical_error_dto(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("message").is_some_and(|field| {
-            field.as_str().is_some_and(|text| {
-                text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
-            })
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() <= 600 && text.len() <= 600)
         }) && object.get("needs").is_none_or(|field| {
             field
                 .as_str()
@@ -39668,9 +39669,6 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                 }) || field.is_null())
             })
             && object
-                .get("technicalError")
-                .is_none_or(|field| validate_playbook_technical_error_dto(field))
-            && object
                 .get("waitingOn")
                 .is_none_or(|field| validate_playbook_waiting_on_dto(field))
             && object.get("waitingSinceEpochMs").is_none_or(|field| {
@@ -39694,6 +39692,9 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                         && contract_pattern_matches("^[0-9a-f]{40}([0-9a-f]{24})?$", text)
                 })
             })
+            && object
+                .get("technicalError")
+                .is_none_or(|field| validate_playbook_technical_error_dto(field))
             && object
                 .get("readingOnly")
                 .is_none_or(|field| field.is_boolean())
@@ -39728,12 +39729,12 @@ fn validate_playbook_step_progress_dto(value: &Value) -> bool {
                     "deterministicFallback",
                     "rewindCount",
                     "pullRequestNumber",
-                    "technicalError",
                     "waitingOn",
                     "waitingSinceEpochMs",
                     "decidedBy",
                     "decisionReason",
                     "reviewedHeadOid",
+                    "technicalError",
                     "readingOnly",
                     "taskId",
                     "verdict",
@@ -42001,11 +42002,11 @@ fn validate_team_agent_dto(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 12
+                    items.len() <= 4
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -42369,11 +42370,11 @@ fn validate_team_agent_create_params(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 12
+                    items.len() <= 4
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -42466,11 +42467,11 @@ fn validate_team_agent_update_params(value: &Value) -> bool {
             })
             && object.get("outsideServices").is_none_or(|field| {
                 field.as_array().is_some_and(|items| {
-                    items.len() <= 12
+                    items.len() <= 4
                         && json_array_unique(items)
                         && items.iter().all(|item| {
                             item.as_str().is_some_and(|text| {
-                                text.chars().count() >= 1 && text.chars().count() <= 120
+                                text.chars().count() >= 1 && text.chars().count() <= 80
                             })
                         })
                 })
@@ -50064,13 +50065,13 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<OutsideToolUpdateParams>(params.clone()).is_ok()
                 && validate_outside_tool_update_params(params)
         }
-        "playbook.actionRunAgain" => {
-            serde_json::from_value::<PlaybookActionRunAgainParams>(params.clone()).is_ok()
-                && validate_playbook_action_run_again_params(params)
-        }
         "playbook.checkAgain" => {
             serde_json::from_value::<PlaybookCheckAgainParams>(params.clone()).is_ok()
                 && validate_playbook_check_again_params(params)
+        }
+        "playbook.actionRunAgain" => {
+            serde_json::from_value::<PlaybookActionRunAgainParams>(params.clone()).is_ok()
+                && validate_playbook_action_run_again_params(params)
         }
         "developer.list" => {
             serde_json::from_value::<DeveloperListParams>(params.clone()).is_ok()
@@ -51214,13 +51215,13 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
             serde_json::from_value::<OutsideToolUpdateResult>(result.clone()).is_ok()
                 && validate_outside_tool_update_result(result)
         }
-        "playbook.actionRunAgain" => {
-            serde_json::from_value::<PlaybookActionRunAgainResult>(result.clone()).is_ok()
-                && validate_playbook_action_run_again_result(result)
-        }
         "playbook.checkAgain" => {
             serde_json::from_value::<PlaybookCheckAgainResult>(result.clone()).is_ok()
                 && validate_playbook_check_again_result(result)
+        }
+        "playbook.actionRunAgain" => {
+            serde_json::from_value::<PlaybookActionRunAgainResult>(result.clone()).is_ok()
+                && validate_playbook_action_run_again_result(result)
         }
         "developer.list" => {
             serde_json::from_value::<DeveloperListResult>(result.clone()).is_ok()

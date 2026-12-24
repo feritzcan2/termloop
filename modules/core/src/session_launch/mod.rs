@@ -100,6 +100,8 @@ pub struct AgentLaunchPlan {
     task_guard: Option<TaskLaunchGuard>,
     task_guard_requires_observation: bool,
     resume_ref: Option<termloop_domain::ResumeRef>,
+    /// `resume_ref` names a conversation the workflow assistant goes on with.
+    continues_conversation: bool,
     history_source_handle: Option<String>,
     history_source_ref: Option<termloop_domain::ResumeRef>,
     history_source: Option<termloop_agents::DiscoveredAgentConversation>,
@@ -729,6 +731,7 @@ impl CoreRuntime {
             task_guard: None,
             task_guard_requires_observation: false,
             resume_ref,
+            continues_conversation: false,
             history_source_handle: None,
             history_source_ref: None,
             history_source: None,

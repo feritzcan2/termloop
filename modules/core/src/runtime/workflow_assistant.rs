@@ -9,7 +9,8 @@
 //! for good.
 //!
 //! The conversation is in the store. Which run answers it is in memory: no
-//! run outlives the daemon, so after a restart its message has failed.
+//! run outlives the daemon, so after a restart its message has failed. The
+//! next run goes on with the provider's own conversation (`continuation.rs`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -30,6 +31,7 @@ use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CommittedStewardChange, CoreError, CoreRuntime, required_string, store_error};
 
 mod change_path;
+mod continuation;
 mod proposal;
 #[cfg(test)]
 mod tests;
@@ -67,6 +69,8 @@ struct AssistantRun {
     exit_code: Option<u32>,
     /// What everything stood at when the agent last read it.
     read_at: Option<WorkflowProposalBase>,
+    /// It goes on with the conversation of an earlier run.
+    continues: bool,
 }
 
 impl WorkflowAssistantRuntime {
@@ -216,6 +220,7 @@ impl CoreRuntime {
             conversation.messages.clear();
             conversation.turn = None;
             conversation.proposal = None;
+            conversation.continuation = None;
             self.keep_conversation(conversation)?;
         }
         Ok(self.assistant_acceptance(&project_id))
@@ -280,6 +285,7 @@ impl CoreRuntime {
         self.store
             .commit_transaction(&self.write_authority, transaction)
             .map_err(store_error)?;
+        self.retry_evaluations_without_outside_tools();
         Ok((
             self.assistant_acceptance(&project_id),
             WorkflowAssistantEffects {
@@ -302,6 +308,9 @@ impl CoreRuntime {
                 let turn = conversation.turn.as_ref().filter(|turn| {
                     turn.state == WorkflowAssistantTurnState::Waiting && !turn.counts_changes
                 })?;
+                if self.last_assistant_run_is_ending(conversation) {
+                    return None;
+                }
                 let asked_at = conversation.messages.last()?.sent_at_epoch_ms;
                 Some((asked_at, turn.id.clone(), conversation.project_id.clone()))
             })
@@ -332,7 +341,7 @@ impl CoreRuntime {
             .workflow_assistant_agent(project_id)
             .ok_or(WorkflowAssistantFailure::AgentUnavailable)?;
         let could_not_start = WorkflowAssistantFailure::AgentCouldNotStart;
-        let plan = self
+        let mut plan = self
             .plan_workflow_assistant(turn_id, project_id, &agent_id, selection)
             .ok()
             .flatten()
@@ -340,6 +349,11 @@ impl CoreRuntime {
         let mut conversation = self
             .assistant_conversation(project_id)
             .map_err(|_| could_not_start)?;
+        let continues = conversation
+            .continuation
+            .as_ref()
+            .is_some_and(|known| plan.continue_assistant_conversation(known));
+        conversation.continuation = plan.assistant_continuation();
         let turn = conversation.turn.as_mut().ok_or(could_not_start)?;
         turn.state = WorkflowAssistantTurnState::Working;
         turn.started_at_epoch_ms = Some(now);
@@ -356,6 +370,7 @@ impl CoreRuntime {
                 started: false,
                 exit_code: None,
                 read_at: None,
+                continues,
             },
         );
         Ok(Box::new(plan))
@@ -376,11 +391,10 @@ impl CoreRuntime {
     pub fn fail_workflow_assistant_launch(&mut self, turn_id: &str) {
         if let Some(run) = self.workflow_assistant.runs.get(turn_id) {
             let project_id = run.project_id.clone();
-            self.fail_turn(
+            self.end_unanswered_turn(
                 turn_id,
                 &project_id,
                 WorkflowAssistantFailure::AgentCouldNotStart,
-                None,
             );
         }
     }
@@ -416,7 +430,7 @@ impl CoreRuntime {
             .collect::<Vec<_>>();
         let any = !ended.is_empty();
         for (turn_id, project_id, failure) in ended {
-            self.fail_turn(&turn_id, &project_id, failure, None);
+            self.end_unanswered_turn(&turn_id, &project_id, failure);
         }
         any
     }
@@ -433,6 +447,11 @@ impl CoreRuntime {
                     run.start_bound()
                 }
             })
+            .chain(
+                // Its process was told to end and is looked at again.
+                self.waits_for_an_ending_assistant_run()
+                    .then(|| termloop_platform::current_epoch_ms() + 1_000),
+            )
             .min()
     }
 
@@ -507,6 +526,7 @@ impl CoreRuntime {
         if let Some(turn) = &mut conversation.turn {
             turn.state = WorkflowAssistantTurnState::Answered;
         }
+        self.follow_assistant_conversation(&turn_id, &mut conversation);
         self.keep_conversation(conversation)?;
         self.let_go_of_assistant_run(&turn_id);
         Ok(json!({ "status": "delivered", "correctionsLeft": 0 }))
