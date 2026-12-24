@@ -20,8 +20,8 @@ const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><span c
 
 describe("the menu", () => {
   it("lists one Project's pages, or what there is for all, above the server's", () => {
-    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members"]);
-    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members"]);
+    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members", "Health"]);
+    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
   });
 
   it.each<[string, string | null, string[] | null]>([

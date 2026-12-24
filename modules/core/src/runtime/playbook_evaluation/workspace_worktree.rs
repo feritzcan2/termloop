@@ -35,6 +35,12 @@ pub const EVALUATION_WORKTREES_DIRECTORY: &str = "teams-evaluation-worktrees";
 const PREPARATION_DEADLINE: Duration = Duration::from_secs(4 * 60);
 const REMOTE_READ_DEADLINE: Duration = Duration::from_millis(2_500);
 
+/// What a place of the pool, counted from zero, is called in its Project's
+/// directory.
+pub(crate) fn slot_name(slot: usize) -> String {
+    format!("termloop-evaluation-{}", slot + 1)
+}
+
 pub struct EvaluationWorktrees {
     root: PathBuf,
     github: Option<GitHubAppConnection>,
@@ -78,7 +84,7 @@ impl EvaluationWorktrees {
         if project.parent() != Some(root.as_path()) {
             return Err(Failure::StorageFailed);
         }
-        Ok(project.join(format!("termloop-evaluation-{}", slot + 1)))
+        Ok(project.join(slot_name(slot)))
     }
 }
 

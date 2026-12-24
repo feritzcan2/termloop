@@ -915,6 +915,24 @@ impl TerminalService {
         Ok(launching.contains_key(session_id))
     }
 
+    /// The first process of each PTY that still runs, by Session. One that is
+    /// just being resized, written to or stopped is left out instead of waited
+    /// for, and an ended one because its id may be another process's by now.
+    pub fn root_processes(&self) -> HashMap<String, u32> {
+        let Ok(registry) = self.inner.runtimes.lock() else {
+            return HashMap::new();
+        };
+        registry
+            .iter()
+            .filter_map(|(session_id, runtime)| {
+                let mut runtime = runtime.try_lock().ok()?;
+                let running = runtime.child.try_wait().ok()?.is_none();
+                let process_id = runtime.child.process_id().filter(|_| running)?;
+                Some((session_id.clone(), process_id))
+            })
+            .collect()
+    }
+
     /// Observes whether the exact PTY generation still has a live child.
     ///
     /// This does not reap or deregister the runtime. Lifecycle policy remains

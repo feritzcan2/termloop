@@ -10,12 +10,12 @@ import { Glyph, type GlyphName } from "./icons.js";
 import { needWords, NeedsDot, ProjectSwitch } from "./ProjectSwitch.js";
 
 /** The rows of the menu. The route decides which one is open. */
-export type Place = "overview" | "changes" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "members";
+export type Place = "overview" | "changes" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "members" | "health";
 
 /** The row a page belongs to; null for one that has none. */
 export function placeOf(route: Route): Place | null {
   switch (route.view) {
-    case "overview": case "workflow": case "developers": case "github":
+    case "overview": case "workflow": case "developers": case "github": case "health":
       return route.view;
     case "board": case "change":
       return "changes";
@@ -68,6 +68,7 @@ const SERVER_ROWS: readonly Row[] = [
   { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }) },
   { place: "github", label: "GitHub", href: routeHref({ view: "github" }) },
   { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }) },
+  { place: "health", label: "Health", href: routeHref({ view: "health" }) },
 ];
 
 type MenuControl = Readonly<{

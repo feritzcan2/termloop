@@ -1,4 +1,5 @@
 import type { AgentWorkPort } from "../state/agent-work.js";
+import type { HealthPort } from "../state/health.js";
 import type { RunsPort } from "../state/runs.js";
 import type { DecisionOutcome, IdentityState, PositionDecision } from "../state/decision.js";
 import type { DevelopersPort } from "../state/developers.js";
@@ -56,6 +57,7 @@ export interface TeamsTransport {
   developers?: DevelopersPort;
   runEnvironment?: RunEnvironmentPort;
   runs?: RunsPort;
+  health?: HealthPort;
   work?: AgentWorkPort;
   team?: TeamPort;
   github?: GitHubAppPort;

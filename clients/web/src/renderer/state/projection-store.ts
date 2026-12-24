@@ -5,6 +5,7 @@ import type { ProjectSettingsPort } from "./project-settings.js";
 import type { DevelopersPort } from "./developers.js";
 import type { ProjectSetupPort } from "./project-setup.js";
 import type { AgentWorkPort } from "./agent-work.js";
+import type { HealthPort } from "./health.js";
 import type { RunsPort } from "./runs.js";
 import type { RunEnvironmentPort } from "./run-environment.js";
 import type { TeamPort } from "./team.js";
@@ -87,6 +88,9 @@ export class ProjectionStore {
   /** Present only when the transport lists runs. */
   readonly runs: RunsPort | undefined;
 
+  /** Present only when the transport measures its server. */
+  readonly health: HealthPort | undefined;
+
   /** Present only when the transport serves work requests. */
   readonly work: AgentWorkPort | undefined;
 
@@ -107,6 +111,7 @@ export class ProjectionStore {
     this.developers = transport.developers;
     this.runEnvironment = transport.runEnvironment;
     this.runs = transport.runs;
+    this.health = transport.health;
     this.work = transport.work;
     this.team = transport.team;
     this.github = transport.github;
