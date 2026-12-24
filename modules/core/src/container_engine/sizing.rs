@@ -3,7 +3,6 @@
 
 use serde::Serialize;
 
-use crate::RUN_CONTAINERS_MAX;
 use crate::runtime::playbook_evaluation::environment_setup::files::SourceSize;
 use crate::runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
@@ -113,13 +112,13 @@ pub(crate) fn sizing(
     need: Need,
     machine: Option<EngineMachine>,
     computer_memory_mb: Option<u32>,
+    runs_at_once: u32,
 ) -> Sizing {
     let Need {
         basis,
         per_run_mb,
         mut reasons,
     } = need;
-    let runs_at_once = RUN_CONTAINERS_MAX as u32;
     let one_run_mb = per_run_mb.saturating_add(ENGINE_RESERVE_MB);
     let all_runs_mb = per_run_mb
         .saturating_mul(runs_at_once)

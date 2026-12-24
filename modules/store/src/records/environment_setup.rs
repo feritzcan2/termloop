@@ -53,6 +53,7 @@ impl Store {
                 .project_run_environments
                 .retain(|saved| saved.project_id != project_id);
             self.state.project_run_environments.push(environment);
+            self.state.runs_know_the_internet = true;
             self.state
                 .project_run_caches
                 .retain(|saved| saved.project_id != project_id);

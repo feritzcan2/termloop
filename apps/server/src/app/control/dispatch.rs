@@ -1059,6 +1059,9 @@ async fn dispatch_inner(
                 super::super::engine_resize::change(&request.method, request.params, actor, state)
                     .await
             }
+            "containerEngine.setLimits" => {
+                super::super::container_engine::set_limits(request.params, state).await
+            }
             "containerAssistant.get"
             | "containerAssistant.send"
             | "containerAssistant.cancel"
@@ -1977,6 +1980,9 @@ async fn dispatch_inner(
             "project.runEnvironmentSetUpCancel" => {
                 super::super::environment_setup::cancel(request.params, state).await
             }
+            "project.runEnvironmentRetry" => {
+                super::super::environment_setup::retry(request.params, state).await
+            }
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
             }
@@ -2037,6 +2043,12 @@ async fn dispatch_inner(
             | "githubToken.check"
             | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
+            }
+            "packageRegistry.list"
+            | "packageRegistry.give"
+            | "packageRegistry.replace"
+            | "packageRegistry.remove" => {
+                super::handlers::package_registry(&request.method, request.params, state).await
             }
             "slack.status"
             | "slack.connect"

@@ -45,6 +45,15 @@ pub(super) const PROXY_VARIABLES: [&str; 10] = [
     "ALL_PROXY",
     "all_proxy",
 ];
+/// The same for tools that do not read those.
+pub(super) const OWN_PROXY_VARIABLES: [(&str, &str); 3] = [
+    (
+        "JAVA_TOOL_OPTIONS",
+        "-Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128",
+    ),
+    ("YARN_HTTP_PROXY", PROXY_URL),
+    ("YARN_HTTPS_PROXY", PROXY_URL),
+];
 /// Makes fresh volumes writable for the run's user, as a folder in memory is.
 /// Root of the container needs no capability for it: it owns them.
 const PREPARE: &str = r#"chmod 1777 "$@""#;
@@ -112,6 +121,20 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
     ]
 }
 
+/// The same for a container in which programs are installed: its own files can
+/// be written, and root in it may do what a package manager does. Each of
+/// these is needed by `apt-get`: files get owners (CHOWN) and modes (FOWNER),
+/// folders of other users are written (DAC_OVERRIDE), and it downloads as a
+/// user of its own (SETGID, SETUID). A user who is not root gets none of them.
+pub(super) fn installing_confinement(request: &RunContainerRequest) -> Vec<String> {
+    let mut arguments = confinement(request);
+    arguments.retain(|argument| argument != "--read-only");
+    for capability in ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"] {
+        arguments.push(format!("--cap-add={capability}"));
+    }
+    arguments
+}
+
 pub(super) fn volume_arguments(
     server_id: &str,
     volume: &str,
@@ -168,7 +191,15 @@ pub(super) fn create_arguments(
     rootless: bool,
 ) -> Option<Vec<String>> {
     let environment = &request.environment;
-    let source = mountable(&request.source)?;
+    let mounted = if request.makes_image {
+        vec![]
+    } else {
+        let source = mountable(&request.source)?;
+        vec![
+            "--mount".to_owned(),
+            format!("type=bind,source={source},target=/source,readonly"),
+        ]
+    };
     // Folders in memory count towards its limit, which bounds them together.
     // Each one's own bound keeps a full disk an error the command sees
     // instead of the end of its processes.
@@ -194,12 +225,20 @@ pub(super) fn create_arguments(
         match environment.network {
             RunNetwork::None => "none".into(),
             RunNetwork::Open => "bridge".into(),
-            RunNetwork::AllowList => network_name(name),
+            RunNetwork::AllowList | RunNetwork::Internet => network_name(name),
         },
         "--user".into(),
-        run_user(request, rootless),
+        if request.makes_image {
+            "0:0".into()
+        } else {
+            run_user(request, rootless)
+        },
     ]);
-    arguments.extend(confinement(request));
+    arguments.extend(if request.installs_programs() {
+        installing_confinement(request)
+    } else {
+        confinement(request)
+    });
     if run_volumes(name, request).is_empty() {
         for path in ["/workspace", HOME] {
             arguments.extend(["--tmpfs".into(), folder(path, 2)]);
@@ -219,11 +258,9 @@ pub(super) fn create_arguments(
             format!("{volume}:{CACHE_FOLDER}:ro,nocopy"),
         ]),
     }
+    arguments.extend(["--tmpfs".into(), folder("/tmp", 4)]);
+    arguments.extend(mounted);
     arguments.extend([
-        "--tmpfs".into(),
-        folder("/tmp", 4),
-        "--mount".into(),
-        format!("type=bind,source={source},target=/source,readonly"),
         "--workdir".into(),
         "/workspace".into(),
         "--env".into(),
@@ -231,7 +268,7 @@ pub(super) fn create_arguments(
         "--env".into(),
         "CI=1".into(),
     ]);
-    let proxied = environment.network == RunNetwork::AllowList;
+    let proxied = environment.network.uses_proxy();
     for variable in PROXY_VARIABLES {
         let value = match variable.to_ascii_uppercase().as_str() {
             "HTTP_PROXY" | "HTTPS_PROXY" if proxied => PROXY_URL,
@@ -239,6 +276,11 @@ pub(super) fn create_arguments(
             _ => "",
         };
         arguments.extend(["--env".into(), format!("{variable}={value}")]);
+    }
+    if environment.network == RunNetwork::Internet {
+        for (variable, value) in OWN_PROXY_VARIABLES {
+            arguments.extend(["--env".into(), format!("{variable}={value}")]);
+        }
     }
     if proxied {
         // The engine still answers for names on the run's own network. Names

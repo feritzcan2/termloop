@@ -123,6 +123,12 @@ pub use workflow_assistant::{
     WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
 };
 
+mod environment_automation;
+pub use environment_automation::{
+    ENVIRONMENT_ASK_TEXT_MAX_BYTES, ENVIRONMENT_ASKS_MAX, ENVIRONMENT_ATTEMPTS_MAX,
+    ENVIRONMENT_REASON_MAX_BYTES, EnvironmentAsk, EnvironmentAskKind, EnvironmentAskState,
+    EnvironmentAttempt, EnvironmentAutomation, valid_environment_text,
+};
 mod environment_setup;
 pub use environment_setup::{
     ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, ENVIRONMENT_SETUP_TOOLS_MAX, EnvironmentBuild,
@@ -174,6 +180,7 @@ pub use run_cache::{
     RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
 };
 mod run_environment;
+pub(crate) use run_environment::run_limits_problem;
 pub use run_environment::{
     ProjectRunEnvironment, RUN_ALLOWED_HOST_MAX_BYTES, RUN_ALLOWED_HOSTS_MAX,
     RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
@@ -181,8 +188,12 @@ pub use run_environment::{
     RUN_DISK_DEFAULT_MB, RUN_DISK_MAX_MB, RUN_DISK_MIN_MB, RUN_IMAGE_MAX_BYTES,
     RUN_MEMORY_DEFAULT_MB, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB, RUN_SETUP_COMMAND_MAX_BYTES,
     RUN_SETUP_COMMANDS_MAX, RUN_TOTAL_DEFAULT_SECONDS, RUN_TOTAL_MAX_SECONDS,
-    RUN_TOTAL_MIN_SECONDS, RunNetwork, RunWorkspaceStorage, valid_allowed_host,
-    valid_image_reference,
+    RUN_TOTAL_MIN_SECONDS, RunEnvironmentSource, RunLimitsProblem, RunNetwork, RunWorkspaceStorage,
+    valid_allowed_host, valid_image_reference,
+};
+mod run_limits;
+pub use run_limits::{
+    RUN_JOBS_AT_ONCE_DEFAULT, RUN_JOBS_AT_ONCE_MAX, RUN_JOBS_AT_ONCE_MIN, SharedRunLimits,
 };
 mod team_agent;
 pub use team_agent::{

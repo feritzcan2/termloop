@@ -321,6 +321,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
         }
     }
     let small = |storage, commands: &[&str], cache| RunContainerRequest {
+        makes_image: false,
         run_id: "termloop-test-cache".into(),
         environment: ProjectRunEnvironment {
             image: real_image(),
@@ -363,7 +364,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
         }
     }
     let output = |run: &Removed, command: &str| {
-        let output = run.0.run_command(command, None).unwrap();
+        let output = run.0.run_command(command, None, CommandUser::Own).unwrap();
         (output.exit_code, output.output.trim().to_owned())
     };
     for storage in [RunWorkspaceStorage::Memory, RunWorkspaceStorage::Disk] {

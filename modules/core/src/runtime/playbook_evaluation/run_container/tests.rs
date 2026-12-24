@@ -7,8 +7,10 @@ use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 mod cache;
 mod cache_layer;
 mod disk;
+mod internet;
 mod measures;
 mod proxy;
+mod registry_relay;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 
@@ -46,6 +48,13 @@ impl FakeCli {
 }
 
 impl ContainerCli for FakeCli {
+    /// A relay's container that is ready and never has a connection.
+    fn converse(&self, arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        self.calls.lock().unwrap().push(arguments.to_vec());
+        let ready = r"printf '\1\0\0\0\0\0\0\0\0'; exec cat > /dev/null";
+        termloop_platform::spawn_piped(&CommandRequest::new("/bin/sh").args(["-c", ready])).ok()
+    }
+
     fn call(
         &self,
         arguments: &[String],
@@ -140,6 +149,7 @@ fn environment() -> ProjectRunEnvironment {
     ProjectRunEnvironment {
         enabled: true,
         image: "node:22".into(),
+        network: RunNetwork::None,
         ..ProjectRunEnvironment::unconfigured("project-1")
     }
 }
@@ -150,6 +160,7 @@ fn request(folders: &Folders, environment: ProjectRunEnvironment) -> RunContaine
         environment,
         source: folders.source(),
         cache: RunCacheMount::None,
+        makes_image: false,
     }
 }
 
@@ -194,6 +205,7 @@ fn server_id(folders: &Folders) -> String {
 fn the_container_is_created_with_exactly_these_arguments() {
     let source = PathBuf::from("/state/pool/slot 1");
     let request = RunContainerRequest {
+        makes_image: false,
         run_id: "check-1".into(),
         environment: ProjectRunEnvironment {
             memory_mb: 4_096,
@@ -461,7 +473,10 @@ fn a_run_starts_with_its_copy_and_its_setup_results() {
     // The command that ran out of time is killed inside the container.
     assert_eq!(calls[6], ["exec", "--", &name, "sh", "-c", KILL_ALL]);
     // Setup counts against no command of the agent.
-    let output = prepared.container.run_command("true", None).unwrap();
+    let output = prepared
+        .container
+        .run_command("true", None, CommandUser::Own)
+        .unwrap();
     assert_eq!(output.commands_left, RUN_COMMANDS_MAX - 1);
 }
 
@@ -605,7 +620,9 @@ fn a_command_returns_its_exit_code_and_bounded_output() {
         }
     });
     let container = started(&folders, environment(), cli.clone());
-    let output = container.run_command("npm test\nexit 1", None).unwrap();
+    let output = container
+        .run_command("npm test\nexit 1", None, CommandUser::Own)
+        .unwrap();
     assert_eq!(output.exit_code, Some(1));
     assert!(!output.timed_out);
     assert!(output.output.starts_with("start\n"));
@@ -634,7 +651,9 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
         cli.clone(),
     );
     for (asked, given) in [(None, 100), (Some(5), 5), (Some(3_600), 100), (Some(0), 1)] {
-        let output = container.run_command("true", asked).unwrap();
+        let output = container
+            .run_command("true", asked, CommandUser::Own)
+            .unwrap();
         assert_eq!(last_timeout(&cli), Duration::from_secs(given), "{asked:?}");
         // What is left excludes the time kept for the report.
         assert!((230..=240).contains(&output.seconds_left));
@@ -643,6 +662,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        installs_programs: false,
         run_id: "check-1".into(),
         runtime: container.runtime.clone(),
         name: container.name.clone(),
@@ -655,12 +675,12 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
         state: Mutex::default(),
     };
     ending(RUN_REPORT_RESERVE + Duration::from_secs(10))
-        .run_command("true", None)
+        .run_command("true", None, CommandUser::Own)
         .unwrap();
     assert!(last_timeout(&cli) <= Duration::from_secs(10));
     let commands = cli.calls_of("exec").len();
     assert_eq!(
-        ending(RUN_REPORT_RESERVE).run_command("true", None),
+        ending(RUN_REPORT_RESERVE).run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::TimeLimit)
     );
     assert_eq!(cli.calls_of("exec").len(), commands);
@@ -672,12 +692,15 @@ fn the_number_of_commands_is_bounded() {
     let container = started(&folders, environment(), FakeCli::new(|_| exited(0, "")));
     for left in (0..RUN_COMMANDS_MAX).rev() {
         assert_eq!(
-            container.run_command("true", None).unwrap().commands_left,
+            container
+                .run_command("true", None, CommandUser::Own)
+                .unwrap()
+                .commands_left,
             left
         );
     }
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::CommandLimit)
     );
 }
@@ -702,16 +725,18 @@ fn only_one_command_runs_at_a_time() {
     let container = started(&folders, environment(), cli);
     let running = std::thread::spawn({
         let container = container.clone();
-        move || container.run_command("first", None)
+        move || container.run_command("first", None, CommandUser::Own)
     });
     wait_entered.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(
-        container.run_command("second", None),
+        container.run_command("second", None, CommandUser::Own),
         Err(RunCommandRefusal::Busy)
     );
     go_on.send(()).unwrap();
     running.join().unwrap().unwrap();
-    container.run_command("second", None).unwrap();
+    container
+        .run_command("second", None, CommandUser::Own)
+        .unwrap();
 }
 
 #[test]
@@ -728,18 +753,22 @@ fn a_command_out_of_time_is_killed_or_its_container_goes() {
             }
         });
         let container = started(&folders, environment(), cli.clone());
-        let output = container.run_command("sleep 999", Some(1)).unwrap();
+        let output = container
+            .run_command("sleep 999", Some(1), CommandUser::Own)
+            .unwrap();
         assert!(output.timed_out);
         assert_eq!(output.exit_code, None);
         assert_eq!(output.output, "half");
         assert!(is_kill(cli.calls_of("exec").last().unwrap()));
         if kill_works {
             assert!(cli.calls_of("rm").is_empty());
-            container.run_command("true", None).unwrap();
+            container
+                .run_command("true", None, CommandUser::Own)
+                .unwrap();
         } else {
             assert_eq!(cli.calls_of("rm").len(), 1);
             assert_eq!(
-                container.run_command("true", None),
+                container.run_command("true", None, CommandUser::Own),
                 Err(RunCommandRefusal::ContainerGone)
             );
         }
@@ -760,7 +789,7 @@ fn a_lost_container_is_not_a_failed_command() {
             }
         });
         let container = started(&folders, environment(), cli.clone());
-        let answer = container.run_command("true", None);
+        let answer = container.run_command("true", None, CommandUser::Own);
         if running {
             assert_eq!(answer.unwrap().exit_code, Some(1));
         } else {
@@ -781,7 +810,7 @@ fn a_removed_container_takes_no_command() {
     assert!(container.remove());
     let commands = cli.calls_of("exec").len();
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::ContainerGone)
     );
     assert_eq!(cli.calls_of("exec").len(), commands);
@@ -827,6 +856,7 @@ fn a_real_engine_isolates_a_run() {
     assert_eq!(runtime.availability(), ContainerRuntimeState::Available);
     let prepared = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-run".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -854,7 +884,11 @@ fn a_real_engine_isolates_a_run() {
         prepared.setup[0].outcome,
         PlaybookEvaluatorSetupOutcome::Exited(3)
     );
-    let run = |command: &str| container.run_command(command, None).unwrap();
+    let run = |command: &str| {
+        container
+            .run_command(command, None, CommandUser::Own)
+            .unwrap()
+    };
 
     let output = run("pwd; cat file.txt setup.txt; ls -a; id -u; echo $CI $HOME; echo $PATH >&2");
     assert_eq!(output.exit_code, Some(0), "{}", output.output);
@@ -903,7 +937,11 @@ fn a_real_engine_isolates_a_run() {
     // At its limit a command is killed inside, its children included, and
     // the container still works.
     let output = container
-        .run_command("sleep 321 & echo begun; sleep 321", Some(2))
+        .run_command(
+            "sleep 321 & echo begun; sleep 321",
+            Some(2),
+            CommandUser::Own,
+        )
         .unwrap();
     assert!(output.timed_out);
     assert_eq!(output.output, "begun\n");
@@ -922,6 +960,7 @@ fn a_real_engine_isolates_a_run() {
     // A container left by an earlier daemon goes with the next one's sweep.
     let left_behind = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -957,6 +996,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     let runtime = real_runtime(&folders);
     let prepared = runtime
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -985,12 +1025,13 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
              mkfifo pipe; mkdir -p 'new one/deep' built; echo x > 'new one/deep/a b.sh'; chmod +x 'new one/deep/a b.sh'; echo x > built/out; \
              sleep 321 &",
             None,
+                CommandUser::Own,
         )
         .unwrap();
     assert_eq!(made.exit_code, Some(0), "{}", made.output);
     let changes = container.changed_files().unwrap();
     assert!(matches!(
-        container.run_command("true", None),
+        container.run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::Busy)
     ));
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
@@ -1043,10 +1084,15 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     assert!(changes.sizes(&["./became-a-link".into()]).is_err());
     drop(changes);
     assert_eq!(
-        container.run_command("true", None).unwrap().exit_code,
+        container
+            .run_command("true", None, CommandUser::Own)
+            .unwrap()
+            .exit_code,
         Some(0)
     );
-    let left = container.run_command("ps -o args", None).unwrap();
+    let left = container
+        .run_command("ps -o args", None, CommandUser::Own)
+        .unwrap();
     assert!(!left.output.contains("sleep 321"), "{}", left.output);
     drop(removed);
 }

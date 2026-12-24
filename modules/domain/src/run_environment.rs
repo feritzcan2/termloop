@@ -46,6 +46,17 @@ pub enum RunNetwork {
     /// HTTP and HTTPS to the named hosts alone, through a proxy of the run's
     /// own. Nothing else has a route.
     AllowList,
+    /// HTTP and HTTPS to every public address, through a proxy of the run's
+    /// own that refuses all others. Its commands may install programs in
+    /// their container. What a Project gets that nobody decided about.
+    Internet,
+}
+
+impl RunNetwork {
+    /// Whether a run gets a proxy, which is then its only way out.
+    pub fn uses_proxy(self) -> bool {
+        matches!(self, Self::AllowList | Self::Internet)
+    }
 }
 
 /// Where a run's `/workspace` and home directory are kept.
@@ -58,6 +69,27 @@ pub enum RunWorkspaceStorage {
     /// In volumes of the container engine made for the run and removed with
     /// it. The daemon watches their size; the engine does not cap it.
     Disk,
+}
+
+/// How the server came to an environment it set up itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RunEnvironmentSource {
+    /// A recipe the server knows.
+    Recipe,
+    /// A setup agent wrote it, and the server repeated and tried it.
+    Agent,
+    /// The usual tools only: a change can be written there, not built.
+    General,
+    /// The same tools, for a repository in which nothing is built.
+    NothingToBuild,
+}
+
+impl RunEnvironmentSource {
+    /// Whether the Project itself was built or installed there.
+    pub fn is_tried(self) -> bool {
+        matches!(self, Self::Recipe | Self::Agent)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +142,9 @@ pub struct ProjectRunEnvironment {
     /// The same for the warm-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warm_up_allowed_hosts: Option<Vec<String>>,
+    /// `None` when a person wrote it. The server renews only its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<RunEnvironmentSource>,
 }
 
 impl ProjectRunEnvironment {
@@ -119,7 +154,7 @@ impl ProjectRunEnvironment {
             project_id: project_id.to_owned(),
             enabled: false,
             image: String::new(),
-            network: RunNetwork::None,
+            network: RunNetwork::Internet,
             memory_mb: RUN_MEMORY_DEFAULT_MB,
             cpus: RUN_CPUS_DEFAULT,
             command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
@@ -130,11 +165,12 @@ impl ProjectRunEnvironment {
             workspace_storage: None,
             disk_mb: None,
             warm_up_commands: None,
-            warm_up_network: None,
+            warm_up_network: Some(RunNetwork::Internet),
             warm_up_branch: None,
             cache_copy: None,
             allowed_hosts: None,
             warm_up_allowed_hosts: None,
+            source: None,
         }
     }
 
@@ -154,6 +190,23 @@ impl ProjectRunEnvironment {
 
     pub fn effective_disk_mb(&self) -> u32 {
         self.disk_mb.unwrap_or(RUN_DISK_DEFAULT_MB)
+    }
+
+    /// What was kept before runs could use the internet: no network was what
+    /// nobody had chosen, and the server itself chose a setup's hosts.
+    pub fn open_to_the_internet(&mut self) {
+        // Such an image is one that a setup of this server made.
+        let own_list = self.source.is_some() || self.image.starts_with("termloop-env/");
+        if self.network == RunNetwork::None {
+            self.network = RunNetwork::Internet;
+        }
+        match self.effective_warm_up_network() {
+            RunNetwork::None => {}
+            RunNetwork::AllowList if own_list => {}
+            _ => return,
+        }
+        self.warm_up_network = Some(RunNetwork::Internet);
+        self.warm_up_allowed_hosts = None;
     }
 
     pub fn effective_warm_up_network(&self) -> RunNetwork {
@@ -205,6 +258,33 @@ impl ProjectRunEnvironment {
         }
     }
 
+    /// Whether commands run the same way in both, whatever they may use: the
+    /// server's limits can change while a run keeps those it began with.
+    pub fn runs_like(&self, other: &Self) -> bool {
+        let without_limits = |environment: &Self| Self {
+            memory_mb: RUN_MEMORY_DEFAULT_MB,
+            cpus: RUN_CPUS_DEFAULT,
+            command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
+            total_seconds: RUN_TOTAL_DEFAULT_SECONDS,
+            disk_mb: None,
+            source: None,
+            ..environment.for_commands()
+        };
+        without_limits(self) == without_limits(other)
+    }
+
+    /// Whether a run that began in `begun` may go on now that the Project has
+    /// this one. The server renews its own environments in the background,
+    /// which ends no run; what a person changed does.
+    pub fn lets_go_on(&self, begun: &Self) -> bool {
+        self.runs_like(begun) || (self.enabled && self.source.is_some() && begun.source.is_some())
+    }
+
+    /// Whether the Project is built and tested there.
+    pub fn is_tried(&self) -> bool {
+        self.source.is_none_or(RunEnvironmentSource::is_tried)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.problem().is_none()
     }
@@ -224,41 +304,14 @@ impl ProjectRunEnvironment {
                     .into(),
             );
         }
-        for (name, value, min, max) in [
-            (
-                "memoryMb",
-                self.memory_mb,
-                RUN_MEMORY_MIN_MB,
-                RUN_MEMORY_MAX_MB,
-            ),
-            ("cpus", self.cpus, RUN_CPUS_MIN, RUN_CPUS_MAX),
-            (
-                "commandTimeoutSeconds",
-                self.command_timeout_seconds,
-                RUN_COMMAND_TIMEOUT_MIN_SECONDS,
-                RUN_COMMAND_TIMEOUT_MAX_SECONDS,
-            ),
-            (
-                "totalSeconds",
-                self.total_seconds,
-                RUN_TOTAL_MIN_SECONDS,
-                RUN_TOTAL_MAX_SECONDS,
-            ),
-            (
-                "diskMb",
-                self.effective_disk_mb(),
-                RUN_DISK_MIN_MB,
-                RUN_DISK_MAX_MB,
-            ),
-        ] {
-            if !(min..=max).contains(&value) {
-                return Some(format!("{name}: must be between {min} and {max}"));
-            }
-        }
-        if self.command_timeout_seconds > self.total_seconds {
-            return Some(
-                "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
-            );
+        if let Some(problem) = run_limits_problem(
+            self.memory_mb,
+            self.cpus,
+            self.effective_disk_mb(),
+            self.command_timeout_seconds,
+            self.total_seconds,
+        ) {
+            return Some(problem);
         }
         for (name, commands) in [
             ("setupCommands", Some(&self.setup_commands)),
@@ -328,11 +381,50 @@ impl ProjectRunEnvironment {
     }
 }
 
+/// What is wrong with the numbers of a run, as text for the admin.
+pub type RunLimitsProblem = Option<String>;
+
+pub(crate) fn run_limits_problem(
+    memory_mb: u32,
+    cpus: u32,
+    disk_mb: u32,
+    command_timeout_seconds: u32,
+    total_seconds: u32,
+) -> RunLimitsProblem {
+    for (name, value, min, max) in [
+        ("memoryMb", memory_mb, RUN_MEMORY_MIN_MB, RUN_MEMORY_MAX_MB),
+        ("cpus", cpus, RUN_CPUS_MIN, RUN_CPUS_MAX),
+        (
+            "commandTimeoutSeconds",
+            command_timeout_seconds,
+            RUN_COMMAND_TIMEOUT_MIN_SECONDS,
+            RUN_COMMAND_TIMEOUT_MAX_SECONDS,
+        ),
+        (
+            "totalSeconds",
+            total_seconds,
+            RUN_TOTAL_MIN_SECONDS,
+            RUN_TOTAL_MAX_SECONDS,
+        ),
+        ("diskMb", disk_mb, RUN_DISK_MIN_MB, RUN_DISK_MAX_MB),
+    ] {
+        if !(min..=max).contains(&value) {
+            return Some(format!("{name}: must be between {min} and {max}"));
+        }
+    }
+    if command_timeout_seconds > total_seconds {
+        return Some(
+            "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
+        );
+    }
+    None
+}
+
 /// The hosts that decide anything; those of another network do not.
 fn hosts_in_use(network: RunNetwork, hosts: Option<&Vec<String>>) -> Option<Vec<String>> {
     Some(match network {
         RunNetwork::AllowList => hosts.cloned().unwrap_or_default(),
-        RunNetwork::None | RunNetwork::Open => vec![],
+        RunNetwork::None | RunNetwork::Open | RunNetwork::Internet => vec![],
     })
 }
 
@@ -639,6 +731,7 @@ mod tests {
         assert!(!value.has_cache());
         value.warm_up_commands = Some(vec![]);
         assert!(!value.has_cache());
+        value.network = RunNetwork::None;
         value.warm_up_commands = Some(vec!["npm ci --cache /cache".into()]);
         value.warm_up_network = Some(RunNetwork::Open);
         value.warm_up_branch = Some(String::new());

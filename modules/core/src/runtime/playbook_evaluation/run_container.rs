@@ -7,12 +7,16 @@
 //! value reaches it as one argument of an argument vector; nothing passes a
 //! shell on the server. All calls block, so none is made under the core lock.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::process::{ChildStdin, ChildStdout};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use termloop_domain::{ProjectRunEnvironment, RunNetwork};
-use termloop_platform::{Cancellation, CommandOutputTail, CommandRequest, CommandTermination};
+use termloop_platform::{
+    Cancellation, CommandOutputTail, CommandRequest, CommandTermination, PipedProcess,
+};
 
 mod arguments;
 pub mod cache;
@@ -20,10 +24,13 @@ mod cache_layer;
 pub(crate) mod changed_files;
 mod desktop;
 mod disk;
+pub(crate) mod image_build;
 pub(crate) mod images;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
 pub mod proxy;
+mod public_only;
+pub(crate) mod registry_relay;
 pub(crate) mod remaining;
 mod removal;
 pub(crate) mod trial;
@@ -204,6 +211,12 @@ pub trait ContainerCli: Send + Sync {
         timeout: Duration,
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer>;
+
+    /// Starts the program and keeps talking to it, until the first part of
+    /// the answer is dropped.
+    fn converse(&self, _arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        None
+    }
 }
 
 /// The program found on the server's `PATH`.
@@ -221,6 +234,16 @@ impl HostCli {
                 .map(|executable| executable.path().to_owned());
         }
         path.clone()
+    }
+
+    fn request(&self, arguments: &[String]) -> Option<CommandRequest> {
+        let mut request = CommandRequest::new(self.path()?).args(arguments);
+        for variable in ENGINE_VARIABLES {
+            if let Some(value) = std::env::var_os(variable) {
+                request = request.environment(variable, value);
+            }
+        }
+        Some(request)
     }
 }
 
@@ -249,18 +272,13 @@ impl ContainerCli for HostCli {
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer> {
         let (head_max, tail_max) = split(output_max_bytes);
-        let mut request = CommandRequest::new(self.path()?)
-            .args(arguments)
+        let mut request = self
+            .request(arguments)?
             .timeout(timeout)
             .cancelled_by(cancelled)
             .output_limit(head_max);
         if let Some(input) = input {
             request = request.stdin(input.to_vec());
-        }
-        for variable in ENGINE_VARIABLES {
-            if let Some(value) = std::env::var_os(variable) {
-                request = request.environment(variable, value);
-            }
         }
         let (outcome, stdout_tail) =
             termloop_platform::run_command_keeping_tail(request, tail_max).ok()?;
@@ -273,6 +291,10 @@ impl ContainerCli for HostCli {
             stdout_tail,
             stderr: outcome.stderr,
         })
+    }
+
+    fn converse(&self, arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        termloop_platform::spawn_piped(&self.request(arguments)?).ok()
     }
 }
 
@@ -296,6 +318,8 @@ pub struct ContainerRuntime {
     layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
     limits: SetupLimits,
+    /// Those of private packages that this one's warm-ups may reach.
+    registries: OnceLock<Arc<registry_relay::RegistryAccess>>,
 }
 
 impl ContainerRuntime {
@@ -334,6 +358,7 @@ impl ContainerRuntime {
             gate: Arc::default(),
             layer_support: Arc::default(),
             limits: SetupLimits::default(),
+            registries: OnceLock::new(),
         }
     }
 
@@ -412,10 +437,24 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
-        let proxy_image = match request.environment.network {
-            RunNetwork::AllowList => Some(self.check_allow_list()?),
-            _ => None,
+        let mut request = Cow::Borrowed(request);
+        let proxy_image = if request.environment.network.uses_proxy() {
+            match self.check_allow_list() {
+                Ok(image) => Some(image),
+                Err(
+                    RunContainerFailure::NetworkUnavailable
+                    | RunContainerFailure::ProxyImageMissing,
+                ) if request.does_without_the_internet() => {
+                    (self.warn)("a run got no network, as the engine has no proxy that limits it");
+                    request.to_mut().environment.network = RunNetwork::None;
+                    None
+                }
+                Err(failure) => return Err(failure),
+            }
+        } else {
+            None
         };
+        let request = &*request;
         let rootless = self.is_rootless();
         let name = format!(
             "{}{}",
@@ -449,9 +488,11 @@ impl ContainerRuntime {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
             name,
+            installs_programs: request.installs_programs(),
             disk: DiskBudget::new(
                 folders,
                 parts.layer.is_some(),
+                request.installs_programs(),
                 request.environment.effective_disk_mb(),
             ),
             parts,
@@ -510,6 +551,11 @@ impl ContainerRuntime {
             }
             None => self.created(&arguments)?,
         }
+        if request.makes_image {
+            return self
+                .copy_into_builder(name, &request.source)
+                .ok_or(RunContainerFailure::CopyFailed.into());
+        }
         let copies_cache =
             layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
         [Some(COPY), copies_cache.then_some(COPY_CACHE)]
@@ -519,7 +565,8 @@ impl ContainerRuntime {
                 self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
                     .is_some_and(|answer| answer.success())
             })
-            .then_some(())
+            .then(|| self.trust_relay(name, request))
+            .flatten()
             .ok_or(RunContainerFailure::CopyFailed.into())
     }
 
@@ -538,7 +585,7 @@ impl ContainerRuntime {
 
     /// Whether the engine runs as the server's own user, who is then root in
     /// its containers. Podman is told to keep the user's number instead.
-    fn is_rootless(&self) -> bool {
+    pub(crate) fn is_rootless(&self) -> bool {
         self.program == ContainerProgram::Docker
             && self
                 .call(
@@ -552,7 +599,7 @@ impl ContainerRuntime {
     }
 
     /// Whether the engine holds this image. None is ever pulled.
-    fn has_image(&self, image: &str) -> Result<bool, RunContainerFailure> {
+    pub(crate) fn has_image(&self, image: &str) -> Result<bool, RunContainerFailure> {
         match self.call(
             &["image", "inspect", "--format", "{{.Id}}", "--", image],
             INSPECT_TIMEOUT,
@@ -572,6 +619,24 @@ pub struct RunContainerRequest {
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
     pub cache: RunCacheMount,
+    /// Its commands are root in a container that can become an image, see
+    /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
+    pub makes_image: bool,
+}
+
+impl RunContainerRequest {
+    /// Whether programs can be installed in its container.
+    pub(super) fn installs_programs(&self) -> bool {
+        self.makes_image || self.environment.network == RunNetwork::Internet
+    }
+
+    /// A run still judges and changes code when the engine cannot offer the
+    /// internet as it must be. What fetches for others has to say so instead.
+    fn does_without_the_internet(&self) -> bool {
+        self.environment.network == RunNetwork::Internet
+            && !self.makes_image
+            && !matches!(self.cache, RunCacheMount::Fill(_))
+    }
 }
 
 /// A container ready for its evaluator, with how its setup went.
@@ -592,6 +657,15 @@ pub struct RunCommandOutput {
     pub seconds_left: u64,
 }
 
+/// Who a command runs as in the container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandUser {
+    /// The run's user, who owns its files and no program.
+    Own,
+    /// Root of the container, with what installing programs takes.
+    Root,
+}
+
 /// Why a command did not run. Fixed text the agent reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RunCommandRefusal {
@@ -599,6 +673,10 @@ pub enum RunCommandRefusal {
         "Commands are not available to this run: its Team agent needs the Run commands permission, its Project an enabled run environment, and the run its container."
     )]
     NotAvailable,
+    #[error(
+        "Commands of this run cannot be root: programs can only be installed when the run's network is `internet`. Nothing ran, and it does not count."
+    )]
+    NoRoot,
     #[error("Another command of this run is still running. Run one command at a time.")]
     Busy,
     #[error(
@@ -659,6 +737,8 @@ pub struct RunContainer {
     /// `None` when nothing of it is on disk.
     disk: Option<DiskBudget>,
     environment: ProjectRunEnvironment,
+    /// Its commands can be root there, see `run_command`.
+    installs_programs: bool,
     reads_cache: bool,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -706,6 +786,22 @@ impl RunContainer {
             command_timeout_seconds: self.environment.command_timeout_seconds,
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
+            unbuilt: self.unbuilt(),
+        }
+    }
+
+    pub(crate) fn unbuilt_source(&self) -> Option<termloop_domain::RunEnvironmentSource> {
+        self.environment.source.filter(|source| !source.is_tried())
+    }
+
+    /// Why nothing it holds was built or tested there, if so.
+    pub(crate) fn unbuilt(&self) -> Option<termloop_invocation::UnbuiltReason> {
+        use termloop_domain::RunEnvironmentSource as Source;
+        use termloop_invocation::UnbuiltReason;
+        match self.environment.source? {
+            Source::Recipe | Source::Agent => None,
+            Source::General => Some(UnbuiltReason::NotPrepared),
+            Source::NothingToBuild => Some(UnbuiltReason::NothingToBuild),
         }
     }
 
@@ -783,7 +879,11 @@ impl RunContainer {
         &self,
         command: &str,
         timeout_seconds: Option<u32>,
+        user: CommandUser,
     ) -> Result<RunCommandOutput, RunCommandRefusal> {
+        if user == CommandUser::Root && !self.installs_programs {
+            return Err(RunCommandRefusal::NoRoot);
+        }
         let timeout = {
             let mut state = lock(&self.state);
             if state.closed {
@@ -808,7 +908,7 @@ impl RunContainer {
                 .min(self.command_timeout())
                 .min(left)
         };
-        let ran = self.execute(command, timeout, RUN_OUTPUT_MAX_BYTES, true);
+        let ran = self.execute_as(user, command, timeout, RUN_OUTPUT_MAX_BYTES, true);
         let mut state = lock(&self.state);
         state.busy = false;
         if matches!(ran, Err(RunCommandRefusal::EngineBusy)) {
@@ -841,19 +941,46 @@ impl RunContainer {
         output_max_bytes: usize,
         gives_up: bool,
     ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
-        let arguments = [
-            "exec",
-            "--workdir",
-            "/workspace",
-            "--",
-            &self.name,
-            "sh",
-            "-c",
-            EXECUTE,
-            "termloop",
+        self.execute_as(
+            CommandUser::Own,
             command,
+            timeout,
+            output_max_bytes,
+            gives_up,
+        )
+    }
+
+    fn execute_as(
+        &self,
+        user: CommandUser,
+        command: &str,
+        timeout: Duration,
+        output_max_bytes: usize,
+        gives_up: bool,
+    ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
+        let user: &[&str] = match user {
+            CommandUser::Own => &[],
+            CommandUser::Root => &["--user", "0:0"],
+        };
+        let arguments = [
+            &["exec"],
+            user,
+            &[
+                "--workdir",
+                "/workspace",
+                "--",
+                &self.name,
+                "sh",
+                "-c",
+                EXECUTE,
+                "termloop",
+                command,
+            ],
         ]
-        .map(str::to_owned);
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
         let text = bounded_excerpt(command, COMMAND_TEXT_MAX_BYTES);
         let (pass, waited) = self.wait_for_memory(&text, gives_up)?;
         let began = (termloop_platform::current_epoch_ms(), Instant::now());
@@ -938,13 +1065,18 @@ impl RunContainer {
     /// it cannot be killed there, the container goes, and with it every
     /// further command of this run.
     fn kill_commands(&self) {
-        let killed = self
-            .runtime
-            .call(
-                &["exec", "--", &self.name, "sh", "-c", KILL_ALL],
-                KILL_TIMEOUT,
-            )
-            .is_some_and(|answer| answer.success());
+        // Neither user may end what the other began.
+        let users: &[&[&str]] = if self.installs_programs {
+            &[&[], &["--user", "0:0"]]
+        } else {
+            &[&[]]
+        };
+        let killed = users.iter().all(|user| {
+            let command = ["--", &self.name, "sh", "-c", KILL_ALL];
+            self.runtime
+                .call(&[&["exec"], *user, &command].concat(), KILL_TIMEOUT)
+                .is_some_and(|answer| answer.success())
+        });
         if !killed {
             self.close_and_remove();
         }

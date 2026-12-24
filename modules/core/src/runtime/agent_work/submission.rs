@@ -19,10 +19,12 @@ use termloop_providers::{
     NewPullRequest, OpenedPullRequest,
 };
 
+use termloop_invocation::UnbuiltReason;
+
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_fixer::submission::{
     ChangeCommit, ChangeHost, GITHUB_TIMEOUT, PROTECTED_BRANCH, PushedChange, SubmissionFailure,
-    github_failure, inert, message_with_trailers, push_refusal,
+    github_failure, inert, message_with_trailers, push_refusal, unbuilt_trailer,
 };
 
 const NAME_MAX_CHARS: usize = 100;
@@ -277,6 +279,8 @@ pub(crate) struct WorkOrigin {
     pub(crate) answered: Option<AgentWorkOrigin>,
     /// The definition a person approved, when a request did.
     pub(crate) approved: Option<AgentWorkRequest>,
+    /// Why it was not built or tested here, if so.
+    pub(crate) unbuilt: Option<UnbuiltReason>,
 }
 
 /// One submission, ready to run outside the core lock.
@@ -316,6 +320,11 @@ impl WorkSubmission {
             .host
             .author(&destination.repository)
             .map_err(github_failure)?;
+        let mut trailers = vec![
+            ("TermLoop-Team-Agent", self.origin.team_agent.as_str()),
+            ("TermLoop-Work", self.origin.work_id.as_str()),
+        ];
+        trailers.extend(unbuilt_trailer(self.origin.unbuilt));
         let pushed = ChangeCommit {
             container: &self.container,
             checkout: &self.checkout,
@@ -325,15 +334,7 @@ impl WorkSubmission {
         }
         .make(
             &author,
-            &message_with_trailers(
-                "",
-                &self.summary,
-                "Do the requested work",
-                &[
-                    ("TermLoop-Team-Agent", &self.origin.team_agent),
-                    ("TermLoop-Work", &self.origin.work_id),
-                ],
-            ),
+            &message_with_trailers("", &self.summary, "Do the requested work", &trailers),
             |repository, commit, pushed| self.push(repository, commit, pushed, may_push),
         )?;
         Ok(WorkOutcome {
@@ -395,6 +396,19 @@ fn pull_request_title(origin: &WorkOrigin) -> String {
 /// agent wrote is quoted as text: nobody is mentioned, no issue closed, and
 /// no link or image made by it.
 fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> String {
+    let body = origin_body(origin, summary, base_commit);
+    match origin.unbuilt {
+        Some(UnbuiltReason::NotPrepared) => format!(
+            "**Not built or tested here.** TermLoop has no environment in which this repository builds, so only the repository's own CI says whether this change works.\n\n{body}"
+        ),
+        Some(UnbuiltReason::NothingToBuild) => {
+            format!("The repository has only documents, so nothing was built or tested.\n\n{body}")
+        }
+        None => body,
+    }
+}
+
+fn origin_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> String {
     if let Some(answered) = &origin.answered {
         return workflow_pull_request_body(origin, answered, summary, base_commit);
     }

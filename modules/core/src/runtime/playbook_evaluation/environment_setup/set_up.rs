@@ -1,4 +1,4 @@
-//! Doing what an admin pressed for: the image, the dependency cache, a trial,
+//! Doing what a proposal says: the image, the dependency cache, a trial,
 //! and only then, in one commit, the environment itself.
 
 use std::path::PathBuf;
@@ -9,11 +9,12 @@ use termloop_domain::{
     ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, EnvironmentBuild, EnvironmentBuildOutcome,
     EnvironmentSetup, EnvironmentSetupFailure as Failure, EnvironmentSetupState,
     EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp,
-    RunCacheWarmUpOutcome, may_not_be_public,
+    RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork, may_not_be_public,
 };
 use termloop_platform::Cancellation;
 
 use super::{DetectedEnvironment, Proposal};
+use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
@@ -30,6 +31,7 @@ use crate::runtime::playbook_evaluation::workspace::{
 use crate::{CoreError, CoreRuntime, store_error};
 
 const TOTAL_TIME: Duration = Duration::from_secs(60 * 60);
+const BUILDER_COMMAND_SECONDS: u32 = 30 * 60;
 
 const PROPOSAL_CHANGED: &str = "proposalChanged";
 const ALREADY_RUNNING: &str = "alreadyRunning";
@@ -47,6 +49,15 @@ pub(crate) struct RunningSetup {
     image: String,
     /// What was saved when it began.
     replaces: Option<ProjectRunEnvironment>,
+    /// What the automatic one tries. `None` for one an admin pressed for.
+    pub(super) tries: Option<Tries>,
+}
+
+/// What is remembered once an automatic setup worked.
+#[derive(Clone)]
+pub(super) struct Tries {
+    pub(super) source: RunEnvironmentSource,
+    pub(super) dependencies: String,
 }
 
 /// One setup to run outside the core lock.
@@ -57,6 +68,9 @@ pub struct EnvironmentSetupPlan {
     request: EvaluationWorkspaceRequest,
     volume: String,
     proposal: Proposal,
+    registries: PackageRegistries,
+    /// Then a Project that does not build has no environment of this kind.
+    must_build: bool,
 }
 
 /// How it ended.
@@ -71,9 +85,21 @@ struct Made {
     build: Option<EnvironmentBuild>,
 }
 
-enum Ended {
+pub(super) enum Ended {
     Cancelled,
     Failed(Failure, Option<String>),
+    /// The packages are behind a password.
+    Registry(RegistryNeed, Option<String>),
+}
+
+impl RegistryNeed {
+    pub(super) fn failure(&self) -> Failure {
+        if self.is_rejected {
+            Failure::RegistryPasswordRejected
+        } else {
+            Failure::RegistryPasswordNeeded
+        }
+    }
 }
 
 impl From<Failure> for Ended {
@@ -135,18 +161,11 @@ impl EnvironmentSetupPlan {
             .limited(&self.cancelled, ends_at)
             .ok_or(Failure::ContainerRuntimeUnavailable)?;
         let proposal = &self.proposal;
+        // Every run needs it as well.
         containers
-            .build_environment_image(&proposal.image_hash, &proposal.dockerfile)
-            .map_err(|failure| image_failed(failure, Failure::ImageFailed))?;
-        // It holds the warm-up to its hosts; without one it is not needed.
-        if proposal.environment.has_cache() {
-            containers
-                .ensure_proxy_image()
-                .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
-        }
-
+            .ensure_proxy_image()
+            .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
         self.goes_on()?;
-        reached(EnvironmentSetupStep::Cache);
         let workspace = self
             .provider
             .prepare(&self.request)
@@ -154,15 +173,37 @@ impl EnvironmentSetupPlan {
                 EvaluationWorkspaceFailure::StorageFailed => Failure::DiskLimit,
                 _ => Failure::RepositoryUnreadable,
             })?;
+        containers
+            .make_environment_image(
+                &proposal.image_hash,
+                &proposal.plan,
+                &RunContainerRequest {
+                    run_id: self.request.run_id.clone(),
+                    environment: builder_environment(proposal),
+                    // A recipe's commands need nothing of the repository.
+                    source: PathBuf::new(),
+                    cache: RunCacheMount::None,
+                    makes_image: true,
+                },
+            )
+            .map_err(|failure| image_failed(failure, Failure::ImageFailed))?;
+
+        self.goes_on()?;
+        reached(EnvironmentSetupStep::Cache);
         let mut request = RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: proposal.environment.for_warm_up(),
             source: PathBuf::from(&workspace.directory),
             cache: RunCacheMount::Fill(self.volume.clone()),
+            makes_image: false,
         };
         let mut cache = None;
         if proposal.environment.has_cache() {
             self.goes_on()?;
+            let access = self.registries.access_of(&self.request.project_id);
+            if let Some(access) = &access {
+                containers.reach_registries(access.clone());
+            }
             let started = termloop_platform::current_epoch_ms();
             let warmed = containers.warm_up(&request);
             *leftover = warmed.leftover;
@@ -171,15 +212,21 @@ impl EnvironmentSetupPlan {
                 .into_iter()
                 .map(recorded)
                 .collect::<Vec<_>>();
-            if let Some(failed) = commands
+            let failed = commands
                 .iter()
                 .find(|command| command.exit_code != Some(0))
-                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit))
-            {
-                return Err(Ended::Failed(
-                    Failure::CacheFailed,
-                    kept(&format!("{}\n{}", failed.command, failed.output)),
-                ));
+                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit));
+            let need = self.registries.settle(
+                &self.request.project_id,
+                access.as_deref(),
+                failed.map(|command| command.output.as_str()),
+            );
+            if let Some(failed) = failed {
+                let output = kept(&format!("{}\n{}", failed.command, failed.output));
+                return Err(match need {
+                    Some(need) => Ended::Registry(need, output),
+                    None => Ended::Failed(Failure::CacheFailed, output),
+                });
             }
             if let Some(failure) = warmed.failure {
                 return Err(container_failed(failure).into());
@@ -220,14 +267,26 @@ impl EnvironmentSetupPlan {
         let tried = trial.result.map_err(|failure| match failure {
             TrialFailure::Container(failure) => container_failed(failure).into(),
             TrialFailure::Tool(output) => Ended::Failed(Failure::ToolFailed, kept(&output)),
+            TrialFailure::Install(output) => Ended::Failed(Failure::InstallFailed, kept(&output)),
         })?;
+        let build = tried.map(build_of);
+        if let Some(build) = &build
+            && self.must_build
+            && build.outcome != EnvironmentBuildOutcome::Succeeded
+        {
+            let output = build.output.clone().unwrap_or_default();
+            return Err(Ended::Failed(
+                Failure::BuildFailed,
+                kept(&format!("{}\n{output}", build.command)),
+            ));
+        }
         if leftover.is_some() {
             return Err(Failure::ContainerFailed.into());
         }
         Ok(Made {
             environment: proposal.environment.clone(),
             cache,
-            build: tried.map(build_of),
+            build,
         })
     }
 
@@ -239,9 +298,28 @@ impl EnvironmentSetupPlan {
     }
 }
 
+/// The builder reaches the internet, and only when it fetches something.
+pub(super) fn builder_environment(proposal: &Proposal) -> ProjectRunEnvironment {
+    let fetches = proposal.plan.fetches();
+    ProjectRunEnvironment {
+        setup_commands: vec![],
+        network: if fetches {
+            RunNetwork::Internet
+        } else {
+            RunNetwork::None
+        },
+        command_timeout_seconds: BUILDER_COMMAND_SECONDS,
+        total_seconds: termloop_domain::RUN_TOTAL_MAX_SECONDS,
+        ..proposal.environment.for_warm_up()
+    }
+}
+
 fn image_failed(failure: ImageFailure, otherwise: Failure) -> Ended {
     match failure {
         ImageFailure::RuntimeUnavailable => Failure::ContainerRuntimeUnavailable.into(),
+        ImageFailure::NoSpace => Failure::NoSpace.into(),
+        ImageFailure::TooLarge => Failure::DiskLimit.into(),
+        ImageFailure::Download(output) => Ended::Failed(Failure::DownloadFailed, kept(&output)),
         ImageFailure::Failed(output) => Ended::Failed(otherwise, kept(&output)),
     }
 }
@@ -269,16 +347,36 @@ fn build_of(tried: Tried) -> EnvironmentBuild {
     }
 }
 
-/// The end of `output`, unless something in it looks like a secret.
+const WITHHELD_LINE: &str = "[a line that may hold a secret was left out]";
+const WITHHELD: &str = "The output may hold a secret, so it is not kept.";
+
+/// The end of `output`, without the lines that look like they hold a secret.
+/// It says where one was, so that nobody looks for a reason that is not there.
 pub(super) fn kept(output: &str) -> Option<String> {
-    let mut start = output
+    let mut lines = output
+        .lines()
+        .map(|line| {
+            if may_not_be_public(line) {
+                WITHHELD_LINE
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>();
+    lines.dedup_by(|later, earlier| *later == WITHHELD_LINE && later == earlier);
+    let text = lines.join("\n");
+    // One that goes over several lines, like a private key.
+    if may_not_be_public(&text) || output.contains("-----BEGIN ") {
+        return Some(WITHHELD.into());
+    }
+    let mut start = text
         .len()
         .saturating_sub(ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES);
-    while !output.is_char_boundary(start) {
+    while !text.is_char_boundary(start) {
         start += 1;
     }
-    let end = output[start..].trim();
-    (!end.is_empty() && !may_not_be_public(output)).then(|| end.to_owned())
+    let end = text[start..].trim();
+    (!end.is_empty()).then(|| end.to_owned())
 }
 
 impl CoreRuntime {
@@ -290,10 +388,10 @@ impl CoreRuntime {
         proposal_hash: &str,
         detected: DetectedEnvironment,
     ) -> Result<Result<EnvironmentSetupPlan, &'static str>, CoreError> {
-        let project_folder = self.project_folder(project_id)?;
         if let Some(refusal) = self.environment_set_up_refusal(project_id) {
             return Ok(Err(refusal));
         }
+        self.note_named_registries(project_id, detected.registries);
         let Some(proposal) = detected.proposal else {
             return Ok(Err(NOT_POSSIBLE));
         };
@@ -303,6 +401,16 @@ impl CoreRuntime {
         {
             return Ok(Err(PROPOSAL_CHANGED));
         }
+        self.start_environment_set_up(project_id, proposal, None)
+    }
+
+    pub(super) fn start_environment_set_up(
+        &mut self,
+        project_id: &str,
+        proposal: Proposal,
+        tries: Option<Tries>,
+    ) -> Result<Result<EnvironmentSetupPlan, &'static str>, CoreError> {
+        let project_folder = self.project_folder(project_id)?;
         if !proposal.has_room {
             return Ok(Err(NOT_ENOUGH_DISK));
         }
@@ -333,11 +441,13 @@ impl CoreRuntime {
             output: None,
             tools: proposal.recipe.tools.clone(),
             build: None,
+            source: tries.as_ref().map(|tries| tries.source),
         };
         // Recorded first: a restart then finds what it ended.
         self.store
             .keep_environment_setup(&self.write_authority, record.clone(), None)
             .map_err(store_error)?;
+        let must_build = tries.as_ref().is_some_and(|tries| tries.source.is_tried());
         let cancelled = Cancellation::default();
         let tracked_branches = self.tracked_branches(project_id);
         let pool = &mut self.playbook_evaluation.workspaces;
@@ -358,6 +468,7 @@ impl CoreRuntime {
             cancelled: cancelled.clone(),
             image: proposal.environment.image.clone(),
             replaces: proposal.replaces.clone(),
+            tries,
         });
         Ok(Ok(EnvironmentSetupPlan {
             provider,
@@ -377,6 +488,8 @@ impl CoreRuntime {
                 known_bases: Vec::new(),
             },
             volume,
+            registries: self.package_registries.clone(),
+            must_build,
             proposal,
         }))
     }
@@ -447,7 +560,9 @@ impl CoreRuntime {
             _ if running.cancelled.is_cancelled() => (EnvironmentSetupState::Cancelled, None),
             Ok(_) => (EnvironmentSetupState::Succeeded, None),
             Err(Ended::Cancelled) => (EnvironmentSetupState::Cancelled, None),
-            Err(Ended::Failed(_, output)) => (EnvironmentSetupState::Failed, output.clone()),
+            Err(Ended::Failed(_, output) | Ended::Registry(_, output)) => {
+                (EnvironmentSetupState::Failed, output.clone())
+            }
         };
         self.note_lease_outcome(run_id, outcome, output);
         let pool = &mut self.playbook_evaluation.workspaces;
@@ -471,6 +586,9 @@ impl CoreRuntime {
         };
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
+        if let Some(tries) = &running.tries {
+            self.automatic_set_up_ended(&project_id, record.step, tries, result.as_ref().err())?;
+        }
         let mut made = None;
         match result {
             Ok(done) => {
@@ -482,6 +600,11 @@ impl CoreRuntime {
             Err(Ended::Failed(failure, output)) => {
                 record.state = EnvironmentSetupState::Failed;
                 record.failure = Some(failure);
+                record.output = output;
+            }
+            Err(Ended::Registry(need, output)) => {
+                record.state = EnvironmentSetupState::Failed;
+                record.failure = Some(need.failure());
                 record.output = output;
             }
         }

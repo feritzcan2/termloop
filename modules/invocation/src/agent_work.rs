@@ -7,7 +7,7 @@ use super::*;
 
 pub(super) const AGENT_WORK_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.agent-work",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work.md"),
 };
 
@@ -167,6 +167,7 @@ pub fn agent_work_headless(
             vec![("definition", definition)],
         ));
     }
+    sections.extend(run_environment::unbuilt_section(&context.run_environment));
     playbook_fixer::unattended_change_launch(
         agent_id,
         cwd,

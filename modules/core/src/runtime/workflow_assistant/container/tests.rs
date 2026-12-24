@@ -1,4 +1,6 @@
-use termloop_domain::{AgentRunKind, WorkflowAssistantFailure};
+use termloop_domain::{
+    AgentRunKind, ProjectRunEnvironment, SharedRunLimits, WorkflowAssistantFailure,
+};
 use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
 
 use super::*;
@@ -109,6 +111,10 @@ impl Help {
     fn saved(&self) -> ProjectRunEnvironment {
         let saved = self.run.runtime.saved_run_environment(&self.run.project);
         saved.unwrap().clone()
+    }
+
+    fn limits_now(&self) -> SharedRunLimits {
+        self.run.runtime.run_limits()
     }
 
     /// Keeps a run of this Project that started `minutes` ago.
@@ -305,7 +311,7 @@ fn another_agent_reads_and_answers_nothing_here() {
 fn what_is_not_allowed_or_changes_nothing_is_no_proposal() {
     let refused = |change: fn(&mut Value), reason: &str| {
         let mut help = Help::asked("Is it enough?");
-        let mut proposal = help.limits(json!({ "memoryMb": help.saved().memory_mb + 1_024 }));
+        let mut proposal = help.limits(json!({ "memoryMb": help.limits_now().memory_mb + 1_024 }));
         change(&mut proposal);
         let answer = help.propose(proposal);
         assert_eq!(answer["status"], "refused", "{reason}");
@@ -326,41 +332,105 @@ fn what_is_not_allowed_or_changes_nothing_is_no_proposal() {
 }
 
 #[test]
-fn numbers_take_effect_when_an_admin_applies_them() {
+fn numbers_take_effect_for_every_project_when_an_admin_applies_them() {
     let mut help = Help::asked("Is it enough?");
-    let before = help.saved();
+    let before = help.limits_now();
+    let saved = help.saved();
     let wanted = before.memory_mb + 1_024;
-    let proposal = help.limits(json!({ "memoryMb": wanted }));
+    let proposal = help.limits(json!({ "memoryMb": wanted, "jobsAtOnce": 2 }));
     assert_eq!(help.propose(proposal)["status"], "delivered");
     // Proposing changes nothing.
-    assert_eq!(help.saved(), before);
+    assert_eq!(help.limits_now(), before);
     let shown = help.view()["proposal"].clone();
     assert_eq!(shown["state"], "open");
     assert_eq!(shown["stale"], false);
-    assert_eq!(shown["before"], json!({ "memoryMb": before.memory_mb }));
+    assert_eq!(
+        shown["before"],
+        json!({ "memoryMb": before.memory_mb, "jobsAtOnce": 4 })
+    );
     let (answer, warm_up) = help.apply();
     assert_eq!(answer["accepted"], true, "{answer}");
     assert!(warm_up.is_none());
     assert_eq!(help.view()["proposal"]["state"], "applied");
-    assert_eq!(help.saved().memory_mb, wanted);
-    assert_eq!(help.saved().image, before.image);
+    let now = help.limits_now();
+    assert_eq!((now.memory_mb, now.jobs_at_once), (wanted, 2));
+    let project = help.run.project.clone();
+    let environment = help.run.runtime.enabled_run_environment(&project).unwrap();
+    assert_eq!(environment.memory_mb, wanted);
+    // What the Project itself has saved is not touched.
+    assert_eq!(help.saved(), saved);
     // Once.
     assert_eq!(help.apply().0["refusal"], "notOpen");
 }
 
 #[test]
-fn a_proposal_for_an_environment_that_changed_is_not_applied() {
+fn a_proposal_for_limits_that_changed_is_not_applied() {
     let mut help = Help::asked("Is it enough?");
     let proposal = help.limits(json!({ "cpus": 1 }));
     assert_eq!(help.propose(proposal)["status"], "delivered");
-    help.run.save(ProjectRunEnvironment {
-        total_seconds: help.saved().total_seconds + 60,
-        ..help.saved()
-    });
-    let changed = help.saved();
+    let changed = SharedRunLimits {
+        total_seconds: 7_200,
+        ..help.limits_now()
+    };
+    help.run
+        .runtime
+        .set_run_limits(json!({ "limits": changed }))
+        .unwrap();
     assert_eq!(help.view()["proposal"]["stale"], true);
     assert_eq!(help.apply().0["refusal"], "movedOn");
-    assert_eq!(help.saved(), changed);
+    assert_eq!(help.limits_now(), changed);
+}
+
+#[test]
+fn a_job_at_the_shared_limit_leads_to_one_proposal() {
+    let mut help = Help::new();
+    let limits = help.limits_now();
+    let project = help.run.project.clone();
+    let mut run: ContainerRunRecord = serde_json::from_value(json!({
+        "id": "run-1", "kind": "run", "projectId": project,
+        "startedAtEpochMs": 1, "finishedAtEpochMs": 2,
+        "image": "node:22", "memoryLimitMb": limits.memory_mb, "cpuLimit": 2,
+        "diskLimitMb": limits.disk_mb, "expectedMb": 1, "memoryPeakMb": 1_000,
+        "commandCount": 1, "failedCommandCount": 0,
+    }))
+    .unwrap();
+    help.run.runtime.propose_higher_limits(&run);
+    assert!(help.view().get("proposal").is_none());
+
+    run.memory_peak_mb = Some(limits.memory_mb);
+    help.run.runtime.propose_higher_limits(&run);
+    let shown = help.view()["proposal"].clone();
+    assert_eq!(shown["kind"], "limits");
+    assert_eq!(shown["limits"], json!({ "memoryMb": 6_144 }));
+    // Nothing changed yet, and nobody is told twice, not even once an admin
+    // said no.
+    assert_eq!(help.limits_now(), limits);
+    help.run.runtime.propose_higher_limits(&run);
+    assert_eq!(help.view()["messages"].as_array().unwrap().len(), 1);
+    help.change("discard", json!({ "proposalId": shown["id"] }));
+    help.run.runtime.propose_higher_limits(&run);
+    assert_eq!(help.view()["proposal"]["state"], "discarded");
+
+    // One that began with less than there is now says nothing.
+    let more = SharedRunLimits {
+        memory_mb: 8_192,
+        ..limits
+    };
+    help.run
+        .runtime
+        .set_run_limits(json!({ "limits": more }))
+        .unwrap();
+    help.run.runtime.propose_higher_limits(&run);
+    assert_eq!(help.view()["proposal"]["state"], "discarded");
+    run.disk_limit_mb = more.disk_mb;
+    run.disk_peak_mb = Some(more.disk_mb.into());
+    help.run.runtime.propose_higher_limits(&run);
+    assert_eq!(
+        help.view()["proposal"]["limits"],
+        json!({ "diskMb": 61_440 })
+    );
+    assert_eq!(help.apply().0["accepted"], true);
+    assert_eq!(help.limits_now().disk_mb, 61_440);
 }
 
 #[test]

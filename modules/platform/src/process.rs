@@ -353,6 +353,24 @@ impl CommandRequest {
         self
     }
 
+    /// The program with its arguments, folder, and environment.
+    pub(crate) fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        apply_launch_environment(&mut command, &self.launch_environment);
+        command.args(&self.args);
+        if let Some(cwd) = &self.cwd {
+            command.current_dir(cwd);
+        }
+        for (key, value) in &self.environment_delta {
+            if let Some(value) = value {
+                command.env(key, value);
+            } else {
+                command.env_remove(key);
+            }
+        }
+        command
+    }
+
     pub fn launch_environment(mut self, launch_environment: LaunchEnvironment) -> Self {
         self.launch_environment = launch_environment;
         self
@@ -449,10 +467,8 @@ pub fn run_command_keeping_tail(
     let deadline = Instant::now().checked_add(request.timeout).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "command timeout is too large")
     })?;
-    let mut command = Command::new(&request.program);
-    apply_launch_environment(&mut command, &request.launch_environment);
+    let mut command = request.command();
     command
-        .args(&request.args)
         .stdin(if request.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -460,16 +476,6 @@ pub fn run_command_keeping_tail(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(cwd) = &request.cwd {
-        command.current_dir(cwd);
-    }
-    for (key, value) in &request.environment_delta {
-        if let Some(value) = value {
-            command.env(key, value);
-        } else {
-            command.env_remove(key);
-        }
-    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

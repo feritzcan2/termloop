@@ -50,7 +50,7 @@ fn was_killed(run: &ContainerRunRecord) -> bool {
 }
 
 /// Whether the run came up against its own limit, killed there or not.
-fn hit_own_limit(run: &ContainerRunRecord) -> bool {
+pub(crate) fn hit_own_limit(run: &ContainerRunRecord) -> bool {
     let is_near = run.memory_peak_mb.is_some_and(|peak| {
         u64::from(peak) * 100 >= u64::from(run.memory_limit_mb) * AT_LIMIT_PERCENT
     });
@@ -105,7 +105,12 @@ fn size_of(view: &ContainerEngineView, runs: &[ContainerRunRecord], now: u64) ->
     let Some((_, most)) = needs.iter().max_by_key(|(_, need)| need.per_run_mb) else {
         return json!({ "state": "unknown", "reasons": [] });
     };
-    let advice = sizing(most.clone(), view.machine, view.computer_memory_mb);
+    let advice = sizing(
+        most.clone(),
+        view.machine,
+        view.computer_memory_mb,
+        view.jobs_at_once,
+    );
     let Some(machine) = view.machine else {
         return json!({ "state": "unknown", "reasons": [], "sizing": advice });
     };

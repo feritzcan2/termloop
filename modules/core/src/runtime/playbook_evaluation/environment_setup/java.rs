@@ -3,17 +3,34 @@
 use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, element, join};
-use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
+use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, cache_first, inside};
 use super::versions::Version;
 
-/// Each builds for the older ones, too.
-const RELEASES: [u32; 5] = [8, 11, 17, 21, 25];
+/// Each builds for the older ones, too. What a build names is what its
+/// programs run on; its plugins usually want one of these.
+const RELEASES: [u32; 3] = [17, 21, 25];
 const DEFAULT: u32 = 21;
 const MAVEN: &str = "3.9";
 const GRADLE_DEFAULT: [u32; 3] = [8, 14, 3];
 const GRADLE_BUILDS: [&str; 2] = ["build.gradle", "build.gradle.kts"];
 /// Java programs do not read a proxy from the environment.
 const PROXY: &str = "-Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128";
+/// `go-offline` misses what plugins ask for while they work, and cannot look
+/// into a Project of several modules: one build without its tests does both.
+/// Naming a test that is not there fetches what tests need, and runs none.
+const MAVEN_FETCH: &str =
+    "package -Dtest=TermLoopNone -DfailIfNoTests=false -Dsurefire.failIfNoSpecifiedTests=false";
+const MAVEN_HOSTS: [&str; 1] = ["repo.maven.apache.org"];
+/// Gradle's own, Maven Central, and Google's repository for Android.
+const GRADLE_HOSTS: [&str; 5] = [
+    "repo.maven.apache.org",
+    "plugins.gradle.org",
+    "plugins-artifacts.gradle.org",
+    "dl.google.com",
+    "maven.google.com",
+];
+/// Fetches what compiling and testing needs, of every module.
+const GRADLE_FETCH: &str = "allprojects{p->p.tasks.register(\"termloopFetch\"){doLast{p.configurations.findAll{it.canBeResolved&&it.name.endsWith(\"Classpath\")}.each{c->try{c.files}catch(e){}}}}}";
 const MAVEN_SETTINGS: &str = r#"mkdir -p "$HOME/.m2" && printf %s "<settings><proxies><proxy><id>a</id><protocol>http</protocol><host>termloop-proxy</host><port>3128</port></proxy><proxy><id>b</id><protocol>https</protocol><host>termloop-proxy</host><port>3128</port></proxy></proxies></settings>" > "$HOME/.m2/settings.xml""#;
 
 pub(super) fn add(files: &Files, recipe: &mut Recipe) {
@@ -78,14 +95,7 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
     );
     recipe.sets("JAVA_HOME", "/opt/java/openjdk");
     recipe.finds_programs_in("/opt/java/openjdk/bin");
-    recipe.answers(
-        "java -version",
-        if java == 8 {
-            "version \"1.8".into()
-        } else {
-            format!("version \"{java}")
-        },
-    );
+    recipe.answers("java -version", format!("version \"{java}"));
     recipe.tool(EnvironmentTool::Java, java, found_in);
     recipe.memory_mb.push(6_144);
     recipe.compiles = true;
@@ -107,18 +117,20 @@ fn add_maven(recipe: &mut Recipe, folders: &[String], java: u32) {
     recipe.finds_programs_in("/usr/share/maven/bin");
     recipe.sets(
         "MAVEN_ARGS",
-        format!("-o -Dmaven.repo.local={RUN_CACHE}/maven"),
+        format!(
+            "-Dmaven.repo.local={RUN_CACHE}/maven -Daether.connector.http.useSystemProperties=true"
+        ),
     );
     recipe.answers("mvn --version", format!("Apache Maven {MAVEN}"));
     recipe.tool(EnvironmentTool::Maven, MAVEN, None);
     for folder in folders {
         recipe.fetches(
             "mvn",
-            &["repo.maven.apache.org"],
+            &MAVEN_HOSTS,
             inside(
                 folder,
                 &format!(
-                    "{MAVEN_SETTINGS} && MAVEN_ARGS= mvn -B -Dmaven.repo.local=/cache/maven dependency:go-offline"
+                    "{MAVEN_SETTINGS} && export MAVEN_ARGS=-Dmaven.repo.local=/cache/maven && {{ mvn -B dependency:go-offline || true; }} && mvn -B {MAVEN_FETCH}"
                 ),
             ),
         );
@@ -164,17 +176,18 @@ fn add_gradle(files: &Files, recipe: &mut Recipe, folders: &[String]) {
     for folder in folders {
         recipe.fetches(
             "gradle",
-            &[
-                "repo.maven.apache.org",
-                "plugins.gradle.org",
-                "plugins-artifacts.gradle.org",
-            ],
+            &GRADLE_HOSTS,
             inside(
                 folder,
-                &format!("GRADLE_USER_HOME=/cache/gradle gradle --no-daemon {PROXY} dependencies"),
+                &format!(
+                    "printf %s '{GRADLE_FETCH}' > \"$HOME/fetch.gradle\" && GRADLE_USER_HOME=/cache/gradle gradle --no-daemon --no-configuration-cache {PROXY} -I \"$HOME/fetch.gradle\" termloopFetch assemble"
+                ),
             ),
         );
-        recipe.builds_with(inside(folder, "gradle --no-daemon --offline assemble"));
+        recipe.builds_with(inside(
+            folder,
+            &cache_first("gradle --no-daemon assemble", "--offline"),
+        ));
     }
 }
 

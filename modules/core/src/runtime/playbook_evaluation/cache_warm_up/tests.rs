@@ -2,10 +2,8 @@ use serde_json::json;
 use termloop_domain::RunNetwork;
 
 use super::*;
+use crate::runtime::playbook_evaluation::run_commands::RUN_ENVIRONMENT_MISSING;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
-use crate::runtime::playbook_evaluation::run_commands::{
-    RUN_CONTAINERS_MAX, RUN_ENVIRONMENT_MISSING,
-};
 use crate::runtime::playbook_evaluation::run_container::ContainerProgram;
 use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
 use crate::runtime::playbook_evaluation::workspace::NO_FREE_WORKSPACE;
@@ -202,7 +200,7 @@ fn a_warm_up_that_cannot_start_says_why() {
         ..environment.clone()
     });
     // Runs and warm-ups share the server's places.
-    occupy_with_containers(&mut run.runtime, RUN_CONTAINERS_MAX, &environment);
+    occupy_with_containers(&mut run.runtime, 4, &environment);
     assert!(matches!(begin(&mut run), Err(NO_FREE_WORKSPACE)));
     run.runtime.playbook_evaluation.workspaces.leases.clear();
     assert!(begin(&mut run).is_ok());

@@ -1,12 +1,12 @@
 //! The server-wide conversation about its container engine. It is a
 //! conversation with the workflow assistant's machinery that belongs to no
-//! Project, and what its agent may propose is data here: numbers of one
-//! Project's run environment, the engine's memory, or a thing an admin can start.
+//! Project, and what its agent may propose is data here: the server's limits
+//! for one job, the engine's memory, or a thing an admin can start.
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ProjectRunEnvironment, WORKFLOW_ASSISTANT_REPLY_MAX_BYTES,
+    ProjectRunEnvironment, SharedRunLimits, WORKFLOW_ASSISTANT_REPLY_MAX_BYTES,
     WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES, WorkflowAssistantAuthor, WorkflowAssistantConversation,
     WorkflowAssistantFailure, WorkflowAssistantTurnState, valid_workflow_assistant_text,
 };
@@ -76,8 +76,8 @@ impl ContainerHelpRecord {
     }
 }
 
-/// The numbers of a run environment the agent may propose. Those left out
-/// stay as they are.
+/// The server's limits for one job the agent may propose. Those left out stay
+/// as they are.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ContainerRunLimits {
@@ -91,32 +91,36 @@ pub struct ContainerRunLimits {
     pub total_seconds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs_at_once: Option<u32>,
 }
 
 impl ContainerRunLimits {
-    /// The same numbers as `environment` has them now.
-    pub fn now(&self, environment: &ProjectRunEnvironment) -> Self {
+    /// The same numbers as `limits` has them now.
+    pub fn now(&self, limits: &SharedRunLimits) -> Self {
         Self {
-            memory_mb: self.memory_mb.map(|_| environment.memory_mb),
-            cpus: self.cpus.map(|_| environment.cpus),
+            memory_mb: self.memory_mb.map(|_| limits.memory_mb),
+            cpus: self.cpus.map(|_| limits.cpus),
             command_timeout_seconds: self
                 .command_timeout_seconds
-                .map(|_| environment.command_timeout_seconds),
-            total_seconds: self.total_seconds.map(|_| environment.total_seconds),
-            disk_mb: self.disk_mb.map(|_| environment.effective_disk_mb()),
+                .map(|_| limits.command_timeout_seconds),
+            total_seconds: self.total_seconds.map(|_| limits.total_seconds),
+            disk_mb: self.disk_mb.map(|_| limits.disk_mb),
+            jobs_at_once: self.jobs_at_once.map(|_| limits.jobs_at_once),
         }
     }
 
-    pub fn put_into(&self, environment: &mut ProjectRunEnvironment) {
+    pub fn put_into(&self, limits: &mut SharedRunLimits) {
         let set = |to: &mut u32, value: Option<u32>| *to = value.unwrap_or(*to);
-        set(&mut environment.memory_mb, self.memory_mb);
-        set(&mut environment.cpus, self.cpus);
+        set(&mut limits.memory_mb, self.memory_mb);
+        set(&mut limits.cpus, self.cpus);
         set(
-            &mut environment.command_timeout_seconds,
+            &mut limits.command_timeout_seconds,
             self.command_timeout_seconds,
         );
-        set(&mut environment.total_seconds, self.total_seconds);
-        environment.disk_mb = self.disk_mb.or(environment.disk_mb);
+        set(&mut limits.total_seconds, self.total_seconds);
+        set(&mut limits.disk_mb, self.disk_mb);
+        set(&mut limits.jobs_at_once, self.jobs_at_once);
     }
 }
 
@@ -141,6 +145,10 @@ pub struct ContainerChange {
     /// Exactly for limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<ContainerRunLimits>,
+    /// What the server's limits were when it was made. A proposal from when
+    /// each Project had its own has none, and can no longer be applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits_before: Option<SharedRunLimits>,
     /// What it was made against. Applying it needs exactly this still.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<ProjectRunEnvironment>,

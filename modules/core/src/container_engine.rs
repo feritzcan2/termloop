@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
-use termloop_domain::{RunNetwork, may_not_be_public};
+use termloop_domain::may_not_be_public;
 use termloop_observability::{
     CONTAINER_HISTORY_KEPT_MS, ContainerCommandRecord, ContainerHistory, ContainerPoint,
     ContainerRunRecord,
@@ -23,9 +23,11 @@ use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 use crate::{ContainerRuntime, ContainerRuntimeState, CoreRuntime, ServerHealthSpan};
 
-mod capacity;
+pub(crate) mod capacity;
 pub(crate) mod for_agent;
+pub(crate) mod limits;
 pub(crate) mod resize;
+pub(crate) use resize::desktop_disk_folder;
 pub(crate) mod sizing;
 
 use sizing::{Basis, Need, Reason};
@@ -85,6 +87,8 @@ pub struct ContainerEngineView {
     pub runtime: Option<ContainerRuntimeState>,
     pub(crate) machine: Option<EngineMachine>,
     pub(crate) computer_memory_mb: Option<u32>,
+    /// As many jobs work at once.
+    pub(crate) jobs_at_once: u32,
     pub(crate) projects: Vec<EngineProject>,
     pub(crate) at_work: Vec<(ContainerRunRecord, RunMeasure)>,
     /// Every Project there is.
@@ -119,15 +123,15 @@ impl CoreRuntime {
     pub fn used_run_containers(&self) -> Option<Arc<ContainerRuntime>> {
         let mut projects = self.store.projects().iter();
         projects
-            .any(|project| self.enabled_run_environment(&project.id).is_ok())
+            .any(|project| self.environment_for_changes(&project.id).is_ok())
             .then(|| self.run_containers())
             .flatten()
     }
 
     pub(crate) fn engine_project(&self, project_id: &str) -> Option<EngineProject> {
-        let environment = self.enabled_run_environment(project_id).ok()?;
+        let environment = self.environment_for_changes(project_id).ok()?;
         let (expected_mb, measured) = self.command_memory(&environment);
-        let has_proxy = environment.network == RunNetwork::AllowList;
+        let has_proxy = environment.network.uses_proxy();
         Some(EngineProject {
             limit_mb: environment.memory_mb,
             proxy_mb: if has_proxy { PROXY_MEMORY_MB } else { 0 },
@@ -149,6 +153,7 @@ impl CoreRuntime {
             runtime: None,
             machine: self.engine_machine(),
             computer_memory_mb: computer_memory_mb(),
+            jobs_at_once: self.run_limits().jobs_at_once,
             projects,
             at_work: self.container_runs_at_work(),
             project_ids: self
@@ -258,7 +263,7 @@ impl ContainerEngineWatch {
                         "limitMb": project.limit_mb,
                         "expectedMb": project.expected_mb,
                         "measuredRunCount": project.measured.map_or(0, |(_, count)| count),
-                        "sizing": sizing::sizing(need, view.machine, view.computer_memory_mb),
+                        "sizing": sizing::sizing(need, view.machine, view.computer_memory_mb, view.jobs_at_once),
                     });
                     if let Some((peak, _)) = project.measured {
                         row["highestPeakMb"] = json!(peak);

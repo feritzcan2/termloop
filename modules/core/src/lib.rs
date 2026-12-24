@@ -11,6 +11,7 @@ mod keep_awake;
 pub mod mcp_settings;
 mod outside_services;
 mod outside_tools;
+pub mod package_registries;
 mod product;
 pub mod project;
 mod project_run_environment;
@@ -80,17 +81,18 @@ pub use runtime::outside_action::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
+pub use runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 pub use runtime::playbook_evaluation::environment_setup::set_up::{
     EnvironmentSetupEnd, EnvironmentSetupPlan,
 };
 pub use runtime::playbook_evaluation::environment_setup::{
     DetectedEnvironment, EnvironmentDetection,
 };
-pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
+pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
 pub use runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{
-    ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
+    CommandUser, ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
     RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
 };
 pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
@@ -362,6 +364,7 @@ pub struct CoreRuntime {
     pub(crate) provider_cache: termloop_store::ProviderCacheHandle,
     pub(crate) github_client: Option<termloop_providers::GitHubClient>,
     pub(crate) github_app: github_app::GitHubAppSetup,
+    pub(crate) package_registries: package_registries::PackageRegistries,
     pub(crate) slack: slack::SlackConnection,
     pub(crate) azure_devops_client: Option<termloop_providers::AzureDevOpsClient>,
     azure_devops_credential: termloop_providers::AzureDevOpsCredential,
@@ -903,6 +906,7 @@ impl CoreRuntime {
             provider_cache,
             github_client: None,
             github_app: github_app::GitHubAppSetup::default(),
+            package_registries: package_registries::PackageRegistries::default(),
             slack: slack::SlackConnection::default(),
             azure_devops_client: None,
             azure_devops_credential: termloop_providers::AzureDevOpsCredential::default(),

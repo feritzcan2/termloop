@@ -9,6 +9,8 @@ use termloop_domain::RunNetwork;
 use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
 use super::cache_layer::{CacheLayer, is_layer};
 use super::proxy::{network_name, proxy_name};
+use super::public_only::guard_name;
+use super::registry_relay::relay_name;
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,10 +33,10 @@ pub(super) struct RunParts {
 impl RunParts {
     /// The containers that stay as long as the run, its own first.
     pub(super) fn measured<'a>(&'a self, name: &str) -> impl Iterator<Item = String> + 'a {
-        let short_lived = prepare_name(name);
+        let short_lived = [prepare_name(name), guard_name(name)];
         self.containers
             .iter()
-            .filter(move |container| **container != short_lived)
+            .filter(move |container| !short_lived.contains(container))
             .cloned()
     }
 }
@@ -51,9 +53,15 @@ impl ContainerRuntime {
         if !writable_volumes(name, request).is_empty() {
             containers.push(prepare_name(name));
         }
-        let proxied = request.environment.network == RunNetwork::AllowList;
+        let proxied = request.environment.network.uses_proxy();
         if proxied {
             containers.push(proxy_name(name));
+            if self.registries_for(request).is_some() {
+                containers.push(relay_name(name));
+            }
+        }
+        if request.environment.network == RunNetwork::Internet {
+            containers.push(guard_name(name));
         }
         RunParts {
             containers,
@@ -179,6 +187,9 @@ impl ContainerRuntime {
 
     /// Removes everything of one run. False when something may still exist.
     pub(super) fn remove_run(&self, parts: &RunParts) -> bool {
+        if let Some(name) = parts.containers.first() {
+            self.end_relay(name);
+        }
         // Every one is tried, whatever happened to the others.
         let containers = parts
             .containers

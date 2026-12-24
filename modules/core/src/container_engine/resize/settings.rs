@@ -17,6 +17,21 @@ pub(super) struct Settings {
     pub(super) memory_mb: Option<u32>,
 }
 
+/// Where Docker Desktop keeps the disk of its machine: the folder its settings
+/// name, else beside them.
+pub(super) fn disk_folder(path: &Path) -> Option<std::path::PathBuf> {
+    read(path)?;
+    let text = String::from_utf8(termloop_platform::read_bounded_file(path, MAX_BYTES).ok()?);
+    let fields = fields(&text.ok()?)?;
+    let named = ["DataFolder", "dataFolder"]
+        .iter()
+        .find_map(|key| fields.get(*key)?.as_str());
+    match named {
+        Some(folder) => Some(folder.into()).filter(|folder: &std::path::PathBuf| folder.is_dir()),
+        None => path.parent().map(Path::to_owned),
+    }
+}
+
 fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
 }

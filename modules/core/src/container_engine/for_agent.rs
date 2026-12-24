@@ -36,6 +36,8 @@ pub struct ContainerFacts {
     /// Whether the engine can be given more memory from here, and the changes
     /// so far. The caller fills it in.
     pub resize: Value,
+    /// The one setting for every job. Filled in as well.
+    pub limits: Value,
 }
 
 #[derive(Deserialize, Default)]
@@ -183,6 +185,7 @@ impl ContainerEngineWatch {
             })),
             "computerMemoryMb": view.computer_memory_mb,
             "capacity": report["capacity"],
+            "limits": facts.limits,
             "resize": without_device_ids(facts.resize.clone()),
             "projects": report["projects"],
             "projectNames": facts.projects.iter().map(|project| json!({

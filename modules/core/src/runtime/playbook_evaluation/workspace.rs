@@ -34,7 +34,7 @@ use super::commit_ci::{CommitCiSource, read_commit_ci};
 use super::environment_setup::files::SourceSize;
 use super::pull_request_facts::{PullRequestFactsSource, read_pull_request};
 use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
-use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
+use super::run_commands::{EndedRunContainer, RUN_PREPARATION_ALLOWANCE_MS};
 use super::run_container::cache::RunCacheMount;
 use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
@@ -363,6 +363,7 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,
     pub(super) set_up: Option<super::environment_setup::set_up::RunningSetup>,
+    pub(super) automatic: super::environment_setup::automation::AutomaticSetups,
     pub(super) engine: EnginePlaces,
     ended_runs: Vec<run_record::EndedContainerRun>,
 }
@@ -373,13 +374,16 @@ pub(crate) fn workspace_slots() -> impl Iterator<Item = usize> {
 }
 
 impl EvaluationWorkspacePool {
-    /// Every place for a container is taken, those being removed included.
-    pub(super) fn containers_are_full(&self) -> bool {
+    /// Every place for a container is taken: by runs, setups, and cache
+    /// warm-ups of all Projects together, those being removed included. Each
+    /// has at most one proxy container beside its own, and before that a short
+    /// one that readies its volumes; both belong to its place.
+    pub(super) fn containers_are_full(&self, jobs_at_once: u32) -> bool {
         self.leases
             .values()
             .filter(|lease| lease.run.is_some())
             .count()
-            >= RUN_CONTAINERS_MAX
+            >= jobs_at_once as usize
     }
 
     pub(super) fn free_slot(&self, project_id: &str) -> Option<usize> {
@@ -477,6 +481,7 @@ impl EvaluationWorkspacePlan {
                     environment: run.environment,
                     source: PathBuf::from(&workspace.directory),
                     cache: run.cache,
+                    makes_image: false,
                 })
             })
             .transpose()

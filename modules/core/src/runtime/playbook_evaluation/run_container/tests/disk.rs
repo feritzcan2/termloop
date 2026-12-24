@@ -37,6 +37,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         environment: on_disk(),
         source: "/state/slot".into(),
         cache: RunCacheMount::None,
+        makes_image: false,
     };
     let volumes = run_volumes("name-1", &request);
     assert_eq!(
@@ -264,10 +265,12 @@ fn a_command_that_leaves_too_much_fails_and_ends_the_run() {
     let container = started(&folders, on_disk(), cli.clone());
     // Exactly the budget is allowed.
     *used.lock().unwrap() = 1_024 * 1_024;
-    container.run_command("true", None).unwrap();
+    container
+        .run_command("true", None, CommandUser::Own)
+        .unwrap();
     assert!(!container.is_over_disk_budget());
     assert_eq!(
-        container.run_command("fill", None),
+        container.run_command("fill", None, CommandUser::Own),
         Err(RunCommandRefusal::DiskLimit)
     );
     assert!(container.is_over_disk_budget());
@@ -275,7 +278,7 @@ fn a_command_that_leaves_too_much_fails_and_ends_the_run() {
     assert_eq!(cli.calls_of("rm").len(), 2);
     let commands = cli.calls_of("exec").len();
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::DiskLimit)
     );
     assert!(container.changed_files().is_err());
@@ -326,7 +329,7 @@ fn the_watchdog_ends_a_command_that_is_still_running() {
     let container = started(&folders, on_disk(), cli);
     let running = std::thread::spawn({
         let container = container.clone();
-        move || container.run_command("fill forever", None)
+        move || container.run_command("fill forever", None, CommandUser::Own)
     });
     wait_entered.recv_timeout(Duration::from_secs(10)).unwrap();
     // One round of the watchdog.
@@ -357,10 +360,12 @@ fn a_run_that_cannot_be_measured_is_not_trusted() {
     });
     let container = started(&folders, on_disk(), cli);
     broken.store(MEASURE_ATTEMPTS - 1, std::sync::atomic::Ordering::SeqCst);
-    container.run_command("true", None).unwrap();
+    container
+        .run_command("true", None, CommandUser::Own)
+        .unwrap();
     broken.store(MEASURE_ATTEMPTS, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, CommandUser::Own),
         Err(RunCommandRefusal::DiskLimit)
     );
 }
@@ -406,7 +411,9 @@ fn a_run_in_memory_is_never_measured() {
     let folders = Folders::new();
     let cli = FakeCli::new(|_| exited(0, ""));
     let container = started(&folders, environment(), cli.clone());
-    container.run_command("true", None).unwrap();
+    container
+        .run_command("true", None, CommandUser::Own)
+        .unwrap();
     assert!(!cli.calls_of("exec").iter().any(|call| is_measure(call)));
     assert!(cli.calls_of("volume").iter().all(|call| call[1] == "ls"));
 }
@@ -467,6 +474,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
     let start = || {
         runtime
             .start(&RunContainerRequest {
+                makes_image: false,
                 run_id: "termloop-test-disk".into(),
                 environment: ProjectRunEnvironment {
                     image: real_image(),
@@ -504,6 +512,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
         .run_command(
             "cat file.txt; id -u; dd if=/dev/zero of=big bs=1M count=1200 2>/dev/null && ls -l big && touch ~/x && test $(id -u) != 0",
             None,
+            CommandUser::Own,
         )
         .unwrap();
     assert_eq!(output.exit_code, Some(0), "{}", output.output);
@@ -512,7 +521,8 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
     assert_eq!(
         container.run_command(
             "mkdir -p shut/in; dd if=/dev/zero of=shut/in/big bs=1M count=1000 2>/dev/null; chmod 0 shut",
-            None
+            None,
+            CommandUser::Own,
         ),
         Err(RunCommandRefusal::DiskLimit)
     );
@@ -525,7 +535,8 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
     assert_eq!(
         filling.0.run_command(
             "dd if=/dev/zero of=big bs=1M count=2200 2>/dev/null; sleep 50",
-            None
+            None,
+            CommandUser::Own,
         ),
         Err(RunCommandRefusal::DiskLimit)
     );

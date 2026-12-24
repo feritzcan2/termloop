@@ -21,6 +21,7 @@ fn context() -> AgentWorkContext {
             cache: PlaybookEvaluatorRunCache::None,
             command_timeout_seconds: 300,
             commands_max: 40,
+            unbuilt: None,
             setup: vec![],
         },
         repository_rules: RepositoryRules::None,
@@ -194,5 +195,50 @@ fn the_repositorys_own_rules_come_last_and_the_preview_shows_them() {
         assert_eq!(launch.args().last().unwrap(), prompt);
         let manifest = format!("{:?}", launch.inspectable_manifest());
         assert!(manifest.contains("builtin.agent.repository-rules.md"));
+    }
+}
+
+#[test]
+fn an_agent_that_cannot_build_is_told_so_and_never_claims_it() {
+    let mut unbuilt = context();
+    assert!(
+        !launch("claude", "plan", &unbuilt)
+            .unwrap()
+            .delivered_prompt()
+            .unwrap()
+            .contains("cannot be built or tested here")
+    );
+    for (reason, says) in [
+        (UnbuiltReason::NotPrepared, "could not prepare"),
+        (UnbuiltReason::NothingToBuild, "has only documents"),
+    ] {
+        unbuilt.run_environment.unbuilt = Some(reason);
+        let launch = launch("claude", "plan", &unbuilt).unwrap();
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(prompt.contains("cannot be built or tested here"));
+        assert!(prompt.contains(says));
+        assert!(prompt.contains("Never write or imply that you built or tested"));
+    }
+}
+
+#[test]
+fn an_agent_with_the_internet_may_install_and_sends_nothing_out() {
+    let mut open = context();
+    open.run_environment.network = termloop_domain::RunNetwork::Internet;
+    let launch = launch("claude", "plan", &open).unwrap();
+    // How lines are wrapped is no matter.
+    let prompt = launch
+        .delivered_prompt()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    for says in [
+        "- Network: `internet`.",
+        "you may install what is missing, system packages too",
+        "send nothing of the repository anywhere",
+        "private addresses and this server are refused",
+    ] {
+        assert!(prompt.contains(says), "{says}");
     }
 }

@@ -393,6 +393,10 @@
       "params": { "$ref": "#/$defs/projectIdParams" },
       "result": { "$ref": "#/$defs/projectRunEnvironmentSetUpResult" }
     },
+    "project.runEnvironmentRetry": {
+      "params": { "$ref": "#/$defs/projectIdParams" },
+      "result": { "$ref": "#/$defs/projectEnvironmentAutomationAnswer" }
+    },
     "project.worktreeSummary": {
       "params": {
         "$ref": "#/$defs/projectIdParams"
@@ -1669,6 +1673,22 @@
         "$ref": "#/$defs/githubTokenRemoveResult"
       }
     },
+    "packageRegistry.list": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/packageRegistryStatusDto" }
+    },
+    "packageRegistry.give": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.replace": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.remove": {
+      "params": { "$ref": "#/$defs/packageRegistryRemoveParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
     "slack.status": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/slackStatusDto" }
@@ -1924,6 +1944,10 @@
     "containerEngine.resizeCancel": {
       "params": { "$ref": "#/$defs/containerEngineResizeCancelParams" },
       "result": { "$ref": "#/$defs/containerEngineResizeResult" }
+    },
+    "containerEngine.setLimits": {
+      "params": { "$ref": "#/$defs/containerEngineSetLimitsParams" },
+      "result": { "$ref": "#/$defs/containerEngineSetLimitsResult" }
     },
     "containerAssistant.get": {
       "params": { "$ref": "#/$defs/emptyParams" },
@@ -2825,6 +2849,7 @@
         "project.runEnvironmentDetect",
         "project.runEnvironmentSetUp",
         "project.runEnvironmentSetUpCancel",
+        "project.runEnvironmentRetry",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -2991,6 +3016,10 @@
         "githubToken.choiceCancel",
         "githubToken.check",
         "githubToken.remove",
+        "packageRegistry.list",
+        "packageRegistry.give",
+        "packageRegistry.replace",
+        "packageRegistry.remove",
         "slack.status",
         "slack.connect",
         "slack.disconnect",
@@ -3043,6 +3072,7 @@
         "containerEngine.get",
         "containerEngine.resize",
         "containerEngine.resizeCancel",
+        "containerEngine.setLimits",
         "containerAssistant.get",
         "containerAssistant.send",
         "containerAssistant.cancel",
@@ -3936,14 +3966,14 @@
     "projectRunNetwork": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunNetwork",
-      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own.",
+      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own. internet: HTTP and HTTPS to every public address, through a proxy that refuses private addresses and this server; commands may install programs in their container. The default.",
       "type": "string",
-      "enum": ["none", "open", "allowList"]
+      "enum": ["none", "open", "allowList", "internet"]
     },
     "projectRunEnvironmentDto": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentDto",
-      "description": "How the commands of a Team agent with the run permission are executed for this Project: in a container of its own for each run. image is empty while none was chosen, which only a disabled environment may be.",
+      "description": "How the commands of a Team agent with the run permission are executed for this Project: in a container of its own for each run. image is empty while none was chosen, which only a disabled environment may be. memoryMb, cpus, diskMb, commandTimeoutSeconds and totalSeconds are the server's own for every Project, see containerEngine.setLimits: results carry what applies, and those of a set request are ignored.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "enabled", "image", "network", "memoryMb", "cpus", "commandTimeoutSeconds", "totalSeconds", "setupCommands"],
@@ -5561,6 +5591,88 @@
         }
       }
     },
+    "sharedRunLimitsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SharedRunLimitsDto",
+      "description": "What one job with a container may use, whatever its Project, and how many work at once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "memoryMb",
+        "cpus",
+        "diskMb",
+        "commandTimeoutSeconds",
+        "totalSeconds",
+        "jobsAtOnce"
+      ],
+      "properties": {
+        "memoryMb": { "type": "integer", "minimum": 256, "maximum": 65536, "x-rust-type": "u32" },
+        "cpus": { "type": "integer", "minimum": 1, "maximum": 32, "x-rust-type": "u32" },
+        "diskMb": { "type": "integer", "minimum": 1024, "maximum": 524288, "x-rust-type": "u32" },
+        "commandTimeoutSeconds": { "type": "integer", "minimum": 10, "maximum": 3600, "x-rust-type": "u32" },
+        "totalSeconds": { "type": "integer", "minimum": 300, "maximum": 7200, "x-rust-type": "u32" },
+        "jobsAtOnce": { "type": "integer", "minimum": 1, "maximum": 8, "x-rust-type": "u32" }
+      }
+    },
+    "containerEngineLimitsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineLimitsDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "isDefault"
+      ],
+      "properties": {
+        "current": {
+          "description": "What applies to the next job. Memory and CPUs are never more than one job may have on the engine as it is now, whatever was saved.",
+          "$ref": "#/$defs/sharedRunLimitsDto"
+        },
+        "isDefault": {
+          "description": "No admin chose any, so they follow from the engine's size.",
+          "type": "boolean"
+        },
+        "memoryMaxMb": {
+          "description": "The most one job may have on this engine. Absent while the engine's size is not known, as is cpusMax.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "cpusMax": {
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerEngineSetLimitsParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineSetLimitsParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limits"
+      ],
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/sharedRunLimitsDto"
+        }
+      }
+    },
+    "containerEngineSetLimitsResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineSetLimitsResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limits"
+      ],
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/containerEngineLimitsDto"
+        }
+      }
+    },
     "containerEngineGetResult": {
       "x-codegen": true,
       "x-codegen-name": "ContainerEngineGetResult",
@@ -5575,6 +5687,10 @@
         "runs"
       ],
       "properties": {
+        "limits": {
+          "description": "The one setting for every Project's jobs. An admin changes it with containerEngine.setLimits.",
+          "$ref": "#/$defs/containerEngineLimitsDto"
+        },
         "resize": {
           "description": "Setting the engine's memory from here.",
           "$ref": "#/$defs/containerEngineResizeDto"
@@ -5675,7 +5791,7 @@
     "containerProposalKind": {
       "x-codegen": true,
       "x-codegen-name": "ContainerProposalKind",
-      "description": "limits: other numbers for one Project's runs. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. resizeEngine: let the server set Docker's memory, as containerEngine.resize does; projectId is the Project that needs it most. More values may follow.",
+      "description": "limits: other numbers for every job of the server; projectId is the Project whose job needs them. The server itself proposes them when a job used all it may have. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. resizeEngine: let the server set Docker's memory, as containerEngine.resize does; projectId is the Project that needs it most. More values may follow.",
       "type": "string",
       "enum": [
         "limits",
@@ -5692,6 +5808,12 @@
       "additionalProperties": false,
       "required": [],
       "properties": {
+        "jobsAtOnce": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "x-rust-type": "u32"
+        },
         "memoryMb": {
           "type": "integer",
           "minimum": 256,
@@ -5774,7 +5896,7 @@
           "$ref": "#/$defs/workflowProposalState"
         },
         "stale": {
-          "description": "The Project's run environment changed since, so it can no longer be applied.",
+          "description": "What it was made against changed since, so it can no longer be applied: the server's limits, the Project's run environment, or the engine's memory.",
           "type": "boolean"
         },
         "limits": {
@@ -6493,7 +6615,8 @@
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" }
+        "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" },
+        "unbuilt": { "description": "Set when the Project was not built or tested where the change was made: general or nothingToBuild.", "$ref": "#/$defs/projectEnvironmentLevel" }
       }
     },
     "agentRunGetParams": {
@@ -6851,9 +6974,98 @@
             "$ref": "#/$defs/projectRunCacheDto"
           },
           "setUp": {
-            "description": "The newest setup by button, under way or over. Omitted while there was none. Changes arrive as an invalidation of the project topic.",
+            "description": "The newest setup, by button or the server's own, under way or over. Omitted while there was none. Changes arrive as an invalidation of the project topic.",
             "$ref": "#/$defs/projectRunEnvironmentSetUpDto"
+          },
+          "automation": {
+            "description": "How far the server is with preparing this Project's environment by itself.",
+            "$ref": "#/$defs/projectEnvironmentAutomationDto"
           }
+      }
+    },
+    "projectEnvironmentLevel": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentLevel",
+      "description": "How the server came to an environment. recipe: it knows the tools the repository names. agent: a setup agent wrote a script, which the server repeated and tried. general: the usual command line tools only; agents change code there but build and test nothing. nothingToBuild: the same tools, for a repository of documents.",
+      "type": "string",
+      "enum": ["recipe", "agent", "general", "nothingToBuild"]
+    },
+    "projectEnvironmentAutomationState": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationState",
+      "description": "ready, nothingToBuild, general: that environment is on. manual: a person's own is on, which the server never changes. off: an admin turned it off. The others mean that none is on: settingUp, waiting for what waitingFor names, queued, or failed.",
+      "type": "string",
+      "enum": ["ready", "nothingToBuild", "general", "manual", "off", "settingUp", "waiting", "queued", "failed"]
+    },
+    "projectEnvironmentWait": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentWait",
+      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. registryPassword: a private package registry wants a password from an admin, see registry. The server looks again by itself.",
+      "type": "string",
+      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server", "registryPassword"]
+    },
+    "packageRegistryKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryKind",
+      "description": "npm: also pnpm and Yarn. maven: also Gradle. pip: also uv and Poetry.",
+      "type": "string",
+      "enum": ["nuget", "npm", "maven", "pip", "composer", "rubygems", "go", "cargo"]
+    },
+    "projectRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRegistryNeedDto",
+      "description": "missing: no admin gave a password for it. rejected: the registry does not take the one the server has. It can be there beside a ready environment, which stays in use.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "reason"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "reason": { "type": "string", "enum": ["missing", "rejected"] }
+      }
+    },
+    "projectEnvironmentAttemptDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAttemptDto",
+      "description": "One way that did not work for the repository as it is.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "failure"],
+      "properties": {
+        "source": { "$ref": "#/$defs/projectEnvironmentLevel" },
+        "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
+        "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
+        "detail": { "description": "What the server has no recipe for, or the host of the registry that wants a password. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "output": { "description": "The end of what failed printed. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
+      }
+    },
+    "projectEnvironmentAutomationDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationDto",
+      "description": "The server prepares the environment of every Project nobody set up by hand, and renews it when the tracked branch changes what it needs.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "explanation", "attempts", "canRetry"],
+      "properties": {
+        "state": { "$ref": "#/$defs/projectEnvironmentAutomationState" },
+        "level": { "description": "Of the environment that is on, when the server made it.", "$ref": "#/$defs/projectEnvironmentLevel" },
+        "explanation": { "description": "One or two sentences for people. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1200 },
+        "waitingFor": { "$ref": "#/$defs/projectEnvironmentWait" },
+        "registry": { "$ref": "#/$defs/projectRegistryNeedDto" },
+        "attempts": { "description": "What did not work, the newest last.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/projectEnvironmentAttemptDto" } },
+        "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" }
+      }
+    },
+    "projectEnvironmentAutomationAnswer": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectEnvironmentAutomationAnswer",
+      "description": "refusal is there exactly when accepted is false. alreadyRunning: a setup of this Project is under way. notManaged: a person set the environment up or turned it off.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "type": "string", "enum": ["alreadyRunning", "notManaged"] }
       }
     },
     "projectRunEnvironmentDetectResult": {
@@ -7186,6 +7398,10 @@
         },
         "build": {
           "$ref": "#/$defs/projectRunEnvironmentBuildDto"
+        },
+        "source": {
+          "description": "What the server's own setup tries. Omitted for one by button.",
+          "$ref": "#/$defs/projectEnvironmentLevel"
         }
       }
     },
@@ -7216,7 +7432,7 @@
     "projectRunEnvironmentSetUpFailure": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpFailure",
-      "description": "downloadFailed: the image of the hosts' proxy. imageFailed: the image could not be made, a failed download included. cacheFailed: a command that fetches the dependencies failed. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
+      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone. registryPasswordNeeded: a private package registry, named in detail, wants a password nobody gave. registryPasswordRejected: it does not take the one the server has.",
       "type": "string",
       "enum": [
         "containerRuntimeUnavailable",
@@ -7228,7 +7444,16 @@
         "containerFailed",
         "diskLimit",
         "timedOut",
-        "configurationChanged"
+        "configurationChanged",
+        "installFailed",
+        "buildFailed",
+        "noSpace",
+        "notRecognised",
+        "agentUnavailable",
+        "agentGaveUp",
+        "interrupted",
+        "registryPasswordNeeded",
+        "registryPasswordRejected"
       ]
     },
     "projectRunEnvironmentBuildDto": {
@@ -25882,6 +26107,104 @@
       "required": ["status"],
       "properties": {
         "status": { "$ref": "#/$defs/slackStatusDto" }
+      }
+    },
+    "packageRegistryState": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryState",
+      "description": "unchecked: stored, and the registry was not asked with it yet. accepted, rejected: what the registry last answered.",
+      "type": "string",
+      "enum": ["unchecked", "accepted", "rejected"]
+    },
+    "packageRegistryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryDto",
+      "description": "One registry the server has a password for. Neither the password nor the user name is ever told.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "state", "sinceEpochMs", "givenAtEpochMs", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "description": "Absent while no Project names the registry.", "$ref": "#/$defs/packageRegistryKind" },
+        "state": { "$ref": "#/$defs/packageRegistryState" },
+        "sinceEpochMs": { "description": "When state began.", "type": "integer", "minimum": 0 },
+        "givenAtEpochMs": { "type": "integer", "minimum": 0 },
+        "projectIds": { "description": "Whose tracked branch names it.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryNeedDto",
+      "description": "A registry that Projects wait for and that has no password.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "projectIds": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryStatusDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryStatusDto",
+      "description": "For admins only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registries", "needed"],
+      "properties": {
+        "registries": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/packageRegistryDto" } },
+        "needed": { "type": "array", "items": { "$ref": "#/$defs/packageRegistryNeedDto" } },
+        "storedUnreadable": { "description": "The stored passwords cannot be read: they have to be given again.", "type": "boolean" }
+      }
+    },
+    "packageRegistryPasswordParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryPasswordParams",
+      "description": "One password for each host, for the whole server. It is used only to fetch packages for Projects whose tracked branch names the host, and is also the permission to reach exactly that host on a private address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "password"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "userName": { "description": "Only for a registry that wants one; an access token mostly needs none.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-secret": true,
+          "description": "A password or an access token. Write only: no answer, event, or log ever holds it."
+        }
+      }
+    },
+    "packageRegistryRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRemoveParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 }
+      }
+    },
+    "packageRegistryRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRefusal",
+      "description": "alreadyGiven: use packageRegistry.replace. notGiven: there is none to replace or remove. rejected: the registry was asked and does not take it; what was stored before stays. storageFailed: it could not be written. unavailable: this server cannot keep one.",
+      "type": "string",
+      "enum": ["hostMalformed", "userNameMalformed", "passwordMalformed", "alreadyGiven", "notGiven", "tooMany", "rejected", "storageFailed", "unavailable"]
+    },
+    "packageRegistryChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryChangeResult",
+      "description": "refusal is there exactly when accepted is false: nothing changed then.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "status"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/packageRegistryRefusal" },
+        "status": { "$ref": "#/$defs/packageRegistryStatusDto" }
       }
     },
     "slackConnectParams": {

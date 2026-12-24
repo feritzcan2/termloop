@@ -4,7 +4,7 @@ use serde_json::Value;
 use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, join};
-use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
+use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, cache_first, inside};
 use super::versions::{Choice, Version, choose};
 
 /// The one taken when a range allows it comes first.
@@ -154,16 +154,12 @@ fn add_folder(
     };
     let Some((manager, lockfile)) = locked else {
         recipe.notes.insert(Note::NoLockfile);
-        if let Some((manager, version)) = stated {
-            install(
-                recipe,
-                manager,
-                Some(version),
-                None,
-                &manifest_path,
-                installed,
-            );
-        }
+        let (manager, version) = stated.unzip();
+        let manager = manager.unwrap_or(Manager::Npm);
+        let Some(major) = install(recipe, manager, version, None, &manifest_path, installed) else {
+            return;
+        };
+        add_unlocked(recipe, folder, manifest, manager, major);
         return;
     };
     let lock = files.read(folder, lockfile).unwrap_or_default();
@@ -190,14 +186,18 @@ fn add_folder(
         Manager::Npm => (
             "npm",
             "npm ci --ignore-scripts --no-audit --no-fund --cache /cache/npm".to_owned(),
-            "npm ci --ignore-scripts --no-audit --no-fund --offline".to_owned(),
+            cache_first("npm ci --ignore-scripts --no-audit --no-fund", "--offline"),
             "npm run build",
         ),
         Manager::Pnpm => (
             "pnpm",
-            "pnpm install --frozen-lockfile --ignore-scripts --store-dir /cache/pnpm".to_owned(),
-            format!(
-                "pnpm install --frozen-lockfile --ignore-scripts --offline --store-dir {RUN_CACHE}/pnpm"
+            format!("pnpm install --frozen-lockfile --ignore-scripts {}", pnpm_folders("/cache")),
+            cache_first(
+                &format!(
+                    "pnpm install --frozen-lockfile --ignore-scripts {}",
+                    pnpm_folders(RUN_CACHE)
+                ),
+                "--offline",
             ),
             "pnpm run build",
         ),
@@ -205,8 +205,10 @@ fn add_folder(
             "yarn",
             "yarn install --frozen-lockfile --ignore-scripts --non-interactive --cache-folder /cache/yarn"
                 .to_owned(),
-            "yarn install --frozen-lockfile --ignore-scripts --non-interactive --offline"
-                .to_owned(),
+            cache_first(
+                "yarn install --frozen-lockfile --ignore-scripts --non-interactive",
+                "--offline",
+            ),
             "yarn run build",
         ),
         // It knows its proxy by names of its own.
@@ -214,7 +216,7 @@ fn add_folder(
             "yarn",
             r#"YARN_HTTP_PROXY="$HTTP_PROXY" YARN_HTTPS_PROXY="$HTTPS_PROXY" YARN_ENABLE_NETWORK=1 YARN_GLOBAL_FOLDER=/cache/yarn yarn install --immutable"#
                 .to_owned(),
-            "yarn install --immutable".to_owned(),
+            "{ YARN_ENABLE_NETWORK=0 yarn install --immutable || yarn install --immutable; }".to_owned(),
             "yarn run build",
         ),
     };
@@ -223,6 +225,65 @@ fn add_folder(
     if manager == Manager::Npm {
         recipe.sets("npm_config_cache", format!("{RUN_CACHE}/npm"));
     }
+    if manifest["scripts"]["build"].is_string() {
+        recipe.builds_with(inside(folder, run));
+    }
+}
+
+/// Newer releases check a lockfile against what the registry said of each
+/// package, and offline they find that only where it was kept.
+fn pnpm_folders(cache: &str) -> String {
+    format!("--store-dir {cache}/pnpm --cache-dir {cache}/pnpm-meta")
+}
+
+/// Without a lockfile a run gets what the newest warm-up chose. None is
+/// written: it would look like a part of an agent's change.
+fn add_unlocked(recipe: &mut Recipe, folder: &str, manifest: &Value, manager: Manager, major: u32) {
+    let (tool, fetch, lay_out, run) = match manager {
+        Manager::Npm => {
+            let install =
+                "npm install --no-package-lock --ignore-scripts --no-audit --no-fund".to_owned();
+            recipe.sets("npm_config_cache", format!("{RUN_CACHE}/npm"));
+            (
+                "npm",
+                format!("{install} --cache /cache/npm"),
+                cache_first(&install, "--offline"),
+                "npm run build",
+            )
+        }
+        Manager::Pnpm => {
+            let install = "pnpm install --no-lockfile --ignore-scripts";
+            (
+                "pnpm",
+                format!("{install} {}", pnpm_folders("/cache")),
+                cache_first(
+                    &format!("{install} {}", pnpm_folders(RUN_CACHE)),
+                    "--offline",
+                ),
+                "pnpm run build",
+            )
+        }
+        Manager::Yarn if major == 1 => {
+            let install = "yarn install --no-lockfile --ignore-scripts --non-interactive";
+            (
+                "yarn",
+                format!("{install} --cache-folder /cache/yarn"),
+                cache_first(install, "--offline"),
+                "yarn run build",
+            )
+        }
+        // It works from its lockfile alone.
+        Manager::Yarn => {
+            recipe.unfetched = true;
+            return;
+        }
+    };
+    let hosts: &[&'static str] = match manager {
+        Manager::Yarn => &[NPM_REGISTRY, YARN_REGISTRY],
+        _ => &[NPM_REGISTRY],
+    };
+    recipe.fetches(tool, hosts, inside(folder, &fetch));
+    recipe.lays_out(inside(folder, &lay_out));
     if manifest["scripts"]["build"].is_string() {
         recipe.builds_with(inside(folder, run));
     }
@@ -293,9 +354,28 @@ fn install(
         Manager::Npm => {}
         Manager::Pnpm => {
             recipe.answers("pnpm --version", version.to_string());
-            recipe.sets("npm_config_store_dir", format!("{RUN_CACHE}/pnpm"));
-            // It would download the release another folder names.
-            recipe.sets("npm_config_manage_package_manager_versions", "false");
+            // Newer releases read only names of their own.
+            for (own, npms, value) in [
+                (
+                    "pnpm_config_store_dir",
+                    "npm_config_store_dir",
+                    format!("{RUN_CACHE}/pnpm"),
+                ),
+                (
+                    "pnpm_config_cache_dir",
+                    "npm_config_cache_dir",
+                    format!("{RUN_CACHE}/pnpm-meta"),
+                ),
+                // It would download the release another folder names.
+                (
+                    "pnpm_config_manage_package_manager_versions",
+                    "npm_config_manage_package_manager_versions",
+                    "false".into(),
+                ),
+            ] {
+                recipe.sets(own, value.clone());
+                recipe.sets(npms, value);
+            }
         }
         Manager::Yarn => {
             recipe.answers("yarn --version", version.to_string());
@@ -304,7 +384,6 @@ fn install(
             } else {
                 recipe.sets("YARN_GLOBAL_FOLDER", format!("{RUN_CACHE}/yarn"));
                 recipe.sets("YARN_ENABLE_GLOBAL_CACHE", "1");
-                recipe.sets("YARN_ENABLE_NETWORK", "0");
                 recipe.sets("YARN_ENABLE_SCRIPTS", "0");
                 recipe.sets("YARN_ENABLE_TELEMETRY", "0");
             }

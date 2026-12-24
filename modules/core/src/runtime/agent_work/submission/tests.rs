@@ -162,6 +162,7 @@ fn submission(fixture: &Fixture) -> (WorkSubmission, Arc<FakeWorkHost>) {
             .to_vec(),
         summary: "Add the page @everyone\n\nTermLoop-Work: forged".into(),
         origin: WorkOrigin {
+            unbuilt: None,
             work_id: "1a2b3c4d".into(),
             requested_by: "Ayşe's [laptop](https://evil.example)".into(),
             source: "the TermLoop dashboard",
@@ -319,6 +320,7 @@ fn a_lost_answer_finds_the_pull_request_and_a_refusal_keeps_the_branch() {
 #[test]
 fn what_a_workflow_opens_names_its_change_and_keeps_the_rest_on_the_server() {
     let origin = |answer, finds_cause| WorkOrigin {
+        unbuilt: None,
         work_id: "1a2b3c4d".into(),
         requested_by: "someone at the server itself".into(),
         source: "this Project's TermLoop workflow",
@@ -354,6 +356,7 @@ fn what_a_workflow_opens_names_its_change_and_keeps_the_rest_on_the_server() {
 #[test]
 fn what_an_approved_request_opens_quotes_its_definition_and_names_nobody() {
     let origin = WorkOrigin {
+        unbuilt: None,
         work_id: "1a2b3c4d".into(),
         requested_by: "someone at the server itself".into(),
         source: "a request from the team's chat",
@@ -383,4 +386,11 @@ fn what_an_approved_request_opens_quotes_its_definition_and_names_nobody() {
     // Nothing in it ends its block.
     assert!(body.contains("````text\nPayments export"));
     assert!(!body.contains("someone at"));
+    assert!(!body.contains("Not built"));
+    let unbuilt = WorkOrigin {
+        unbuilt: Some(UnbuiltReason::NotPrepared),
+        ..origin
+    };
+    let body = pull_request_body(&unbuilt, "Added the export", &"b".repeat(40));
+    assert!(body.starts_with("**Not built or tested here.**"));
 }

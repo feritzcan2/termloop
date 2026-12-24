@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 2,
+    version: 3,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -41,6 +41,40 @@ pub struct PlaybookEvaluatorRunEnvironment {
     pub command_timeout_seconds: u32,
     pub commands_max: u32,
     pub setup: Vec<PlaybookEvaluatorSetupCommand>,
+    /// Why the Project itself is not built or tested there, if it is not.
+    pub unbuilt: Option<UnbuiltReason>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnbuiltReason {
+    /// The server could not prepare an environment for it.
+    NotPrepared,
+    /// The repository has only documents.
+    NothingToBuild,
+}
+
+pub(super) const UNBUILT_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.unbuilt-environment",
+    version: 2,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.unbuilt-environment.md"),
+};
+
+/// The section for an agent that changes code there.
+pub(super) fn unbuilt_section(
+    environment: &PlaybookEvaluatorRunEnvironment,
+) -> Option<(&'static PromptTemplate, Vec<(&'static str, String)>)> {
+    let reason = match environment.unbuilt? {
+        UnbuiltReason::NotPrepared => {
+            "The server could not prepare an environment in which this repository builds."
+        }
+        UnbuiltReason::NothingToBuild => {
+            "This repository has only documents, so there is nothing to build or test."
+        }
+    };
+    Some((
+        &UNBUILT_ENVIRONMENT_TEMPLATE,
+        vec![("reason", reason.to_owned())],
+    ))
 }
 
 /// The Project's dependency cache, as the run finds it.
@@ -145,6 +179,7 @@ pub(super) fn bind_run_environment(
                 termloop_domain::RunNetwork::None => "`none`",
                 termloop_domain::RunNetwork::Open => "`open`",
                 termloop_domain::RunNetwork::AllowList => "`allowList`",
+                termloop_domain::RunNetwork::Internet => "`internet`",
             }
             .to_owned(),
         ),

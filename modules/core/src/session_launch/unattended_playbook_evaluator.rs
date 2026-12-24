@@ -132,7 +132,13 @@ impl CoreRuntime {
         // Where the Project has a run environment, an agent that runs commands
         // never starts without its container; no other run starts with one.
         let required = self.run_requirement(project_id, assignment);
-        if required.as_ref() != prepared.run.as_ref().map(|run| run.container.environment()) {
+        let given = prepared.run.as_ref().map(|run| run.container.environment());
+        let is_given = match (&required, given) {
+            (None, None) => true,
+            (Some(required), Some(given)) => required.lets_go_on(given),
+            _ => false,
+        };
+        if !is_given {
             return Ok(Err(RUN_CONTAINER_FAILED));
         }
         let workspace = &prepared.workspace;

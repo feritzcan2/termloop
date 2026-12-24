@@ -124,6 +124,14 @@ const STATE_RULES: &[StateRule] = &[
         "environment setups",
         super::records::environment_setup::setups_are_invalid,
     ),
+    (
+        "environment automations",
+        super::records::environment_automation::automations_are_invalid,
+    ),
+    (
+        "shared run limits",
+        super::records::shared_run_limits::limits_are_invalid,
+    ),
     ("sessions", sessions_are_invalid),
     ("deleted sessions", deleted_sessions_are_invalid),
     (

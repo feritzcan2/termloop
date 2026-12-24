@@ -539,7 +539,7 @@ impl CoreRuntime {
             .fixer_milestone(&project_id, &key.1)
             .ok_or(FIXER_CANNOT_WRITE)?;
         self.step_fixer(milestone)?;
-        let environment = self.enabled_run_environment(&project_id)?;
+        let environment = self.environment_for_changes(&project_id)?;
         let destination = self.change_destination(&project_id, &key.0, &head)?;
         let run_id = termloop_platform::generate_uuid_v4();
         let workspace =
@@ -622,9 +622,9 @@ impl CoreRuntime {
             .cloned()
             .ok_or(Some(FIXER_CANNOT_WRITE))?;
         let (agent, selection) = self.step_fixer(&milestone).map_err(Some)?;
-        let environment = self.enabled_run_environment(&project_id).map_err(Some)?;
+        let environment = self.environment_for_changes(&project_id).map_err(Some)?;
         let run = prepared.run.clone().ok_or(None)?;
-        if *run.container.environment() != environment {
+        if !environment.lets_go_on(run.container.environment()) {
             return Err(None);
         }
         let rules = self.effective_run_environment(&project_id);
@@ -638,6 +638,7 @@ impl CoreRuntime {
         let writer = agent.clone();
         let note = AgentRunNote {
             asked: Some(request.finding.evidence.clone()),
+            unbuilt: run.container.unbuilt_source(),
             ..AgentRunNote::default()
         };
         let now = termloop_platform::current_epoch_ms();
@@ -729,8 +730,8 @@ impl CoreRuntime {
                         && self.step_fixer(milestone).is_ok()
                 })
             && self
-                .enabled_run_environment(&record.project_id)
-                .is_ok_and(|environment| environment == *run.container.environment())
+                .environment_for_changes(&record.project_id)
+                .is_ok_and(|environment| environment.lets_go_on(run.container.environment()))
     }
 
     /// The run of this token's own Session. The token decides which run it is;

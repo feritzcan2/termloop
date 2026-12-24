@@ -32,10 +32,12 @@ pub(crate) enum TrialFailure {
     Container(RunContainerFailure),
     /// A tool did not answer as it should; what it said instead.
     Tool(String),
+    /// A setup command did not work, so no run would have the dependencies.
+    Install(String),
 }
 
 pub(crate) struct Trial {
-    /// The first command of the Project that failed, or its build.
+    /// The Project's own build, when it has one.
     pub(crate) result: Result<Option<Tried>, TrialFailure>,
     /// The container, when it could not be removed.
     pub(crate) leftover: Option<Arc<RunContainer>>,
@@ -90,18 +92,17 @@ impl RunContainer {
             }
         }
         for command in self.set_up() {
-            let code = match command.outcome {
+            let ended = match command.outcome {
                 PlaybookEvaluatorSetupOutcome::Exited(0) => continue,
-                PlaybookEvaluatorSetupOutcome::Exited(code) => Some(code),
+                PlaybookEvaluatorSetupOutcome::Exited(_) => "",
                 PlaybookEvaluatorSetupOutcome::TimedOut | PlaybookEvaluatorSetupOutcome::NotRun => {
-                    None
+                    "\nIt did not end in time."
                 }
             };
-            return Ok(Some(Tried {
-                command: command.command,
-                code,
-                output: command.output,
-            }));
+            return Err(TrialFailure::Install(format!(
+                "{}\n{}{ended}",
+                command.command, command.output
+            )));
         }
         let Some(build) = build else {
             return Ok(None);

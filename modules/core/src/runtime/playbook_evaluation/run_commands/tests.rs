@@ -42,6 +42,7 @@ pub(crate) fn configuration(project: &str) -> ProjectRunEnvironment {
         network: RunNetwork::Open,
         total_seconds: 3_600,
         setup_commands: vec!["npm ci".into()],
+        warm_up_network: None,
         ..ProjectRunEnvironment::unconfigured(project)
     }
 }
@@ -533,7 +534,7 @@ fn only_the_run_itself_reaches_its_container() {
     run.runtime
         .run_container_of("first-token")
         .unwrap()
-        .run_command("npm test", None)
+        .run_command("npm test", None, crate::CommandUser::Own)
         .unwrap();
     assert!(run.runtime.run_has_container("first"));
     assert!(!run.runtime.run_has_container("second"));
@@ -599,7 +600,7 @@ fn a_run_over_its_disk_budget_ends_and_its_step_waits_with_the_reason() {
 
     container.go_over_disk_budget();
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, crate::CommandUser::Own),
         Err(RunCommandRefusal::DiskLimit)
     );
     run.runtime.end_run_over_disk_limit("first-token");
@@ -668,7 +669,7 @@ fn an_ended_run_keeps_its_place_until_its_container_is_gone() {
     assert!(run.runtime.release_ended_evaluation_workspaces());
     // No further command, though nothing was removed yet.
     assert_eq!(
-        container.run_command("true", None),
+        container.run_command("true", None, crate::CommandUser::Own),
         Err(RunCommandRefusal::ContainerGone)
     );
     let mut ended = run.runtime.take_ended_run_containers();
@@ -696,7 +697,7 @@ fn containers_are_bounded_across_projects() {
     let environment = configuration("elsewhere");
     crate::runtime::playbook_evaluation::workspace::tests::occupy_with_containers(
         &mut run.runtime,
-        RUN_CONTAINERS_MAX,
+        4,
         &environment,
     );
     let first = run.claim("first");
@@ -716,7 +717,7 @@ fn containers_are_bounded_across_projects() {
     let mut run = Run::new("read");
     crate::runtime::playbook_evaluation::workspace::tests::occupy_with_containers(
         &mut run.runtime,
-        RUN_CONTAINERS_MAX,
+        4,
         &environment,
     );
     let first = run.claim("first");
@@ -737,7 +738,7 @@ fn the_configuration_is_validated_and_revision_checked() {
     };
     let initial = get(&mut run);
     assert_eq!(initial["configuration"]["enabled"], false);
-    assert_eq!(initial["configuration"]["network"], "none");
+    assert_eq!(initial["configuration"]["network"], "internet");
     let set = |run: &mut Run, revision: u64, configuration: &ProjectRunEnvironment| {
         run.runtime.handle(
             "project.runEnvironmentSet",
@@ -758,26 +759,29 @@ fn the_configuration_is_validated_and_revision_checked() {
     let mut untrimmed = configuration(&project);
     untrimmed.image = " node:22 ".into();
     set(&mut run, revision, &untrimmed).unwrap();
+    // The numbers are the server's own, whatever was asked for.
+    let limits = run.runtime.run_limits();
     assert_eq!(
         get(&mut run)["configuration"],
-        serde_json::to_value(ProjectRunEnvironment {
-            protected_paths: Some(
-                termloop_domain::PROTECTED_PATHS_DEFAULT
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect()
-            ),
-            fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
-            workspace_storage: Some(RunWorkspaceStorage::Memory),
-            disk_mb: Some(termloop_domain::RUN_DISK_DEFAULT_MB),
-            warm_up_commands: Some(vec![]),
-            warm_up_network: Some(RunNetwork::None),
-            warm_up_branch: Some(String::new()),
-            cache_copy: Some(false),
-            allowed_hosts: Some(vec![]),
-            warm_up_allowed_hosts: Some(vec![]),
-            ..configuration(&project)
-        })
+        serde_json::to_value(
+            limits.applied_to(ProjectRunEnvironment {
+                protected_paths: Some(
+                    termloop_domain::PROTECTED_PATHS_DEFAULT
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
+                ),
+                fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
+                workspace_storage: Some(RunWorkspaceStorage::Memory),
+                warm_up_commands: Some(vec![]),
+                warm_up_network: Some(RunNetwork::None),
+                warm_up_branch: Some(String::new()),
+                cache_copy: Some(false),
+                allowed_hosts: Some(vec![]),
+                warm_up_allowed_hosts: Some(vec![]),
+                ..configuration(&project)
+            })
+        )
         .unwrap()
     );
     assert!(matches!(
@@ -806,7 +810,7 @@ fn the_configuration_is_validated_and_revision_checked() {
     assert_eq!(kept["protectedPaths"], json!(["deploy/**"]));
     assert_eq!(kept["fixerAttemptsMax"], 0);
     assert_eq!(kept["workspaceStorage"], "disk");
-    assert_eq!(kept["diskMb"], 50_000);
+    assert_eq!(kept["diskMb"], limits.disk_mb);
     assert_eq!(kept["warmUpCommands"], json!(["npm ci"]));
     assert_eq!(kept["warmUpNetwork"], "open");
     assert_eq!(kept["warmUpBranch"], "main");
@@ -837,7 +841,9 @@ fn the_record_of_a_check_says_what_its_commands_did() {
     let mut run = Run::started("run");
     let container = run.runtime.run_container_of("first-token").unwrap();
     for _ in 0..2 {
-        let output = container.run_command("npm test", None).unwrap();
+        let output = container
+            .run_command("npm test", None, crate::CommandUser::Own)
+            .unwrap();
         run.runtime.note_run_command(&container, &output);
     }
     run.runtime.read_playbook_evaluation("first-token").unwrap();

@@ -291,7 +291,7 @@ impl CoreRuntime {
         if agent.0.permission != TeamAgentPermission::Write {
             return Err(TEAM_AGENT_CANNOT_WRITE);
         }
-        Ok((agent, self.enabled_run_environment(&work.project_id)?))
+        Ok((agent, self.environment_for_changes(&work.project_id)?))
     }
 
     /// Tries every waiting request once, the oldest first, and returns those
@@ -525,7 +525,7 @@ impl CoreRuntime {
         let (agent, environment) = self.agent_work_needs(work)?;
         let writer = agent.0.clone();
         let run = prepared.run.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
-        if *run.container.environment() != environment {
+        if !environment.lets_go_on(run.container.environment()) {
             return Err(FIXER_WORKSPACE_FAILED);
         }
         let protected_paths = self
@@ -550,7 +550,10 @@ impl CoreRuntime {
         self.store
             .advance_agent_work(&self.write_authority, working)
             .map_err(|_| FIXER_WORKSPACE_FAILED)?;
-        let note = AgentRunNote::default();
+        let note = AgentRunNote {
+            unbuilt: run.container.unbuilt_source(),
+            ..AgentRunNote::default()
+        };
         self.note_agent_run(&work.project_id, &work.id, None, Some(&writer), note);
         let (session_id, runtime_epoch) = plan.session_identity();
         self.occupy_evaluation_workspace(run_id, &session_id);
@@ -592,7 +595,7 @@ impl CoreRuntime {
             .filter(|work| work.state == AgentWorkState::Working)
             .filter(|work| self.workflow_no_longer_asks_for(work).is_none())
             .and_then(|work| self.agent_work_needs(work).ok())
-            .is_some_and(|(_, environment)| environment == *run.container.environment())
+            .is_some_and(|(_, environment)| environment.lets_go_on(run.container.environment()))
     }
 
     /// The run of this token's own Session. The token decides which run it is;
@@ -705,6 +708,7 @@ impl CoreRuntime {
                 instructions: work.instructions.clone(),
                 answered: work.origin.clone(),
                 approved: work.request.clone(),
+                unbuilt: run.container.unbuilt(),
             },
         };
         let commands = self.noted_run_commands(&run_id);

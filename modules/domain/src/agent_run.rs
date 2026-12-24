@@ -177,6 +177,9 @@ pub struct AgentRunNote {
     /// The question of its step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub asked: Option<String>,
+    /// Set when the Project was not built or tested where it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unbuilt: Option<crate::RunEnvironmentSource>,
 }
 
 impl AgentRunNote {
@@ -195,5 +198,6 @@ impl AgentRunNote {
         take(&mut self.pull_request_number, newer.pull_request_number);
         take(&mut self.commit, newer.commit);
         take(&mut self.asked, newer.asked);
+        take(&mut self.unbuilt, newer.unbuilt);
     }
 }

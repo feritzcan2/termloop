@@ -228,7 +228,7 @@ impl CoreRuntime {
     /// as that is known without asking GitHub.
     pub(crate) fn pull_request_needs(&self, project_id: &str) -> Vec<&'static str> {
         let mut needs = Vec::new();
-        if self.enabled_run_environment(project_id).is_err() {
+        if self.environment_for_changes(project_id).is_err() {
             needs.push("runEnvironment");
         }
         if !self.github_may_write() {

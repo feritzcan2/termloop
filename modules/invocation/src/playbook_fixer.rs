@@ -7,7 +7,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_FIXER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-fixer",
-    version: 3,
+    version: 4,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.playbook-fixer.md"),
 };
 
@@ -162,7 +162,9 @@ pub fn playbook_fixer_headless(
             review_feedback: context.task.review_feedback.as_ref(),
             team_agent,
             job: context.job.as_ref(),
-            sections: Vec::new(),
+            sections: run_environment::unbuilt_section(environment)
+                .into_iter()
+                .collect(),
             repository_rules: &context.task.repository_rules,
             command_timeout_seconds: environment.command_timeout_seconds,
             label: "Task Playbook fix",

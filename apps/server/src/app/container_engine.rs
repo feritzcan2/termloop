@@ -165,11 +165,13 @@ pub(super) async fn read(
         None
     };
     let view = view_of(state).await;
+    let limits = state.core.lock().await.run_limits_value();
     let engine: Arc<ContainerEngineWatch> = state.container_engine.clone();
     let resize = state.engine_resize.clone();
     blocking(move || match span {
         Some(span) => {
             let mut report = engine.report(&view, span, current_epoch_ms());
+            report["limits"] = limits;
             if let Some(resize) = resize {
                 report["resize"] = resize.value();
             }
@@ -179,6 +181,15 @@ pub(super) async fn read(
     })
     .await
     .ok_or_else(|| CoreError::Terminal("reading the container engine's facts stopped".into()))
+}
+
+/// `containerEngine.setLimits`: the one setting for every Project's jobs.
+pub(super) async fn set_limits(params: Value, state: &AppState) -> Result<Value, CoreError> {
+    let answer = state.core.lock().await.set_run_limits(params)?;
+    let topics = vec![ProjectionTopic::Project, ProjectionTopic::Playbook];
+    super::playbook_run_command::invalidate(state, topics).await;
+    state.tracker_runtime_wake.notify_one();
+    Ok(answer)
 }
 
 /// `containerAssistant.*`. `actor` is who the connection belongs to.
@@ -232,13 +243,15 @@ pub(super) async fn answer_agent(
     arguments: Value,
     state: &AppState,
 ) -> Result<Value, CoreError> {
-    let (mut facts, containers) = {
+    let (mut facts, containers, limits) = {
         let mut core = state.core.lock().await;
-        (core.container_facts(token)?, core.run_containers())
+        let facts = core.container_facts(token)?;
+        (facts, core.run_containers(), core.run_limits_value())
     };
     facts.view.runtime = Some(runtime_state(containers, state).await);
     let resize = state.engine_resize.as_ref();
     facts.resize = resize.map_or(Value::Null, |resize| resize.value());
+    facts.limits = limits;
     let engine = state.container_engine.clone();
     let health = state.server_health.clone();
     let tool = tool.to_owned();

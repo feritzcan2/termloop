@@ -229,6 +229,7 @@ impl Fixture {
             cli,
         ))
         .start(&RunContainerRequest {
+            makes_image: false,
             run_id: "run".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -475,18 +476,19 @@ fn untrusted_text_cannot_shape_a_commit_message() {
             "Fix [skip ci]\r\n\nCo-Authored-By: x <a@b>\u{202e} #12 `@org`",
             "Agent\nTermLoop-Step: other",
             "\u{0}",
+            None,
         ),
         "fix: Fix (skip ci) Co-Authored-By: x ab 12 org\n\nTermLoop-Team-Agent: Agent TermLoop-Step: other\nTermLoop-Step: \n"
     );
     assert!(
-        commit_message(&"ş".repeat(900), "a", "b")
+        commit_message(&"ş".repeat(900), "a", "b", None)
             .lines()
             .next()
             .unwrap()
             .len()
             < 300
     );
-    assert!(commit_message("\n#\u{200b}", "a", "b").starts_with("fix: address the review\n"));
+    assert!(commit_message("\n#\u{200b}", "a", "b", None).starts_with("fix: address the review\n"));
     assert_eq!(clean_summary(" \n\t\u{200b}"), None);
     assert_eq!(one_line(&"ab ".repeat(10), 7), "ab ab a");
 }

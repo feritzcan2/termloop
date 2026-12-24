@@ -10,10 +10,12 @@ mod directory_browser;
 mod docker_desktop;
 mod env;
 mod fs;
+mod host_addresses;
 mod keep_awake;
 mod launch_target;
 mod managed_process;
 mod path;
+mod piped_process;
 mod private_command;
 mod private_snapshot;
 mod process;
@@ -75,6 +77,7 @@ pub use fs::{
     remove_file_if_present, runtime_directory, state_directory, sweep_directory_files,
     take_bounded_file, write_mounted_file, write_private_file,
 };
+pub use host_addresses::host_ipv4_addresses;
 pub use keep_awake::{
     KeepAwakeError, KeepAwakeHold, KeepAwakeOverride, KeepAwakeRequest, keep_awake_overrides,
     keep_awake_supported, release_stale_keep_awake,
@@ -96,6 +99,7 @@ pub use path::{
     path_entry_state, resolve_existing_directory_within, sibling_directory_path,
     subprocess_path_argument,
 };
+pub use piped_process::{PipedProcess, spawn_piped};
 pub use private_command::{
     PrivateCommandExit, PrivateCommandFailure, PrivateCommandRequest, run_private_command,
 };

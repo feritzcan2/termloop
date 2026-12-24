@@ -79,7 +79,7 @@ pub use review_feedback::{
 };
 pub use run_environment::{
     PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment, PlaybookEvaluatorSetupCommand,
-    PlaybookEvaluatorSetupOutcome,
+    PlaybookEvaluatorSetupOutcome, UnbuiltReason,
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
@@ -369,6 +369,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         playbook_evaluation::PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
         run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
+        run_environment::UNBUILT_ENVIRONMENT_TEMPLATE,
         outside_evidence::PLAYBOOK_EVALUATOR_OUTSIDE_TOOLS_TEMPLATE,
         repository_rules::REPOSITORY_RULES_TEMPLATE,
         repository_rules::REPOSITORY_RULES_UNREAD_TEMPLATE,

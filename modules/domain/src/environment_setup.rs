@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{RUN_SETUP_COMMAND_MAX_BYTES, is_unsafe_display_character};
+use crate::{RUN_SETUP_COMMAND_MAX_BYTES, RunEnvironmentSource, is_unsafe_display_character};
 
 /// The end of what one failed command printed.
 pub const ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
@@ -74,6 +74,24 @@ pub enum EnvironmentSetupFailure {
     TimedOut,
     /// Somebody changed the environment meanwhile.
     ConfigurationChanged,
+    /// A command that lays the dependencies out for each run did not work.
+    InstallFailed,
+    /// The Project's own build did not work.
+    BuildFailed,
+    /// A package registry wants a password that no admin gave yet.
+    RegistryPasswordNeeded,
+    /// It does not take the one an admin gave.
+    RegistryPasswordRejected,
+    /// The engine's disk is full.
+    NoSpace,
+    /// The server has no recipe for what the repository names.
+    NotRecognised,
+    /// No agent that may set environments up is there.
+    AgentUnavailable,
+    /// The agent ended without anything that worked.
+    AgentGaveUp,
+    /// The server stopped in the middle of it too often.
+    Interrupted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +129,13 @@ pub struct EnvironmentSetup {
     pub tools: Vec<InstalledTool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build: Option<EnvironmentBuild>,
+    /// What it tries. `None` for one an admin pressed for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<RunEnvironmentSource>,
+}
+
+pub(crate) fn valid_output(output: &str) -> bool {
+    output.len() <= ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES && !output.contains('\0')
 }
 
 impl EnvironmentSetup {
@@ -118,11 +143,8 @@ impl EnvironmentSetup {
         let shown = |text: &str, max: usize| {
             !text.is_empty() && text.len() <= max && !text.chars().any(is_unsafe_display_character)
         };
-        let printed = |output: &Option<String>| {
-            output.as_ref().is_none_or(|output| {
-                output.len() <= ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES && !output.contains('\0')
-            })
-        };
+        let printed =
+            |output: &Option<String>| output.as_ref().is_none_or(|output| valid_output(output));
         shown(&self.project_id, 256)
             && self.finished_at_epoch_ms.is_none() == (self.state == EnvironmentSetupState::Running)
             && self.failure.is_some() == (self.state == EnvironmentSetupState::Failed)

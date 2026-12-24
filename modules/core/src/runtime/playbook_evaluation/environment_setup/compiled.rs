@@ -189,6 +189,7 @@ fn line(major: u32) -> Option<&'static str> {
     match major {
         8 | 9 => Some("bookworm-slim"),
         10 => Some("noble"),
+        11 => Some("resolute"),
         _ => None,
     }
 }

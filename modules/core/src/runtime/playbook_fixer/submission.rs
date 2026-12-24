@@ -14,6 +14,7 @@ use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case
 use termloop_gitio::{
     CommitIdentity, GitError, GitRunner, ObjectId, PreparedRepository, PushOutcome, PushTarget,
 };
+use termloop_invocation::UnbuiltReason;
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
     GitHubTokenPermission, LivePullRequest,
@@ -322,7 +323,12 @@ impl ChangeSubmission {
         }
         .make(
             &author,
-            &commit_message(&self.summary, &self.team_agent_name, &self.milestone_title),
+            &commit_message(
+                &self.summary,
+                &self.team_agent_name,
+                &self.milestone_title,
+                self.container.unbuilt(),
+            ),
             |repository, commit, pushed| self.push(repository, commit, pushed, may_push),
         )
     }
@@ -577,13 +583,26 @@ pub(crate) fn message_with_trailers(
     format!("{prefix}{subject}\n\n{trailers}")
 }
 
-fn commit_message(summary: &str, team_agent: &str, step: &str) -> String {
-    message_with_trailers(
-        "fix: ",
-        summary,
-        "address the review",
-        &[("TermLoop-Team-Agent", team_agent), ("TermLoop-Step", step)],
-    )
+/// Says on the commit itself that nobody built it before the push.
+pub(crate) fn unbuilt_trailer(
+    unbuilt: Option<UnbuiltReason>,
+) -> Option<(&'static str, &'static str)> {
+    let said = match unbuilt? {
+        UnbuiltReason::NotPrepared => "not built or tested before the push",
+        UnbuiltReason::NothingToBuild => "nothing to build or test",
+    };
+    Some(("TermLoop-Checked", said))
+}
+
+fn commit_message(
+    summary: &str,
+    team_agent: &str,
+    step: &str,
+    unbuilt: Option<UnbuiltReason>,
+) -> String {
+    let mut trailers = vec![("TermLoop-Team-Agent", team_agent), ("TermLoop-Step", step)];
+    trailers.extend(unbuilt_trailer(unbuilt));
+    message_with_trailers("fix: ", summary, "address the review", &trailers)
 }
 
 #[cfg(test)]

@@ -308,7 +308,7 @@ fn a_proxy_image_the_engine_cannot_take_is_made_here() {
         .with_proxy_image("acme/squid:1".into());
     assert_eq!(
         chosen.ensure_proxy_image(),
-        Err(ImageFailure::Failed("no such tag".into()))
+        Err(ImageFailure::Download("no such tag".into()))
     );
     assert!(cli.calls_of("build").is_empty());
 }
@@ -558,6 +558,7 @@ fn a_real_engine_lets_a_run_reach_only_its_allowed_hosts() {
         Removed(
             runtime
                 .start(&RunContainerRequest {
+                    makes_image: false,
                     run_id: "termloop-test-proxy".into(),
                     environment: ProjectRunEnvironment {
                         image: "alpine".into(),
@@ -581,7 +582,7 @@ fn a_real_engine_lets_a_run_reach_only_its_allowed_hosts() {
     };
     let run = start();
     let output = |command: &str| {
-        let output = run.0.run_command(command, None).unwrap();
+        let output = run.0.run_command(command, None, CommandUser::Own).unwrap();
         (output.exit_code, output.output)
     };
     let connect = |host: &str| {

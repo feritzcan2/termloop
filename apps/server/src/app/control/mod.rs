@@ -1207,6 +1207,7 @@ mod tests {
             "containerEngine.get",
             "containerEngine.resize",
             "containerEngine.resizeCancel",
+            "containerEngine.setLimits",
             "containerAssistant.get",
             "containerAssistant.send",
             "containerAssistant.cancel",
@@ -1269,6 +1270,7 @@ mod tests {
             "project.runEnvironmentDetect",
             "project.runEnvironmentSetUp",
             "project.runEnvironmentSetUpCancel",
+            "project.runEnvironmentRetry",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [
@@ -1297,6 +1299,23 @@ mod tests {
             "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
+        // Which private registries there are is for admins, too.
+        for method in [
+            "packageRegistry.list",
+            "packageRegistry.give",
+            "packageRegistry.replace",
+            "packageRegistry.remove",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [
