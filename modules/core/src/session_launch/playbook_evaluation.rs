@@ -543,6 +543,8 @@ fn recorded_agent_report(report: &Value) -> Option<termloop_domain::PlaybookEval
 }
 
 #[cfg(test)]
+mod desktop_state_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::companion_integrations::playbook_runtime::tests::pipeline_runtime;

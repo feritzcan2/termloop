@@ -1027,10 +1027,10 @@ impl CoreRuntime {
                         && (session.lifecycle_state != "running"
                             || session.runtime_epoch != evaluation.runtime_epoch)
                 });
-                let reason = if exited && evaluation.source_session_id.is_some() {
-                    "The fork agent exited before recording a result."
-                } else if exited {
+                let reason = if exited && evaluation.unattended {
                     "The evaluator exited before recording a result."
+                } else if exited {
+                    "The fork agent exited before recording a result."
                 } else if evaluation.report_rejected {
                     "The check changed before its result was recorded, so the step will be checked again."
                 } else if self.validate_playbook_evaluation(evaluation, now).is_err() {
@@ -1038,12 +1038,13 @@ impl CoreRuntime {
                 } else {
                     return None;
                 };
-                // A fresh evaluator that read its step and then ended without
-                // a recorded verdict did start, so "could not start" would be
-                // the wrong reason and would hide the answer the step already
-                // has. Its claim is handed back to wait the step's retry delay.
-                let ended_after_reading =
-                    exited && evaluation.read && evaluation.source_session_id.is_none();
+                // An unattended evaluator that read its step and then ended
+                // without a recorded verdict did start, so "could not start"
+                // would be the wrong reason and would hide the answer the step
+                // already has. Its claim is handed back to wait the step's
+                // retry delay. Every other evaluator is watched in its
+                // terminal and leaves the step shown as waiting.
+                let ended_after_reading = exited && evaluation.read && evaluation.unattended;
                 Some((id.clone(), reason, ended_after_reading))
             })
             .collect::<Vec<_>>();

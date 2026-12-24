@@ -1,0 +1,750 @@
+{
+  "agent_accounts": [
+    {
+      "accountId": "default",
+      "agentId": "codex",
+      "isDefault": true,
+      "name": "Default account"
+    },
+    {
+      "accountId": "default",
+      "agentId": "claude",
+      "isDefault": true,
+      "name": "Default account"
+    }
+  ],
+  "agent_conversation_readiness": [
+    {
+      "readiness": "unconfirmed",
+      "sessionId": "steward-session"
+    },
+    {
+      "readiness": "unconfirmed",
+      "sessionId": "implementer"
+    },
+    {
+      "readiness": "unconfirmed",
+      "sessionId": "remembered"
+    }
+  ],
+  "agent_fork_preference": {
+    "systemPromptEnabled": true
+  },
+  "agent_library": {
+    "agents": [],
+    "favorites": [],
+    "revision": 0
+  },
+  "agent_plans": [],
+  "agent_restart_preference": {
+    "autoContinueInterrupted": false
+  },
+  "cleanup_operations": [],
+  "cleanup_receipts": [],
+  "companion_messages": [],
+  "configuration_version_selections": [
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": null,
+        "target_kind": "stewardInstructions"
+      },
+      "versionId": "562318ce5aaaa940589a4ab72d32200f"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": null,
+        "target_kind": "playbook"
+      },
+      "versionId": "0af55e4aa517b8170bf3e05be6339f12"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "step-routine-0",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "e452d2fd02cb01d55fecdfdfcacb0e4c"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "step-routine-1",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "1d04701124902b86b18f16be7f900376"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "step-routine-2",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "281fcf89ab9013dd7b81e80bcf8487a1"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "step-routine-3",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "f33e9441553b3da8427729f4b83d2d40"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "step-routine-4",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "e42c9aaf5925ed1806654438226532d1"
+    },
+    {
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "target": {
+        "target_id": "scan",
+        "target_kind": "routineInstructions"
+      },
+      "versionId": "58c68c9bffd92238efa3428a639afd9d"
+    }
+  ],
+  "configuration_versions": [
+    {
+      "content": "{\"agentId\":\"codex\",\"enabled\":true,\"model\":\"default\",\"permission\":\"bypassPermissions\",\"reasoning\":\"default\",\"systemPrompt\":\"\"}",
+      "createdAtEpochMs": 100,
+      "id": "562318ce5aaaa940589a4ab72d32200f",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Configuration saved",
+      "target": {
+        "target_id": null,
+        "target_kind": "stewardInstructions"
+      }
+    },
+    {
+      "content": "{\"enabled\":true,\"instructions\":\"Branch‎ pushed is true.\",\"name\":\"Branch‎ pushed\",\"scheduleIntervalSeconds\":60,\"triggerMode\":\"onDemand\",\"whileWaiting\":{\"instructions\":\"Say what is missing.\",\"mode\":\"auto\"}}",
+      "createdAtEpochMs": 200,
+      "id": "e452d2fd02cb01d55fecdfdfcacb0e4c",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Playbook saved Routine",
+      "target": {
+        "target_id": "step-routine-0",
+        "target_kind": "routineInstructions"
+      }
+    },
+    {
+      "content": "{\"enabled\":true,\"instructions\":\"Pull request approved is true.\",\"name\":\"Pull request approved\",\"scheduleIntervalSeconds\":60,\"triggerMode\":\"onDemand\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}}",
+      "createdAtEpochMs": 200,
+      "id": "1d04701124902b86b18f16be7f900376",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Playbook saved Routine",
+      "target": {
+        "target_id": "step-routine-1",
+        "target_kind": "routineInstructions"
+      }
+    },
+    {
+      "content": "{\"enabled\":true,\"instructions\":\"Release approved is true.\",\"name\":\"Release approved\",\"scheduleIntervalSeconds\":60,\"triggerMode\":\"onDemand\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}}",
+      "createdAtEpochMs": 200,
+      "id": "281fcf89ab9013dd7b81e80bcf8487a1",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Playbook saved Routine",
+      "target": {
+        "target_id": "step-routine-2",
+        "target_kind": "routineInstructions"
+      }
+    },
+    {
+      "content": "{\"enabled\":true,\"instructions\":\"Running in production is true.\",\"name\":\"Running in production\",\"scheduleIntervalSeconds\":60,\"triggerMode\":\"onDemand\",\"whileWaiting\":{\"instructions\":\"Say what is missing.\",\"mode\":\"ask\"}}",
+      "createdAtEpochMs": 200,
+      "id": "f33e9441553b3da8427729f4b83d2d40",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Playbook saved Routine",
+      "target": {
+        "target_id": "step-routine-3",
+        "target_kind": "routineInstructions"
+      }
+    },
+    {
+      "content": "{\"enabled\":true,\"instructions\":\"Fix merged is true.\",\"name\":\"Fix merged\",\"scheduleIntervalSeconds\":60,\"triggerMode\":\"onDemand\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}}",
+      "createdAtEpochMs": 200,
+      "id": "e42c9aaf5925ed1806654438226532d1",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Playbook saved Routine",
+      "target": {
+        "target_id": "step-routine-4",
+        "target_kind": "routineInstructions"
+      }
+    },
+    {
+      "content": "{\"activePipelineName\":\"Ship​ it\",\"milestones\":[{\"agentReport\":\"signal\",\"approver\":null,\"completeWhen\":\"Branch‎ pushed is true.\",\"deterministicCheck\":null,\"gate\":\"automatic\",\"id\":\"branch\",\"retryDelaySeconds\":600,\"title\":\"Branch‎ pushed\",\"whileWaiting\":{\"instructions\":\"Say what is missing.\",\"mode\":\"auto\"}},{\"agentReport\":\"trusted\",\"approver\":null,\"completeWhen\":\"Pull request approved is true.\",\"deterministicCheck\":null,\"gate\":\"automatic\",\"id\":\"review\",\"restartOnNewPullRequest\":true,\"retryDelaySeconds\":600,\"rewind\":{\"maxTimes\":1,\"toMilestoneId\":\"branch\",\"when\":\"Changes are requested.\"},\"title\":\"Pull request approved\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}},{\"agentReport\":\"signal\",\"approver\":\"Dana‎\",\"completeWhen\":\"Release approved is true.\",\"deterministicCheck\":null,\"gate\":\"human\",\"id\":\"release\",\"retryDelaySeconds\":600,\"title\":\"Release approved\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}},{\"agentReport\":\"signal\",\"approver\":null,\"completeWhen\":\"Running in production is true.\",\"deterministicCheck\":null,\"evaluatorModels\":{\"claudeModel\":null,\"codexModel\":\"gpt-6-luna\"},\"gate\":\"automatic\",\"id\":\"deployed\",\"onEnter\":{\"delaySeconds\":60,\"instruction\":\"Start the deployment.\"},\"retryDelaySeconds\":3600,\"stewardDelivery\":\"everyCheck\",\"title\":\"Running in production\",\"whileWaiting\":{\"instructions\":\"Say what is missing.\",\"mode\":\"ask\"}}],\"savedPipelines\":[{\"milestones\":[{\"agentReport\":\"signal\",\"approver\":null,\"completeWhen\":\"Fix merged is true.\",\"deterministicCheck\":null,\"gate\":\"automatic\",\"id\":\"fix\",\"retryDelaySeconds\":600,\"title\":\"Fix merged\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}}],\"name\":\"Hotfix‎\"}]}",
+      "createdAtEpochMs": 200,
+      "id": "0af55e4aa517b8170bf3e05be6339f12",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 2,
+      "summary": "Playbook saved",
+      "target": {
+        "target_id": null,
+        "target_kind": "playbook"
+      }
+    },
+    {
+      "content": "{\"enabled\":false,\"instructions\":\"Look around.\",\"name\":\"Daily‎ scan\",\"scheduleIntervalSeconds\":3600,\"triggerMode\":\"schedule\",\"whileWaiting\":{\"instructions\":\"\",\"mode\":\"off\"}}",
+      "createdAtEpochMs": 300,
+      "id": "58c68c9bffd92238efa3428a639afd9d",
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "sequence": 1,
+      "summary": "Configuration saved",
+      "target": {
+        "target_id": "scan",
+        "target_kind": "routineInstructions"
+      }
+    }
+  ],
+  "deleted_sessions": [],
+  "issue_links": [],
+  "keep_awake_preference": {
+    "expiresAtEpochMs": null,
+    "keepDisplayAwake": false,
+    "mode": "off"
+  },
+  "last_agent_launch_selection": {
+    "agentId": "codex",
+    "selection": {
+      "model": "gpt-6-astra",
+      "permission": "bypassPermissions",
+      "reasoning": "high"
+    }
+  },
+  "managed_worktrees": [
+    {
+      "branch_ref": "refs/heads/task/evaluation",
+      "normalized_spec": {
+        "base_oid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base_ref": "refs/heads/main",
+        "branch_mode": "create",
+        "branch_name": "task/evaluation",
+        "destination_path": "<root>",
+        "repository_common_dir": "<root>/.git",
+        "repository_root": "<root>",
+        "version": 1
+      },
+      "normalized_spec_version": 1,
+      "operation_id": "provision-evaluation",
+      "registered_worktree_path": "<root>",
+      "repository_common_dir": "<root>/.git",
+      "task_id": "task-1",
+      "worktree_generation": 1
+    }
+  ],
+  "mcp_tool_description_overrides": [],
+  "playbook_configurations": [
+    {
+      "activeHours": null,
+      "activePipelineName": "Ship​ it",
+      "milestones": [
+        {
+          "activeHours": null,
+          "agentReport": "signal",
+          "approver": null,
+          "deterministicCheck": null,
+          "evaluatorModels": null,
+          "gate": "automatic",
+          "id": "branch",
+          "restartOnNewPullRequest": false,
+          "retryDelaySeconds": 600,
+          "rewind": null,
+          "routineId": "step-routine-0",
+          "stewardDelivery": "onChange",
+          "title": "Branch‎ pushed"
+        },
+        {
+          "activeHours": null,
+          "agentReport": "trusted",
+          "approver": null,
+          "deterministicCheck": null,
+          "evaluatorModels": null,
+          "gate": "automatic",
+          "id": "review",
+          "restartOnNewPullRequest": true,
+          "retryDelaySeconds": 600,
+          "rewind": {
+            "maxTimes": 1,
+            "toMilestoneId": "branch",
+            "when": "Changes are requested."
+          },
+          "routineId": "step-routine-1",
+          "stewardDelivery": "onChange",
+          "title": "Pull request approved"
+        },
+        {
+          "activeHours": null,
+          "agentReport": "signal",
+          "approver": "Dana‎",
+          "deterministicCheck": null,
+          "evaluatorModels": null,
+          "gate": "human",
+          "id": "release",
+          "restartOnNewPullRequest": false,
+          "retryDelaySeconds": 600,
+          "rewind": null,
+          "routineId": "step-routine-2",
+          "stewardDelivery": "onChange",
+          "title": "Release approved"
+        },
+        {
+          "activeHours": null,
+          "agentReport": "signal",
+          "approver": null,
+          "deterministicCheck": null,
+          "evaluatorModels": {
+            "claudeModel": null,
+            "codexModel": "gpt-6-luna"
+          },
+          "gate": "automatic",
+          "id": "deployed",
+          "onEnter": {
+            "delaySeconds": 60,
+            "instruction": "Start the deployment."
+          },
+          "restartOnNewPullRequest": false,
+          "retryDelaySeconds": 3600,
+          "rewind": null,
+          "routineId": "step-routine-3",
+          "stewardDelivery": "everyCheck",
+          "title": "Running in production"
+        }
+      ],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "revision": 2,
+      "savedPipelines": [
+        {
+          "milestones": [
+            {
+              "activeHours": null,
+              "agentReport": "signal",
+              "approver": null,
+              "deterministicCheck": null,
+              "evaluatorModels": null,
+              "gate": "automatic",
+              "id": "fix",
+              "restartOnNewPullRequest": false,
+              "retryDelaySeconds": 600,
+              "rewind": null,
+              "routineId": "step-routine-4",
+              "stewardDelivery": "onChange",
+              "title": "Fix merged"
+            }
+          ],
+          "name": "Hotfix‎"
+        }
+      ],
+      "updatedAtEpochMs": 200
+    }
+  ],
+  "playbook_evaluations": [],
+  "playbook_step_progress": [
+    {
+      "backoffDelayMs": 600000,
+      "decidedAtEpochMs": 1001000,
+      "deterministicFallback": null,
+      "dueAtEpochMs": null,
+      "evaluator": "routine",
+      "evidence": "Nothing pushed.",
+      "milestoneId": "branch",
+      "nextAttemptAtEpochMs": 8201000,
+      "pullRequestNumber": null,
+      "rewindCount": 0,
+      "routineId": "step-routine-0",
+      "stewardRequest": null,
+      "stewardRequestCount": 0,
+      "taskId": "task-1",
+      "verdict": "waiting",
+      "waitingOn": {
+        "kind": "pullRequest",
+        "reference": "41"
+      },
+      "waitingSinceEpochMs": 1001000
+    },
+    {
+      "backoffDelayMs": 600000,
+      "decidedAtEpochMs": 1002000,
+      "deterministicFallback": null,
+      "dueAtEpochMs": null,
+      "evaluator": "routine",
+      "evidence": "No access.",
+      "milestoneId": "branch",
+      "nextAttemptAtEpochMs": 1602000,
+      "pullRequestNumber": null,
+      "rewindCount": 0,
+      "routineId": "step-routine-0",
+      "stewardRequest": null,
+      "stewardRequestCount": 0,
+      "taskId": "task-2",
+      "verdict": "blocked",
+      "waitingSinceEpochMs": 1002000
+    },
+    {
+      "decidedAtEpochMs": 1003000,
+      "deterministicFallback": null,
+      "dueAtEpochMs": null,
+      "evaluator": "user",
+      "evidence": "Position set manually from Task details.",
+      "milestoneId": "branch",
+      "nextAttemptAtEpochMs": null,
+      "pullRequestNumber": null,
+      "rewindCount": 0,
+      "routineId": "step-routine-0",
+      "stewardRequest": null,
+      "stewardRequestCount": 0,
+      "taskId": "task-3",
+      "verdict": "passed"
+    }
+  ],
+  "project_task_automation_configurations": [],
+  "projects": [
+    {
+      "folder_path": "<root>",
+      "id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "name": "Pipeline"
+    }
+  ],
+  "provisioning_operations": [],
+  "repair_operations": [],
+  "repair_receipts": [],
+  "revision": 20,
+  "run_configurations": [],
+  "run_setup_marks": [],
+  "schema_version": 67,
+  "session_agent_profiles": [],
+  "session_archive_operations": [],
+  "session_relocation_operations": [],
+  "session_relocation_receipts": [],
+  "sessions": [
+    {
+      "ask_to_source_session_id": null,
+      "id": "steward-session",
+      "kind": "Agent",
+      "launch_selection": {
+        "model": "default",
+        "permission": "default",
+        "reasoning": "default"
+      },
+      "lifecycle_state": "running",
+      "name": "Pipeline Steward",
+      "process": {
+        "agent_id": "codex",
+        "args": [],
+        "cwd": "<root>",
+        "program": "codex",
+        "template_ref": "builtin.steward.executor",
+        "template_version": 10
+      },
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "runtime_epoch": 1
+    },
+    {
+      "ask_to_source_session_id": null,
+      "id": "implementer",
+      "kind": "Agent",
+      "launch_selection": {
+        "model": "gpt-6-astra",
+        "permission": "bypassPermissions",
+        "reasoning": "high"
+      },
+      "lifecycle_state": "running",
+      "name": "Pipeline Steward",
+      "process": {
+        "agent_id": "codex",
+        "args": [],
+        "cwd": "<root>",
+        "program": "codex",
+        "template_ref": "builtin.agent.interactive",
+        "template_version": 10
+      },
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "resume_ref": {
+        "nativeSessionId": "native-implementer",
+        "provider": "codex"
+      },
+      "runtime_epoch": 1
+    },
+    {
+      "ask_to_source_session_id": null,
+      "id": "remembered",
+      "kind": "Agent",
+      "launch_selection": {
+        "model": "gpt-6-astra",
+        "permission": "bypassPermissions",
+        "reasoning": "high"
+      },
+      "lifecycle_state": "running",
+      "name": "Pipeline Steward",
+      "process": {
+        "agent_id": "codex",
+        "args": [],
+        "cwd": "/elsewhere",
+        "program": "codex",
+        "template_ref": "builtin.agent.interactive",
+        "template_version": 10
+      },
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "resume_ref": {
+        "nativeSessionId": "native-implementer",
+        "provider": "codex"
+      },
+      "runtime_epoch": 1
+    }
+  ],
+  "stale_resolution_operations": [],
+  "stale_resolution_receipts": [],
+  "steward_configurations": [
+    {
+      "agentId": "codex",
+      "autoCompaction": {
+        "claudeWindowTokens": 250000,
+        "codexThresholdPercent": 90
+      },
+      "enabled": true,
+      "executorSessionId": "steward-session",
+      "generation": 1,
+      "model": "default",
+      "permission": "bypassPermissions",
+      "playbookEvaluator": {
+        "claudeModel": null,
+        "codexModel": null,
+        "permission": "plan"
+      },
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "reasoning": "default",
+      "systemPrompt": "",
+      "updatedAtEpochMs": 100
+    }
+  ],
+  "steward_conversation_refs": [],
+  "task_archive_operations": [],
+  "task_archive_suspensions": [],
+  "task_branch_sets": [],
+  "task_source_configurations": [],
+  "tasks": [
+    {
+      "archived_at_epoch_ms": null,
+      "branch": {
+        "name": "task/evaluation",
+        "repository_root": "<root>"
+      },
+      "brief": null,
+      "created_at_epoch_ms": 1,
+      "developer_notes": [],
+      "id": "task-1",
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "rank": 0,
+      "status": "open",
+      "steward_brief_markdown": "",
+      "steward_brief_revision": 1,
+      "title": "task-1",
+      "updated_at_epoch_ms": 4,
+      "worktree": {
+        "path": "<root>"
+      },
+      "worktree_generation": 1
+    },
+    {
+      "archived_at_epoch_ms": null,
+      "branch": null,
+      "brief": null,
+      "created_at_epoch_ms": 1,
+      "developer_notes": [],
+      "id": "task-2",
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "rank": 0,
+      "status": "open",
+      "steward_brief_markdown": "",
+      "steward_brief_revision": 1,
+      "title": "task-2",
+      "updated_at_epoch_ms": 1,
+      "worktree": null,
+      "worktree_generation": 0
+    },
+    {
+      "archived_at_epoch_ms": null,
+      "branch": null,
+      "brief": null,
+      "created_at_epoch_ms": 1,
+      "developer_notes": [],
+      "id": "task-3",
+      "project_id": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "rank": 0,
+      "status": "open",
+      "steward_brief_markdown": "",
+      "steward_brief_revision": 1,
+      "title": "task-3",
+      "updated_at_epoch_ms": 1,
+      "worktree": null,
+      "worktree_generation": 0
+    }
+  ],
+  "tracker_configurations": [
+    {
+      "actionHandling": "auto",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": true,
+      "generation": 1,
+      "id": "step-routine-0",
+      "lastAttemptAtEpochMs": 1002000,
+      "lastCheckStartedAtEpochMs": 1000000,
+      "lastSuccessfulReportAtEpochMs": 1002000,
+      "name": "Branch‎ pushed",
+      "pendingRoutineFindings": [
+        {
+          "createdAtEpochMs": 1001000,
+          "evidence": "Nothing pushed.",
+          "id": "report-51-0",
+          "relatedTaskIds": [
+            "task-1"
+          ],
+          "routineGeneration": 1,
+          "sourceKey": "step-waiting:168025f1a113107a23bf62174f9b8eabd8c26d93f7d82325eb521284b98ae305",
+          "sourceReferences": [],
+          "summary": "task-1 waits for pullRequest 41 at “Branch‎ pushed”."
+        },
+        {
+          "createdAtEpochMs": 1002000,
+          "evidence": "No access.",
+          "id": "report-52-0",
+          "relatedTaskIds": [
+            "task-2"
+          ],
+          "routineGeneration": 1,
+          "sourceKey": "step-waiting:a6a6c8dd2e4f1a543daf757279fdf6da1d35c123814ef645f1cfce2244dfc529",
+          "sourceReferences": [],
+          "summary": "task-2 is blocked at “Branch‎ pushed”."
+        }
+      ],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Branch‎ pushed is true.",
+      "recentSourceKeys": [
+        "step-waiting:168025f1a113107a23bf62174f9b8eabd8c26d93f7d82325eb521284b98ae305",
+        "step-waiting:a6a6c8dd2e4f1a543daf757279fdf6da1d35c123814ef645f1cfce2244dfc529"
+      ],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 60,
+      "stewardInstructions": "Say what is missing.",
+      "triggerMode": "onDemand",
+      "updatedAtEpochMs": 1002000
+    },
+    {
+      "actionHandling": "off",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": true,
+      "generation": 1,
+      "id": "step-routine-1",
+      "lastAttemptAtEpochMs": null,
+      "lastCheckStartedAtEpochMs": null,
+      "lastSuccessfulReportAtEpochMs": null,
+      "name": "Pull request approved",
+      "pendingRoutineFindings": [],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Pull request approved is true.",
+      "recentSourceKeys": [],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 60,
+      "stewardInstructions": "",
+      "triggerMode": "onDemand",
+      "updatedAtEpochMs": 200
+    },
+    {
+      "actionHandling": "off",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": true,
+      "generation": 1,
+      "id": "step-routine-2",
+      "lastAttemptAtEpochMs": null,
+      "lastCheckStartedAtEpochMs": null,
+      "lastSuccessfulReportAtEpochMs": null,
+      "name": "Release approved",
+      "pendingRoutineFindings": [],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Release approved is true.",
+      "recentSourceKeys": [],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 60,
+      "stewardInstructions": "",
+      "triggerMode": "onDemand",
+      "updatedAtEpochMs": 200
+    },
+    {
+      "actionHandling": "ask",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": true,
+      "generation": 1,
+      "id": "step-routine-3",
+      "lastAttemptAtEpochMs": null,
+      "lastCheckStartedAtEpochMs": null,
+      "lastSuccessfulReportAtEpochMs": null,
+      "name": "Running in production",
+      "pendingRoutineFindings": [],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Running in production is true.",
+      "recentSourceKeys": [],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 60,
+      "stewardInstructions": "Say what is missing.",
+      "triggerMode": "onDemand",
+      "updatedAtEpochMs": 200
+    },
+    {
+      "actionHandling": "off",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": true,
+      "generation": 1,
+      "id": "step-routine-4",
+      "lastAttemptAtEpochMs": null,
+      "lastCheckStartedAtEpochMs": null,
+      "lastSuccessfulReportAtEpochMs": null,
+      "name": "Fix merged",
+      "pendingRoutineFindings": [],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Fix merged is true.",
+      "recentSourceKeys": [],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 60,
+      "stewardInstructions": "",
+      "triggerMode": "onDemand",
+      "updatedAtEpochMs": 200
+    },
+    {
+      "actionHandling": "off",
+      "contextMarkdown": "",
+      "contextRevision": 1,
+      "enabled": false,
+      "generation": 1,
+      "id": "scan",
+      "lastAttemptAtEpochMs": null,
+      "lastCheckStartedAtEpochMs": null,
+      "lastSuccessfulReportAtEpochMs": null,
+      "name": "Daily‎ scan",
+      "pendingRoutineFindings": [],
+      "projectId": "df319d6a-419d-4363-a142-07cca59f62c0",
+      "prompt": "Look around.",
+      "recentSourceKeys": [],
+      "relatedTaskIds": [],
+      "scheduleIntervalSeconds": 3600,
+      "stewardInstructions": "",
+      "triggerMode": "schedule",
+      "updatedAtEpochMs": 300
+    }
+  ],
+  "workflow_configurations": [],
+  "workflow_executions": []
+}
