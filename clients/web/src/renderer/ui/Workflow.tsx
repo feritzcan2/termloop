@@ -15,7 +15,7 @@ import { candidatesByTask, changeView, projectChanges } from "../model/change-mo
 import { proposedBuild } from "../model/request-flow.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
-import { proposedFlow } from "../model/workflow-proposal.js";
+import { environmentUse, proposedFlow } from "../model/workflow-proposal.js";
 import { isWorkflowSubject, routeHref, type WorkflowAsk, type WorkflowSubject } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
@@ -259,7 +259,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
       </div>
       {access.port ? <footer className="workflow-foot">
         {proposal ? <ProposalBar
-          proposal={proposal} playbook={playbook} build={build} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
+          proposal={proposal} playbook={playbook} build={build} projectId={project.id} environment={environment && !environment.enabled ? environmentUse(proposal.content, playbook, agents, build) : null} panelId={PANEL_ID} shown={details?.kind === "changes"} onShow={() => details?.kind === "changes" ? setDetails(null) : open({ kind: "changes" })}
           controls={port ? {
             busy: busy || !access.connected,
             onApply: () => run(() => port.apply(project.id, proposal.id), () => setAsCurrent(false)),

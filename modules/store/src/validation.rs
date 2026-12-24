@@ -116,6 +116,10 @@ const STATE_RULES: &[StateRule] = &[
         "project run caches",
         super::records::project_run_cache::caches_are_invalid,
     ),
+    (
+        "environment setups",
+        super::records::environment_setup::setups_are_invalid,
+    ),
     ("sessions", sessions_are_invalid),
     ("deleted sessions", deleted_sessions_are_invalid),
     (

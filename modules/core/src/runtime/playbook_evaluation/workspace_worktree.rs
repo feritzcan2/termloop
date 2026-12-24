@@ -12,15 +12,17 @@
 
 use std::cell::OnceCell;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use termloop_gitio::{
-    GitError, GitRefName, GitRunner, ObjectId, PrivateFetch, RemoteFact, RepositoryFacts,
+    GitError, GitRefName, GitRunner, ObjectId, PrivateFetch, RemoteFact, RepositoryFacts, TreeFiles,
 };
 use termloop_providers::{
     GitHubAppConnection, GitHubAppFailure, GitHubRepository, parse_github_remote,
 };
 
+use super::environment_setup::files;
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure as Failure,
     EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
@@ -44,6 +46,8 @@ pub(crate) fn slot_name(slot: usize) -> String {
 pub struct EvaluationWorktrees {
     root: PathBuf,
     github: Option<GitHubAppConnection>,
+    /// Two readers of one Project share a private ref.
+    reading: Mutex<()>,
 }
 
 impl EvaluationWorktrees {
@@ -51,6 +55,7 @@ impl EvaluationWorktrees {
         Self {
             root: state_directory.join(EVALUATION_WORKTREES_DIRECTORY),
             github: None,
+            reading: Mutex::default(),
         }
     }
 
@@ -145,6 +150,47 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
             base_commit: base.map(|base| base.as_hex().to_owned()),
             compared_base_commit: compared_base.map(|base| base.as_hex().to_owned()),
         })
+    }
+
+    fn read_branch(
+        &self,
+        project_id: &str,
+        project_folder: &Path,
+        branch: &str,
+    ) -> Result<(String, TreeFiles), Failure> {
+        let runner = GitRunner::discover()
+            .and_then(|runner| runner.with_absolute_timeout(PREPARATION_DEADLINE))
+            .map_err(failure)?;
+        let repository = runner
+            .inspect_repository(project_folder)
+            .map_err(|_| Failure::RepositoryUnavailable)?;
+        let source = CommitSource {
+            runner: &runner,
+            repository: &repository.resolved_path,
+            remote: select_remote(&runner, &repository, None)?,
+            github: self.github.as_ref(),
+            fetching: OnceCell::new(),
+            ref_prefix: format!("refs/termloop/evaluation/{project_id}/setup"),
+        };
+        let target = source.private_ref("commit")?;
+        let fetch = PrivateFetch::branch(branch, target.clone()).map_err(failure)?;
+        let _reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let commit = source.available(None, Some(fetch), &target)?;
+        let mut left_out = false;
+        let mut found = runner
+            .tree_files(
+                &repository.resolved_path,
+                &commit,
+                files::FILE_LIMITS,
+                |name| {
+                    left_out |= files::is_left_out(name);
+                    files::enters(name)
+                },
+                files::wants,
+            )
+            .map_err(failure)?;
+        found.truncated |= left_out;
+        Ok((commit.as_hex().to_owned(), found))
     }
 }
 

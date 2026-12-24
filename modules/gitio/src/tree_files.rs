@@ -1,0 +1,223 @@
+//! Named files near the root of one exact commit: bounded in depth, count and
+//! size, without a checkout and without running anything of the repository.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::{GitError, GitOperation, GitRunner, ObjectId};
+
+const TREE_FILES_DEADLINE: Duration = Duration::from_secs(20);
+/// One listing. A repository with more entries near its root is refused.
+const LISTING_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy)]
+pub struct TreeFileLimits {
+    /// Folders below the root that are looked into: zero is the root alone.
+    pub depth: usize,
+    /// Folders of one level.
+    pub folders: usize,
+    pub files: usize,
+    pub file_bytes: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TreeFiles {
+    /// By path below the folder that was read. `None` for a file over its
+    /// limit.
+    pub files: BTreeMap<String, Option<Vec<u8>>>,
+    /// A limit left a folder or a file out.
+    pub truncated: bool,
+}
+
+struct Entry {
+    path: String,
+    is_folder: bool,
+    oid: ObjectId,
+    size: usize,
+}
+
+impl GitRunner {
+    /// Regular files of `commit` whose names `wants` accepts, in `folder` and
+    /// in the folders below it whose names `enters` accepts. Neither a link
+    /// nor a submodule is followed, and a name that is no text is left out.
+    pub fn tree_files(
+        &self,
+        folder: &Path,
+        commit: &ObjectId,
+        limits: TreeFileLimits,
+        mut enters: impl FnMut(&str) -> bool,
+        mut wants: impl FnMut(&str) -> bool,
+    ) -> Result<TreeFiles, GitError> {
+        let runner = self
+            .clone()
+            .with_limits(TREE_FILES_DEADLINE, LISTING_MAX_BYTES);
+        let mut found = TreeFiles::default();
+        let mut wanted = Vec::new();
+        let mut folders = Vec::new();
+        for level in 0..=limits.depth {
+            let mut below = Vec::new();
+            for entry in runner.tree_entries(folder, commit, &folders)? {
+                let name = entry.path.rsplit('/').next().unwrap_or_default();
+                if entry.is_folder {
+                    if level < limits.depth && enters(name) {
+                        below.push(entry.path);
+                    }
+                } else if wants(name) {
+                    wanted.push(entry);
+                }
+            }
+            found.truncated |= below.len() > limits.folders;
+            below.truncate(limits.folders);
+            if below.is_empty() {
+                break;
+            }
+            folders = below;
+        }
+        found.truncated |= wanted.len() > limits.files;
+        wanted.truncate(limits.files);
+        let reader = runner.with_limits(TREE_FILES_DEADLINE, limits.file_bytes);
+        for entry in wanted {
+            let content = if entry.size > limits.file_bytes {
+                None
+            } else {
+                let read = reader.checked(
+                    GitOperation::ReadPreImage,
+                    folder,
+                    ["cat-file", "blob", entry.oid.as_hex()],
+                )?;
+                Some(read.stdout)
+            };
+            found.files.insert(entry.path, content);
+        }
+        Ok(found)
+    }
+
+    /// The entries of the root, or of all `folders`.
+    fn tree_entries(
+        &self,
+        root: &Path,
+        commit: &ObjectId,
+        folders: &[String],
+    ) -> Result<Vec<Entry>, GitError> {
+        let mut arguments = ["ls-tree", "-z", "-l", commit.as_hex(), "--"]
+            .map(OsString::from)
+            .to_vec();
+        arguments.extend(
+            folders
+                .iter()
+                .map(|folder| OsString::from(format!(":(literal){folder}/"))),
+        );
+        let listed = self.checked(GitOperation::ReadPreImage, root, arguments)?;
+        listed
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter(|record| !record.is_empty())
+            .filter_map(|record| entry(record).transpose())
+            .collect()
+    }
+}
+
+/// `<mode> SP <type> SP <oid> SP+ <size or -> TAB <path>`.
+fn entry(record: &[u8]) -> Result<Option<Entry>, GitError> {
+    const PARSE: GitError = GitError::ParseFailed {
+        operation: GitOperation::ReadPreImage,
+    };
+    let tab = record.iter().position(|byte| *byte == b'\t').ok_or(PARSE)?;
+    let facts = std::str::from_utf8(&record[..tab]).map_err(|_| PARSE)?;
+    let mut facts = facts.split_ascii_whitespace();
+    let (Some(mode), Some(_), Some(oid), Some(size)) =
+        (facts.next(), facts.next(), facts.next(), facts.next())
+    else {
+        return Err(PARSE);
+    };
+    let is_folder = mode == "040000";
+    let Ok(path) = std::str::from_utf8(&record[tab + 1..]) else {
+        return Ok(None);
+    };
+    if !is_folder && !matches!(mode, "100644" | "100755") {
+        return Ok(None);
+    }
+    Ok(Some(Entry {
+        path: path.to_owned(),
+        is_folder,
+        oid: ObjectId::from_hex(oid.as_bytes().to_vec())?,
+        size: if is_folder {
+            0
+        } else {
+            size.parse().map_err(|_| PARSE)?
+        },
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{HeadState, test_support};
+
+    const LIMITS: TreeFileLimits = TreeFileLimits {
+        depth: 2,
+        folders: 10,
+        files: 10,
+        file_bytes: 100,
+    };
+
+    #[test]
+    fn only_named_files_near_the_root_are_read_and_nothing_is_checked_out() {
+        let root = std::env::temp_dir().join(format!(
+            "termloop-tree-{}",
+            termloop_platform::generate_opaque_id()
+        ));
+        for folder in ["a/b/c", "skipped", "[x]"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let runner = GitRunner::discover().unwrap();
+        test_support::initialize_repository(&runner, &root).unwrap();
+        for file in [
+            "wanted",
+            "other",
+            "a/wanted",
+            "a/b/wanted",
+            "a/b/c/wanted",
+            "skipped/wanted",
+            "[x]/wanted",
+        ] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        std::fs::write(root.join("a/large"), "x".repeat(101)).unwrap();
+        test_support::commit_all(&runner, &root, "files").unwrap();
+        let HeadState::Attached { oid, .. } = runner.inspect_repository(&root).unwrap().head else {
+            panic!("a commit");
+        };
+        std::fs::remove_file(root.join("wanted")).unwrap();
+        let read = |folder: &Path, limits| {
+            runner
+                .tree_files(
+                    folder,
+                    &oid,
+                    limits,
+                    |name| name != "skipped",
+                    |name| matches!(name, "wanted" | "large"),
+                )
+                .unwrap()
+        };
+        let found = read(&root, LIMITS);
+        assert!(!found.truncated);
+        assert_eq!(
+            found.files.keys().collect::<Vec<_>>(),
+            ["[x]/wanted", "a/b/wanted", "a/large", "a/wanted", "wanted"]
+        );
+        assert_eq!(found.files["wanted"].as_deref(), Some(&b"wanted"[..]));
+        assert_eq!(found.files["a/large"], None);
+        // A Project may be a folder inside its repository.
+        let inside = read(&root.join("a"), LIMITS);
+        assert_eq!(
+            inside.files["b/c/wanted"].as_deref(),
+            Some(&b"a/b/c/wanted"[..])
+        );
+        let few = read(&root, TreeFileLimits { files: 1, ..LIMITS });
+        assert!(few.truncated && few.files.len() == 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

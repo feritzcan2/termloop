@@ -13,6 +13,8 @@ type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 /// Answers like a container program and keeps every argument vector.
 pub(crate) struct FakeCli {
     pub(crate) calls: Mutex<Vec<Vec<String>>>,
+    /// What each call was given on its standard input.
+    pub(crate) inputs: Mutex<Vec<String>>,
     timeouts: Mutex<Vec<Duration>>,
     answer: Box<Answer>,
 }
@@ -23,6 +25,7 @@ impl FakeCli {
     ) -> Arc<Self> {
         Arc::new(Self {
             calls: Mutex::default(),
+            inputs: Mutex::default(),
             timeouts: Mutex::default(),
             answer: Box::new(answer),
         })
@@ -50,6 +53,21 @@ impl ContainerCli for FakeCli {
         self.calls.lock().unwrap().push(arguments.to_vec());
         self.timeouts.lock().unwrap().push(timeout);
         (self.answer)(arguments)
+    }
+
+    fn call_with(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        _cancelled: &Cancellation,
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer> {
+        if let Some(input) = input {
+            let input = String::from_utf8(input.to_vec()).unwrap();
+            self.inputs.lock().unwrap().push(input);
+        }
+        self.call(arguments, timeout, output_max_bytes)
     }
 }
 

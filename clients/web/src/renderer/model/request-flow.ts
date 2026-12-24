@@ -50,8 +50,9 @@ export function requestCounts(requests: readonly RequestSummary[]): Readonly<{ o
 }
 
 /** Why builds cannot start, each reason once. */
-export function heldReasons(requests: readonly RequestSummary[]): readonly string[] {
-  return [...new Set(requests.filter((request) => requestPart(request) === "buildHeld").map((request) => workWaitLabel(request.build?.waitReason)))];
+export function heldReasons(requests: readonly RequestSummary[]): readonly Readonly<{ text: string; environmentMissing: boolean }>[] {
+  const reasons = new Set(requests.filter((request) => requestPart(request) === "buildHeld").map((request) => request.build?.waitReason));
+  return [...reasons].map((reason) => ({ text: workWaitLabel(reason), environmentMissing: reason === "runEnvironmentMissing" }));
 }
 
 /** Who may approve, one line for all channels, or one for each group of

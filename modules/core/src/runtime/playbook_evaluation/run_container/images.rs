@@ -1,0 +1,322 @@
+//! The images this server makes for its Projects, each from a text of its
+//! own. This is the only place that lets the engine download anything, and
+//! only a setup an admin started calls it.
+//!
+//! An image is reused, replaced, or removed only when it carries this
+//! server's label and name.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use termloop_platform::{Cancellation, CommandOutputTail};
+
+use super::arguments::{LABEL_SERVER, PROXY_VARIABLES};
+use super::{ContainerAnswer, ContainerCli, ContainerRuntime, INSPECT_TIMEOUT, bounded_output};
+
+/// Marks an image a setup made, with the hash of its text.
+pub(super) const LABEL_ENVIRONMENT: &str = "dev.termloop.environment";
+const IMAGE_PREFIX: &str = "termloop-env/";
+const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+const PULL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const REMOVE_IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Of a build's own words, which it writes to its standard error.
+const BUILD_OUTPUT_MAX_BYTES: usize = 4 * 1_024 * 1_024;
+
+/// What the engine's machine has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EngineMachine {
+    pub(crate) cpus: u32,
+    pub(crate) memory_mb: u32,
+    /// Where it keeps its images and volumes. `None` when that is not visible
+    /// from here, as with an engine in a virtual machine.
+    pub(crate) free_disk_mb: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnvironmentImage {
+    Ready,
+    Absent,
+    /// The name is taken by an image this server did not make.
+    Foreign,
+}
+
+/// Why no image came of a setup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ImageFailure {
+    RuntimeUnavailable,
+    /// The end of what the engine printed.
+    Failed(String),
+}
+
+/// Calls that take long and can be given up end when the setup is called off
+/// or out of time. Everything that cleans up still runs then.
+struct LimitedCli {
+    cli: Arc<dyn ContainerCli>,
+    cancelled: Cancellation,
+    ends_at: Instant,
+}
+
+impl LimitedCli {
+    fn call_limited(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer> {
+        let limited = arguments
+            .first()
+            .is_some_and(|verb| matches!(verb.as_str(), "exec" | "build" | "pull"));
+        if !limited {
+            return self.cli.call(arguments, timeout, output_max_bytes);
+        }
+        let left = self.ends_at.saturating_duration_since(Instant::now());
+        if left.is_zero() || self.cancelled.is_cancelled() {
+            return Some(ContainerAnswer::default());
+        }
+        self.cli.call_with(
+            arguments,
+            input,
+            &self.cancelled,
+            timeout.min(left),
+            output_max_bytes,
+        )
+    }
+}
+
+impl ContainerCli for LimitedCli {
+    fn call(
+        &self,
+        arguments: &[String],
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer> {
+        self.call_limited(arguments, None, timeout, output_max_bytes)
+    }
+
+    fn call_with(
+        &self,
+        arguments: &[String],
+        input: Option<&[u8]>,
+        _cancelled: &Cancellation,
+        timeout: Duration,
+        output_max_bytes: usize,
+    ) -> Option<ContainerAnswer> {
+        self.call_limited(arguments, input, timeout, output_max_bytes)
+    }
+}
+
+impl ContainerRuntime {
+    /// The same engine for one setup. `None` while it does not answer.
+    pub(crate) fn limited(&self, cancelled: &Cancellation, ends_at: Instant) -> Option<Arc<Self>> {
+        let server_id = self.swept_server_id()?;
+        Some(Arc::new(Self {
+            program: self.program,
+            cli: Arc::new(LimitedCli {
+                cli: self.cli.clone(),
+                cancelled: cancelled.clone(),
+                ends_at,
+            }),
+            identity_path: self.identity_path.clone(),
+            name_prefix: self.name_prefix,
+            proxy_image: self.proxy_image.clone(),
+            proxy_directory: self.proxy_directory.clone(),
+            warn: self.warn.clone(),
+            swept: Mutex::new(Some(server_id)),
+            availability: Mutex::default(),
+        }))
+    }
+
+    pub(crate) fn machine(&self) -> Option<EngineMachine> {
+        let answer = self
+            .call(
+                &[
+                    "info",
+                    "--format",
+                    "{{.NCPU}}\t{{.MemTotal}}\t{{.DockerRootDir}}",
+                ],
+                INSPECT_TIMEOUT,
+            )
+            .filter(ContainerAnswer::success)?;
+        let text = String::from_utf8(answer.stdout).ok()?;
+        let mut facts = text.trim().split('\t');
+        let cpus = facts.next()?.parse().ok()?;
+        let memory = facts.next()?.parse::<u64>().ok()?;
+        let folder = facts.next().map(PathBuf::from).unwrap_or_default();
+        Some(EngineMachine {
+            cpus,
+            memory_mb: u32::try_from(memory >> 20).ok()?,
+            free_disk_mb: (folder.is_absolute() && folder.is_dir())
+                .then(|| termloop_platform::free_disk_bytes(&folder))
+                .flatten()
+                .map(|bytes| bytes >> 20),
+        })
+    }
+
+    /// Free where the server keeps its state: the next best thing to ask when
+    /// the engine's own place is not visible.
+    pub(crate) fn free_state_disk_mb(&self) -> Option<u64> {
+        termloop_platform::free_disk_bytes(self.identity_path.parent()?).map(|bytes| bytes >> 20)
+    }
+
+    /// What the image with this hash is called.
+    pub(crate) fn environment_image_name(&self, hash: &str) -> Option<String> {
+        let server_id = self.swept_server_id()?.to_ascii_lowercase();
+        Some(format!("{IMAGE_PREFIX}{server_id}:{hash}"))
+    }
+
+    pub(crate) fn environment_image(&self, hash: &str) -> Option<EnvironmentImage> {
+        let (server_id, name) = (self.swept_server_id()?, self.environment_image_name(hash)?);
+        let format = format!(
+            "{{{{index .Config.Labels \"{LABEL_SERVER}\"}}}}\t{{{{index .Config.Labels \"{LABEL_ENVIRONMENT}\"}}}}"
+        );
+        let answer = self.call(
+            &["image", "inspect", "--format", &format, "--", &name],
+            INSPECT_TIMEOUT,
+        )?;
+        match answer.code? {
+            0 if String::from_utf8_lossy(&answer.stdout).trim()
+                == format!("{server_id}\t{hash}") =>
+            {
+                Some(EnvironmentImage::Ready)
+            }
+            0 => Some(EnvironmentImage::Foreign),
+            _ => String::from_utf8_lossy(&answer.stderr)
+                .to_ascii_lowercase()
+                .contains("no such image")
+                .then_some(EnvironmentImage::Absent),
+        }
+    }
+
+    /// Makes the image from `text` alone: there is no build context, so no
+    /// file of the server or of a repository can become part of it.
+    pub(crate) fn build_environment_image(
+        &self,
+        hash: &str,
+        text: &str,
+    ) -> Result<(), ImageFailure> {
+        let unavailable = ImageFailure::RuntimeUnavailable;
+        match self.environment_image(hash).ok_or(unavailable.clone())? {
+            EnvironmentImage::Ready => return Ok(()),
+            EnvironmentImage::Foreign => {
+                return Err(ImageFailure::Failed(
+                    "An image of this name is not this server's own.".into(),
+                ));
+            }
+            EnvironmentImage::Absent => {}
+        }
+        let server_id = self.swept_server_id().ok_or(unavailable.clone())?;
+        let name = self
+            .environment_image_name(hash)
+            .ok_or(unavailable.clone())?;
+        let answer = self
+            .cli
+            .call_with(
+                &build_arguments(&server_id, &name, hash),
+                Some(text.as_bytes()),
+                &Cancellation::default(),
+                BUILD_TIMEOUT,
+                BUILD_OUTPUT_MAX_BYTES,
+            )
+            .ok_or(unavailable)?;
+        if answer.success() && self.environment_image(hash) == Some(EnvironmentImage::Ready) {
+            return Ok(());
+        }
+        Err(ImageFailure::Failed(printed(&answer)))
+    }
+
+    /// Downloads the image of the hosts' proxy when it is not there.
+    pub(crate) fn ensure_proxy_image(&self) -> Result<(), ImageFailure> {
+        match self.has_image(&self.proxy_image) {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(_) => return Err(ImageFailure::RuntimeUnavailable),
+        }
+        let answer = self
+            .cli
+            .call(
+                &["pull", "--quiet", "--", &self.proxy_image].map(str::to_owned),
+                PULL_TIMEOUT,
+                BUILD_OUTPUT_MAX_BYTES,
+            )
+            .ok_or(ImageFailure::RuntimeUnavailable)?;
+        if answer.success() {
+            Ok(())
+        } else {
+            Err(ImageFailure::Failed(printed(&answer)))
+        }
+    }
+
+    /// The images setups of this server made. `None` when the engine does not
+    /// say. Blocking.
+    pub fn environment_images(&self) -> Option<Vec<String>> {
+        let server_id = self.swept_server_id()?;
+        self.listed(
+            &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+            &server_id,
+            LABEL_ENVIRONMENT,
+        )
+    }
+
+    /// Removes one of [`Self::environment_images`]. Blocking. The engine
+    /// keeps one a container still uses.
+    pub fn remove_environment_image(&self, name: &str) -> bool {
+        let Some(hash) = self
+            .environment_image_name("")
+            .and_then(|start| name.strip_prefix(&start).map(str::to_owned))
+        else {
+            return false;
+        };
+        self.environment_image(&hash) == Some(EnvironmentImage::Ready)
+            && self
+                .call(&["image", "rm", "--", name], REMOVE_IMAGE_TIMEOUT)
+                .is_some_and(|answer| answer.success())
+    }
+}
+
+/// The end of what a build or a download printed.
+fn printed(answer: &ContainerAnswer) -> String {
+    let bytes = if answer.stderr.is_empty() {
+        &answer.stdout
+    } else {
+        &answer.stderr
+    };
+    // The output is for a page of text: its start says nothing about why.
+    let start = bytes
+        .len()
+        .saturating_sub(super::RUN_SETUP_OUTPUT_MAX_BYTES - 1_024);
+    let (text, _) = bounded_output(
+        &bytes[start..],
+        &CommandOutputTail::default(),
+        super::RUN_SETUP_OUTPUT_MAX_BYTES,
+    );
+    text
+}
+
+/// The one command line that makes an image. The text comes on its standard
+/// input. The program's configuration may name proxies, whose addresses can
+/// hold a password; given as empty, they stay out of the build.
+fn build_arguments(server_id: &str, name: &str, hash: &str) -> Vec<String> {
+    let mut arguments = [
+        "build",
+        "--pull=false",
+        "--network",
+        "default",
+        "--tag",
+        name,
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    for label in [
+        format!("{LABEL_SERVER}={server_id}"),
+        format!("{LABEL_ENVIRONMENT}={hash}"),
+    ] {
+        arguments.extend(["--label".into(), label]);
+    }
+    for variable in PROXY_VARIABLES {
+        arguments.extend(["--build-arg".into(), format!("{variable}=")]);
+    }
+    arguments.push("-".into());
+    arguments
+}

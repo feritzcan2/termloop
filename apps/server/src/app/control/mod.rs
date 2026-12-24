@@ -1252,7 +1252,13 @@ mod tests {
             ClientScope::ReadOnly,
             "project.runEnvironmentGet"
         ));
-        for method in ["project.runEnvironmentSet", "project.runCacheWarm"] {
+        for method in [
+            "project.runEnvironmentSet",
+            "project.runCacheWarm",
+            "project.runEnvironmentDetect",
+            "project.runEnvironmentSetUp",
+            "project.runEnvironmentSetUpCancel",
+        ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [
                 ClientScope::ReadOnly,

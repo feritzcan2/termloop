@@ -431,3 +431,26 @@ fn a_comparison_fetches_the_second_pull_request_as_whoever_acts() {
     let held = pool().prepare(&request(&first)).unwrap();
     assert_eq!((held.commit, held.base_commit), (first.clone(), None));
 }
+
+#[test]
+fn the_files_of_a_setup_are_read_at_the_remote_branch_without_a_checkout() {
+    let fixture = Fixture::new();
+    fixture.commit("package.json", "{}");
+    std::fs::create_dir_all(fixture.upstream.join("odd name")).unwrap();
+    let head = fixture.commit("odd name/go.mod", "go 1.24\n");
+    let pool = fixture.pool();
+    let (commit, found) = pool
+        .read_branch("project-1", &fixture.project, "main")
+        .unwrap();
+    assert_eq!(commit, head);
+    assert_eq!(found.files.keys().collect::<Vec<_>>(), ["package.json"]);
+    // The folder's name keeps it out, and that is said.
+    assert!(found.truncated);
+    assert!(!fixture.project.join("package.json").exists());
+    assert!(!fixture.slot(0).exists());
+    assert_eq!(
+        pool.read_branch("project-1", &fixture.project, "gone")
+            .unwrap_err(),
+        Failure::CommitMissing
+    );
+}

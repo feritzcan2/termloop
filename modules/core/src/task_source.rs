@@ -24,7 +24,7 @@ mod proposal;
 mod pull_request;
 pub(crate) mod pull_request_actions;
 mod pull_request_landing;
-mod pull_request_verdicts;
+pub(crate) mod pull_request_verdicts;
 mod pull_request_watch;
 pub(crate) use change_pull_requests::LaterPullRequest;
 pub use change_pull_requests::{

@@ -99,10 +99,10 @@ pub use private_command::{
 };
 pub use private_snapshot::{atomic_replace_private_snapshot, remove_atomic_replace_temporaries};
 pub use process::{
-    CommandOutcome, CommandOutputTail, CommandProbe, CommandRequest, CommandTermination,
-    ResolvedExecutable, current_executable, os_string_from_process_bytes, path_from_process_bytes,
-    path_owner, probe_command, process_bytes_from_os_str, resolve_executable, run_command,
-    run_command_keeping_tail, sibling_executable,
+    Cancellation, CommandOutcome, CommandOutputTail, CommandProbe, CommandRequest,
+    CommandTermination, ResolvedExecutable, current_executable, os_string_from_process_bytes,
+    path_from_process_bytes, path_owner, probe_command, process_bytes_from_os_str,
+    resolve_executable, run_command, run_command_keeping_tail, sibling_executable,
 };
 pub use process_directory::process_working_directory;
 pub use process_tree::{ProcessTreeGuard, SignalDelivery, attach_process_tree_guard};

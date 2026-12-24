@@ -234,7 +234,29 @@ pub struct CommandRequest {
     launch_environment: LaunchEnvironment,
     timeout: Duration,
     output_limit: usize,
+    cancelled: Cancellation,
 }
+
+/// Ends a running command as its time limit would, once it was called off.
+#[derive(Debug, Clone, Default)]
+pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Cancellation {
+    pub fn cancel(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+}
+
+impl PartialEq for Cancellation {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_cancelled() == other.is_cancelled()
+    }
+}
+impl Eq for Cancellation {}
 
 impl std::fmt::Debug for CommandRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -273,7 +295,13 @@ impl CommandRequest {
             launch_environment,
             timeout: Duration::from_secs(30),
             output_limit: 8 * 1024 * 1024,
+            cancelled: Cancellation::default(),
         }
+    }
+
+    pub fn cancelled_by(mut self, cancelled: &Cancellation) -> Self {
+        self.cancelled = cancelled.clone();
+        self
     }
 
     pub fn args<I, S>(mut self, args: I) -> Self
@@ -517,7 +545,7 @@ pub fn run_command_keeping_tail(
     let mut status = None;
     let mut stdout_result = None;
     let mut stderr_result = None;
-    while Instant::now() < deadline {
+    while Instant::now() < deadline && !request.cancelled.is_cancelled() {
         poll_command_state(
             &mut child,
             &mut status,

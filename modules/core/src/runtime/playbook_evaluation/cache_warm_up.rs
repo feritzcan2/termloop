@@ -46,6 +46,14 @@ pub(crate) struct RunCaches {
     collect_not_before_epoch_ms: u64,
 }
 
+impl RunCaches {
+    /// A volume may be unneeded that no comparison has seen yet.
+    pub(super) fn look_again(&mut self) {
+        self.needed = None;
+        self.collect_not_before_epoch_ms = 0;
+    }
+}
+
 struct Warming {
     volume: String,
     branch: String,
@@ -142,7 +150,7 @@ fn outcome_of(failure: RunContainerFailure) -> RunCacheWarmUpOutcome {
     }
 }
 
-fn recorded(command: PlaybookEvaluatorSetupCommand) -> RunCacheCommand {
+pub(super) fn recorded(command: PlaybookEvaluatorSetupCommand) -> RunCacheCommand {
     let (outcome, exit_code) = match command.outcome {
         PlaybookEvaluatorSetupOutcome::Exited(code) => (RunCacheCommandOutcome::Exited, Some(code)),
         PlaybookEvaluatorSetupOutcome::TimedOut => (RunCacheCommandOutcome::TimedOut, None),
@@ -191,8 +199,9 @@ impl CoreRuntime {
         }
         .cloned()
         .ok_or(BRANCH_NOT_TRACKED)?;
+        let is_set_up = self.sets_up_environment(&project_id);
         let pool = &mut self.playbook_evaluation.workspaces;
-        if pool.caches.warming.contains_key(&project_id) {
+        if is_set_up || pool.caches.warming.contains_key(&project_id) {
             return Err(ALREADY_WARMING);
         }
         let containers = pool
@@ -445,7 +454,7 @@ impl CoreRuntime {
     }
 
     /// The branches the Project's sources track, each once.
-    fn tracked_branches(&self, project_id: &str) -> Vec<String> {
+    pub(super) fn tracked_branches(&self, project_id: &str) -> Vec<String> {
         let mut branches = Vec::new();
         for branch in self
             .store

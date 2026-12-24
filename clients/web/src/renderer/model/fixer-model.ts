@@ -33,6 +33,8 @@ export type StepFixerView = Readonly<{
   /** The newest run that pushed a commit. */
   fix: FixerRunView | null;
   waiting: string | null;
+  /** What it waits for is the Project's run environment. */
+  environmentMissing: boolean;
 }>;
 
 /** What a list of changes says about a change's fixers, in one chip. */
@@ -148,5 +150,6 @@ export function stepFixer(milestone: PlaybookMilestoneDto, taskId: string, snaps
     runs,
     fix: runs[recorded.findIndex((run) => run.outcome === "pushed")] ?? null,
     waiting: wait ? fixerWaitLabel(wait.reason) : null,
+    environmentMissing: wait?.reason === "runEnvironmentMissing",
   };
 }

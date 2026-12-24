@@ -105,7 +105,7 @@ impl CoreRuntime {
         })
     }
 
-    fn project_folder(&self, project_id: &str) -> Result<PathBuf, CoreError> {
+    pub(crate) fn project_folder(&self, project_id: &str) -> Result<PathBuf, CoreError> {
         self.store
             .projects()
             .iter()

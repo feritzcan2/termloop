@@ -31,6 +31,7 @@ mod control;
 mod core_lock;
 mod daemon_log;
 mod discovery;
+mod environment_setup;
 mod forward_plane;
 mod gates;
 mod health;

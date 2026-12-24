@@ -155,6 +155,9 @@ struct CurrentState {
     /// one up, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     project_run_environments: Vec<termloop_domain::ProjectRunEnvironment>,
+    /// Omitted while no Project had one, so earlier state stays as it was.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    environment_setups: Vec<termloop_domain::EnvironmentSetup>,
     /// The dependency caches of Projects that warmed one. Omitted when there
     /// is none, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -316,6 +319,7 @@ impl Default for CurrentState {
             pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
             project_run_environments: vec![],
+            environment_setups: vec![],
             project_run_caches: vec![],
             playbook_fixer_runs: vec![],
             playbook_action_runs: vec![],

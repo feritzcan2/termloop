@@ -116,7 +116,7 @@ async fn end_over_disk_limit(token: &str, state: &AppState) {
     });
 }
 
-async fn invalidate(state: &AppState, topics: Vec<ProjectionTopic>) {
+pub(super) async fn invalidate(state: &AppState, topics: Vec<ProjectionTopic>) {
     let state_revision = state.core.lock().await.state_revision();
     super::invalidation::queue_invalidation(
         &state.invalidation_requests,
@@ -255,7 +255,11 @@ pub(super) async fn remove_ended_containers(state: &AppState) {
 
 /// `project.runEnvironmentGet`: the saved configuration, and whether this
 /// server could run commands now.
-pub(super) async fn get_environment(params: Value, state: &AppState) -> Result<Value, CoreError> {
+pub(super) async fn get_environment(
+    params: Value,
+    is_admin: bool,
+    state: &AppState,
+) -> Result<Value, CoreError> {
     let (mut result, runtime) = {
         let mut core = state.core.lock().await;
         let result = core.handle("project.runEnvironmentGet", params)?;
@@ -296,6 +300,9 @@ pub(super) async fn get_environment(params: Value, state: &AppState) -> Result<V
             ContainerRuntimeState::EngineNotAnswering => "engineNotAnswering",
         },
     });
+    if !is_admin {
+        super::environment_setup::without_output(&mut result);
+    }
     if let Some(allow_list) = allow_list {
         result["runtime"]["allowList"] = allow_list;
     }

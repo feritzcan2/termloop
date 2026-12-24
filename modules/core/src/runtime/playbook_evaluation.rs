@@ -1123,6 +1123,7 @@ impl CoreRuntime {
 pub mod cache_warm_up;
 pub(crate) mod change_comparison;
 pub(crate) mod commit_ci;
+pub mod environment_setup;
 pub(crate) mod pull_request_facts;
 pub(crate) mod review_feedback;
 pub(crate) mod run_commands;

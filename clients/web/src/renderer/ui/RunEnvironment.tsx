@@ -1,11 +1,13 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import { setUpRuns } from "../model/environment-setup.js";
 import { cleanLine } from "../model/untrusted.js";
 import {
   ALLOW_LIST_NOTE, CACHE_EXAMPLES, DISK_BUDGET_NOTE, OPEN_NETWORK_NOTE, PROXY_EXAMPLES, RUN_ENVIRONMENT_LIMITS, allowListProblem, runEnvironmentDraft, runEnvironmentOf, sameRunEnvironment,
   type RunEnvironmentDraft, type RunEnvironmentPort, type RunEnvironmentStatus,
 } from "../state/run-environment.js";
-import { loadedFrom, type Loaded } from "./parts.js";
+import { NothingToPropose, SetUpProgress, SetUpProposal, SetUpResult, useDetection } from "./EnvironmentSetup.js";
+import { usePolled } from "./Requests.js";
 import { RunCachePanel } from "./RunCache.js";
 
 type Network = ProjectRunEnvironmentDto["network"];
@@ -16,37 +18,82 @@ export const RUN_ENVIRONMENT_SECTION_ID = "run-environment";
 /** What this connection may do with run environments. */
 export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; admin: boolean; connected: boolean }>;
 
-/** A Project's run environment, read when the page opens. */
-export function RunEnvironmentSection(props: { projectId: string; access: RunEnvironmentAccess; onSaved?: (() => void) | undefined }) {
-  const { projectId } = props;
+/** A Project's run environment. `opened` when the link here named it. */
+export function RunEnvironmentSection(props: { projectId: string; access: RunEnvironmentAccess; opened?: boolean; onSaved?: (() => void) | undefined }) {
+  const { projectId, opened, onSaved } = props;
   const { port, connected } = props.access;
-  const [status, setStatus] = useState<Loaded<RunEnvironmentStatus>>({ kind: "loading" });
+  const read = useCallback(() => port!.read(projectId), [port, projectId]);
+  const { state: status, show, again } = usePolled(port && connected ? read : null, ({ setUp }) => setUpRuns(setUp), null);
+  const section = useRef<HTMLElement>(null);
+  const known = status.kind !== "loading";
+  // Not before its place on the page is known.
   useEffect(() => {
-    if (!port || !connected) return;
-    let current = true;
-    void port.read(projectId).then((result) => { if (current) setStatus(loadedFrom(result)); });
-    return () => { current = false; };
-  }, [port, connected, projectId]);
+    if (!opened || !known) return;
+    section.current?.scrollIntoView?.();
+    section.current?.focus({ preventScroll: true });
+  }, [opened, known]);
+  const on = status.kind === "ready" && status.value.configuration.enabled;
+  // A setup that ended turned it on.
+  const wasOn = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!known) return;
+    if (wasOn.current === false && on) onSaved?.();
+    wasOn.current = on;
+  }, [known, on]);
   if (!port) return null;
-  return <section id={RUN_ENVIRONMENT_SECTION_ID} className="detail-section" tabIndex={-1}>
+  return <section id={RUN_ENVIRONMENT_SECTION_ID} className="detail-section" tabIndex={-1} ref={section}>
     <h3 className="section-title">Run environment</h3>
-    <p className="field-hint">Agents build and test in a container of its own for each run, without any credential, removed afterwards.</p>
+    <p className="field-hint">Where agents build and test. Each run gets a closed-off place of its own on the server, without any password or key, and it is removed afterwards.</p>
     {status.kind === "loading" ? <p className="quiet" aria-busy="true">Reading the run environment…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
-        : <RunEnvironmentSettings key={projectId} status={status.value} access={props.access} onSaved={props.onSaved} />}
+        : <RunEnvironmentSettings status={status.value} access={props.access} onSaved={(configuration) => { show({ ...status.value, configuration }); onSaved?.(); }} onChanged={again} />}
   </section>;
 }
 
-export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess; onSaved?: (() => void) | undefined }) {
-  const { status, access } = props;
-  const [saved, setSaved] = useState(status.configuration);
+export function RunEnvironmentSettings(props: { status: RunEnvironmentStatus; access: RunEnvironmentAccess; onSaved: (value: ProjectRunEnvironmentDto) => void; onChanged: () => Promise<void> }) {
+  const { status, access, onChanged } = props;
+  const { configuration, runtime, setUp } = status;
+  const { projectId, enabled: on } = configuration;
+  const { connected } = access;
+  const port = access.admin ? access.port : null;
+  const available = runtime.state === "available";
+  const running = setUpRuns(setUp);
+  // What is on is left alone until an admin asks for another setup.
+  const [anew, setAnew] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const wanted = port !== null && connected && available && !running && (!on || anew);
+  const { found, look } = useDetection(port, projectId, wanted, setUp?.finishedAtEpochMs);
+  // Without a proposal the form is all there is.
+  const byHand = wanted && found.kind === "ready" && !found.value?.proposal;
+  const offer = () => {
+    if (!port || !available || running) return null;
+    if (!wanted) return on ? <div className="access-actions"><button type="button" className="button" disabled={!connected} onClick={() => setAnew(true)}>Set it up again from the repository</button></div> : null;
+    if (found.kind === "loading") return <p className="quiet" aria-busy="true">Looking at what the repository needs…</p>;
+    if (found.kind === "failed") return <p className="access-error" role="alert">{found.message}</p>;
+    if (!found.value) return on ? <p className="quiet">This server is too old to set it up by itself.</p> : null;
+    const { proposal } = found.value;
+    return proposal ? <SetUpProposal
+      found={found.value} proposal={proposal} port={port} connected={connected} replaces={on || configuration.image !== ""} repeats={setUp !== undefined && setUp.state !== "succeeded"}
+      onStarted={async () => { await onChanged(); setAnew(false); }} onStale={look} onError={setError}
+    /> : <NothingToPropose found={found.value} />;
+  };
   return <>
-    <p className={status.runtime.state === "available" ? "field-hint" : "access-notice"} role="status">{runtimeSentence(status.runtime)}</p>
-    {access.admin && access.port
-      ? <RunEnvironmentForm saved={status.configuration} allowList={status.runtime.allowList} branches={status.cache?.branches ?? []} onSaved={(value) => { setSaved(value); props.onSaved?.(); }} port={access.port} connected={access.connected} />
-      : <RunEnvironmentFacts value={status.configuration} allowList={status.runtime.allowList} />}
-    {status.cache && saved.enabled && saved.warmUpCommands?.length
-      ? <RunCachePanel projectId={saved.projectId} cache={status.cache} port={access.port} admin={access.admin} connected={access.connected} /> : null}
+    {available ? null : <p className="access-notice" role="status">{runtimeSentence(runtime)}</p>}
+    {running ? <SetUpProgress setUp={setUp!} projectId={projectId} port={port} connected={connected} onChanged={onChanged} /> : <>
+      <p>{on ? "On." : "Off. Agents that answer a step only read and run no tests. Agents that write code wait."}</p>
+      {setUp ? <SetUpResult setUp={setUp} on={on} admin={access.admin} /> : null}
+    </>}
+    {offer()}
+    {error && !running ? <p className="access-error" role="alert">{error}</p> : null}
+    <details className="environment-details" open={byHand || undefined}>
+      <summary>{port ? "Change the details" : "Details"}</summary>
+      {available ? <p className="field-hint">{runtimeSentence(runtime)}</p> : null}
+      {port
+        ? <RunEnvironmentForm key={setUp?.finishedAtEpochMs} saved={configuration} allowList={runtime.allowList} branches={status.cache?.branches ?? []} onSaved={props.onSaved} port={port} connected={connected && !running} />
+        : <RunEnvironmentFacts value={configuration} allowList={runtime.allowList} />}
+      {status.cache && on && configuration.warmUpCommands?.length
+        ? <RunCachePanel key={`cache:${setUp?.finishedAtEpochMs}`} projectId={projectId} cache={status.cache} port={access.port} admin={access.admin} connected={connected && !running} /> : null}
+    </details>
   </>;
 }
 
@@ -173,7 +220,7 @@ function RunEnvironmentForm(props: { saved: ProjectRunEnvironmentDto; allowList:
     </label>
     <label htmlFor={`${id}-image`}>Container image</label>
     <input id={`${id}-image`} value={draft.image} maxLength={255} autoComplete="off" spellCheck={false} placeholder="node:22-bookworm" disabled={busy} aria-describedby={`${id}-image-hint`} onChange={(event) => edit({ image: event.target.value })} />
-    <p id={`${id}-image-hint`} className="field-hint">TermLoop never downloads it: pull it on the server first, and again to update it.</p>
+    <p id={`${id}-image-hint`} className="field-hint">Saving it here downloads nothing: pull it on the server first, and again to update it.</p>
     <NetworkChoice legend="Network" id={`${id}-network`} value={draft.network} hosts={draft.allowedHosts} allowList={props.allowList} disabled={busy} onChange={(network) => edit({ network })} onHosts={(allowedHosts) => edit({ allowedHosts })} />
     <div className="setup-selects team-selects">
       {number("memoryMb", "Memory (MB)")}
