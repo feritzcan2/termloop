@@ -96,6 +96,7 @@ impl CoreRuntime {
             "session.rename" => self.rename_session(params),
             "agent.statusList" => self.agent_status_list(),
             "agent.attentionAcknowledge" => self.acknowledge_agent_attention(params),
+            "agent.pendingWakesMute" => self.mute_agent_pending_wakes(params),
             "companion.transcriptList" => self.list_companion_transcript(params),
             "companion.transcriptClear" => self.clear_companion_transcript(params),
             "steward.configurationGet" => self.get_steward_configuration(params),

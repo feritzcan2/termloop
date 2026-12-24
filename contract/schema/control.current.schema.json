@@ -1073,6 +1073,14 @@
         "$ref": "#/$defs/agentAttentionAcknowledgeResult"
       }
     },
+    "agent.pendingWakesMute": {
+      "params": {
+        "$ref": "#/$defs/agentPendingWakesMuteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/agentPendingWakesMuteResult"
+      }
+    },
     "agent.observe": {
       "params": {
         "$ref": "#/$defs/agentObserveParams"
@@ -2524,6 +2532,7 @@
         "agent.profileList",
         "agent.statusList",
         "agent.attentionAcknowledge",
+        "agent.pendingWakesMute",
         "agent.observe",
         "steward.configurationGet",
         "steward.configurationSet",
@@ -9949,6 +9958,35 @@
       ],
       "properties": {
         "acknowledged": {
+          "type": "boolean"
+        }
+      }
+    },
+    "agentPendingWakesMuteParams": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentPendingWakesMuteParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sessionId"
+      ],
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "agentPendingWakesMuteResult": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentPendingWakesMuteResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "muted"
+      ],
+      "properties": {
+        "muted": {
           "type": "boolean"
         }
       }

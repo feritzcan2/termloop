@@ -5,6 +5,8 @@
 //! every client attached to this daemon stops presenting it as attention. A
 //! newer observation carries a different timestamp and therefore surfaces
 //! again on its own.
+//!
+//! Muting a resting Agent's "waiting" state is the same kind of fact.
 
 use serde_json::Value;
 
@@ -39,6 +41,26 @@ impl CoreRuntime {
                 .insert(session_id, observed_at_epoch_ms);
         }
         Ok(serde_json::json!({ "acknowledged": acknowledged }))
+    }
+
+    /// Hides what a resting Agent still waits on until its next turn ends. The
+    /// background work keeps running, and Core still counts it as pending.
+    pub(crate) fn mute_agent_pending_wakes(&mut self, params: Value) -> Result<Value, CoreError> {
+        let session_id = required_string(&params, "sessionId")?;
+        let sessions = self.store.sessions();
+        if !sessions.iter().any(|session| {
+            session.id == session_id && session.kind == termloop_domain::SessionKind::Agent
+        }) {
+            return Err(CoreError::NotFound);
+        }
+        self.muted_agent_pending_wakes
+            .retain(|candidate| sessions.iter().any(|session| session.id == *candidate));
+        let waiting = self
+            .agent_observations
+            .get(&session_id)
+            .is_some_and(|capability| !capability.pending_wakes.is_empty());
+        let muted = waiting && self.muted_agent_pending_wakes.insert(session_id);
+        Ok(serde_json::json!({ "muted": muted }))
     }
 
     pub(crate) fn agent_attention_acknowledged_at(&self, session_id: &str) -> Option<u64> {

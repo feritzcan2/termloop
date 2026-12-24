@@ -1838,6 +1838,13 @@ export function DesktopApp() {
   const closeSession = useCallback(async (sessionId: string) => {
     await dismissSession(sessionId);
   }, [dismissSession]);
+  /// The daemon publishes the changed status, so the row updates from the
+  /// projection like every other client's.
+  const muteWaiting = useCallback((sessionId: string) => {
+    sourceApiForSession(sessionId).agentPendingWakesMute(sessionId).catch((error: unknown) => {
+      projectionStore.setMessage(`Waiting state could not be hidden: ${controlErrorMessage(error)}`);
+    });
+  }, []);
   const renameSession = useMemo(() => createSessionRename({
     renameSession: (sessionId, name) => sourceApiForSession(sessionId).sessionRename(sessionId, name),
     upsertSession: (session) => projectionStore.upsertSession(session),
@@ -2767,6 +2774,7 @@ export function DesktopApp() {
       renameSession={renameSession}
       forkSession={forkSession}
       forkingSessionIds={forkingSessionIds}
+      muteWaiting={muteWaiting}
       repairProviderHistory={repairProviderHistory}
       requestAgentAskTo={requestAgentAskTo}
       requestAgentHandoverTo={requestAgentHandoverTo}

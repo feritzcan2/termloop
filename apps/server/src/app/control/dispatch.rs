@@ -809,20 +809,22 @@ fn scope_name(scope: Option<ClientScope>) -> &'static str {
     }
 }
 
-/// Runtime-only presentation acknowledgement. It never moves the durable
-/// revision, so publish the Agent status topic directly whenever the
-/// acknowledgement actually advanced; every attached client then re-reads the
-/// projection and stops presenting that observation as needing attention.
-async fn agent_attention_acknowledge(
+/// A runtime-only Agent presentation command: an attention acknowledgement or
+/// a pending-wake mute. It never moves the durable revision, so publish the
+/// Agent status topic directly whenever the result's `changed_key` says the
+/// projection changed; every attached client then re-reads it.
+async fn agent_presentation_command(
+    method: &str,
+    changed_key: &str,
     params: Value,
     state: &AppState,
 ) -> Result<Value, termloop_core::CoreError> {
     let (result, state_revision) = {
         let mut core = state.core.lock().await;
-        let result = core.handle("agent.attentionAcknowledge", params)?;
+        let result = core.handle(method, params)?;
         (result, core.state_revision())
     };
-    if result["acknowledged"] == true {
+    if result[changed_key] == true {
         queue_durable_commit_invalidation(state, CommitImpact::AgentStatus, state_revision).await;
     }
     Ok(result)
@@ -1872,8 +1874,11 @@ async fn dispatch_inner(
             "gitHost.projectRepository" => {
                 super::handlers::git_host_project_repository(request.params, state).await
             }
-            "agent.attentionAcknowledge" => {
-                agent_attention_acknowledge(request.params, state).await
+            method @ "agent.attentionAcknowledge" => {
+                agent_presentation_command(method, "acknowledged", request.params, state).await
+            }
+            method @ "agent.pendingWakesMute" => {
+                agent_presentation_command(method, "muted", request.params, state).await
             }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await

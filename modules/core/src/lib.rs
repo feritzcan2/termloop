@@ -213,6 +213,8 @@ pub struct CoreRuntime {
         HashMap<String, session_launch::ask_to::AskToGeneratedInputCompletion>,
     pub(crate) agent_conversation_activity: HashSet<String>,
     pub(crate) agent_attention_acknowledgements: HashMap<String, u64>,
+    /// Sessions whose current pending-wake snapshot the user hid.
+    pub(crate) muted_agent_pending_wakes: HashSet<String>,
     pub(crate) agent_runtime_signals: Option<Receiver<AgentRuntimeSignal>>,
     pub(crate) agent_runtime_sender: Sender<AgentRuntimeSignal>,
     pub(crate) generated_input_deliveries:
@@ -738,6 +740,7 @@ impl CoreRuntime {
             ask_to_delivery_completions: HashMap::new(),
             agent_conversation_activity: HashSet::new(),
             agent_attention_acknowledgements: HashMap::new(),
+            muted_agent_pending_wakes: HashSet::new(),
             agent_runtime_signals: Some(agent_runtime_signals),
             agent_runtime_sender,
             generated_input_deliveries:
@@ -932,13 +935,17 @@ impl CoreRuntime {
         // Only a turn boundary reports the pending-wake snapshot; every other
         // event keeps the last one, which the projection shows only at rest.
         let previous_pending_wakes = capability.pending_wakes.clone();
+        let mut pending_wakes_unmuted = false;
         if signal == termloop_agents::AgentSignal::SessionEnded {
             capability.pending_wakes = AgentPendingWakes::default();
         }
         if let Some(pending_wakes) = normalized.pending_wakes {
             capability.pending_wakes = pending_wakes;
+            // A mute covers only the snapshot the user saw.
+            pending_wakes_unmuted = self.muted_agent_pending_wakes.remove(session_id);
         }
-        let pending_wakes_changed = capability.pending_wakes != previous_pending_wakes;
+        let pending_wakes_changed =
+            pending_wakes_unmuted || capability.pending_wakes != previous_pending_wakes;
         let subagents_changed = if signal == termloop_agents::AgentSignal::SessionEnded {
             capability.subagents.clear()
         } else {
@@ -2540,7 +2547,9 @@ impl CoreRuntime {
                 // A resting turn that still waits on its own background work or
                 // scheduled wake is not finished; any other state already says
                 // what the Session is doing.
-                let pending_wakes = (live && state == AgentState::Idle)
+                let pending_wakes = (live
+                    && state == AgentState::Idle
+                    && !self.muted_agent_pending_wakes.contains(&session.id))
                     .then(|| self.agent_observations.get(&session.id))
                     .flatten()
                     .map(|capability| &capability.pending_wakes)
@@ -3615,7 +3624,29 @@ mod tests {
         ));
         assert!(runtime.agent_status_list().unwrap()[0]["pendingWakes"].is_null());
 
-        observe(&mut runtime, "Stop", Some(waiting), 6);
+        // Muting hides the snapshot without touching the work behind it, and
+        // lasts until the next turn ends still waiting on something.
+        let mute = |runtime: &mut CoreRuntime| {
+            runtime
+                .handle(
+                    "agent.pendingWakesMute",
+                    serde_json::json!({ "sessionId": "claude-live" }),
+                )
+                .unwrap()["muted"]
+                .clone()
+        };
+        assert_eq!(mute(&mut runtime), false);
+        observe(&mut runtime, "Stop", Some(waiting.clone()), 6);
+        assert_eq!(mute(&mut runtime), true);
+        assert_eq!(mute(&mut runtime), false);
+        assert!(runtime.agent_status_list().unwrap()[0]["pendingWakes"].is_null());
+        let session = runtime.store.sessions()[0].clone();
+        assert!(runtime.agent_session_may_still_act(&session));
+        assert!(observe(&mut runtime, "Stop", Some(waiting), 6));
+        assert_eq!(
+            runtime.agent_status_list().unwrap()[0]["pendingWakes"]["backgroundTasks"],
+            2
+        );
         observe(&mut runtime, "SessionEnd", None, 7);
         observe(&mut runtime, "SessionStart", None, 8);
         assert!(runtime.agent_status_list().unwrap()[0]["pendingWakes"].is_null());

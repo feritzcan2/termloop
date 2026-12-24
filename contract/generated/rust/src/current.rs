@@ -251,7 +251,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:5b7639781c2379f5a4711f74f4e1e6a798ff016e49d6486f322eb05327d28ea3";
+    "sha256:c80ed750fece52e722932d2d4723e38ea77df780fa97502b6416b0ae21479a30";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -382,6 +382,7 @@ pub const METHODS: &[&str] = &[
     "agent.profileList",
     "agent.statusList",
     "agent.attentionAcknowledge",
+    "agent.pendingWakesMute",
     "agent.observe",
     "steward.configurationGet",
     "steward.configurationSet",
@@ -4440,6 +4441,19 @@ pub struct AgentAttentionAcknowledgeParams {
 #[serde(deny_unknown_fields)]
 pub struct AgentAttentionAcknowledgeResult {
     pub acknowledged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPendingWakesMuteParams {
+    #[serde(rename = "sessionId")]
+    pub session_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPendingWakesMuteResult {
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -10968,6 +10982,7 @@ fn validate_method(value: &Value) -> bool {
             "agent.profileList",
             "agent.statusList",
             "agent.attentionAcknowledge",
+            "agent.pendingWakesMute",
             "agent.observe",
             "steward.configurationGet",
             "steward.configurationSet",
@@ -20784,6 +20799,42 @@ fn validate_agent_attention_acknowledge_result(value: &Value) -> bool {
             && object
                 .keys()
                 .all(|key| ["acknowledged"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_pending_wakes_mute_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("sessionId")
+            .is_some_and(|field| field.as_str().is_some_and(|text| text.chars().count() >= 1))
+            && object
+                .keys()
+                .all(|key| ["sessionId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_pending_wakes_mute_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("muted").is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| ["muted"].contains(&key.as_str()))
     })
 }
 
@@ -37036,6 +37087,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<AgentAttentionAcknowledgeParams>(params.clone()).is_ok()
                 && validate_agent_attention_acknowledge_params(params)
         }
+        "agent.pendingWakesMute" => {
+            serde_json::from_value::<AgentPendingWakesMuteParams>(params.clone()).is_ok()
+                && validate_agent_pending_wakes_mute_params(params)
+        }
         "agent.observe" => {
             serde_json::from_value::<AgentObserveParams>(params.clone()).is_ok()
                 && validate_agent_observe_params(params)
@@ -37988,6 +38043,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "agent.attentionAcknowledge" => {
             serde_json::from_value::<AgentAttentionAcknowledgeResult>(result.clone()).is_ok()
                 && validate_agent_attention_acknowledge_result(result)
+        }
+        "agent.pendingWakesMute" => {
+            serde_json::from_value::<AgentPendingWakesMuteResult>(result.clone()).is_ok()
+                && validate_agent_pending_wakes_mute_result(result)
         }
         "agent.observe" => {
             serde_json::from_value::<AgentObserveResult>(result.clone()).is_ok()
