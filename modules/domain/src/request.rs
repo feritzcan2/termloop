@@ -163,9 +163,13 @@ impl RequestMessage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RequestDefinitionState {
+    /// What is wanted, as far as anyone knows. It can be approved only while
+    /// its request waits for that: not during a turn that may replace it, nor
+    /// after one that failed.
     Open,
     Approved,
-    /// The conversation went on after it. It can never be approved.
+    /// A change was asked for, or the agent asked again or sent another one.
+    /// It can never be approved.
     Replaced,
 }
 
@@ -501,15 +505,15 @@ impl RequestRecord {
     }
 
     /// Takes a person's message. The agent answers it next, together with
-    /// whatever else came in; an open definition no longer stands. The caller
-    /// has checked that the request is not closed and has room.
+    /// whatever else came in, and its answer decides whether an open
+    /// definition still stands. The caller has checked that the request is
+    /// not closed and has room.
     pub fn hear(&mut self, message: RequestMessage, turn_id: String) {
         let now = message.sent_at_epoch_ms;
         if let Some(key) = &message.message_key {
             self.newest_message_key.clone_from(key);
         }
         self.messages.push(message);
-        self.replace_definition();
         self.ask(turn_id, now);
     }
 
@@ -530,7 +534,7 @@ impl RequestRecord {
 
     /// Its approval would name something nobody stands behind any more, so
     /// one the thread has not seen yet is not shown there at all.
-    fn replace_definition(&mut self) {
+    pub fn replace_definition(&mut self) {
         let Some(definition) = self
             .definition
             .as_mut()
@@ -562,12 +566,36 @@ impl RequestRecord {
             .filter(|message| message.is_from_a_person())
     }
 
-    /// Ends the turn with the agent's answer. Messages it was not given
-    /// start the next turn at once, and a definition made without them does
-    /// not stand.
+    /// The definition nobody replaced or decided on yet.
+    pub fn open_definition(&self) -> Option<&RequestDefinition> {
+        self.definition
+            .as_ref()
+            .filter(|definition| definition.state == RequestDefinitionState::Open)
+    }
+
+    /// Whether a message of the agent left the definition before it as it is,
+    /// so that people can approve that one now.
+    pub fn leaves_definition_standing(&self, message: &RequestMessage) -> bool {
+        let position =
+            |wanted: &dyn Fn(&RequestMessage) -> bool| self.messages.iter().position(wanted);
+        self.state == RequestState::WaitingForApproval
+            && !message.is_from_a_person()
+            && message.definition_id.is_none()
+            && self.open_definition().is_some_and(|definition| {
+                position(&|known| known.definition_id.as_ref() == Some(&definition.id))
+                    < position(&|known| known.id == message.id)
+            })
+    }
+
+    /// Ends the turn with the agent's answer. One that asks nothing leaves an
+    /// open definition standing; a question or another definition replaces
+    /// it. Messages the agent was not given start the next turn at once.
     pub fn take_answer(&mut self, answer: RequestAnswer, post_id: String, turn_id: String) {
         let now = answer.message.sent_at_epoch_ms;
         let message_id = answer.message.id.clone();
+        if answer.definition.is_some() || !answer.message.questions.is_empty() {
+            self.replace_definition();
+        }
         self.messages.push(answer.message);
         self.answered = answer.given;
         self.conversation = answer.conversation;
@@ -581,13 +609,16 @@ impl RequestRecord {
                 RequestPostKind::Definition { message_id }
             }
             None => {
-                self.state = RequestState::WaitingForPerson;
+                self.state = if self.open_definition().is_some() {
+                    RequestState::WaitingForApproval
+                } else {
+                    RequestState::WaitingForPerson
+                };
                 RequestPostKind::Reply { message_id }
             }
         };
         self.post(post_id, kind);
         if self.unanswered().next().is_some() {
-            self.replace_definition();
             self.ask(turn_id, now);
         }
     }
@@ -696,8 +727,15 @@ impl RequestRecord {
                 .definition
                 .as_ref()
                 .is_none_or(RequestDefinition::is_valid)
-            && (definition == Some(Definition::Open))
-                == (self.state == RequestState::WaitingForApproval)
+            && match self.state {
+                RequestState::WaitingForApproval => definition == Some(Definition::Open),
+                RequestState::WaitingForPerson
+                | RequestState::Approved
+                | RequestState::Cancelled => definition != Some(Definition::Open),
+                RequestState::WaitingForAgent | RequestState::Working | RequestState::Failed => {
+                    true
+                }
+            }
             && (definition == Some(Definition::Approved)) == (self.state == RequestState::Approved)
             && self.turn.is_some() == self.state.is_the_agents()
             && self.turn.as_ref().is_none_or(|turn| {

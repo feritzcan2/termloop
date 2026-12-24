@@ -122,6 +122,13 @@ impl Chat {
         self.view(id)["state"].clone()
     }
 
+    fn definition_id(&self, id: &str) -> String {
+        self.view(id)["definition"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
     fn record(&self, id: &str) -> &RequestRecord {
         self.run.runtime.store.request(id).unwrap()
     }
@@ -573,8 +580,152 @@ fn a_restart_lets_an_unfinished_turn_wait_and_keeps_its_conversation() {
     assert_eq!(chat.deliver_all().len(), 1);
 }
 
+/// A request whose definition the thread was shown. Returns both ids.
+fn defined(chat: &mut Chat) -> (String, String) {
+    let id = chat.open("t1", "Export payments");
+    let turn = chat.start();
+    chat.define(&turn);
+    chat.leave(&turn, 0);
+    assert_eq!(chat.deliver_all().len(), 1);
+    let shown = chat.definition_id(&id);
+    (id, shown)
+}
+
 #[test]
-fn what_is_said_during_a_turn_replaces_its_definition_and_is_answered_next() {
+fn thanks_for_a_definition_leaves_it_standing_and_the_thread_is_told() {
+    let mut chat = Chat::new();
+    let (id, shown) = defined(&mut chat);
+    chat.say("t1", "Thanks, looks good!");
+    // Until the agent answered, nobody approves.
+    let approve = |chat: &mut Chat| chat.decide(&id, &shown, RequestDecision::Approve);
+    assert_eq!(
+        approve(&mut chat),
+        RequestChange::Refused(RequestRefusal::Busy)
+    );
+    let turn = chat.start();
+    assert_eq!(
+        approve(&mut chat),
+        RequestChange::Refused(RequestRefusal::Busy)
+    );
+    assert_eq!(chat.view(&id)["definition"]["state"], "open");
+    assert!(prompt(&turn).contains("{\"openDefinition\":true}"));
+
+    let text = "Glad to hear it. Please press Approve.";
+    chat.answer(&turn, "request_reply", json!({ "text": text }));
+    assert_eq!(chat.state(&id), "waitingForApproval");
+    assert_eq!(chat.definition_id(&id), shown);
+    assert!(matches!(
+        &chat.deliver_all()[..],
+        [RequestPostContent::Reply { definition_stands: true, text: told, .. }] if told == text
+    ));
+    assert_eq!(approve(&mut chat), RequestChange::Made);
+    assert_eq!(chat.state(&id), "approved");
+}
+
+#[test]
+fn a_question_or_another_definition_replaces_the_one_before() {
+    for asks in [true, false] {
+        let mut chat = Chat::new();
+        let (id, shown) = defined(&mut chat);
+        chat.say("t1", "Only card payments");
+        let turn = chat.start();
+        if asks {
+            chat.reply(&turn);
+            assert_eq!(chat.state(&id), "waitingForPerson");
+            assert_eq!(chat.view(&id)["definition"]["state"], "replaced");
+        } else {
+            chat.define(&turn);
+            assert_eq!(chat.state(&id), "waitingForApproval");
+            assert_ne!(chat.definition_id(&id), shown);
+        }
+        assert!(!matches!(
+            &chat.deliver_all()[..],
+            [RequestPostContent::Reply {
+                definition_stands: true,
+                ..
+            }]
+        ));
+        assert_eq!(
+            chat.decide(&id, &shown, RequestDecision::Approve),
+            RequestChange::Refused(RequestRefusal::DefinitionReplaced)
+        );
+    }
+}
+
+#[test]
+fn a_failed_or_restarted_turn_neither_loses_nor_approves_the_definition() {
+    let mut chat = Chat::new();
+    let (id, shown) = defined(&mut chat);
+    chat.say("t1", "Thanks!");
+    let turn = chat.start();
+    chat.restart();
+    assert_eq!(chat.state(&id), "waitingForAgent");
+    assert_eq!(chat.definition_id(&id), shown);
+    assert_eq!(
+        chat.decide(&id, &shown, RequestDecision::Approve),
+        RequestChange::Refused(RequestRefusal::Busy)
+    );
+    drop(turn);
+
+    let mut chat = Chat::new();
+    let (id, shown) = defined(&mut chat);
+    chat.say("t1", "Thanks!");
+    // The continued agent and the one that starts over both end silently.
+    for _ in 0..2 {
+        let turn = chat.start();
+        chat.leave(&turn, 1);
+    }
+    let view = chat.view(&id);
+    assert_eq!(view["state"], "failed");
+    assert_eq!(view["definition"]["state"], "open");
+    let change = RequestDecision::Change {
+        text: "Smaller".into(),
+    };
+    for decision in [RequestDecision::Approve, change] {
+        assert_eq!(
+            chat.decide(&id, &shown, decision),
+            RequestChange::Refused(RequestRefusal::NotOpen)
+        );
+    }
+    chat.change("request.retry", &id);
+    let turn = chat.start();
+    chat.answer(&turn, "request_reply", json!({ "text": "It stands." }));
+    assert_eq!(
+        chat.decide(&id, &shown, RequestDecision::Approve),
+        RequestChange::Made
+    );
+}
+
+#[test]
+fn asking_for_a_change_replaces_the_definition_at_once_even_during_a_turn() {
+    let mut chat = Chat::new();
+    let (id, shown) = defined(&mut chat);
+    chat.say("t1", "Thanks!");
+    let turn = chat.start();
+    let change = RequestDecision::Change {
+        text: "As a spreadsheet".into(),
+    };
+    assert_eq!(chat.decide(&id, &shown, change), RequestChange::Made);
+    assert_eq!(chat.view(&id)["definition"]["state"], "replaced");
+    // The agent did not know yet and cannot bring it back.
+    chat.answer(&turn, "request_reply", json!({ "text": "It stands." }));
+    assert_eq!(chat.state(&id), "waitingForAgent");
+    assert_eq!(chat.view(&id)["definition"]["state"], "replaced");
+    assert!(chat.deliver_all().iter().all(|post| matches!(
+        post,
+        RequestPostContent::Reply {
+            definition_stands: false,
+            ..
+        }
+    )));
+    chat.leave(&turn, 0);
+    let next = chat.start();
+    assert!(prompt(&next).contains("As a spreadsheet"));
+    assert!(prompt(&next).contains("{\"openDefinition\":false}"));
+}
+
+#[test]
+fn what_is_said_during_a_turn_is_answered_next_before_its_definition_can_be_approved() {
     let mut chat = Chat::new();
     let id = chat.open("t1", "Export payments");
     let turn = chat.start();
@@ -582,15 +733,17 @@ fn what_is_said_during_a_turn_replaces_its_definition_and_is_answered_next() {
     chat.say("t1", "And refunds");
     assert_eq!(chat.state(&id), "working");
     chat.define(&turn);
-    let view = chat.view(&id);
-    assert_eq!(view["state"], "waitingForAgent");
-    assert_eq!(view["definition"]["state"], "replaced");
-    let definition_id = view["definition"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(chat.state(&id), "waitingForAgent");
+    let made = chat.definition_id(&id);
     assert_eq!(
-        chat.decide(&id, &definition_id, RequestDecision::Approve),
-        RequestChange::Refused(RequestRefusal::DefinitionReplaced)
+        chat.decide(&id, &made, RequestDecision::Approve),
+        RequestChange::Refused(RequestRefusal::Busy)
     );
-    assert!(chat.deliver_all().is_empty());
+    // The thread sees it, as the next answer may only say that it stands.
+    assert!(matches!(
+        &chat.deliver_all()[..],
+        [RequestPostContent::Definition { .. }]
+    ));
     chat.leave(&turn, 0);
     let next = chat.start();
     assert!(prompt(&next).contains("Only of this year") && prompt(&next).contains("And refunds"));
@@ -608,10 +761,7 @@ fn only_the_definition_that_was_shown_can_be_approved_or_changed() {
     chat.define(&turn);
     chat.leave(&turn, 0);
     chat.deliver_all();
-    let shown = chat.view(&id)["definition"]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let shown = chat.definition_id(&id);
     assert_eq!(
         chat.decide(&id, "another", RequestDecision::Approve),
         RequestChange::Refused(RequestRefusal::DefinitionReplaced)
@@ -642,10 +792,6 @@ fn only_the_definition_that_was_shown_can_be_approved_or_changed() {
         chat.decide(&id, &shown, RequestDecision::Approve),
         RequestChange::Refused(RequestRefusal::DefinitionReplaced)
     );
-    // A message instead of an approval replaces it as well.
-    chat.leave(&turn, 0);
-    chat.say("t1", "One more thing");
-    assert_eq!(chat.view(&id)["definition"]["state"], "replaced");
 }
 
 #[test]

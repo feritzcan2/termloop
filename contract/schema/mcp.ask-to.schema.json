@@ -764,7 +764,7 @@
       }
     },
     "request_reply": {
-      "description": "Answer the people in the thread once, with up to three questions while something that changes the result is unclear. It is posted in their chat. refused means the answer breaks a rule named in reason; correct it and call again while correctionsLeft allows. After delivered, stop.",
+      "description": "Answer the people in the thread once, with up to three questions while something that changes the result is unclear. It is posted in their chat. Without questions, a definition that is still open stands and can be approved again; a question replaces it. refused means the answer breaks a rule named in reason; correct it and call again while correctionsLeft allows. After delivered, stop.",
       "role": "productOwner",
       "params": {
         "$ref": "#/$defs/requestReplyParams"

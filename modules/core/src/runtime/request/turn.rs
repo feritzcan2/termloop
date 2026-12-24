@@ -388,6 +388,7 @@ impl CoreRuntime {
                     newest_of: checkout.newest_of,
                     previous_commit: continued.and_then(|known| known.commit.clone()),
                 },
+                definition_stands: request.open_definition().is_some(),
                 messages,
             },
             continues: continued.map(|known| known.reference.clone()),

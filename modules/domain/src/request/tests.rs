@@ -99,7 +99,7 @@ fn a_request_goes_from_an_idea_over_questions_to_an_approved_definition() {
 }
 
 #[test]
-fn what_came_in_during_a_turn_starts_the_next_and_replaces_its_definition() {
+fn what_came_in_during_a_turn_starts_the_next_which_decides_on_its_definition() {
     let mut request = request();
     request.state = RequestState::Working;
     request.hear(said("2", "Only card payments", 15), "ignored".into());
@@ -111,7 +111,7 @@ fn what_came_in_during_a_turn_starts_the_next_and_replaces_its_definition() {
     assert_eq!(request.turn.as_ref().unwrap().id, "turn-2");
     assert_eq!(
         request.definition.as_ref().unwrap().state,
-        RequestDefinitionState::Replaced
+        RequestDefinitionState::Open
     );
     // The agent's own answer is no message to it.
     assert_eq!(
@@ -121,9 +121,32 @@ fn what_came_in_during_a_turn_starts_the_next_and_replaces_its_definition() {
             .collect::<Vec<_>>(),
         ["message-2"]
     );
-    // Nobody is asked to approve what cannot be approved.
-    assert!(request.posts.is_empty());
+    assert!(request.is_valid());
+
+    // Replaced before the thread saw it, it is not shown there any more.
+    let mut asks = answer("a2", 3, false);
+    asks.message.questions = vec!["Which cards?".into()];
+    request.take_answer(asks, "post-2".into(), "unused".into());
+    assert_eq!(request.state, RequestState::WaitingForPerson);
+    assert!(request.open_definition().is_none());
+    assert_eq!(request.posts.len(), 1);
+    assert_eq!(request.posts[0].id, "post-2");
     assert_eq!(request.messages[2].delivery, None);
+    assert!(request.is_valid());
+}
+
+#[test]
+fn an_answer_without_questions_leaves_the_open_definition_standing() {
+    let mut request = request();
+    request.take_answer(answer("a1", 1, true), "post-1".into(), "unused".into());
+    request.hear(said("2", "Thanks!", 30), "turn-2".into());
+    assert_eq!(request.state, RequestState::WaitingForAgent);
+    assert!(request.open_definition().is_some() && request.is_valid());
+    request.take_answer(answer("a2", 3, false), "post-2".into(), "unused".into());
+    assert_eq!(request.state, RequestState::WaitingForApproval);
+    assert_eq!(request.open_definition().unwrap().id, "definition-a1");
+    assert!(request.leaves_definition_standing(&request.messages[3]));
+    assert!(!request.leaves_definition_standing(&request.messages[1]));
     assert!(request.is_valid());
 }
 

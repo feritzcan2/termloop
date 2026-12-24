@@ -284,8 +284,16 @@ impl CoreRuntime {
         if definition.id != definition_id || definition.state == RequestDefinitionState::Replaced {
             return refused(RequestRefusal::DefinitionReplaced);
         }
-        if request.state != RequestState::WaitingForApproval {
-            return refused(RequestRefusal::NotOpen);
+        // Asking for a change only adds to what a running turn is answered
+        // with next, so it is never too early.
+        match request.state {
+            RequestState::WaitingForApproval => {}
+            RequestState::WaitingForAgent | RequestState::Working => {
+                if decision == RequestDecision::Approve {
+                    return refused(RequestRefusal::Busy);
+                }
+            }
+            _ => return refused(RequestRefusal::NotOpen),
         }
         let by = named(by);
         match decision {
@@ -307,6 +315,7 @@ impl CoreRuntime {
                 let is_new_to_the_thread = by.kind == RequestPersonKind::Admin;
                 let message = message_of(by, text, now);
                 let message_id = message.id.clone();
+                request.replace_definition();
                 request.hear(message, termloop_platform::generate_opaque_id());
                 if is_new_to_the_thread {
                     request.post(

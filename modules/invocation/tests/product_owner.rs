@@ -23,6 +23,7 @@ fn context(messages: Vec<ProductOwnerMessage>) -> ProductOwnerContext {
             newest_of: Some("main".into()),
             previous_commit: Some("b".repeat(40)),
         },
+        definition_stands: false,
         messages,
     }
 }
@@ -146,6 +147,11 @@ fn a_continued_agent_is_told_only_what_is_new() {
     assert!(told.contains("Only card payments"));
     assert!(told.contains("\"changed\":true"));
     assert!(!told.contains("Ask little."));
+    assert!(told.contains("{\"openDefinition\":false}"));
+    context.definition_stands = true;
+    let told = prompt(&context);
+    assert!(told.contains("{\"openDefinition\":true}"));
+    assert!(told.contains("Only the Approve button"));
     context.checkout.previous_commit = context.checkout.commit.clone();
     assert!(prompt(&context).contains("\"changed\":false"));
     context.checkout.previous_commit = None;

@@ -67,6 +67,8 @@ pub struct ProductOwnerContext {
     pub agent_name: String,
     pub agent_instructions: String,
     pub checkout: ProductOwnerCheckout,
+    /// It sent a definition that nobody replaced or decided on yet.
+    pub definition_stands: bool,
     /// The whole thread, or only what is new to a continued agent.
     pub messages: Vec<ProductOwnerMessage>,
 }
@@ -88,10 +90,15 @@ pub fn product_owner_headless(
     let continues = continues(&conversation);
     let messages = thread_lines(&context.messages)?;
     let checkout = checkout_line(&context.checkout, continues)?;
+    let definition = serde_json::json!({ "openDefinition": context.definition_stands }).to_string();
     let (template, bindings) = if continues {
         (
             &PRODUCT_OWNER_FOLLOW_UP_TEMPLATE,
-            vec![("checkout", checkout), ("messages", messages)],
+            vec![
+                ("checkout", checkout),
+                ("definition", definition),
+                ("messages", messages),
+            ],
         )
     } else {
         let name = context.agent_name.trim();
@@ -109,6 +116,7 @@ pub fn product_owner_headless(
                 ("agent_name", name.to_owned()),
                 ("checkout", checkout),
                 ("agent_instructions", instructions.to_owned()),
+                ("definition", definition),
                 ("messages", messages),
             ],
         )

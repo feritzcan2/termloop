@@ -29,6 +29,9 @@ pub enum RequestPostContent {
         text: String,
         questions: Vec<String>,
         started_over: bool,
+        /// The definition the thread has already can be approved again: to be
+        /// said with the reply, without a second copy of it.
+        definition_stands: bool,
     },
     Definition {
         definition: RequestDefinition,
@@ -144,6 +147,7 @@ fn content(request: &RequestRecord, kind: &RequestPostKind) -> Option<RequestPos
                 text: message.text.clone(),
                 questions: message.questions.clone(),
                 started_over: message.started_over,
+                definition_stands: request.leaves_definition_standing(message),
             }
         }
         RequestPostKind::Definition { .. } => RequestPostContent::Definition {

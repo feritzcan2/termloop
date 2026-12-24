@@ -4273,7 +4273,7 @@
     "requestRefusal": {
       "x-codegen": true,
       "x-codegen-name": "RequestRefusal",
-      "description": "notOpen: it is not in a state that allows this. definitionReplaced: a newer definition, or the conversation, took the place of the one named. busy: its agent is at work, the Project has as many open requests as it may, or the thread is full. agentUnavailable: the Product Owner cannot run on this server.",
+      "description": "notOpen: it is not in a state that allows this. definitionReplaced: a newer definition, or the conversation, took the place of the one named. busy: its agent is at work and may replace the definition, the Project has as many open requests as it may, or the thread is full. agentUnavailable: the Product Owner cannot run on this server.",
       "type": "string",
       "enum": ["notOpen", "definitionReplaced", "busy", "agentUnavailable"]
     },
@@ -4292,7 +4292,7 @@
     "requestState": {
       "x-codegen": true,
       "x-codegen-name": "RequestState",
-      "description": "waitingForAgent: the agent answers next. working: it is at it. waitingForPerson: it asked or answered. waitingForApproval: the definition is open. approved and cancelled are final. failed: the agent did not answer; a new message or request.retry tries again.",
+      "description": "waitingForAgent: the agent answers next. working: it is at it. waitingForPerson: it asked or answered. waitingForApproval: the open definition can be approved. approved and cancelled are final. failed: the agent did not answer; a new message or request.retry tries again.",
       "type": "string",
       "enum": ["waitingForAgent", "working", "waitingForPerson", "waitingForApproval", "approved", "cancelled", "failed"]
     },
@@ -4435,7 +4435,7 @@
     "requestDefinitionState": {
       "x-codegen": true,
       "x-codegen-name": "RequestDefinitionState",
-      "description": "replaced: the conversation went on after it; it can never be approved.",
+      "description": "open: it can be approved only while the request is waitingForApproval, not during a turn or after one that failed. replaced: a change was asked for, or the agent asked again or sent another one; it can never be approved.",
       "type": "string",
       "enum": ["open", "approved", "replaced"]
     },
