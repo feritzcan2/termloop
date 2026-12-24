@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:b6bcd9171c4dd037a1157dadab6554f1a2f5992484d69dccb713c18fb29edbd4";
+    "sha256:412ba7286d32512203f428eb678ccfcea7824c5be9ae79e81da7d8043af384e2";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -502,6 +502,18 @@ pub const METHODS: &[&str] = &[
     "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",
+    "request.list",
+    "request.get",
+    "request.decide",
+    "request.cancel",
+    "request.retry",
+    "slack.status",
+    "slack.connect",
+    "slack.disconnect",
+    "slack.channels",
+    "slack.people",
+    "slack.linkPut",
+    "slack.linkRemove",
     "agentWork.start",
     "agentWork.list",
     "agentWork.cancel",
@@ -583,6 +595,9 @@ pub const READ_ONLY_METHODS: &[&str] = &[
     "agentRun.get",
     "playbookJob.list",
     "workflowAssistant.get",
+    "request.list",
+    "request.get",
+    "slack.status",
     "githubApp.status",
 ];
 pub const COMPANION_METHODS: &[&str] = &[
@@ -2503,6 +2518,398 @@ pub struct DeveloperListResult {
     #[serde(rename = "onlyEnabled")]
     pub only_enabled: bool,
     pub developers: Vec<DeveloperDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestState {
+    #[serde(rename = "waitingForAgent")]
+    WaitingForAgent,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "waitingForPerson")]
+    WaitingForPerson,
+    #[serde(rename = "waitingForApproval")]
+    WaitingForApproval,
+    #[serde(rename = "approved")]
+    Approved,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestFailure {
+    #[serde(rename = "agentUnavailable")]
+    AgentUnavailable,
+    #[serde(rename = "agentCouldNotStart")]
+    AgentCouldNotStart,
+    #[serde(rename = "signInMissing")]
+    SignInMissing,
+    #[serde(rename = "agentStopped")]
+    AgentStopped,
+    #[serde(rename = "noAnswer")]
+    NoAnswer,
+    #[serde(rename = "timedOut")]
+    TimedOut,
+    #[serde(rename = "serverRestarted")]
+    ServerRestarted,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestRefusal {
+    #[serde(rename = "notOpen")]
+    NotOpen,
+    #[serde(rename = "definitionReplaced")]
+    DefinitionReplaced,
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "agentUnavailable")]
+    AgentUnavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestDecision {
+    #[serde(rename = "approve")]
+    Approve,
+    #[serde(rename = "change")]
+    Change,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestPersonKind {
+    #[serde(rename = "slack")]
+    Slack,
+    #[serde(rename = "admin")]
+    Admin,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestSourceKind {
+    #[serde(rename = "slack")]
+    Slack,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestDefinitionState {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "approved")]
+    Approved,
+    #[serde(rename = "replaced")]
+    Replaced,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RequestMessageDelivery {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "delivered")]
+    Delivered,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestPersonDto {
+    pub kind: RequestPersonKind,
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestSourceDto {
+    pub kind: RequestSourceKind,
+    #[serde(rename = "channelName")]
+    pub channel_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permalink: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestSummaryDto {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub title: String,
+    pub state: RequestState,
+    #[serde(rename = "requestedBy")]
+    pub requested_by: RequestPersonDto,
+    #[serde(rename = "teamAgentId")]
+    pub team_agent_id: String,
+    #[serde(rename = "teamAgentName")]
+    pub team_agent_name: String,
+    #[serde(rename = "createdAtEpochMs")]
+    pub created_at_epoch_ms: u64,
+    #[serde(rename = "updatedAtEpochMs")]
+    pub updated_at_epoch_ms: u64,
+    pub source: RequestSourceDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum RequestMessageAuthor {
+    #[serde(rename = "person")]
+    Person { person: RequestPersonDto },
+    #[serde(rename = "agent")]
+    Agent { name: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestMessageDto {
+    pub id: String,
+    pub author: RequestMessageAuthor,
+    pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub questions: Option<Vec<String>>,
+    #[serde(rename = "definitionId", skip_serializing_if = "Option::is_none")]
+    pub definition_id: Option<String>,
+    #[serde(rename = "sentAtEpochMs")]
+    pub sent_at_epoch_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<RequestMessageDelivery>,
+    #[serde(rename = "startedOver", skip_serializing_if = "Option::is_none")]
+    pub started_over: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDefinitionDto {
+    pub id: String,
+    pub title: String,
+    pub goal: String,
+    #[serde(rename = "acceptanceCriteria")]
+    pub acceptance_criteria: Vec<String>,
+    #[serde(rename = "outOfScope")]
+    pub out_of_scope: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    pub state: RequestDefinitionState,
+    #[serde(rename = "decidedBy", skip_serializing_if = "Option::is_none")]
+    pub decided_by: Option<RequestPersonDto>,
+    #[serde(rename = "decidedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub decided_at_epoch_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDto {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub title: String,
+    pub state: RequestState,
+    #[serde(rename = "requestedBy")]
+    pub requested_by: RequestPersonDto,
+    #[serde(rename = "teamAgentId")]
+    pub team_agent_id: String,
+    #[serde(rename = "teamAgentName")]
+    pub team_agent_name: String,
+    #[serde(rename = "createdAtEpochMs")]
+    pub created_at_epoch_ms: u64,
+    #[serde(rename = "updatedAtEpochMs")]
+    pub updated_at_epoch_ms: u64,
+    pub source: RequestSourceDto,
+    pub messages: Vec<RequestMessageDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub definition: Option<RequestDefinitionDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<RequestFailure>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestListParams {
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestListResult {
+    pub requests: Vec<RequestSummaryDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestGetParams {
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestGetResult {
+    pub request: RequestDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestDecideParams {
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    #[serde(rename = "definitionId")]
+    pub definition_id: String,
+    pub decision: RequestDecision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestActionResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<RequestDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<RequestRefusal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SlackConnectionState {
+    #[serde(rename = "notConnected")]
+    NotConnected,
+    #[serde(rename = "connecting")]
+    Connecting,
+    #[serde(rename = "connected")]
+    Connected,
+    #[serde(rename = "disconnected")]
+    Disconnected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SlackConnectionReason {
+    #[serde(rename = "tokenRejected")]
+    TokenRejected,
+    #[serde(rename = "scopeMissing")]
+    ScopeMissing,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "storedUnreadable")]
+    StoredUnreadable,
+    #[serde(rename = "rateLimited")]
+    RateLimited,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPersonDto {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkDto {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+    #[serde(rename = "channelName")]
+    pub channel_name: String,
+    #[serde(rename = "isPrivate")]
+    pub is_private: bool,
+    pub approvers: Vec<SlackPersonDto>,
+    #[serde(rename = "botInChannel")]
+    pub bot_in_channel: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackStatusDto {
+    pub state: SlackConnectionState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<SlackConnectionReason>,
+    #[serde(rename = "missingScopes", skip_serializing_if = "Option::is_none")]
+    pub missing_scopes: Option<Vec<String>>,
+    #[serde(rename = "workspaceName", skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(rename = "botName", skip_serializing_if = "Option::is_none")]
+    pub bot_name: Option<String>,
+    #[serde(rename = "connectedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub connected_at_epoch_ms: Option<u64>,
+    #[serde(rename = "createAppUrl")]
+    pub create_app_url: String,
+    pub links: Vec<SlackLinkDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChangeResult {
+    pub status: SlackStatusDto,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackConnectParams {
+    #[serde(rename = "botToken")]
+    pub bot_token: String,
+    #[serde(rename = "appToken")]
+    pub app_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelsParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelDto {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "isPrivate")]
+    pub is_private: bool,
+    #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackChannelsResult {
+    pub channels: Vec<SlackChannelDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPeopleParams {
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackPeopleResult {
+    pub people: Vec<SlackPersonDto>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkPutParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
+    #[serde(rename = "approverIds")]
+    pub approver_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SlackLinkRemoveParams {
+    #[serde(rename = "channelId")]
+    pub channel_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -13389,6 +13796,18 @@ pub type TeamAgentListParams = EmptyParams;
 pub type TeamAgentCreateResult = TeamAgentSaveResult;
 pub type TeamAgentUpdateResult = TeamAgentSaveResult;
 pub type DeveloperSetEnabledResult = DeveloperListResult;
+pub type RequestDecideResult = RequestActionResult;
+pub type RequestCancelParams = RequestGetParams;
+pub type RequestCancelResult = RequestActionResult;
+pub type RequestRetryParams = RequestGetParams;
+pub type RequestRetryResult = RequestActionResult;
+pub type SlackStatusParams = EmptyParams;
+pub type SlackStatusResult = SlackStatusDto;
+pub type SlackConnectResult = SlackChangeResult;
+pub type SlackDisconnectParams = EmptyParams;
+pub type SlackDisconnectResult = SlackChangeResult;
+pub type SlackLinkPutResult = SlackChangeResult;
+pub type SlackLinkRemoveResult = SlackChangeResult;
 pub type WorkflowAssistantGetParams = WorkflowAssistantParams;
 pub type WorkflowAssistantSendResult = WorkflowAssistantResult;
 pub type WorkflowAssistantFindChangePathParams = WorkflowAssistantParams;
@@ -14240,6 +14659,18 @@ fn validate_method(value: &Value) -> bool {
             "playbook.actionRunAgain",
             "developer.list",
             "developer.setEnabled",
+            "request.list",
+            "request.get",
+            "request.decide",
+            "request.cancel",
+            "request.retry",
+            "slack.status",
+            "slack.connect",
+            "slack.disconnect",
+            "slack.channels",
+            "slack.people",
+            "slack.linkPut",
+            "slack.linkRemove",
             "agentWork.start",
             "agentWork.list",
             "agentWork.cancel",
@@ -18419,6 +18850,1085 @@ fn validate_developer_list_result(value: &Value) -> bool {
             && object
                 .keys()
                 .all(|key| ["projectId", "onlyEnabled", "developers"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "waitingForAgent",
+            "working",
+            "waitingForPerson",
+            "waitingForApproval",
+            "approved",
+            "cancelled",
+            "failed",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_failure(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "agentUnavailable",
+            "agentCouldNotStart",
+            "signInMissing",
+            "agentStopped",
+            "noAnswer",
+            "timedOut",
+            "serverRestarted",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_refusal(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        ["notOpen", "definitionReplaced", "busy", "agentUnavailable"].contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_decision(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["approve", "change"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_person_kind(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["slack", "admin"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_source_kind(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| ["slack"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_definition_state(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["open", "approved", "replaced"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_message_delivery(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| ["waiting", "delivered", "failed"].contains(&text))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_person_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_request_person_kind(field))
+            && object.get("id").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+            })
+            && object.get("name").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "id", "name"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_source_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| validate_request_source_kind(field))
+            && object.get("channelName").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("permalink").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 2048)
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "channelName", "permalink"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_summary_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("title").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 512)
+        }) && object
+            .get("state")
+            .is_some_and(|field| validate_request_state(field))
+            && object
+                .get("requestedBy")
+                .is_some_and(|field| validate_request_person_dto(field))
+            && object.get("teamAgentId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("teamAgentName").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("createdAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("updatedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("source")
+                .is_some_and(|field| validate_request_source_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "projectId",
+                    "title",
+                    "state",
+                    "requestedBy",
+                    "teamAgentId",
+                    "teamAgentName",
+                    "createdAtEpochMs",
+                    "updatedAtEpochMs",
+                    "source",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_message_author(value: &Value) -> bool {
+    (value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| field == &serde_json::json!("person"))
+            && object
+                .get("person")
+                .is_some_and(|field| validate_request_person_dto(field))
+            && object
+                .keys()
+                .all(|key| ["kind", "person"].contains(&key.as_str()))
+    }) || value.as_object().is_some_and(|object| {
+        object
+            .get("kind")
+            .is_some_and(|field| field == &serde_json::json!("agent"))
+            && object.get("name").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .keys()
+                .all(|key| ["kind", "name"].contains(&key.as_str()))
+    }))
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_message_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("author")
+            .is_some_and(|field| validate_request_message_author(field))
+            && object.get("text").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 8192)
+            })
+            && object.get("questions").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 3
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 2048
+                            })
+                        })
+                })
+            })
+            && object.get("definitionId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("sentAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("delivery")
+                .is_none_or(|field| validate_request_message_delivery(field))
+            && object
+                .get("startedOver")
+                .is_none_or(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "author",
+                    "text",
+                    "questions",
+                    "definitionId",
+                    "sentAtEpochMs",
+                    "delivery",
+                    "startedOver",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_definition_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("title").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 512)
+        }) && object.get("goal").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 8192)
+        }) && object.get("acceptanceCriteria").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() >= 1
+                    && items.len() <= 12
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 2048
+                        })
+                    })
+            })
+        }) && object.get("outOfScope").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 12
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 2048
+                        })
+                    })
+            })
+        }) && object.get("notes").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 8192)
+        }) && object
+            .get("state")
+            .is_some_and(|field| validate_request_definition_state(field))
+            && object
+                .get("decidedBy")
+                .is_none_or(|field| validate_request_person_dto(field))
+            && object.get("decidedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "title",
+                    "goal",
+                    "acceptanceCriteria",
+                    "outOfScope",
+                    "notes",
+                    "state",
+                    "decidedBy",
+                    "decidedAtEpochMs",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("title").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 512)
+        }) && object
+            .get("state")
+            .is_some_and(|field| validate_request_state(field))
+            && object
+                .get("requestedBy")
+                .is_some_and(|field| validate_request_person_dto(field))
+            && object.get("teamAgentId").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("teamAgentName").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("createdAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("updatedAtEpochMs").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object
+                .get("source")
+                .is_some_and(|field| validate_request_source_dto(field))
+            && object.get("messages").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 500
+                        && items.iter().all(|item| validate_request_message_dto(item))
+                })
+            })
+            && object
+                .get("definition")
+                .is_none_or(|field| validate_request_definition_dto(field))
+            && object
+                .get("failure")
+                .is_none_or(|field| validate_request_failure(field))
+            && object.get("detail").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 2048)
+            })
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "projectId",
+                    "title",
+                    "state",
+                    "requestedBy",
+                    "teamAgentId",
+                    "teamAgentName",
+                    "createdAtEpochMs",
+                    "updatedAtEpochMs",
+                    "source",
+                    "messages",
+                    "definition",
+                    "failure",
+                    "detail",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_list_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("limit").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                    && (number.as_u64().is_some_and(|number| number <= 200_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["projectId", "limit"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_list_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("requests").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 200 && items.iter().all(|item| validate_request_summary_dto(item))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["requests"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_get_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("requestId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["requestId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_get_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("request")
+            .is_some_and(|field| validate_request_dto(field))
+            && object.keys().all(|key| ["request"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_decide_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("requestId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("definitionId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("decision")
+            .is_some_and(|field| validate_request_decision(field))
+            && object.get("text").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+            })
+            && object.keys().all(|key| {
+                ["requestId", "definitionId", "decision", "text"].contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_request_action_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("request")
+            .is_none_or(|field| validate_request_dto(field))
+            && object
+                .get("refusal")
+                .is_none_or(|field| validate_request_refusal(field))
+            && object
+                .keys()
+                .all(|key| ["request", "refusal"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_connection_state(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        ["notConnected", "connecting", "connected", "disconnected"].contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_connection_reason(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        [
+            "tokenRejected",
+            "scopeMissing",
+            "unreachable",
+            "storedUnreadable",
+            "rateLimited",
+        ]
+        .contains(&text)
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_person_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .keys()
+            .all(|key| ["id", "name"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("channelName").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("isPrivate")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("approvers").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20 && items.iter().all(|item| validate_slack_person_dto(item))
+                })
+            })
+            && object
+                .get("botInChannel")
+                .is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "projectId",
+                    "channelId",
+                    "channelName",
+                    "isPrivate",
+                    "approvers",
+                    "botInChannel",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_status_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("state")
+            .is_some_and(|field| validate_slack_connection_state(field))
+            && object
+                .get("reason")
+                .is_none_or(|field| validate_slack_connection_reason(field))
+            && object.get("missingScopes").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 50
+                        && items.iter().all(|item| {
+                            item.as_str().is_some_and(|text| {
+                                text.chars().count() >= 1 && text.chars().count() <= 128
+                            })
+                        })
+                })
+            })
+            && object.get("workspaceName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("botName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("connectedAtEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
+            })
+            && object.get("createAppUrl").is_some_and(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 16384)
+            })
+            && object.get("links").is_some_and(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 500 && items.iter().all(|item| validate_slack_link_dto(item))
+                })
+            })
+            && object.keys().all(|key| {
+                [
+                    "state",
+                    "reason",
+                    "missingScopes",
+                    "workspaceName",
+                    "botName",
+                    "connectedAtEpochMs",
+                    "createAppUrl",
+                    "links",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_change_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .get("status")
+            .is_some_and(|field| validate_slack_status_dto(field))
+            && object.keys().all(|key| ["status"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_connect_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("botToken").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object.get("appToken").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object
+            .keys()
+            .all(|key| ["botToken", "appToken"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channels_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("query").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.keys().all(|key| ["query"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channel_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object
+            .get("isPrivate")
+            .is_some_and(|field| field.is_boolean())
+            && object.get("projectId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .keys()
+                .all(|key| ["id", "name", "isPrivate", "projectId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_channels_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channels").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 200 && items.iter().all(|item| validate_slack_channel_dto(item))
+            })
+        }) && object
+            .get("truncated")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["channels", "truncated"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_people_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object
+            .keys()
+            .all(|key| ["channelId"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_people_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("people").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 1000 && items.iter().all(|item| validate_slack_person_dto(item))
+            })
+        }) && object
+            .get("truncated")
+            .is_some_and(|field| field.is_boolean())
+            && object
+                .keys()
+                .all(|key| ["people", "truncated"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_put_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object.get("approverIds").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 20
+                    && json_array_unique(items)
+                    && items.iter().all(|item| {
+                        item.as_str().is_some_and(|text| {
+                            text.chars().count() >= 1 && text.chars().count() <= 64
+                        })
+                    })
+            })
+        }) && object
+            .keys()
+            .all(|key| ["projectId", "channelId", "approverIds"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_slack_link_remove_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("channelId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+        }) && object
+            .keys()
+            .all(|key| ["channelId"].contains(&key.as_str()))
     })
 }
 
@@ -49001,6 +50511,54 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<DeveloperSetEnabledParams>(params.clone()).is_ok()
                 && validate_developer_set_enabled_params(params)
         }
+        "request.list" => {
+            serde_json::from_value::<RequestListParams>(params.clone()).is_ok()
+                && validate_request_list_params(params)
+        }
+        "request.get" => {
+            serde_json::from_value::<RequestGetParams>(params.clone()).is_ok()
+                && validate_request_get_params(params)
+        }
+        "request.decide" => {
+            serde_json::from_value::<RequestDecideParams>(params.clone()).is_ok()
+                && validate_request_decide_params(params)
+        }
+        "request.cancel" => {
+            serde_json::from_value::<RequestCancelParams>(params.clone()).is_ok()
+                && validate_request_get_params(params)
+        }
+        "request.retry" => {
+            serde_json::from_value::<RequestRetryParams>(params.clone()).is_ok()
+                && validate_request_get_params(params)
+        }
+        "slack.status" => {
+            serde_json::from_value::<SlackStatusParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "slack.connect" => {
+            serde_json::from_value::<SlackConnectParams>(params.clone()).is_ok()
+                && validate_slack_connect_params(params)
+        }
+        "slack.disconnect" => {
+            serde_json::from_value::<SlackDisconnectParams>(params.clone()).is_ok()
+                && validate_empty_params(params)
+        }
+        "slack.channels" => {
+            serde_json::from_value::<SlackChannelsParams>(params.clone()).is_ok()
+                && validate_slack_channels_params(params)
+        }
+        "slack.people" => {
+            serde_json::from_value::<SlackPeopleParams>(params.clone()).is_ok()
+                && validate_slack_people_params(params)
+        }
+        "slack.linkPut" => {
+            serde_json::from_value::<SlackLinkPutParams>(params.clone()).is_ok()
+                && validate_slack_link_put_params(params)
+        }
+        "slack.linkRemove" => {
+            serde_json::from_value::<SlackLinkRemoveParams>(params.clone()).is_ok()
+                && validate_slack_link_remove_params(params)
+        }
         "agentWork.start" => {
             serde_json::from_value::<AgentWorkStartParams>(params.clone()).is_ok()
                 && validate_agent_work_start_params(params)
@@ -50138,6 +51696,54 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "developer.setEnabled" => {
             serde_json::from_value::<DeveloperSetEnabledResult>(result.clone()).is_ok()
                 && validate_developer_list_result(result)
+        }
+        "request.list" => {
+            serde_json::from_value::<RequestListResult>(result.clone()).is_ok()
+                && validate_request_list_result(result)
+        }
+        "request.get" => {
+            serde_json::from_value::<RequestGetResult>(result.clone()).is_ok()
+                && validate_request_get_result(result)
+        }
+        "request.decide" => {
+            serde_json::from_value::<RequestDecideResult>(result.clone()).is_ok()
+                && validate_request_action_result(result)
+        }
+        "request.cancel" => {
+            serde_json::from_value::<RequestCancelResult>(result.clone()).is_ok()
+                && validate_request_action_result(result)
+        }
+        "request.retry" => {
+            serde_json::from_value::<RequestRetryResult>(result.clone()).is_ok()
+                && validate_request_action_result(result)
+        }
+        "slack.status" => {
+            serde_json::from_value::<SlackStatusResult>(result.clone()).is_ok()
+                && validate_slack_status_dto(result)
+        }
+        "slack.connect" => {
+            serde_json::from_value::<SlackConnectResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.disconnect" => {
+            serde_json::from_value::<SlackDisconnectResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.channels" => {
+            serde_json::from_value::<SlackChannelsResult>(result.clone()).is_ok()
+                && validate_slack_channels_result(result)
+        }
+        "slack.people" => {
+            serde_json::from_value::<SlackPeopleResult>(result.clone()).is_ok()
+                && validate_slack_people_result(result)
+        }
+        "slack.linkPut" => {
+            serde_json::from_value::<SlackLinkPutResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
+        }
+        "slack.linkRemove" => {
+            serde_json::from_value::<SlackLinkRemoveResult>(result.clone()).is_ok()
+                && validate_slack_change_result(result)
         }
         "agentWork.start" => {
             serde_json::from_value::<AgentWorkStartResult>(result.clone()).is_ok()

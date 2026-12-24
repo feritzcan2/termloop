@@ -42,6 +42,9 @@
       "agentRun.get",
       "playbookJob.list",
       "workflowAssistant.get",
+      "request.list",
+      "request.get",
+      "slack.status",
       "githubApp.status"
     ],
     "control.hook": [
@@ -1796,6 +1799,54 @@
       "params": { "$ref": "#/$defs/developerSetEnabledParams" },
       "result": { "$ref": "#/$defs/developerListResult" }
     },
+    "request.list": {
+      "params": { "$ref": "#/$defs/requestListParams" },
+      "result": { "$ref": "#/$defs/requestListResult" }
+    },
+    "request.get": {
+      "params": { "$ref": "#/$defs/requestGetParams" },
+      "result": { "$ref": "#/$defs/requestGetResult" }
+    },
+    "request.decide": {
+      "params": { "$ref": "#/$defs/requestDecideParams" },
+      "result": { "$ref": "#/$defs/requestActionResult" }
+    },
+    "request.cancel": {
+      "params": { "$ref": "#/$defs/requestGetParams" },
+      "result": { "$ref": "#/$defs/requestActionResult" }
+    },
+    "request.retry": {
+      "params": { "$ref": "#/$defs/requestGetParams" },
+      "result": { "$ref": "#/$defs/requestActionResult" }
+    },
+    "slack.status": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/slackStatusDto" }
+    },
+    "slack.connect": {
+      "params": { "$ref": "#/$defs/slackConnectParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.disconnect": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.channels": {
+      "params": { "$ref": "#/$defs/slackChannelsParams" },
+      "result": { "$ref": "#/$defs/slackChannelsResult" }
+    },
+    "slack.people": {
+      "params": { "$ref": "#/$defs/slackPeopleParams" },
+      "result": { "$ref": "#/$defs/slackPeopleResult" }
+    },
+    "slack.linkPut": {
+      "params": { "$ref": "#/$defs/slackLinkPutParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
+    "slack.linkRemove": {
+      "params": { "$ref": "#/$defs/slackLinkRemoveParams" },
+      "result": { "$ref": "#/$defs/slackChangeResult" }
+    },
     "agentWork.start": {
       "params": { "$ref": "#/$defs/agentWorkStartParams" },
       "result": { "$ref": "#/$defs/agentWorkStartResult" }
@@ -2887,6 +2938,18 @@
         "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
+        "request.list",
+        "request.get",
+        "request.decide",
+        "request.cancel",
+        "request.retry",
+        "slack.status",
+        "slack.connect",
+        "slack.disconnect",
+        "slack.channels",
+        "slack.people",
+        "slack.linkPut",
+        "slack.linkRemove",
         "agentWork.start",
         "agentWork.list",
         "agentWork.cancel",
@@ -4773,6 +4836,914 @@
         "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "onlyEnabled": { "description": "Whether the Project works only on changes of the developers that are on.", "type": "boolean" },
         "developers": { "description": "Those on first, then by latest pull request.", "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/developerDto" } }
+      }
+    },
+    "requestState": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestState",
+      "type": "string",
+      "enum": [
+        "waitingForAgent",
+        "working",
+        "waitingForPerson",
+        "waitingForApproval",
+        "approved",
+        "cancelled",
+        "failed"
+      ]
+    },
+    "requestFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFailure",
+      "type": "string",
+      "enum": [
+        "agentUnavailable",
+        "agentCouldNotStart",
+        "signInMissing",
+        "agentStopped",
+        "noAnswer",
+        "timedOut",
+        "serverRestarted"
+      ]
+    },
+    "requestRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestRefusal",
+      "type": "string",
+      "enum": [
+        "notOpen",
+        "definitionReplaced",
+        "busy",
+        "agentUnavailable"
+      ]
+    },
+    "requestDecision": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDecision",
+      "type": "string",
+      "enum": [
+        "approve",
+        "change"
+      ]
+    },
+    "requestPersonKind": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestPersonKind",
+      "type": "string",
+      "enum": [
+        "slack",
+        "admin"
+      ]
+    },
+    "requestSourceKind": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSourceKind",
+      "type": "string",
+      "enum": [
+        "slack"
+      ]
+    },
+    "requestDefinitionState": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDefinitionState",
+      "type": "string",
+      "enum": [
+        "open",
+        "approved",
+        "replaced"
+      ]
+    },
+    "requestMessageDelivery": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestMessageDelivery",
+      "type": "string",
+      "enum": [
+        "waiting",
+        "delivered",
+        "failed"
+      ]
+    },
+    "requestPersonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestPersonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/requestPersonKind"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        }
+      }
+    },
+    "requestSourceDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSourceDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "channelName"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/requestSourceKind"
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "permalink": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "requestSummaryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestSummaryDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "title",
+        "state",
+        "requestedBy",
+        "teamAgentId",
+        "teamAgentName",
+        "createdAtEpochMs",
+        "updatedAtEpochMs",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Untrusted display text."
+        },
+        "state": {
+          "$ref": "#/$defs/requestState"
+        },
+        "requestedBy": {
+          "$ref": "#/$defs/requestPersonDto"
+        },
+        "teamAgentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "teamAgentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "createdAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "updatedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "source": {
+          "$ref": "#/$defs/requestSourceDto"
+        }
+      }
+    },
+    "requestMessageAuthor": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestMessageAuthor",
+      "x-codegen-tagged-union": "kind",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "person"
+          ],
+          "properties": {
+            "kind": {
+              "const": "person"
+            },
+            "person": {
+              "$ref": "#/$defs/requestPersonDto"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "agent"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        }
+      ]
+    },
+    "requestMessageDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestMessageDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "author",
+        "text",
+        "sentAtEpochMs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "author": {
+          "$ref": "#/$defs/requestMessageAuthor"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "Untrusted display text."
+        },
+        "questions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "definitionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sentAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "delivery": {
+          "$ref": "#/$defs/requestMessageDelivery"
+        },
+        "startedOver": {
+          "description": "The earlier agent conversation could not be continued; a new one read the thread.",
+          "type": "boolean"
+        }
+      }
+    },
+    "requestDefinitionDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDefinitionDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "goal",
+        "acceptanceCriteria",
+        "outOfScope",
+        "state"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "acceptanceCriteria": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "outOfScope": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "state": {
+          "$ref": "#/$defs/requestDefinitionState"
+        },
+        "decidedBy": {
+          "$ref": "#/$defs/requestPersonDto"
+        },
+        "decidedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "requestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "title",
+        "state",
+        "requestedBy",
+        "teamAgentId",
+        "teamAgentName",
+        "createdAtEpochMs",
+        "updatedAtEpochMs",
+        "source",
+        "messages"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Untrusted display text."
+        },
+        "state": {
+          "$ref": "#/$defs/requestState"
+        },
+        "requestedBy": {
+          "$ref": "#/$defs/requestPersonDto"
+        },
+        "teamAgentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "teamAgentName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "createdAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "updatedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "source": {
+          "$ref": "#/$defs/requestSourceDto"
+        },
+        "messages": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/requestMessageDto"
+          }
+        },
+        "definition": {
+          "$ref": "#/$defs/requestDefinitionDto"
+        },
+        "failure": {
+          "$ref": "#/$defs/requestFailure"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "requestListParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestListParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "Omitted means 50."
+        }
+      }
+    },
+    "requestListResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestListResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requests"
+      ],
+      "properties": {
+        "requests": {
+          "type": "array",
+          "description": "Newest activity first.",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/requestSummaryDto"
+          }
+        }
+      }
+    },
+    "requestGetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestGetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestId"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "requestGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestGetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/requestDto"
+        }
+      }
+    },
+    "requestDecideParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestDecideParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requestId",
+        "definitionId",
+        "decision"
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "definitionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The definition the person saw."
+        },
+        "decision": {
+          "$ref": "#/$defs/requestDecision"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "description": "Required for change."
+        }
+      }
+    },
+    "requestActionResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestActionResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/requestDto"
+        },
+        "refusal": {
+          "$ref": "#/$defs/requestRefusal"
+        }
+      }
+    },
+    "slackConnectionState": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackConnectionState",
+      "type": "string",
+      "enum": [
+        "notConnected",
+        "connecting",
+        "connected",
+        "disconnected"
+      ]
+    },
+    "slackConnectionReason": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackConnectionReason",
+      "type": "string",
+      "enum": [
+        "tokenRejected",
+        "scopeMissing",
+        "unreachable",
+        "storedUnreadable",
+        "rateLimited"
+      ]
+    },
+    "slackPersonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPersonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        }
+      }
+    },
+    "slackLinkDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "channelId",
+        "channelName",
+        "isPrivate",
+        "approvers",
+        "botInChannel"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "channelName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "approvers": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/slackPersonDto"
+          }
+        },
+        "botInChannel": {
+          "type": "boolean"
+        }
+      }
+    },
+    "slackStatusDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackStatusDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "createAppUrl",
+        "links"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/slackConnectionState"
+        },
+        "reason": {
+          "$ref": "#/$defs/slackConnectionReason"
+        },
+        "missingScopes": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "workspaceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "botName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "connectedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "createAppUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        },
+        "links": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/slackLinkDto"
+          }
+        }
+      }
+    },
+    "slackChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChangeResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/slackStatusDto"
+        }
+      }
+    },
+    "slackConnectParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackConnectParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "botToken",
+        "appToken"
+      ],
+      "properties": {
+        "botToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "appToken": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      }
+    },
+    "slackChannelsParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelsParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      }
+    },
+    "slackChannelDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "isPrivate"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Untrusted display text."
+        },
+        "isPrivate": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "The Project it is linked to."
+        }
+      }
+    },
+    "slackChannelsResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackChannelsResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channels",
+        "truncated"
+      ],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "description": "Only channels the bot was invited to.",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/slackChannelDto"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "slackPeopleParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPeopleParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId"
+      ],
+      "properties": {
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "slackPeopleResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackPeopleResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "people",
+        "truncated"
+      ],
+      "properties": {
+        "people": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/slackPersonDto"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      }
+    },
+    "slackLinkPutParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkPutParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "channelId",
+        "approverIds"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "approverIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 20,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    "slackLinkRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SlackLinkRemoveParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channelId"
+      ],
+      "properties": {
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
       }
     },
     "agentWorkListParams": {
