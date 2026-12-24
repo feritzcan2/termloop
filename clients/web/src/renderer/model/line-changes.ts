@@ -85,7 +85,7 @@ export function lineCounts(all: readonly ChangeView[]): LineCounts {
 }
 
 /** `ask`: a person has to do something. `run`: it runs now. */
-export type AnswerPart = Readonly<{ text: string; tone?: "no" | "ask" | "run" }>;
+export type AnswerPart = Readonly<{ text: string; tone?: "yes" | "no" | "ask" | "run" }>;
 
 /** What a card says below its question; nothing where nobody got yet. */
 export type CardAnswer = Readonly<{ parts: readonly AnswerPart[]; reason: string; /** The way behind it was taken. */ yes: boolean; /** Its way for a no was taken. */ no: boolean }>;
@@ -98,7 +98,7 @@ export type CountedPart = Readonly<{ key: Counted; count: number; word: string; 
 /** The numbers of a step, those that are over first. */
 export function countedParts(counts: StepCounts = NONE): readonly CountedPart[] {
   const words: readonly (readonly [Counted, string, AnswerPart["tone"]?])[] = [
-    ["passed", "passed"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "waiting"], ["merged", "merged anyway"],
+    ["passed", "passed", "yes"], ["no", "no", "no"], ["needs", counts.needs === 1 ? "needs you" : "need you", "ask"], ["unchecked", "couldn't check", "ask"], ["fixing", "being fixed", "run"], ["checking", "checking", "run"], ["waiting", "waiting"], ["merged", "merged anyway"],
   ];
   return words.flatMap(([key, word, tone]) => counts[key] ? [{ key, count: counts[key], word, ...tone ? { tone } : {} }] : []);
 }

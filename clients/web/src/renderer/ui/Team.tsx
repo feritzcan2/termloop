@@ -8,7 +8,7 @@ import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TeamRuntimes } from "../state/team.js";
 import { routeHref, type TeamRoute } from "../state/route.js";
 import { accountDisplay } from "./AccountPanel.js";
-import { Face } from "./FlowMark.js";
+import { Face, ProgramMark } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
 import type { RunsAccess } from "./Runs.js";
@@ -69,7 +69,7 @@ function AgentsView(props: { agents: readonly TeamAgentDto[]; askHref: string | 
           <p className="agent-row-name"><a className="stretched" href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a></p>
           <p className="row-fact" title={cleanLine(agent.description, 240)}>{cleanLine(agent.description, 240)}</p>
           <p className="row-fact" title={attached}>{attached}</p>
-          <p className="row-fact">{engineLabel(agent)}</p>
+          <p className="row-fact"><ProgramMark provider={agent.provider} />{engineLabel(agent)}</p>
           <p className={`agent-permission${agent.permission === "write" ? " writes" : ""}`}>{permissionLabel(agent.permission)}</p>
         </div></li>;
       })}

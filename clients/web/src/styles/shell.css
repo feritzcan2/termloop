@@ -17,6 +17,7 @@
 .nav-item:hover { background: var(--surface-hover); color: var(--foreground); text-decoration: none; }
 .side-nav .nav-item:hover { background: var(--surface-selected); }
 .side-nav .nav-item[aria-current] { background: var(--menu-selected); border-color: var(--border-strong); color: var(--foreground); font-weight: var(--weight-medium); }
+.side-nav .nav-item[aria-current] > svg { color: var(--focus); }
 .nav-item[aria-current] .nav-count { color: var(--muted-foreground); }
 .nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-lg); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -36,6 +37,7 @@
   flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
   background: var(--menu-selected); color: var(--foreground); font-size: var(--text-caption); font-weight: var(--weight-strong);
 }
+.project-mark[class*="face-"] { border: 0; color: #fff; }
 .project-mark svg { width: 1rem; height: 1rem; }
 .switch-none { padding-left: 1.1429rem; color: var(--faint-foreground); }
 .switch-menu {

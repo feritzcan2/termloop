@@ -8,7 +8,7 @@ import { actionKey, actionPart, changeAnswer, countedParts, lineNote, type Answe
 import type { CardView, ExitWords, LineRow } from "../model/line-view.js";
 import { lineRequest } from "../model/workflow-lines.js";
 import { routeHref } from "../state/route.js";
-import { Face, Mark } from "./FlowMark.js";
+import { Face, Mark, ProgramMark } from "./FlowMark.js";
 import { MarkWord } from "./FlowParts.js";
 import { Glyph, StatusIcon, type StatusTone } from "./icons.js";
 
@@ -66,7 +66,7 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
   const walked = (index: number) => started && state?.state !== "notFollowed" && (!change || index === 0 || answerOf(cards[index - 1]!.step.id)!.yes);
   const begun = event?.actions.filter((action) => action.answer === "yes") ?? [];
   const releases = change || line.branch === null ? [] : props.flow?.releases.get(line.branch) ?? [];
-  return <section className={`line${started ? "" : " off"}`} aria-labelledby={id}>
+  return <section className={`line ${line.start === null ? "opens" : "merges"}${started ? "" : " off"}`} aria-labelledby={id}>
     <div className="line-event">
       <h3 id={id}><Glyph name={line.start === null ? "pullRequest" : "branch"} /><button
         type="button" data-step={line.start ?? undefined} aria-controls={props.panelId} aria-describedby={`${id}-said`}
@@ -149,10 +149,10 @@ function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all ch
   const parts = countedParts(counts);
   const busy = answer ? [] : props.flow?.at.get(step.id)?.filter((value) => value.tone === "busy") ?? [];
   const told = answer ? answer.parts.length > 0 : parts.length > 0;
-  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : ""}`} aria-labelledby={`${id}-title`}>
+  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : busy.length ? " live" : ""}`} aria-labelledby={`${id}-title`}>
     {mark ? <MarkWord mark={mark} /> : null}
     <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${told ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
-    <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span></p>
+    <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
     {parts.length ? <div className="line-answer" id={`${id}-answer`}>
       <ul className="line-counts">{parts.map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul>
@@ -194,7 +194,7 @@ function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "ex
       <Arrow down word={exit.answer} on={taken(exit.answer)} />
       <article className="line-card line-act">
         <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(step.id)}>{exit.fixer!.job}</button></h4>
-        <p className="line-who"><Face kind="named" name={exit.fixer!.name} /><span>{exit.fixer!.name}</span></p>
+        <p className="line-who"><Face kind="named" name={exit.fixer!.name} /><span>{exit.fixer!.name}</span><ProgramMark provider={exit.fixer!.provider} /></p>
         <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
       </article>
     </Fragment>)}
@@ -239,7 +239,7 @@ function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction }
   return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
     {action.mark ? <MarkWord mark={action.mark} /> : null}
     <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(stepId)}>{action.title}</button></h4>
-    <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span></p>
+    <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span><ProgramMark provider={action.provider} /></p>
     {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}<Part part={part} /></Fragment>)}</p> : null}
   </article>;
 }

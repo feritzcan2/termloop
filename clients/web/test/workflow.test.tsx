@@ -110,9 +110,9 @@ describe("the lines", () => {
   it("tells who answers a step in words, and names a tool only where it sets the step apart", async () => {
     await show();
     expect(cards().map((card) => said(card.querySelector(".line-who")))).toEqual(["PR Reviewer", "Read by TermLoop", "Environment Verifier, uses Logs", "Approval: release captain"]);
-    // A face for who answers; which program that is, the Agents page says.
+    // A face for who answers, and the program a Team agent runs on.
     expect(cards().map((card) => card.querySelector(".line-who .face")!.getAttribute("data-initials"))).toEqual(["PR", null, "EV", null]);
-    expect(host.querySelector(".lines .flow-mark")).toBeNull();
+    expect(cards().map((card) => card.querySelector(".program-mark")?.getAttribute("title") ?? null)).toEqual(["Runs on Claude", null, "Runs on Claude", null]);
     expect(host.textContent).not.toContain("Code and CI");
   });
 

@@ -13,6 +13,8 @@ export type SideAction = Readonly<{
   title: string;
   /** The agent that does it; empty for what TermLoop does itself. */
   who: string;
+  /** The program a Team agent runs on. */
+  provider: string | undefined;
   /** What comes of it, and whether the change waits for that. */
   effect: string;
   tools: readonly FlowTool[];
@@ -37,7 +39,7 @@ function plain(action: PlaybookStepActionDto): Told {
 
 export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => ({
-    effect: "", tools: [], who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
+    effect: "", tools: [], who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
   });
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [

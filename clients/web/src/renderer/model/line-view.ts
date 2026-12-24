@@ -12,7 +12,7 @@ import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
 /** Where an answer leads. `to` is the step it names, so it can be pointed at;
     `fixer` tries first, and the rest is what follows when that fails. */
-export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; fixer: Readonly<{ name: string; job: string }> | null; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
+export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; fixer: Readonly<{ name: string; job: string; provider: string | undefined }> | null; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
 
 type Asked = Readonly<{
   step: PlaybookMilestoneDto;
@@ -25,7 +25,7 @@ type Asked = Readonly<{
   goesOn: boolean;
 }>;
 
-export type CardView = Asked & Readonly<{ title: string; who: string; /** Who that is: a Team agent by name, any agent, a person, or TermLoop itself. */ face: "named" | "agent" | "person" | "termloop"; tools: readonly FlowTool[] }>;
+export type CardView = Asked & Readonly<{ title: string; who: string; /** Who that is: a Team agent by name, any agent, a person, or TermLoop itself. */ face: "named" | "agent" | "person" | "termloop"; /** The program a Team agent runs on. */ provider: string | undefined; tools: readonly FlowTool[] }>;
 
 export type LineRow = Readonly<{
   line: WorkflowLine;
@@ -77,6 +77,7 @@ export function lineRows({ playbook, proposed, agents, path, environment }: Line
       ...asked(step), title: stepName(step),
       who: own ? "Read by TermLoop" : step.gate === "human" ? `Approval: ${cleanLine(step.approver, 80) || "a person"}` : agentWho,
       face: own ? "termloop" : step.gate === "human" ? "person" : step.teamAgentId ? "named" : "agent",
+      provider: own ? undefined : agent?.provider,
       tools: own ? [] : foldedTools(answeringTools(agent, environment)),
     };
   };
@@ -102,7 +103,7 @@ function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: 
   if (laterBranch(step, path) !== null) return [said(target.kind === "stay" ? "if it differs from the first pull request, waits for you" : "if it differs from the first pull request,", target.kind === "step" ? named(steps, target) : null)];
   const merge = awaitedBranch(step) !== null;
   const name = fixerOf(step, agents);
-  const fixer = name === null ? null : { name, job: cleanLine(step.fixerJob?.name, 80) || "Fix it" };
+  const fixer = name === null ? null : { name, job: cleanLine(step.fixerJob?.name, 80) || "Fix it", provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider };
   const fixed = (text: string, to: ExitWords["to"] = null): ExitWords => ({ ...said(text, to), fixer });
   switch (target.kind) {
     // Asking again later is no way of its own; the details tell when.

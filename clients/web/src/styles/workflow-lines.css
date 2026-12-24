@@ -2,7 +2,7 @@
    One row for each: what starts it on the left, then its steps, each with
    the arrow that leads to it. The columns are the same in every row. Only a
    step has a border. */
-.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; }
+.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; background: var(--flow-ground); }
 .lines-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2857rem .8571rem; padding: .8571rem var(--page-gutter); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .lines-head h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); }
 .lines-head h3 a { color: var(--foreground); }
@@ -16,7 +16,9 @@
 .line-event { min-width: 0; padding-top: .7143rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .line-event h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); line-height: 1.4286rem; }
 .line-event h3 { display: flex; gap: .5rem; }
-.line-event h3 > svg { flex: none; margin-top: .2143rem; color: var(--muted-foreground); }
+.line-event h3 > svg { flex: none; width: 1.1429rem; height: 1.1429rem; margin-top: .1429rem; color: var(--pull-merged); }
+.line.opens h3 > svg { color: var(--pull-open); }
+.line.off h3 > svg { color: var(--muted-foreground); }
 .line :is(h3, h4, .line-exit, .line-empty) button { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; overflow-wrap: anywhere; }
 .line-event h3 button:is(:hover, [aria-pressed="true"]) { text-decoration: underline; text-underline-offset: .2143rem; }
 .line.off h3 button { color: var(--muted-foreground); font-weight: var(--weight-medium); }
@@ -31,9 +33,9 @@
 .line-arrow.gap::before { border-top-style: dotted; }
 .line-arrow.gap::after { display: none; }
 
-.line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--flow-card); box-shadow: var(--card-shadow); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; transition: border-color .12s, box-shadow .12s; }
 .line-card h4 { font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.4286rem; }
-.line-card:hover { border-color: var(--muted-foreground); background: var(--surface); }
+.line-card:hover { border-color: var(--muted-foreground); box-shadow: 0 .2857rem .8571rem rgba(20, 20, 40, .1); }
 .line-card:is(.selected, .pointed) { border-color: var(--foreground); }
 .line-card.pointed { outline: 1px solid var(--foreground); }
 .line-card:has(.stretched:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -61,23 +63,28 @@
 .live-dot { flex: none; width: .4286rem; height: .4286rem; border-radius: 50%; background: var(--status-evaluating); animation: live 1.6s ease-in-out infinite; }
 @keyframes live { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
-.line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--page-canvas)); }
+.line-card.live { border-color: color-mix(in srgb, var(--status-evaluating) 60%, var(--border-strong)); }
+.line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--flow-card)); }
 /* Who does it. */
-.line-who { display: flex; align-items: flex-start; gap: .4286rem; }
-.line-who { margin-top: .1429rem; }
-.face { flex: none; display: grid; place-items: center; width: 1.4286rem; height: 1.4286rem; border-radius: var(--radius-md); font-size: .6429rem; font-weight: var(--weight-strong); line-height: 1; color: #fff; }
+.line-who { display: flex; align-items: center; gap: .6429rem; margin-top: .3571rem; }
+.face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); font-size: .7143rem; font-weight: var(--weight-strong); line-height: 1; color: #fff; }
 .face::before { content: attr(data-initials); }
 .face.plain { color: var(--muted-foreground); background: var(--muted); }
 .face.plain::before { content: none; }
-.face .flow-mark { width: 1rem; height: 1rem; }
-.face-0 { background: #2f6f8f; }
-.face-1 { background: #7a5b2e; }
-.face-2 { background: #3f7a54; }
-.face-3 { background: #8a4a5e; }
-.face-4 { background: #5a5f9e; }
-.face-5 { background: #6b6b72; }
+.face .flow-mark { width: 1.1429rem; height: 1.1429rem; }
+.program-mark { display: grid; }
+.program-mark .flow-mark { width: 1.1429rem; height: 1.1429rem; color: var(--foreground); }
+.line-who .program-mark { flex: none; margin-left: auto; }
+.row-fact .program-mark { display: inline-grid; margin-right: .5rem; vertical-align: -.2143rem; }
+.face-0 { background: #1c7690; }
+.face-1 { background: #a8590f; }
+.face-2 { background: #2a7d50; }
+.face-3 { background: #b03a62; }
+.face-4 { background: #5558cf; }
+.face-5 { background: #7a4fb5; }
 .line-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .says-ask { color: var(--warning-text); }
+.says-yes { color: var(--pull-open); }
 .says-no { color: var(--danger-text); }
 .says-run { color: var(--link); }
 .line-tool .flow-mark { display: inline-block; width: 1em; height: 1em; margin-right: .25em; vertical-align: -.125em; }

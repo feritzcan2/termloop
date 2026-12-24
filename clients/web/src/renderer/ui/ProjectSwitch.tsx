@@ -3,6 +3,7 @@ import type { Overview } from "../model/board-model.js";
 import { switchHref } from "../state/project-choice.js";
 import { routeHref, type Route } from "../state/route.js";
 import { useCloseOutside } from "./hooks.js";
+import { nameColor } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 
 /** Fewer than this are found by looking. */
@@ -92,7 +93,7 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
 
 /** A Project's first letter, or the sign for all of them. */
 function ProjectMark({ name }: { name: string | null }) {
-  return <span className="project-mark" aria-hidden="true">{name === null ? <Glyph name="overview" /> : [...name.trim()][0]?.toLocaleUpperCase("en") ?? "?"}</span>;
+  return <span className={`project-mark${name === null ? "" : ` ${nameColor(name)}`}`} aria-hidden="true">{name === null ? <Glyph name="overview" /> : [...name.trim()][0]?.toLocaleUpperCase("en") ?? "?"}</span>;
 }
 
 function Choice(props: { href: string; name: string; all?: boolean; current: boolean; onChoose: () => void; children?: React.ReactNode }) {
