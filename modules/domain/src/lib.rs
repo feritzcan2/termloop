@@ -97,6 +97,8 @@ pub use request::{
     RequestPostKind, RequestRecord, RequestState, RequestThread, RequestTurn, request_title,
     valid_request_text,
 };
+mod request_turn;
+pub use request_turn::{RequestTurnConversation, RequestTurnEnd, RequestTurnRecord};
 mod workflow_assistant;
 pub use workflow_assistant::{
     WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,

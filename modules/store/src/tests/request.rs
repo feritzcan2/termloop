@@ -35,7 +35,7 @@ fn dana() -> RequestPerson {
     }
 }
 
-fn request(id: &str) -> RequestRecord {
+pub(crate) fn request(id: &str) -> RequestRecord {
     let message = RequestMessage {
         id: format!("message-{id}"),
         author: RequestAuthor::Person { person: dana() },

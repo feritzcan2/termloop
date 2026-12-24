@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AgentWorkRecord, AgentWorkState, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PlaybookActionRun,
     PlaybookEvaluationOutcome, PlaybookEvaluationRecord, PlaybookFixerOutcome,
-    PlaybookFixerRunRecord,
+    PlaybookFixerRunRecord, RequestTurnRecord,
 };
 
 /// Runs of one kind a server keeps per Project, the newest.
@@ -30,6 +30,8 @@ pub enum AgentRunKind {
     Action,
     /// It was asked for a change of its own.
     Work,
+    /// It took one turn of a request.
+    Request,
 }
 
 /// A run in the record that keeps it.
@@ -39,6 +41,7 @@ pub enum AgentRun<'a> {
     Fix(&'a PlaybookFixerRunRecord),
     Action(&'a PlaybookActionRun),
     Work(&'a AgentWorkRecord),
+    Request(&'a RequestTurnRecord),
 }
 
 impl<'a> AgentRun<'a> {
@@ -48,6 +51,7 @@ impl<'a> AgentRun<'a> {
             Self::Fix(_) => AgentRunKind::Fix,
             Self::Action(_) => AgentRunKind::Action,
             Self::Work(_) => AgentRunKind::Work,
+            Self::Request(_) => AgentRunKind::Request,
         }
     }
 
@@ -57,6 +61,7 @@ impl<'a> AgentRun<'a> {
             Self::Fix(run) => &run.id,
             Self::Action(run) => &run.id,
             Self::Work(run) => &run.id,
+            Self::Request(run) => &run.id,
         }
     }
 
@@ -66,10 +71,11 @@ impl<'a> AgentRun<'a> {
             Self::Fix(run) => &run.project_id,
             Self::Action(run) => &run.project_id,
             Self::Work(run) => &run.project_id,
+            Self::Request(run) => &run.project_id,
         }
     }
 
-    /// When it started; for work, when it was asked for. It stays the same
+    /// When it started; for work and a request's turn, when it was asked for. It stays the same
     /// for as long as the run does, so lists are ordered by it.
     pub fn at_epoch_ms(self) -> u64 {
         match self {
@@ -79,6 +85,7 @@ impl<'a> AgentRun<'a> {
                 .last_attempt_at_epoch_ms
                 .unwrap_or(run.created_at_epoch_ms),
             Self::Work(run) => run.created_at_epoch_ms,
+            Self::Request(run) => run.asked_at_epoch_ms,
         }
     }
 
@@ -88,12 +95,17 @@ impl<'a> AgentRun<'a> {
             Self::Fix(run) => run.outcome != PlaybookFixerOutcome::InProgress,
             Self::Action(run) => run.state.is_over(),
             Self::Work(run) => run.state.is_over(),
+            Self::Request(run) => run.end.is_some(),
         }
     }
 
     /// Whether it waits for its turn, so no agent runs yet.
     pub fn is_queued(self) -> bool {
-        matches!(self, Self::Work(run) if run.state == AgentWorkState::Queued)
+        match self {
+            Self::Work(run) => run.state == AgentWorkState::Queued,
+            Self::Request(run) => run.end.is_none() && run.started_at_epoch_ms.is_none(),
+            Self::Check(_) | Self::Fix(_) | Self::Action(_) => false,
+        }
     }
 
     pub fn is_valid(self) -> bool {
@@ -102,6 +114,7 @@ impl<'a> AgentRun<'a> {
             Self::Fix(run) => run.is_valid(),
             Self::Action(run) => run.is_valid(),
             Self::Work(run) => run.is_valid(),
+            Self::Request(run) => run.is_valid(),
         }
     }
 }
@@ -114,6 +127,7 @@ pub enum PastAgentRun {
     Fix(PlaybookFixerRunRecord),
     Action(PlaybookActionRun),
     Work(AgentWorkRecord),
+    Request(RequestTurnRecord),
 }
 
 impl PastAgentRun {
@@ -123,6 +137,7 @@ impl PastAgentRun {
             Self::Fix(run) => AgentRun::Fix(run),
             Self::Action(run) => AgentRun::Action(run),
             Self::Work(run) => AgentRun::Work(run),
+            Self::Request(run) => AgentRun::Request(run),
         }
     }
 }
