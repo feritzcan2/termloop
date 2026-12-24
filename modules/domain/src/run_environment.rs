@@ -205,6 +205,20 @@ impl ProjectRunEnvironment {
         }
     }
 
+    /// Whether commands run the same way in both, whatever they may use: the
+    /// server's limits can change while a run keeps those it began with.
+    pub fn runs_like(&self, other: &Self) -> bool {
+        let without_limits = |environment: &Self| Self {
+            memory_mb: RUN_MEMORY_DEFAULT_MB,
+            cpus: RUN_CPUS_DEFAULT,
+            command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
+            total_seconds: RUN_TOTAL_DEFAULT_SECONDS,
+            disk_mb: None,
+            ..environment.for_commands()
+        };
+        without_limits(self) == without_limits(other)
+    }
+
     pub fn is_valid(&self) -> bool {
         self.problem().is_none()
     }
@@ -224,41 +238,14 @@ impl ProjectRunEnvironment {
                     .into(),
             );
         }
-        for (name, value, min, max) in [
-            (
-                "memoryMb",
-                self.memory_mb,
-                RUN_MEMORY_MIN_MB,
-                RUN_MEMORY_MAX_MB,
-            ),
-            ("cpus", self.cpus, RUN_CPUS_MIN, RUN_CPUS_MAX),
-            (
-                "commandTimeoutSeconds",
-                self.command_timeout_seconds,
-                RUN_COMMAND_TIMEOUT_MIN_SECONDS,
-                RUN_COMMAND_TIMEOUT_MAX_SECONDS,
-            ),
-            (
-                "totalSeconds",
-                self.total_seconds,
-                RUN_TOTAL_MIN_SECONDS,
-                RUN_TOTAL_MAX_SECONDS,
-            ),
-            (
-                "diskMb",
-                self.effective_disk_mb(),
-                RUN_DISK_MIN_MB,
-                RUN_DISK_MAX_MB,
-            ),
-        ] {
-            if !(min..=max).contains(&value) {
-                return Some(format!("{name}: must be between {min} and {max}"));
-            }
-        }
-        if self.command_timeout_seconds > self.total_seconds {
-            return Some(
-                "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
-            );
+        if let Some(problem) = run_limits_problem(
+            self.memory_mb,
+            self.cpus,
+            self.effective_disk_mb(),
+            self.command_timeout_seconds,
+            self.total_seconds,
+        ) {
+            return Some(problem);
         }
         for (name, commands) in [
             ("setupCommands", Some(&self.setup_commands)),
@@ -326,6 +313,45 @@ impl ProjectRunEnvironment {
         }
         None
     }
+}
+
+/// What is wrong with the numbers of a run, as text for the admin.
+pub type RunLimitsProblem = Option<String>;
+
+pub(crate) fn run_limits_problem(
+    memory_mb: u32,
+    cpus: u32,
+    disk_mb: u32,
+    command_timeout_seconds: u32,
+    total_seconds: u32,
+) -> RunLimitsProblem {
+    for (name, value, min, max) in [
+        ("memoryMb", memory_mb, RUN_MEMORY_MIN_MB, RUN_MEMORY_MAX_MB),
+        ("cpus", cpus, RUN_CPUS_MIN, RUN_CPUS_MAX),
+        (
+            "commandTimeoutSeconds",
+            command_timeout_seconds,
+            RUN_COMMAND_TIMEOUT_MIN_SECONDS,
+            RUN_COMMAND_TIMEOUT_MAX_SECONDS,
+        ),
+        (
+            "totalSeconds",
+            total_seconds,
+            RUN_TOTAL_MIN_SECONDS,
+            RUN_TOTAL_MAX_SECONDS,
+        ),
+        ("diskMb", disk_mb, RUN_DISK_MIN_MB, RUN_DISK_MAX_MB),
+    ] {
+        if !(min..=max).contains(&value) {
+            return Some(format!("{name}: must be between {min} and {max}"));
+        }
+    }
+    if command_timeout_seconds > total_seconds {
+        return Some(
+            "commandTimeoutSeconds: one command cannot take longer than the whole run".into(),
+        );
+    }
+    None
 }
 
 /// The hosts that decide anything; those of another network do not.

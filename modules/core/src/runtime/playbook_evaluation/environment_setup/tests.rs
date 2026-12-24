@@ -801,7 +801,7 @@ fn only_what_was_shown_is_set_up() {
         .unwrap()
         .to_owned();
     setting.run.save(ProjectRunEnvironment {
-        memory_mb: 512,
+        image: "node:20".into(),
         ..configuration(&project)
     });
     let begun = setting

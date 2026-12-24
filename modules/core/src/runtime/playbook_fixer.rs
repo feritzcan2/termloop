@@ -624,7 +624,7 @@ impl CoreRuntime {
         let (agent, selection) = self.step_fixer(&milestone).map_err(Some)?;
         let environment = self.enabled_run_environment(&project_id).map_err(Some)?;
         let run = prepared.run.clone().ok_or(None)?;
-        if *run.container.environment() != environment {
+        if !run.container.environment().runs_like(&environment) {
             return Err(None);
         }
         let rules = self.effective_run_environment(&project_id);
@@ -730,7 +730,7 @@ impl CoreRuntime {
                 })
             && self
                 .enabled_run_environment(&record.project_id)
-                .is_ok_and(|environment| environment == *run.container.environment())
+                .is_ok_and(|environment| environment.runs_like(run.container.environment()))
     }
 
     /// The run of this token's own Session. The token decides which run it is;

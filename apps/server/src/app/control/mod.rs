@@ -1207,6 +1207,7 @@ mod tests {
             "containerEngine.get",
             "containerEngine.resize",
             "containerEngine.resizeCancel",
+            "containerEngine.setLimits",
             "containerAssistant.get",
             "containerAssistant.send",
             "containerAssistant.cancel",

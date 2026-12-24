@@ -691,7 +691,7 @@ fn containers_are_bounded_across_projects() {
     let environment = configuration("elsewhere");
     crate::runtime::playbook_evaluation::workspace::tests::occupy_with_containers(
         &mut run.runtime,
-        RUN_CONTAINERS_MAX,
+        4,
         &environment,
     );
     let first = run.claim("first");
@@ -711,7 +711,7 @@ fn containers_are_bounded_across_projects() {
     let mut run = Run::new("read");
     crate::runtime::playbook_evaluation::workspace::tests::occupy_with_containers(
         &mut run.runtime,
-        RUN_CONTAINERS_MAX,
+        4,
         &environment,
     );
     let first = run.claim("first");
@@ -753,26 +753,29 @@ fn the_configuration_is_validated_and_revision_checked() {
     let mut untrimmed = configuration(&project);
     untrimmed.image = " node:22 ".into();
     set(&mut run, revision, &untrimmed).unwrap();
+    // The numbers are the server's own, whatever was asked for.
+    let limits = run.runtime.run_limits();
     assert_eq!(
         get(&mut run)["configuration"],
-        serde_json::to_value(ProjectRunEnvironment {
-            protected_paths: Some(
-                termloop_domain::PROTECTED_PATHS_DEFAULT
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect()
-            ),
-            fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
-            workspace_storage: Some(RunWorkspaceStorage::Memory),
-            disk_mb: Some(termloop_domain::RUN_DISK_DEFAULT_MB),
-            warm_up_commands: Some(vec![]),
-            warm_up_network: Some(RunNetwork::None),
-            warm_up_branch: Some(String::new()),
-            cache_copy: Some(false),
-            allowed_hosts: Some(vec![]),
-            warm_up_allowed_hosts: Some(vec![]),
-            ..configuration(&project)
-        })
+        serde_json::to_value(
+            limits.applied_to(ProjectRunEnvironment {
+                protected_paths: Some(
+                    termloop_domain::PROTECTED_PATHS_DEFAULT
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect()
+                ),
+                fixer_attempts_max: Some(termloop_domain::FIXER_ATTEMPTS_DEFAULT),
+                workspace_storage: Some(RunWorkspaceStorage::Memory),
+                warm_up_commands: Some(vec![]),
+                warm_up_network: Some(RunNetwork::None),
+                warm_up_branch: Some(String::new()),
+                cache_copy: Some(false),
+                allowed_hosts: Some(vec![]),
+                warm_up_allowed_hosts: Some(vec![]),
+                ..configuration(&project)
+            })
+        )
         .unwrap()
     );
     assert!(matches!(
@@ -801,7 +804,7 @@ fn the_configuration_is_validated_and_revision_checked() {
     assert_eq!(kept["protectedPaths"], json!(["deploy/**"]));
     assert_eq!(kept["fixerAttemptsMax"], 0);
     assert_eq!(kept["workspaceStorage"], "disk");
-    assert_eq!(kept["diskMb"], 50_000);
+    assert_eq!(kept["diskMb"], limits.disk_mb);
     assert_eq!(kept["warmUpCommands"], json!(["npm ci"]));
     assert_eq!(kept["warmUpNetwork"], "open");
     assert_eq!(kept["warmUpBranch"], "main");

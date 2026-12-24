@@ -1921,6 +1921,10 @@
       "params": { "$ref": "#/$defs/containerEngineResizeCancelParams" },
       "result": { "$ref": "#/$defs/containerEngineResizeResult" }
     },
+    "containerEngine.setLimits": {
+      "params": { "$ref": "#/$defs/containerEngineSetLimitsParams" },
+      "result": { "$ref": "#/$defs/containerEngineSetLimitsResult" }
+    },
     "containerAssistant.get": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/containerAssistantGetResult" }
@@ -3038,6 +3042,7 @@
         "containerEngine.get",
         "containerEngine.resize",
         "containerEngine.resizeCancel",
+        "containerEngine.setLimits",
         "containerAssistant.get",
         "containerAssistant.send",
         "containerAssistant.cancel",
@@ -3938,7 +3943,7 @@
     "projectRunEnvironmentDto": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentDto",
-      "description": "How the commands of a Team agent with the run permission are executed for this Project: in a container of its own for each run. image is empty while none was chosen, which only a disabled environment may be.",
+      "description": "How the commands of a Team agent with the run permission are executed for this Project: in a container of its own for each run. image is empty while none was chosen, which only a disabled environment may be. memoryMb, cpus, diskMb, commandTimeoutSeconds and totalSeconds are the server's own for every Project, see containerEngine.setLimits: results carry what applies, and those of a set request are ignored.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "enabled", "image", "network", "memoryMb", "cpus", "commandTimeoutSeconds", "totalSeconds", "setupCommands"],
@@ -5556,6 +5561,88 @@
         }
       }
     },
+    "sharedRunLimitsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "SharedRunLimitsDto",
+      "description": "What one job with a container may use, whatever its Project, and how many work at once.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "memoryMb",
+        "cpus",
+        "diskMb",
+        "commandTimeoutSeconds",
+        "totalSeconds",
+        "jobsAtOnce"
+      ],
+      "properties": {
+        "memoryMb": { "type": "integer", "minimum": 256, "maximum": 65536, "x-rust-type": "u32" },
+        "cpus": { "type": "integer", "minimum": 1, "maximum": 32, "x-rust-type": "u32" },
+        "diskMb": { "type": "integer", "minimum": 1024, "maximum": 524288, "x-rust-type": "u32" },
+        "commandTimeoutSeconds": { "type": "integer", "minimum": 10, "maximum": 3600, "x-rust-type": "u32" },
+        "totalSeconds": { "type": "integer", "minimum": 300, "maximum": 7200, "x-rust-type": "u32" },
+        "jobsAtOnce": { "type": "integer", "minimum": 1, "maximum": 8, "x-rust-type": "u32" }
+      }
+    },
+    "containerEngineLimitsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineLimitsDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "current",
+        "isDefault"
+      ],
+      "properties": {
+        "current": {
+          "description": "What applies to the next job. Memory and CPUs are never more than one job may have on the engine as it is now, whatever was saved.",
+          "$ref": "#/$defs/sharedRunLimitsDto"
+        },
+        "isDefault": {
+          "description": "No admin chose any, so they follow from the engine's size.",
+          "type": "boolean"
+        },
+        "memoryMaxMb": {
+          "description": "The most one job may have on this engine. Absent while the engine's size is not known, as is cpusMax.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "cpusMax": {
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerEngineSetLimitsParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineSetLimitsParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limits"
+      ],
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/sharedRunLimitsDto"
+        }
+      }
+    },
+    "containerEngineSetLimitsResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineSetLimitsResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "limits"
+      ],
+      "properties": {
+        "limits": {
+          "$ref": "#/$defs/containerEngineLimitsDto"
+        }
+      }
+    },
     "containerEngineGetResult": {
       "x-codegen": true,
       "x-codegen-name": "ContainerEngineGetResult",
@@ -5570,6 +5657,10 @@
         "runs"
       ],
       "properties": {
+        "limits": {
+          "description": "The one setting for every Project's jobs. An admin changes it with containerEngine.setLimits.",
+          "$ref": "#/$defs/containerEngineLimitsDto"
+        },
         "resize": {
           "description": "Setting the engine's memory from here.",
           "$ref": "#/$defs/containerEngineResizeDto"
@@ -5670,7 +5761,7 @@
     "containerProposalKind": {
       "x-codegen": true,
       "x-codegen-name": "ContainerProposalKind",
-      "description": "limits: other numbers for one Project's runs. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. resizeEngine: let the server set Docker's memory, as containerEngine.resize does; projectId is the Project that needs it most. More values may follow.",
+      "description": "limits: other numbers for every job of the server; projectId is the Project whose job needs them. The server itself proposes them when a job used all it may have. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. resizeEngine: let the server set Docker's memory, as containerEngine.resize does; projectId is the Project that needs it most. More values may follow.",
       "type": "string",
       "enum": [
         "limits",
@@ -5687,6 +5778,12 @@
       "additionalProperties": false,
       "required": [],
       "properties": {
+        "jobsAtOnce": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "x-rust-type": "u32"
+        },
         "memoryMb": {
           "type": "integer",
           "minimum": 256,
@@ -5769,7 +5866,7 @@
           "$ref": "#/$defs/workflowProposalState"
         },
         "stale": {
-          "description": "The Project's run environment changed since, so it can no longer be applied.",
+          "description": "What it was made against changed since, so it can no longer be applied: the server's limits, the Project's run environment, or the engine's memory.",
           "type": "boolean"
         },
         "limits": {

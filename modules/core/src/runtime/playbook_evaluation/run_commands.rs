@@ -18,10 +18,6 @@ use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
 
-/// Runs and cache warm-ups with a container, of all Projects together and those being removed
-/// included. Each has at most one proxy container beside its own, and before
-/// that a short one that readies its volumes; both belong to its place.
-pub const RUN_CONTAINERS_MAX: usize = 4;
 /// What a run may take from its claim until its commands can start: the
 /// checkout, CI, the container, and the copy, each with its own limit, and
 /// what its setup commands may wait for memory.
@@ -55,8 +51,8 @@ const RUN_ENVIRONMENT_REASONS: [&str; 8] = [
     RUN_PROXY_FAILED,
 ];
 
-/// A container whose run is over. Its workspace and its place among
-/// [`RUN_CONTAINERS_MAX`] stay taken until it is gone.
+/// A container whose run is over. Its workspace and its place among the
+/// jobs that work at once stay taken until it is gone.
 pub struct EndedRunContainer {
     run_id: String,
     container: Arc<RunContainer>,
@@ -123,7 +119,7 @@ impl CoreRuntime {
     ) -> Result<ProjectRunEnvironment, &'static str> {
         self.saved_run_environment(project_id)
             .filter(|environment| environment.enabled)
-            .map(ProjectRunEnvironment::for_commands)
+            .map(|environment| self.with_run_limits(environment.for_commands()))
             .ok_or(RUN_ENVIRONMENT_MISSING)
     }
 
@@ -154,7 +150,7 @@ impl CoreRuntime {
         // An admin who takes the permission or the environment away stops the
         // commands of runs already under way.
         match self.run_requirement(&evaluation.capability.project_id, &evaluation.assignment) {
-            Some(environment) if environment == *container.environment() => Ok(container),
+            Some(environment) if environment.runs_like(container.environment()) => Ok(container),
             _ => Err(refused()),
         }
     }

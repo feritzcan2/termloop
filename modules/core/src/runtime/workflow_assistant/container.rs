@@ -7,21 +7,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     AgentLaunchSelection, AgentRunNote, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerChange,
-    ContainerChangeKind, ContainerRunLimits, PlaybookDecisionActor, ProjectRunEnvironment,
-    TEAM_AGENT_PR_REVIEWER_ID, TEAM_AGENT_PRODUCT_OWNER_ID, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS,
-    WorkflowAssistantAuthor, WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
+    ContainerChangeKind, ContainerRunLimits, PlaybookDecisionActor, TEAM_AGENT_PR_REVIEWER_ID,
+    TEAM_AGENT_PRODUCT_OWNER_ID, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS, WorkflowAssistantAuthor,
+    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
 };
 
 use super::{BUSY, INVALID, MOVED_ON, NOT_OPEN, READ_PERMISSION, messages_value, open_proposal};
 use crate::container_engine::for_agent::ContainerFacts;
 use crate::container_engine::resize::{ResizeRange, ResizeRefusal};
-use crate::project_run_environment::with_effective_settings;
 use crate::runtime::playbook_evaluation::cache_warm_up::CacheWarmUpPlan;
 use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::workflow_assistant::{
     CONTAINER_ASSISTANT_NAME, CONTAINER_ASSISTANT_PROVIDER,
 };
 use crate::{CoreError, CoreRuntime, store_error};
+
+mod limit_reached;
 
 const CONVERSATION: &str = CONTAINER_ASSISTANT_CONVERSATION_ID;
 
@@ -183,18 +184,16 @@ impl CoreRuntime {
     }
 
     fn set_limits(&mut self, change: &ContainerChange) -> Result<(), CoreError> {
-        let mut environment = change.environment.clone().ok_or(CoreError::NotFound)?;
-        change.limits.unwrap_or_default().put_into(&mut environment);
-        self.set_project_run_environment(json!({
-            "expectedRevision": self.store.revision(),
-            "configuration": environment,
-        }))
-        .map(|_| ())
+        let mut limits = change.limits_before.ok_or(CoreError::NotFound)?;
+        change.limits.unwrap_or_default().put_into(&mut limits);
+        self.save_run_limits(limits)
     }
 
-    /// Whether the Project's environment is another one than the agent's
-    /// proposal was made against.
+    /// Whether what the proposal was made against is something else now.
     fn has_moved_on(&self, change: &ContainerChange) -> bool {
+        if change.kind == ContainerChangeKind::Limits {
+            return change.limits_before != Some(self.run_limits());
+        }
         if change.kind == ContainerChangeKind::ResizeEngine {
             let range = self.engine_resize();
             return range.and_then(|range| range.current_mb) != change.engine_memory_before_mb;
@@ -281,9 +280,11 @@ impl CoreRuntime {
             },
             "stale": is_open && self.has_moved_on(change),
         });
-        if let Some((limits, environment)) = change.limits.zip(change.environment.as_ref()) {
+        if let Some(limits) = change.limits {
             value["limits"] = json!(limits);
-            value["before"] = json!(limits.now(environment));
+            if let Some(before) = &change.limits_before {
+                value["before"] = json!(limits.now(before));
+            }
         }
         if let Some(memory_mb) = change.engine_memory_mb {
             value["engineMemoryMb"] = json!(memory_mb);
@@ -338,22 +339,16 @@ impl CoreRuntime {
         if is_for_engine && draft.limits.is_none() {
             return self.checked_resize(id, draft.engine_memory_mb);
         }
+        if let (ContainerChangeKind::Limits, Some(limits)) = (draft.kind, draft.limits) {
+            return self.checked_limits(id, limits);
+        }
         let environment = self.saved_run_environment(&id).cloned();
         match (draft.kind, &draft.limits, &environment) {
-            (ContainerChangeKind::Limits, Some(limits), Some(environment)) => {
-                check_limits(limits, environment)?;
-            }
             (ContainerChangeKind::Limits, None, _) => {
                 return Err("proposal.limits: name the numbers that change".into());
             }
             (_, Some(_), _) if draft.kind != ContainerChangeKind::Limits => {
                 return Err("proposal.limits: only for the kind limits".into());
-            }
-            (ContainerChangeKind::Limits, _, None) => {
-                return Err(
-                    "proposal: this Project has no run environment yet; only setUp is possible"
-                        .into(),
-                );
             }
             (ContainerChangeKind::WarmCache, None, environment)
                 if !environment
@@ -367,8 +362,35 @@ impl CoreRuntime {
         Ok(ContainerChange {
             project_id: id,
             kind: draft.kind,
-            limits: draft.limits,
+            limits: None,
+            limits_before: None,
             environment,
+            engine_memory_mb: None,
+            engine_memory_before_mb: None,
+        })
+    }
+
+    /// The server's numbers, for every Project's jobs.
+    pub(super) fn checked_limits(
+        &self,
+        project_id: String,
+        limits: ContainerRunLimits,
+    ) -> Result<ContainerChange, String> {
+        let before = self.run_limits();
+        if limits.now(&before) == limits {
+            return Err("proposal.limits: these numbers are what the server has now".into());
+        }
+        let mut wanted = before;
+        limits.put_into(&mut wanted);
+        if let Some(problem) = self.run_limits_problem(&wanted) {
+            return Err(format!("proposal.limits: {problem}"));
+        }
+        Ok(ContainerChange {
+            project_id,
+            kind: ContainerChangeKind::Limits,
+            limits: Some(limits),
+            limits_before: Some(before),
+            environment: None,
             engine_memory_mb: None,
             engine_memory_before_mb: None,
         })
@@ -395,6 +417,7 @@ impl CoreRuntime {
             project_id,
             kind: ContainerChangeKind::ResizeEngine,
             limits: None,
+            limits_before: None,
             environment: None,
             engine_memory_mb: memory_mb,
             engine_memory_before_mb: range.current_mb,
@@ -419,7 +442,8 @@ impl CoreRuntime {
                 let mut row = json!({ "projectId": project.id, "name": project.name });
                 match self.saved_run_environment(&project.id) {
                     Some(environment) => {
-                        row["runEnvironment"] = json!(with_effective_settings(environment.clone()));
+                        row["runEnvironment"] =
+                            json!(self.shown_run_environment(environment.clone()));
                         row["cache"] = json!(self.run_cache_status(&project.id));
                     }
                     None => row["runEnvironment"] = Value::Null,
@@ -435,6 +459,7 @@ impl CoreRuntime {
             folders: self.work_folders(),
             projects,
             resize: Value::Null,
+            limits: Value::Null,
             conversation: self.container_conversation_to_read(),
         })
     }
@@ -458,22 +483,6 @@ impl CoreRuntime {
             read["yourLastProposal"] = self.container_proposal_value(proposal, &change);
         }
         read
-    }
-}
-
-/// The numbers with the environment's own rules.
-fn check_limits(
-    limits: &ContainerRunLimits,
-    environment: &ProjectRunEnvironment,
-) -> Result<(), String> {
-    let mut wanted = environment.clone();
-    limits.put_into(&mut wanted);
-    if limits.now(environment) == *limits {
-        return Err("proposal.limits: these numbers are what the Project has now".into());
-    }
-    match wanted.problem() {
-        Some(problem) => Err(format!("proposal.limits: {problem}")),
-        None => Ok(()),
     }
 }
 

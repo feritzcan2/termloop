@@ -23,8 +23,9 @@ use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 use crate::{ContainerRuntime, ContainerRuntimeState, CoreRuntime, ServerHealthSpan};
 
-mod capacity;
+pub(crate) mod capacity;
 pub(crate) mod for_agent;
+pub(crate) mod limits;
 pub(crate) mod resize;
 pub(crate) mod sizing;
 
@@ -85,6 +86,8 @@ pub struct ContainerEngineView {
     pub runtime: Option<ContainerRuntimeState>,
     pub(crate) machine: Option<EngineMachine>,
     pub(crate) computer_memory_mb: Option<u32>,
+    /// As many jobs work at once.
+    pub(crate) jobs_at_once: u32,
     pub(crate) projects: Vec<EngineProject>,
     pub(crate) at_work: Vec<(ContainerRunRecord, RunMeasure)>,
     /// Every Project there is.
@@ -149,6 +152,7 @@ impl CoreRuntime {
             runtime: None,
             machine: self.engine_machine(),
             computer_memory_mb: computer_memory_mb(),
+            jobs_at_once: self.run_limits().jobs_at_once,
             projects,
             at_work: self.container_runs_at_work(),
             project_ids: self
@@ -258,7 +262,7 @@ impl ContainerEngineWatch {
                         "limitMb": project.limit_mb,
                         "expectedMb": project.expected_mb,
                         "measuredRunCount": project.measured.map_or(0, |(_, count)| count),
-                        "sizing": sizing::sizing(need, view.machine, view.computer_memory_mb),
+                        "sizing": sizing::sizing(need, view.machine, view.computer_memory_mb, view.jobs_at_once),
                     });
                     if let Some((peak, _)) = project.measured {
                         row["highestPeakMb"] = json!(peak);

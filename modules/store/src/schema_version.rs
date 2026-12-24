@@ -108,6 +108,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         pull_request_verdict_publications,
         project_run_environments,
         project_run_caches,
+        shared_run_limits,
         environment_setups,
         playbook_fixer_runs,
         playbook_action_runs,
@@ -134,6 +135,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         || !pull_request_verdict_publications.is_empty()
         || !project_run_environments.is_empty()
         || !project_run_caches.is_empty()
+        || shared_run_limits.is_some()
         || !environment_setups.is_empty()
         || !playbook_fixer_runs.is_empty()
         || !playbook_action_runs.is_empty()

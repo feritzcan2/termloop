@@ -24,7 +24,7 @@ impl CoreRuntime {
             .cloned()
             .unwrap_or_else(|| ProjectRunEnvironment::unconfigured(&project_id));
         let mut found = json!({
-            "configuration": with_effective_settings(configuration),
+            "configuration": self.shown_run_environment(configuration),
             "stateRevision": self.store.revision(),
             "cache": self.run_cache_status(&project_id),
         });
@@ -58,7 +58,6 @@ impl CoreRuntime {
             }
             configuration.workspace_storage =
                 configuration.workspace_storage.or(saved.workspace_storage);
-            configuration.disk_mb = configuration.disk_mb.or(saved.disk_mb);
             if configuration.warm_up_commands.is_none() {
                 configuration.warm_up_commands = saved.warm_up_commands.clone();
             }
@@ -96,6 +95,8 @@ impl CoreRuntime {
         {
             *command = command.trim().to_owned();
         }
+        // What a job may use is the server's one setting, whatever is asked.
+        configuration = self.with_run_limits(configuration);
         if let Some(problem) = configuration.problem() {
             return Err(CoreError::InvalidParams(problem));
         }
@@ -111,9 +112,17 @@ impl CoreRuntime {
         self.retry_steps_waiting_for_run_environment(&configuration.project_id);
         self.retry_waiting_fixers(|request| request.project_id == configuration.project_id);
         Ok(json!({
-            "configuration": with_effective_settings(configuration),
+            "configuration": self.shown_run_environment(configuration),
             "stateRevision": state_revision,
         }))
+    }
+
+    /// With the limits its jobs have.
+    pub(crate) fn shown_run_environment(
+        &self,
+        configuration: ProjectRunEnvironment,
+    ) -> ProjectRunEnvironment {
+        with_effective_settings(self.with_run_limits(configuration))
     }
 }
 

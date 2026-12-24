@@ -54,6 +54,7 @@ pub(super) const TEAMS_METHODS: &[&str] = &[
     "containerEngine.get",
     "containerEngine.resize",
     "containerEngine.resizeCancel",
+    "containerEngine.setLimits",
     "containerAssistant.get",
     "containerAssistant.send",
     "containerAssistant.cancel",

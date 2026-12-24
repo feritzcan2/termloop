@@ -123,6 +123,7 @@ impl CoreRuntime {
             return;
         };
         self.learn_container_runs(std::slice::from_ref(&record), &[]);
+        self.propose_higher_limits(&record);
         let ended = &mut self.playbook_evaluation.workspaces.ended_runs;
         if ended.len() < ENDED_RUNS_MAX {
             ended.push(EndedContainerRun {

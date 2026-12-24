@@ -86,7 +86,7 @@ pub use runtime::playbook_evaluation::environment_setup::set_up::{
 pub use runtime::playbook_evaluation::environment_setup::{
     DetectedEnvironment, EnvironmentDetection,
 };
-pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
+pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
 pub use runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{

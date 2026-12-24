@@ -190,7 +190,7 @@ impl CoreRuntime {
             .saved_run_environment(&project_id)
             .filter(|environment| environment.has_cache())
             .ok_or(NO_WARM_UP_COMMANDS)?;
-        let environment = saved.for_warm_up();
+        let environment = self.with_run_limits(saved.for_warm_up());
         let tracked_branches = self.tracked_branches(&project_id);
         let branch = match saved.warm_up_branch.as_deref() {
             None | Some("") => tracked_branches.first(),
@@ -293,7 +293,11 @@ impl CoreRuntime {
             // The Project has no cache any more, or is gone itself.
             return Ok(());
         };
-        let unchanged = saved.enabled && saved.for_warm_up() == warmed.environment;
+        let unchanged = saved.enabled && {
+            let wanted = saved.for_warm_up();
+            wanted.runs_like(&warmed.environment)
+                && wanted.warm_up_branch == warmed.environment.warm_up_branch
+        };
         let outcome = match end.outcome {
             RunCacheWarmUpOutcome::Succeeded if !unchanged => {
                 RunCacheWarmUpOutcome::ConfigurationChanged

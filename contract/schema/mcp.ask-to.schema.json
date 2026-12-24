@@ -3557,7 +3557,7 @@
               "maxLength": 256
             },
             "kind": {
-              "description": "limits: other numbers for this Project's runs. warmCache: prepare its dependency cache again. setUp: set its environment up again; the admin goes on with it in the Project's settings. resizeEngine: let the server set the memory of Docker Desktop to engineMemoryMb once an admin applies it; only when container_help_read says that resize is possible, and projectId is the Project that needs it most.",
+              "description": "limits: other numbers for every job of the server; projectId is the Project whose jobs need them. warmCache: prepare its dependency cache again. setUp: set its environment up again; the admin goes on with it in the Project's settings. resizeEngine: let the server set the memory of Docker Desktop to engineMemoryMb once an admin applies it; only when container_help_read says that resize is possible, and projectId is the Project that needs it most.",
               "type": "string",
               "enum": [
                 "limits",
@@ -3601,6 +3601,11 @@
                   "type": "integer",
                   "minimum": 1024,
                   "maximum": 524288
+                },
+                "jobsAtOnce": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8
                 }
               }
             }

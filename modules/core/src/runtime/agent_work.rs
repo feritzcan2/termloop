@@ -525,7 +525,7 @@ impl CoreRuntime {
         let (agent, environment) = self.agent_work_needs(work)?;
         let writer = agent.0.clone();
         let run = prepared.run.clone().ok_or(FIXER_WORKSPACE_FAILED)?;
-        if *run.container.environment() != environment {
+        if !run.container.environment().runs_like(&environment) {
             return Err(FIXER_WORKSPACE_FAILED);
         }
         let protected_paths = self
@@ -592,7 +592,7 @@ impl CoreRuntime {
             .filter(|work| work.state == AgentWorkState::Working)
             .filter(|work| self.workflow_no_longer_asks_for(work).is_none())
             .and_then(|work| self.agent_work_needs(work).ok())
-            .is_some_and(|(_, environment)| environment == *run.container.environment())
+            .is_some_and(|(_, environment)| environment.runs_like(run.container.environment()))
     }
 
     /// The run of this token's own Session. The token decides which run it is;

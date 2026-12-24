@@ -31,6 +31,7 @@ pub(crate) mod request_flow;
 mod run_configuration;
 mod session;
 mod session_admission;
+pub(crate) mod shared_run_limits;
 pub(crate) mod slack_link;
 mod steward;
 mod task;

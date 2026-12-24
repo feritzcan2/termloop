@@ -11,8 +11,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    EnvironmentTool, ProjectRunEnvironment, RUN_CPUS_MAX, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB,
-    RunNetwork, RunWorkspaceStorage,
+    EnvironmentTool, ProjectRunEnvironment, RunNetwork, RunWorkspaceStorage, SharedRunLimits,
 };
 
 use super::run_container::images::{EngineMachine, EnvironmentImage};
@@ -20,6 +19,7 @@ use super::run_container::proxy::AllowListState;
 use super::run_container::{ContainerProgram, ContainerRuntime, ContainerRuntimeState};
 use super::workspace::EvaluationWorkspaceProvider;
 use crate::container_engine::computer_memory_mb;
+use crate::container_engine::limits;
 use crate::container_engine::sizing::{self, Need};
 use crate::project_run_environment::with_effective_settings;
 use crate::task_source::pull_request_verdicts::sha256_hex;
@@ -37,15 +37,7 @@ mod rust;
 pub mod set_up;
 mod versions;
 
-/// Kept for the server itself, beside a quarter of the machine.
-const SERVER_MEMORY_MB: u32 = 2_048;
 const COMPILING_CPUS: u32 = 4;
-const USUAL_CPUS: u32 = 2;
-/// Compiled programs leave gigabytes of parts behind.
-const COMPILING_DISK_MB: u32 = 40_960;
-const USUAL_DISK_MB: u32 = 20_480;
-const COMPILING_SECONDS: (u32, u32) = (1_800, 3_600);
-const USUAL_SECONDS: (u32, u32) = (600, 1_800);
 /// What the dependencies and the trial may take, beside the images.
 const WORK_DISK_MB: u64 = 10_240;
 /// Of a downloaded image, once it is unpacked and copied.
@@ -84,6 +76,8 @@ pub struct EnvironmentDetection {
     saved: Option<ProjectRunEnvironment>,
     /// What runs of the Project need, once enough were measured.
     measured: Option<Need>,
+    /// What an admin chose for every job, if anything.
+    chosen_limits: Option<SharedRunLimits>,
 }
 
 /// What the look found.
@@ -185,6 +179,7 @@ impl EnvironmentDetection {
             return Err(MissingReason::ContainerEngineUnsupported);
         }
         let machine = containers.machine().ok_or(unavailable)?;
+        containers.note_machine(Some(machine));
         let dockerfile = recipe.dockerfile();
         let image_hash = sha256_hex(dockerfile.as_bytes());
         let image = containers
@@ -262,7 +257,12 @@ impl EnvironmentDetection {
                 size.as_ref(),
             )
         });
-        shown["sizing"] = json!(sizing::sizing(need, Some(machine), computer_memory_mb()));
+        shown["sizing"] = json!(sizing::sizing(
+            need,
+            Some(machine),
+            computer_memory_mb(),
+            self.limits(machine).jobs_at_once,
+        ));
         shown["hash"] = json!(hash);
         shown["commit"] = json!(commit);
         Ok(Proposal {
@@ -286,34 +286,19 @@ impl EnvironmentDetection {
         recipe: &mut Recipe,
         machine: EngineMachine,
     ) -> ProjectRunEnvironment {
+        let limits = self.limits(machine);
         let wanted_memory = recipe.memory_mb.iter().copied().max().unwrap_or_default();
-        let kept = SERVER_MEMORY_MB.max(machine.memory_mb / 4);
-        let memory_mb = wanted_memory
-            .min(machine.memory_mb.saturating_sub(kept))
-            .clamp(RUN_MEMORY_MIN_MB, RUN_MEMORY_MAX_MB);
-        if memory_mb < wanted_memory {
+        if limits.memory_mb < wanted_memory {
             recipe.notes.insert(Note::MemoryTight);
         }
-        let (wanted_cpus, disk_mb, (command_seconds, total_seconds)) = if recipe.compiles {
-            (COMPILING_CPUS, COMPILING_DISK_MB, COMPILING_SECONDS)
-        } else {
-            (USUAL_CPUS, USUAL_DISK_MB, USUAL_SECONDS)
-        };
-        let cpus = wanted_cpus
-            .min(machine.cpus.saturating_sub(1))
-            .clamp(1, RUN_CPUS_MAX);
-        if cpus < wanted_cpus {
+        if recipe.compiles && limits.cpus < COMPILING_CPUS {
             recipe.notes.insert(Note::CpusTight);
         }
         let fetches = !recipe.warm_up.is_empty();
-        ProjectRunEnvironment {
+        limits.applied_to(ProjectRunEnvironment {
             enabled: true,
             image,
             network: RunNetwork::None,
-            memory_mb,
-            cpus,
-            command_timeout_seconds: command_seconds,
-            total_seconds,
             setup_commands: recipe.set_up.clone(),
             // What an admin decided about changes is not this one's to undo.
             protected_paths: self
@@ -325,7 +310,6 @@ impl EnvironmentDetection {
                 .as_ref()
                 .and_then(|saved| saved.fixer_attempts_max),
             workspace_storage: Some(RunWorkspaceStorage::Disk),
-            disk_mb: Some(disk_mb),
             warm_up_commands: Some(recipe.warm_up.clone()),
             warm_up_network: Some(if fetches {
                 RunNetwork::AllowList
@@ -339,7 +323,11 @@ impl EnvironmentDetection {
                 recipe.hosts.iter().map(|host| (*host).to_owned()).collect(),
             ),
             ..ProjectRunEnvironment::unconfigured(&self.project_id)
-        }
+        })
+    }
+
+    fn limits(&self, machine: EngineMachine) -> SharedRunLimits {
+        limits::effective(self.chosen_limits.as_ref(), Some(machine))
     }
 }
 
@@ -401,6 +389,7 @@ impl CoreRuntime {
                 .engine_project(&project_id)
                 .filter(|project| project.measured.is_some())
                 .map(|project| project.need(false)),
+            chosen_limits: self.store.shared_run_limits().copied(),
             project_folder,
             project_id,
         })

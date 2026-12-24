@@ -1059,6 +1059,9 @@ async fn dispatch_inner(
                 super::super::engine_resize::change(&request.method, request.params, actor, state)
                     .await
             }
+            "containerEngine.setLimits" => {
+                super::super::container_engine::set_limits(request.params, state).await
+            }
             "containerAssistant.get"
             | "containerAssistant.send"
             | "containerAssistant.cancel"

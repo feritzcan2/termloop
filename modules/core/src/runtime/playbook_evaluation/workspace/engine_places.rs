@@ -33,7 +33,7 @@ impl CoreRuntime {
             return Err(ENGINE_RESTARTING);
         }
         pool.free_slot(project_id)
-            .filter(|_| !pool.containers_are_full())
+            .filter(|_| !pool.containers_are_full(self.run_limits().jobs_at_once))
             .ok_or(NO_FREE_WORKSPACE)
     }
 

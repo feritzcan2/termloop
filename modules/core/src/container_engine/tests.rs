@@ -30,6 +30,7 @@ fn view(engine_mb: u32, projects: Vec<EngineProject>) -> ContainerEngineView {
     ContainerEngineView {
         machine: machine(EngineKind::DockerDesktop, engine_mb),
         computer_memory_mb: Some(65_536),
+        jobs_at_once: 4,
         project_ids: projects.iter().map(|of| of.project_id.clone()).collect(),
         projects,
         ..ContainerEngineView::default()
@@ -67,7 +68,7 @@ fn need(per_run_mb: u32) -> Need {
 fn advice_fits_the_engine_and_the_computer() {
     let desktop = EngineKind::DockerDesktop;
     let advice = |per_run, kind, engine, computer| {
-        let advice = sizing(need(per_run), machine(kind, engine), Some(computer));
+        let advice = sizing(need(per_run), machine(kind, engine), Some(computer), 4);
         (
             advice.recommended_mb,
             advice.runs_that_fit,
@@ -113,7 +114,7 @@ fn advice_fits_the_engine_and_the_computer() {
         advice(4 * gb, EngineKind::NativeLinux, 16 * gb, 16 * gb),
         (None, Some(3), true)
     );
-    let unknown = sizing(need(4 * gb), None, None);
+    let unknown = sizing(need(4 * gb), None, None, 4);
     assert_eq!(unknown.engine_kind, EngineKind::Unknown);
     assert_eq!(
         (unknown.recommended_mb, unknown.engine_memory_mb),
