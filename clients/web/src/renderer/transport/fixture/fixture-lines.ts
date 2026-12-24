@@ -174,6 +174,52 @@ function notify(now: number): ProjectSpec {
   };
 }
 
+/** A long line, and one where every answer sets several things off. */
+function ledger(now: number): ProjectSpec {
+  const starts = [null, "merged-dev"];
+  const slack = ["mcp__claude_ai_Slack__find_user", "mcp__claude_ai_Slack__send_message"];
+  const repair = { kind: "pullRequest", jobId: "repair", name: "Open a fix PR", teamAgentId: "agent-code-fixer", instructions: "Repair what this change broke on development.", waits: true } as const;
+  const tell = { kind: "agent", name: "Message the developer", instructions: "Say what went wrong, with the link of the change.", recipient: "developer", tools: slack } as const;
+  const pull = (number: number, headBranch: string, author: string) => ({ owner: "acme", repository: "ledger-api", number, headBranch, baseBranch: "development", author });
+  const passed = (ids: readonly string[], at: number) => Object.fromEntries(ids.map((id, index) => [id, answered("passed", "Looks right.", at + index * H)]));
+  const review = ["ci", "review", "tests", "security", "approved"];
+  return {
+    id: "proj-ledger", name: "Ledger API", folder: "/srv/termloop/repos/ledger", pipelineName: "Review and check on dev", trackedBranches: ["development"], independentLines: true,
+    milestones: [
+      { id: "ci", title: "CI is green", check: { kind: "pullRequestChecksPassing", baseBranch: null } },
+      { id: "review", title: "PR review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", fixerJob: { jobId: "fix", name: "Fix what the review found", instructions: "Fix it." }, onNo: { kind: "stop" } },
+      { id: "tests", title: "Tests cover the change?", teamAgentId: "pr-reviewer", onNo: { kind: "goTo", milestoneId: "review" }, onNoActions: [{ kind: "comment", text: "Tests are missing." }] },
+      { id: "security", title: "Safe with other people's data?", teamAgentId: "pr-reviewer", onNo: { kind: "stop" } },
+      { id: "approved", title: "Approved by the team", gate: "human", approver: "Dana", teamAgentId: "pr-reviewer" },
+      { id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" } },
+      { id: "deployed", title: "Deployed to dev?", teamAgentId: "environment-verifier", completeWhen: "The change is live on the development environment.", onNoActions: [repair, { ...tell, tools: [...slack] }] },
+      {
+        id: "usage", title: "Real usage without errors?", teamAgentId: "environment-verifier", completeWhen: "The logs show a call of what this change touches, and no error in those calls.", onNoActions: [repair, { ...tell, tools: [...slack] }],
+        onYesActions: [{ kind: "agent", name: "Open a PR to master", instructions: "Cherry-pick this change onto master and open a pull request there. Do not merge it.", tools: [], repository: true }],
+      },
+    ],
+    everyone: true, developers: [
+      { login: "mira-k", bot: false, enabled: true, lastPullRequestAtEpochMs: now - 3 * D, contacts: [{ service: "Slack", name: "Mira Koch", source: "found" }] },
+      { login: "devon", bot: false, enabled: true, lastPullRequestAtEpochMs: now - D },
+    ],
+    changes: [
+      {
+        taskId: "task-ledger-rounding", title: "Round only once per booking", createdAtEpochMs: now - 3 * D, at: "usage", pullRequest: pull(141, "rounding", "mira-k"), landings: [{ branch: "development", commit_oid: oid(41), pull_request_number: 141, landed_at_epoch_ms: now - 5 * H }],
+        answers: { ...passed(review, now - 2 * D), deployed: answered("passed", "The build with this commit is live.", now - 4 * H), usage: answered("blocked", "Two of nine bookings since the deployment failed with a rounding error.", now - H) },
+        actionRuns: [
+          { id: "repair-141", milestoneId: "usage", milestoneTitle: "Real usage without errors?", kind: "pullRequest", answer: "no", name: "Open a fix PR", headCommit: oid(41), state: "done", waits: true, holds: true, createdAtEpochMs: now - H, finishedAtEpochMs: now - 40 * M, pullRequest: { number: 144, url: "https://github.com/acme/ledger-api/pull/144", baseBranch: "development", state: "open", shared: false } },
+          { id: "tell-141", milestoneId: "usage", milestoneTitle: "Real usage without errors?", kind: "agent", answer: "no", name: "Message the developer", headCommit: oid(41), state: "done", message: "Told them about the two failed bookings.", sentTo: { login: "mira-k", name: "Mira Koch", service: "Slack" }, createdAtEpochMs: now - H, finishedAtEpochMs: now - H + M },
+        ],
+        lines: on(starts, now, [["done", 3 * D], ["at", 5 * H, "usage"]]),
+      },
+      {
+        taskId: "task-ledger-close", title: "Close a month twice as fast", createdAtEpochMs: now - D, at: "tests", pullRequest: pull(146, "close-month", "devon"),
+        answers: { ...passed(["ci", "review"], now - 20 * H), tests: answered("waiting", "The pull request has new commits that are not read yet.", now - H, { nextAttemptAtEpochMs: now + 9 * M }) }, lines: on(starts, now, [["at", D, "tests"], ["notStarted"]]),
+      },
+    ],
+  };
+}
+
 export function lineProjects(now: number): readonly ProjectSpec[] {
-  return [orders(now), search(now), notify(now)];
+  return [orders(now), search(now), notify(now), ledger(now)];
 }

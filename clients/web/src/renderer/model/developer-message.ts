@@ -25,12 +25,12 @@ export function messagesDevelopers(playbook: PlaybookDto | null): boolean {
 const on = (service: string) => service === GITHUB ? "on the pull request" : null;
 
 /** Whom it writes to and where: "whoever opened the pull request, via
-    Slack". */
-export function recipientWords({ tools = [], outsideServices = [] }: Pick<PlaybookStepActionDto, "tools" | "outsideServices">): string {
+    Slack". A card has room for a shorter `who`. */
+export function recipientWords({ tools = [], outsideServices = [] }: Pick<PlaybookStepActionDto, "tools" | "outsideServices">, who = "whoever opened the pull request"): string {
   const services = [...new Set(serviceTools(tools, outsideServices).map(({ name }) => serviceName(name)))];
   // It goes there only where no other service is named.
   const others = services.filter((service) => service !== GITHUB);
-  return `whoever opened the pull request, ${others.length ? `via ${others.join(" or ")}` : on(GITHUB)}`;
+  return `${who}, ${others.length ? `via ${others.join(" or ")}` : on(GITHUB)}`;
 }
 
 export type SentTo = Readonly<{ name: string; /** "in Slack", or "on the pull request". */ where: string }>;
