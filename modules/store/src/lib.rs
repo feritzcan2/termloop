@@ -11,6 +11,7 @@ pub use records::{
     AttributedApplication, ChangePullRequestUpdate, PlaybookApply, ProjectAssistantReset,
     PullRequestLandingUpdate, TaskSourceRemoteUpdate,
 };
+mod schema_version;
 mod transaction;
 mod validation;
 pub use transaction::StoreTransaction;
@@ -20,6 +21,7 @@ pub use provider_cache::{
 };
 
 use migration::decode_and_migrate_state;
+use schema_version::CURRENT_SCHEMA_VERSION;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -81,7 +83,7 @@ use termloop_domain::{
 // Version 66 adds the native fork source Session ID to Session descriptors.
 // Version 67 marks Agents whose provider ended without an explicit stop for
 // automatic resume on the next daemon start.
-const CURRENT_SCHEMA_VERSION: u32 = 67;
+// Version 68 is 67 holding data of TermLoop Teams; see `schema_version.rs`.
 
 pub struct CoreWriteAuthority {
     _private: (),

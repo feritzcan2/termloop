@@ -7,10 +7,7 @@ use termloop_domain::{
     WorktreeStaleResolutionReceipt,
 };
 
-use super::{
-    CURRENT_SCHEMA_VERSION, CurrentState, StoreError, ensure_repair_tuple,
-    ensure_stale_resolution_tuple,
-};
+use super::{CurrentState, StoreError, ensure_repair_tuple, ensure_stale_resolution_tuple};
 
 pub(super) fn validate_stale_resolution_failure(
     failure: &WorktreeStaleResolutionFailure,
@@ -42,7 +39,7 @@ type StateRule = (&'static str, fn(&CurrentState) -> bool);
 /// its records instead of surfacing only as a failed write.
 const STATE_RULES: &[StateRule] = &[
     ("schema version", |state| {
-        state.schema_version != CURRENT_SCHEMA_VERSION
+        !super::schema_version::is_current(state.schema_version)
     }),
     ("agent accounts", |state| {
         !termloop_domain::valid_agent_accounts(&state.agent_accounts)

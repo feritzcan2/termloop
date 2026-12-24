@@ -175,6 +175,7 @@ mod relocation;
 mod repair;
 pub(crate) mod request;
 mod run_configuration;
+mod schema_version;
 mod session;
 mod session_admission;
 mod slack_link;

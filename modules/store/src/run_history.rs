@@ -417,6 +417,7 @@ impl Store {
             .map(|(project_id, _)| project_id.clone())
             .collect::<HashSet<_>>();
         self.run_history.before_state_write(lines);
+        self.state.schema_version = super::schema_version::to_write(&self.state);
         self.persisted_bytes = super::persist_state(&self.path, &self.state, self.persisted_bytes)?;
         for project_id in deleted_projects {
             self.run_history.delete(&project_id);
