@@ -1,4 +1,4 @@
-import type { ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
+import type { ContainerRuntimeDto, ContainerRuntimeState, ProjectRunCacheDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
 import { fixtureEnvironmentSetup } from "./fixture-environment-setup.js";
 import type { RunEnvironmentPort, RunEnvironmentResult } from "../../state/run-environment.js";
 
@@ -33,8 +33,9 @@ function withoutOutput({ output: _output, build, ...setUp }: ProjectRunEnvironme
   return { ...setUp, ...(build ? { build: { command: build.command, outcome: build.outcome } } : {}) };
 }
 
-/** Run environments in memory, on a server whose container engine answers. */
-export function fixtureRunEnvironment(admin: boolean, setUpStepMs = 5_000): RunEnvironmentPort {
+/** Run environments in memory, on a server whose container engine answers
+    unless `state` says otherwise. */
+export function fixtureRunEnvironment(admin: boolean, setUpStepMs = 5_000, state: ContainerRuntimeState = "available"): RunEnvironmentPort {
   const saved = new Map<string, ProjectRunEnvironmentDto>();
   const warming = new Map<string, number>();
   const settle = <T>(value: RunEnvironmentResult<T>) => new Promise<RunEnvironmentResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
@@ -47,7 +48,7 @@ export function fixtureRunEnvironment(admin: boolean, setUpStepMs = 5_000): RunE
       const since = warming.get(projectId);
       const still = since !== undefined && Date.now() - since < 4_000;
       const cache = { ...fixtureCache(projectId, Date.now()), ...(still ? { warmingSinceEpochMs: since } : {}) };
-      return settle({ ok: true, value: { configuration: environment(projectId), runtime: FIXTURE_RUNTIME, cache, ...(setUp ? { setUp: admin ? setUp : withoutOutput(setUp) } : {}) } });
+      return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, cache, ...(setUp ? { setUp: admin ? setUp : withoutOutput(setUp) } : {}) } });
     },
     warmCache: (projectId) => {
       if (!admin) return settle({ ok: false, message: "This device can only view, so it cannot warm the cache." });

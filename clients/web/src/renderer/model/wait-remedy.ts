@@ -21,5 +21,5 @@ export function dockerWait(reason: string | null | undefined): string | null {
 
 /** Null for a reason that ends by itself or is mended elsewhere. */
 export function waitRemedy(reason: string | null | undefined): WaitRemedy | null {
-  return reason === "runEnvironmentMissing" || reason === "runEnvironmentOff" ? "runEnvironment" : dockerWait(reason) ? "docker" : null;
+  return reason === "runEnvironmentMissing" || reason === "runEnvironmentOff" ? "runEnvironment" : dockerWait(reason) || reason === "containerRuntimeUnavailable" ? "docker" : null;
 }

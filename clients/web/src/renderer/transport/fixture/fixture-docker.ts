@@ -17,8 +17,10 @@ import { FIXTURE_ADMIN } from "./fixture-data.js";
     - `old`: too small, and the server cannot set it itself.
     - `resized`: the server set it an hour ago, and it is enough.
     - `new`: nothing was measured yet, and the engine does not answer.
-    - `unused`: no Project uses containers. */
-const KINDS = ["ok", "tight", "limit", "tooSmall", "smallComputer", "colima", "linux", "foreign", "resizeFails", "resizeStuck", "old", "resized", "new", "unused"] as const;
+    - `unused`: no Project uses containers.
+    - `missing`: Docker is not installed.
+    - `stopped`: Docker does not answer since an hour. */
+const KINDS = ["ok", "tight", "limit", "tooSmall", "smallComputer", "colima", "linux", "foreign", "resizeFails", "resizeStuck", "old", "resized", "new", "unused", "missing", "stopped"] as const;
 export type FixtureDocker = (typeof KINDS)[number];
 
 export function parseFixtureDocker(value: string | null): FixtureDocker {
@@ -49,7 +51,7 @@ function sizingOf(kind: FixtureDocker): ContainerSizingDto {
     case "smallComputer": return fixtureSizing({ ...measured, reasons: [{ code: "measuredPeak", mb: 3_686, count: 12 }], perRunMb: 4_710, engineMemoryMb: 4 * GB, computerMemoryMb: 16 * GB, recommendedMb: 9 * GB, runsThatFit: 1, largerComputerNeeded: true });
     case "colima": return fixtureSizing({ ...measured, engineKind: "virtualMachine" });
     case "linux": return { ...enough, engineKind: "nativeLinux", engineMemoryMb: 8 * GB, computerMemoryMb: 8 * GB, runsThatFit: 1, largerComputerNeeded: true };
-    case "new": { const { engineMemoryMb: _has, recommendedMb: _to, runsThatFit: _fit, ...rest } = fixtureSizing(); return { ...rest, engineKind: "unknown" }; }
+    case "new": case "missing": case "stopped": { const { engineMemoryMb: _has, recommendedMb: _to, runsThatFit: _fit, ...rest } = fixtureSizing(); return { ...rest, engineKind: "unknown" }; }
     default: return fixtureSizing(measured);
   }
 }
@@ -61,6 +63,7 @@ export function fixtureCapacity(kind: FixtureDocker, now: number): ContainerCapa
   switch (kind) {
     case "unused": return { state: "unknown", reasons: [] };
     case "new": return { state: "unknown", reasons: [], sizing };
+    case "missing": case "stopped": return { state: "unknown", reasons: [], sizing, runtime: DOWN[kind] };
     case "ok": case "resized": return { state: "ok", reasons: [], sizing };
     case "tight": return { state: "tight", sizing, reasons: reasons({ ...waited, projectIds: [...waited.projectIds] }, { code: "limitTooLow", projectIds: ["proj-mobile"], count: 3, limitMb: 2 * GB, neededMb: 3_174, lastAtEpochMs: now - 5 * HOUR }, { code: "diskLow", projectIds: [], freeDiskMb: 3_170 }) };
     case "limit": return { state: "tight", sizing, reasons: reasons({ code: "limitTooLow", projectIds: ["proj-payments"], count: 3, killedCount: 2, limitMb: 5_888, neededMb: 7_168, lastAtEpochMs: now - 2 * HOUR }) };
@@ -68,6 +71,9 @@ export function fixtureCapacity(kind: FixtureDocker, now: number): ContainerCapa
     default: return { state: "tooSmall", sizing, reasons: reasons({ code: "killedForMemory", projectIds: ["proj-payments"], count: 2, lastAtEpochMs: now - 2 * HOUR }, { ...waited, projectIds: [...waited.projectIds] }) };
   }
 }
+
+/** What the server says of its container program in these. */
+const DOWN = { missing: "programMissing", stopped: "engineNotAnswering" } as const;
 
 const noise = (at: number, salt: number) => { const value = Math.sin(at / 7_919_000 + salt * 12.9898) * 43_758.5453; return value - Math.floor(value); };
 
@@ -113,7 +119,11 @@ export function fixtureEngine(kind: FixtureDocker, span: HealthSpan, now: number
   if (!sizing) return { nowEpochMs: now, capacity, points: [], projects: [], runs: [] };
   const project = (projectId: string, limitMb: number, own: ContainerSizingDto, measuredRunCount: number): ContainerEngineProjectDto => ({ projectId, limitMb, expectedMb: own.perRunMb, measuredRunCount, sizing: own });
   const guess = fixtureSizing({ perRunMb: 2_304, reasons: [{ code: "language", name: "TypeScript" }, { code: "packages", count: 3 }] });
-  if (kind === "new") return { nowEpochMs: now, capacity, points: [], projects: [project("proj-payments", 5_888, sizing, 0)], runs: [] };
+  if (kind === "stopped") {
+    const since = now - HOUR;
+    return { nowEpochMs: now, capacity, points: [...points(kind, span, now, DESKTOP).filter(({ atEpochMs }) => atEpochMs < since), { atEpochMs: since, runCount: 0, memoryUsedMb: 0 }], projects: [project("proj-payments", 5_888, sizing, 12)], runs: runsOf("ok", now).filter((run) => run.startedAtEpochMs < since) };
+  }
+  if (kind === "new" || kind === "missing") return { nowEpochMs: now, capacity, points: [], projects: [project("proj-payments", 5_888, sizing, 0)], runs: [] };
   return {
     nowEpochMs: now, capacity, points: points(kind, span, now, sizing.engineMemoryMb!), runs: runsOf(kind, now),
     projects: [
@@ -157,7 +167,7 @@ function fixtureResize(kind: FixtureDocker, now: () => number) {
       else { previousMb = work.fromMb; currentMb = work.toMb; end({ state: "succeeded" }); }
     }
     return {
-      possible, history, ...(possible ? { currentMb, maximumMb: kind === "smallComputer" ? 9 * GB : 24 * GB } : { problem: kind === "old" ? "dockerTooOld" : kind === "new" ? "engineNotAnswering" : "notDockerDesktop" }),
+      possible, history, ...(possible ? { currentMb, maximumMb: kind === "smallComputer" ? 9 * GB : 24 * GB } : { problem: kind === "old" ? "dockerTooOld" : kind === "new" || kind === "missing" || kind === "stopped" ? "engineNotAnswering" : "notDockerDesktop" }),
       ...(previousMb === undefined ? {} : { previousMb }), ...(change ? { change } : {}),
     };
   };

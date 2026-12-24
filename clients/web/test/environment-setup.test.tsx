@@ -218,7 +218,8 @@ describe("the pages", () => {
     const detect = vi.fn();
     await showSection("proj-catalog", { port: { detect, ...answering({ runtime: { program: "docker", state: "engineNotAnswering" } }) } });
     expect(detect).not.toHaveBeenCalled();
-    expect(page()).toContain("its engine does not answer");
+    expect(page()).toContain("Docker is not running.");
+    expect(host.querySelector(".environment-details")!.previousElementSibling!.textContent).not.toContain("Set up");
     expect(details()).not.toBeNull();
   });
 

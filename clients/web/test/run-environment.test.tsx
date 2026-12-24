@@ -41,7 +41,7 @@ describe("the run environment section", () => {
     const html = render(READY, true);
     expect(html).toContain("<form");
     expect(html).toContain("node:22-bookworm");
-    expect(html).toContain("This server can run containers (docker).");
+    expect(html).toContain("This server can run containers (Docker).");
     expect(html).toContain("Commands can reach the internet and this server&#x27;s network.");
     expect(html).toContain("Saving it here downloads nothing");
     expect(html).toContain("Save run environment");
@@ -97,7 +97,10 @@ describe("the run environment section", () => {
   it("says why the server cannot run containers", () => {
     for (const admin of [true, false]) {
       expect(render({ ...READY, runtime: { program: "podman", state: "programMissing" } }, admin)).toContain("podman is not installed");
-      expect(render({ ...READY, runtime: { program: "docker", state: "engineNotAnswering" } }, admin)).toContain("its engine does not answer");
+      const html = render({ ...READY, runtime: { program: "docker", state: "engineNotAnswering" } }, admin);
+      expect(html).toContain("Docker is not running.");
+      expect(html).toContain("On. Agents that write code or run tests wait. Those that only read go on.");
+      expect(html.includes("See Docker")).toBe(admin);
     }
   });
 });

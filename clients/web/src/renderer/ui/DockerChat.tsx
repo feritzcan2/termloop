@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ContainerAssistantDto, ContainerCapacityDto, ContainerEngineOtherContainersDto } from "@termloop/contract/current";
 import { proposalState, turnFailure, turnNeedsRuntimes, turnRuns } from "../model/assistant-model.js";
+import { dockerDown } from "../model/docker-down.js";
 import { dockerProposal, dockerQuestions } from "../model/docker-model.js";
 import type { DockerAnswer, DockerPort } from "../state/docker.js";
 import { routeHref } from "../state/route.js";
@@ -54,8 +55,10 @@ export function DockerChat(props: { ref: RefObject<HTMLElement | null>; port: Do
   const turn = assistant?.turn;
   const asked = messages.find((message) => message.id === turn?.messageId);
   const { proposal } = assistant ?? {};
+  // Its size cannot be set while it does not run.
+  const waits = proposal?.kind === "resizeEngine" && dockerDown(props.capacity?.runtime) !== null;
   const open = proposal?.state === "open" ? dockerProposal(proposal, snapshot) : null;
-  const asks = others && !proposal?.stale && others.proposalId === proposal?.id ? others : null;
+  const asks = others && !waits && !proposal?.stale && others.proposalId === proposal?.id ? others : null;
   return <section className="docker-chat" aria-labelledby="docker-chat" ref={props.ref}>
     <header>
       <h3 id="docker-chat">Docker setup</h3>
@@ -81,10 +84,10 @@ export function DockerChat(props: { ref: RefObject<HTMLElement | null>; port: Do
     <footer>
       {open && proposal ? <div className="docker-proposal" role="group" aria-labelledby="docker-proposal">
         <p><strong id="docker-proposal">{open.title}</strong></p>
-        <p className="quiet">{open.does}</p>
+        <p className="quiet">{waits && !proposal.stale ? "This needs a running Docker." : open.does}</p>
         {open.numbers.length ? <dl>{open.numbers.map(({ label, before, after }) => <div key={label}><dt>{label}</dt><dd>{before === null ? null : <><del>{before}</del> <span aria-hidden="true">→</span> </>}<ins>{after}</ins></dd></div>)}</dl> : null}
         {asks ? <OtherContainers found={asks.found} again={asks.again} act={open.act} disabled={disabled} onAgree={() => apply(proposal.id, asks.found.names)} onBack={() => setOthers(null)} /> : <div className="access-actions">
-          {proposal.stale ? null : <button type="button" className="button primary" disabled={disabled} onClick={() => apply(proposal.id)}>{open.act}</button>}
+          {proposal.stale || waits ? null : <button type="button" className="button primary" disabled={disabled} onClick={() => apply(proposal.id)}>{open.act}</button>}
           <button type="button" className="button" disabled={disabled} onClick={() => run(() => port.discard(proposal.id))}>Discard</button>
         </div>}
       </div> : null}

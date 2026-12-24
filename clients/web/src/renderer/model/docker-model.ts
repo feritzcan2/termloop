@@ -3,6 +3,7 @@ import type { HealthSpan } from "../state/health.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
+import { dockerDown, downTitle, DOWN_STEPS, WITHOUT_DOCKER } from "./docker-down.js";
 import { formatAgo, formatDuration, formatElapsed } from "./duration.js";
 import { formatMemory, runHref, timeChart, type ChartedValue, type HealthChart } from "./health-model.js";
 import { outcomeOf } from "./run-model.js";
@@ -10,7 +11,9 @@ import { cleanLine } from "./untrusted.js";
 import { capitalized } from "./workflow-facts.js";
 
 /** What the menu says instead of "Docker"; null while nothing is wrong. */
-export function dockerWarning({ state, reasons }: ContainerCapacityDto): string | null {
+export function dockerWarning({ state, reasons, runtime }: ContainerCapacityDto): string | null {
+  const down = dockerDown(runtime);
+  if (down) return downTitle(down);
   if (state === "tooSmall") return "Docker is too small";
   if (state !== "tight") return null;
   const gravest = reasons[0]?.code;
@@ -85,7 +88,7 @@ function sizeAdvice(sizing: ContainerSizingDto, current = sizing.engineMemoryMb)
 }
 
 /** A sentence, and how to do it with each program. */
-export type DockerStep = Readonly<{ text: string; tools?: readonly Readonly<{ tool: string; command?: string; words?: string }>[] }>;
+export type DockerStep = Readonly<{ text: string; link?: Readonly<{ label: string; href: string }>; tools?: readonly Readonly<{ tool: string; command?: string; words?: string }>[] }>;
 
 const FIRST: DockerStep = { text: "Wait until nothing runs. Docker may restart, and what runs in it would stop." };
 
@@ -106,10 +109,15 @@ export type DockerFinding = Readonly<{
   others: readonly DockerReason[];
   advice: string | null;
   steps: readonly DockerStep[];
+  /** Said under the steps. */
+  aside?: string;
 }>;
 
 export function dockerFinding(capacity: ContainerCapacityDto, snapshot: TeamsSnapshot, now: number, current?: number): DockerFinding {
   const { state, reasons, sizing } = capacity;
+  const down = dockerDown(capacity.runtime);
+  // Its size is no question before it runs.
+  if (down) return { headline: { text: `${downTitle(down)}.`, fix: null }, others: [{ text: WITHOUT_DOCKER, fix: null }], advice: null, steps: DOWN_STEPS[down].steps, aside: DOWN_STEPS[down].otherwise };
   const [first, ...others] = reasons.map((reason) => reasonView(reason, sizing, snapshot, now));
   const engine = sizing?.engineMemoryMb;
   const well = !sizing ? "No Project uses Docker yet."
@@ -140,7 +148,7 @@ export function memoryUse(engine: ContainerEngineGetResult, span: HealthSpan): M
     return [...rest ? [{ at: at - 60_000, value: 0 }] : [], { at, value }];
   });
   const limit = engine.capacity.sizing?.engineMemoryMb ?? points.reduce<number | undefined>((found, point) => point.engineMemoryMb ?? found, undefined);
-  const last = points.at(-1);
+  const last = dockerDown(engine.capacity.runtime) ? undefined : points.at(-1);
   const highest = points.reduce<typeof last>((best, point) => !best || point.memoryUsedMb > best.memoryUsedMb ? point : best, undefined);
   const of = limit === undefined ? "" : ` of ${formatMemory(limit)}`;
   return {
@@ -217,6 +225,8 @@ export function dockerRuns({ runs: rows, nowEpochMs: now }: ContainerEngineGetRe
 
 /** What an empty conversation offers. */
 export function dockerQuestions(capacity: ContainerCapacityDto | null): readonly string[] {
+  const down = dockerDown(capacity?.runtime);
+  if (down) return [down === "programMissing" ? "How do I install Docker?" : "Why does Docker not answer?", "What does not work without Docker?"];
   const has = (code: ContainerCapacityReasonDto["code"]) => capacity?.reasons.some((reason) => reason.code === code) ?? false;
   return [
     capacity && wantsMemory(capacity) ? "How do I give Docker more memory?" : has("limitTooLow") ? "What should the memory limit be?" : "Is Docker big enough for our Projects?",

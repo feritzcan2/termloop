@@ -153,6 +153,7 @@ describe("letting the server set Docker's memory", () => {
     expect(dockerWait("engineRestarting")).toBe("Docker is being given more memory. It starts after that.");
     expect(waitRemedy("engineRestarting")).toBe("docker");
     expect(dockerWait("evaluationCapacity")).toBeNull();
+    expect(waitRemedy("containerRuntimeUnavailable")).toBe("docker");
   });
 });
 
@@ -220,7 +221,7 @@ describe("in the dashboard", () => {
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
 
-  it.each([["ok", "Docker", false], ["new", "Docker", false], ["tight", "Docker is nearly full", true], ["tooSmall", "Docker is too small", true]] as const)("the menu says %s as %s", async (kind, label, marked) => {
+  it.each([["ok", "Docker", false], ["new", "Docker", false], ["tight", "Docker is nearly full", true], ["tooSmall", "Docker is too small", true], ["missing", "Docker is not installed", true], ["stopped", "Docker is not running", true]] as const)("the menu says %s as %s", async (kind, label, marked) => {
     await open(admin(kind), "#/runs");
     expect(row()!.textContent).toBe(label);
     expect(row()!.querySelector(".status-dot") !== null).toBe(marked);
@@ -301,6 +302,45 @@ describe("in the dashboard", () => {
     expect(chat().querySelector(".docker-proposal")!.textContent).toContain("can no longer be applied");
     expect(button("Apply")).toBeUndefined();
     expect(button("Discard")).toBeDefined();
+  });
+
+  it.each([["missing", "Docker is not installed.", "Get Docker"], ["stopped", "Docker is not running.", "sudo systemctl start docker"]] as const)("says how to end it when Docker is %s, and nothing of its size", async (kind, headline, way) => {
+    await open(admin(kind));
+    expect(finding().querySelector("h3")!.textContent).toBe(headline);
+    expect(finding().textContent).toContain("Agents that write code or run tests wait. Those that only read go on.");
+    expect(finding().querySelector("ol")!.textContent).toContain(way);
+    expect(finding().textContent).not.toMatch(/Set Docker|Set its memory|GB/);
+    expect(main().querySelector("#docker-memory")!.closest("section")!.textContent).toContain("Nothing runs now");
+    const link = finding().querySelector("ol a");
+    if (kind === "missing") expect([link!.getAttribute("href"), link!.getAttribute("target"), link!.getAttribute("rel")]).toEqual(["https://docs.docker.com/get-started/get-docker/", "_blank", "noopener noreferrer"]);
+    await ask("Enlarge Docker");
+    await answered();
+    expect(chat().textContent).toContain("This needs a running Docker.");
+    expect(button("Set Docker to 16 GB")).toBeUndefined();
+    expect(button("Discard")).toBeDefined();
+  });
+
+  it("notices by itself that Docker runs again", async () => {
+    const source = admin("stopped");
+    const running = fixtureDocker("ok", () => NOW);
+    await open(source);
+    vi.spyOn(source.docker!, "get").mockImplementation(running.get);
+    await settle(5_000);
+    expect(finding().querySelector("h3")!.textContent).toBe("Docker has 16 GB. Four heavy commands fit at once.");
+    expect(row()!.textContent).toBe("Docker");
+  });
+
+  it("says how our own change ended when Docker did not start again", async () => {
+    const source = admin("stopped");
+    const { get } = source.docker!;
+    vi.spyOn(source.docker!, "get").mockImplementation(async (span) => {
+      const answer = await get(span);
+      const failed: ContainerEngineChangeDto = { id: "c", state: "failed", failure: "dockerDidNotStart", fromMb: 8 * GB, toMb: 16 * GB, requestedBy: { kind: "local" }, startedAtEpochMs: NOW - MINUTE, finishedAtEpochMs: NOW };
+      return answer.ok ? { ok: true, value: { ...answer.value, resize: { possible: true, previousMb: 8 * GB, history: [failed] } } } : answer;
+    });
+    await open(source);
+    expect(finding().querySelector(".access-notice")!.textContent).toContain("it did not start in time");
+    expect(finding().textContent).not.toContain("Set it back");
   });
 
   const finding = () => main().querySelector<HTMLElement>(".docker-finding")!;

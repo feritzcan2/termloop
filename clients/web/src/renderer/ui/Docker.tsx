@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ContainerCapacityDto, ContainerEngineGetResult } from "@termloop/contract/current";
 import { dockerFinding, dockerProjects, dockerRuns, dockerWarning, memoryUse, type DockerProjectRow, type DockerReason, type DockerRunRow, type DockerStep } from "../model/docker-model.js";
-import { resizeRows, resizeTarget, type ResizeRow } from "../model/docker-resize.js";
+import { dockerDown } from "../model/docker-down.js";
+import { lastResize, resizeRows, resizeTarget, type ResizeRow } from "../model/docker-resize.js";
 import { formatTimestamp } from "../model/duration.js";
 import type { DockerPort } from "../state/docker.js";
 import type { HealthSpan } from "../state/health.js";
@@ -21,7 +22,7 @@ const RUNS_SHOWN = 10;
 
 type Read = Readonly<{ span: HealthSpan; engine: ContainerEngineGetResult }>;
 /** Something goes on that is worth reading again soon. */
-const goesOn = ({ engine }: Read) => engine.resize?.change !== undefined || engine.runs.some((run) => run.finishedAtEpochMs === undefined);
+const goesOn = ({ engine }: Read) => dockerDown(engine.capacity.runtime) !== null || engine.resize?.change !== undefined || engine.runs.some((run) => run.finishedAtEpochMs === undefined);
 
 /** Whether the container engine is big enough, and the agent that explains
     it. For admins. */
@@ -53,7 +54,9 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
   const { read: { span, engine }, snapshot } = props;
   const { resize, nowEpochMs: now } = engine;
   const [all, setAll] = useState(false);
-  const { headline, others, advice, steps } = dockerFinding(engine.capacity, snapshot, now, resize?.currentMb);
+  const down = dockerDown(engine.capacity.runtime) !== null;
+  const failed = down ? lastResize(resize, now) : null;
+  const { headline, others, advice, steps, aside } = dockerFinding(engine.capacity, snapshot, now, resize?.currentMb);
   const changes = resizeRows(resize, now);
   const memory = memoryUse(engine, span);
   const projects = dockerProjects(engine, snapshot);
@@ -64,9 +67,13 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
         <h3 id="docker-finding">{dockerWarning(engine.capacity) ? <span className="status-dot" /> : null}<Said reason={headline} /></h3>
         {others.map((reason) => <p key={reason.text}><Said reason={reason} /></p>)}
         {advice ? <p className="docker-advice">{advice}</p> : null}
-        <Resize resize={resize} target={steps.length ? resizeTarget(resize, engine.capacity.sizing) : null} port={props.port} connected={props.connected} now={now} onChanged={props.onChanged}>
+        {down ? <>
+          {failed?.failed ? <p className="access-notice" role="status">{failed.text}</p> : null}
+          <ByHand steps={steps} />
+          <p>{aside}</p>
+        </> : <Resize resize={resize} target={steps.length ? resizeTarget(resize, engine.capacity.sizing) : null} port={props.port} connected={props.connected} now={now} onChanged={props.onChanged}>
           {steps.length ? <ByHand steps={steps} /> : null}
-        </Resize>
+        </Resize>}
       </>}
       <button type="button" className="button docker-ask" onClick={props.onAsk}>Ask about it</button>
     </section>
@@ -94,7 +101,7 @@ function DockerFacts(props: { read: Read; port: DockerPort; connected: boolean; 
 }
 
 function ByHand({ steps }: { steps: readonly DockerStep[] }) {
-  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}
+  return <ol className="docker-steps">{steps.map((step) => <li key={step.text}>{step.text}{step.link ? <> <a className="set-up-link" href={step.link.href} target="_blank" rel="noopener noreferrer">{step.link.label}</a></> : null}
     {step.tools ? <dl>{step.tools.map(({ tool, command, words }) => <div key={tool}><dt>{tool}</dt><dd>{command ? <code className="setup-command">{command}</code> : words}</dd></div>)}</dl> : null}
   </li>)}</ol>;
 }
