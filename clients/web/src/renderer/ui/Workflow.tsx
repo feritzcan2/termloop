@@ -13,7 +13,7 @@ import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, typ
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { proposedBuild } from "../model/request-flow.js";
-import { actionErrors } from "../model/action-errors.js";
+import { actionGroups } from "../model/action-groups.js";
 import { stepGroups } from "../model/step-groups.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
@@ -248,7 +248,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
           /> : step ? <StepPanel
             {...step} agents={names} attempts={attempts} readingOnly={readingOnly} projectId={project.id} path={path}
             followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
-            errors={actionErrors(all, selected!.id, standingPath)} onActAgain={props.onActAgain ?? null}
+            actions={actionGroups(all, selected!.id, standingPath)} onActAgain={props.onActAgain ?? null}
             groups={stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath)} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
             add={canAsk && !shown ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index) : [] } : null}

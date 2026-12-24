@@ -308,18 +308,27 @@ describe("the lines", () => {
     expect([side(), escape.defaultPrevented]).toEqual([null, true]);
   });
 
-  it("says beside a step what it could not do, for which change and why", async () => {
+  it("says beside a step what it does after an answer, how that stands and why", async () => {
     await show({ project: MOBILE, admin: false });
     await press(beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!);
-    const errors = side()!.querySelector(".action-errors")!;
+    const errors = side()!.querySelector(".step-actions")!;
     // As many as the cards count.
     expect(said(errors.querySelector("h4"))).toBe("Technical errors 2");
-    expect([...errors.querySelectorAll(".action-error-what")].map(said)).toEqual(["Comment on yes", "Tell Dana in Chat, on yes"]);
+    expect([...errors.querySelectorAll(".step-action-what")].map(said)).toEqual(["Comment on yes", "Tell Dana in Chat, on yes"]);
     expect(errors.textContent).toContain("Its agent took too long and was stopped, so it may have happened.");
     expect(errors.querySelector("a")!.getAttribute("href")).toContain("#/projects/proj-mobile/changes/task-push");
     expect(errors.querySelector("button")).toBeNull();
-    await open(0);
-    expect(side()!.querySelector(".action-errors")).toBeNull();
+    // What is over is there too, folded.
+    const done = side()!.querySelector<HTMLDetailsElement>("details.step-actions")!;
+    expect([said(done.querySelector("summary")), done.open]).toEqual(["Done 1", false]);
+    expect(done.textContent).toContain("Wrote Dana Kaya a direct message");
+    // One at work leads to its agent.
+    const runtime = MOBILE.runtime!;
+    const running = runtime.actionRuns!.map((run) => run.id === "act-push" ? { ...run, state: "running" as const, reason: undefined, finishedAtEpochMs: undefined } : run);
+    await show({ project: { ...MOBILE, runtime: { ...runtime, actionRuns: running as NonNullable<typeof runtime.actionRuns> } }, admin: false });
+    expect([...side()!.querySelectorAll(".step-actions > :first-child")].map(said)).toEqual(["Technical error 1", "Running 1", "Done 1"]);
+    const watch = [...side()!.querySelectorAll("a")].find((link) => link.textContent === "Watch the agent")!;
+    expect(watch.getAttribute("href")).toBe("#/runs/proj-mobile/action/act-push");
   });
 
   it("lets a viewer look at everything and ask for nothing", async () => {

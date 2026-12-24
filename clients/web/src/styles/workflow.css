@@ -44,7 +44,7 @@ main > .workflow { flex: 1 1 0; }
 .step-note { display: flex; align-items: center; gap: .5714rem; }
 .step-note .status-icon { flex: none; }
 .step-group > h4, .step-group > summary, .step-how > summary { font-size: var(--text-label); font-weight: var(--weight-medium); color: var(--foreground); }
-.step-group.off > summary, .step-how > summary { color: var(--muted-foreground); }
+.step-group.off > summary, .step-group.folded > summary, .step-how > summary { color: var(--muted-foreground); }
 .step-group-count { margin-left: .2857rem; font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .step-group ul { list-style: none; margin: .2857rem 0 0; padding: 0; }
 .step-group > .button { margin-top: .2857rem; }
@@ -58,10 +58,10 @@ main > .workflow { flex: 1 1 0; }
 .step-change[open] .step-change-brief { display: none; }
 .step-change-more { padding: 0 0 .5714rem 1.5714rem; font-size: var(--text-label); color: var(--muted-foreground); }
 .step-change-full { white-space: pre-wrap; }
-.action-errors li { display: flex; gap: .5714rem; padding: .3571rem 0; font-size: var(--text-label); color: var(--muted-foreground); }
-.action-errors li > .status-icon { flex: none; margin-top: .2143rem; }
-.action-errors li > div { min-width: 0; }
-.action-error-what { color: var(--foreground); }
+.step-actions li { display: flex; gap: .5714rem; padding: .3571rem 0; font-size: var(--text-label); color: var(--muted-foreground); }
+.step-actions li > .status-icon { flex: none; margin-top: .2143rem; }
+.step-actions li > div { min-width: 0; }
+.step-action-what { color: var(--foreground); }
 .step-how { padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .step-how > * + * { margin-top: var(--space-3); }
 .step-exits { display: grid; gap: .5714rem; margin-bottom: 0; }

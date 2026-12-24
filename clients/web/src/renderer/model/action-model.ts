@@ -10,6 +10,8 @@ import { waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 /** One thing a step did, or has to do, about an answer of one change. */
 export type ActionRunView = Readonly<{
   key: string;
+  /** Its name at the server; null from one that gives none. */
+  id: string | null;
   label: string;
   tone: StatusTone;
   kind: PlaybookActionRunDto["kind"];
@@ -190,6 +192,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
       const to = sentTo(run);
       return {
         key: run.id ?? `${index}:${run.createdAtEpochMs}`,
+        id: run.id ?? null,
         label: to ? "Sent" : state.label,
         tone: state.tone,
         kind: run.kind,
