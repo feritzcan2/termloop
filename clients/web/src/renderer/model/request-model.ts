@@ -71,7 +71,7 @@ const FAILURES: Record<NonNullable<Request["failure"]>, string> = {
   serverRestarted: "The server restarted while the agent was working.",
 };
 
-export function requestFailure(request: Request): string {
+export function requestFailure(request: Pick<Request, "failure">): string {
   return (request.failure && FAILURES[request.failure]) ?? "The agent could not finish.";
 }
 

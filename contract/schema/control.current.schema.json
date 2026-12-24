@@ -4914,23 +4914,23 @@
     "agentRunKind": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunKind",
-      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow.",
+      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. More values may follow.",
       "type": "string",
-      "enum": ["check", "fix", "action", "work"]
+      "enum": ["check", "fix", "action", "work", "request"]
     },
     "agentRunResult": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunResult",
-      "description": "waiting: the check could not answer yet, or the work waits for its turn. failed also stands for one that was cancelled or ended unclear.",
+      "description": "waiting: the check could not answer yet, or the run waits for its turn. A request's turn that ended with an answer or a definition is waiting too: for a person. failed also stands for one that was cancelled or ended unclear.",
       "type": "string",
       "enum": ["running", "yes", "no", "waiting", "failed"]
     },
     "agentRunOutcome": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunOutcome",
-      "description": "The result in the run's own word.",
+      "description": "The result in the run's own word. asked, replied, defined: a request's turn ended with a question, another answer, or a definition. More values may follow.",
       "type": "string",
-      "enum": ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed"]
+      "enum": ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed", "asked", "replied", "defined"]
     },
     "serverHealthGetParams": {
       "x-codegen": true,
@@ -5103,7 +5103,7 @@
         "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "result": { "$ref": "#/$defs/agentRunResult" },
         "outcome": { "$ref": "#/$defs/agentRunOutcome" },
-        "atEpochMs": { "description": "What the list is ordered by: when it started, or when work was asked for.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "atEpochMs": { "description": "What the list is ordered by: when it started, or when work or a request's turn was asked for.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "teamAgentId": { "description": "The Team agent may no longer exist.", "type": "string", "minLength": 1, "maxLength": 128 },
@@ -5111,11 +5111,14 @@
         "provider": { "type": "string", "enum": ["claude", "codex"] },
         "model": { "type": "string", "minLength": 1, "maxLength": 80 },
         "taskId": { "description": "The Task it is about, or that its pull request became, while there is one.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "title": { "description": "The title of its Task as it was, or of its work.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "title": { "description": "The title of its Task as it was, or of its work or request.", "type": "string", "minLength": 1, "maxLength": 400 },
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
-        "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" }
+        "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
+        "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" }
       }
     },
     "agentRunGetParams": {
@@ -5160,7 +5163,8 @@
         "requestedBy": { "$ref": "#/$defs/playbookDecisionActorDto" },
         "source": { "$ref": "#/$defs/agentWorkSource" },
         "workflow": { "$ref": "#/$defs/agentWorkWorkflowDto" },
-        "askedByTaskId": { "description": "For work of a workflow: the Task whose step asked for it.", "type": "string", "minLength": 1, "maxLength": 256 }
+        "askedByTaskId": { "description": "For work of a workflow: the Task whose step asked for it.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "conversation": { "description": "For a request's turn after the first: whether the agent went on with its earlier conversation or read the thread anew.", "type": "string", "enum": ["continued", "startedOver"] }
       }
     },
     "agentWorkStartParams": {

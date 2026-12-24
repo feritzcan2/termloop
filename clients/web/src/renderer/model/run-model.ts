@@ -1,4 +1,5 @@
 import type { AgentRunDto, AgentRunGetResult, AgentRunOutcome, AgentRunResult, AgentWorkState, PlaybookCriterionStatus } from "@termloop/contract/current";
+import { routeHref } from "../state/route.js";
 import type { RunFilter, RunKey } from "../state/runs.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
@@ -7,6 +8,8 @@ import { actorLabel } from "./change-model.js";
 import { formatDuration } from "./duration.js";
 import { commandsLabel } from "./fixer-model.js";
 import { providerMark, type FlowMark } from "./flow-tools.js";
+import { requestFailure } from "./request-model.js";
+import { channelLabel } from "./slack-model.js";
 import { providerLabel } from "./team-model.js";
 import { cleanLine, cleanText, githubCommitUrl, githubPullRequestUrl, shortCommit } from "./untrusted.js";
 import { projectRepository, workFailureLabel, workSourceLabel, workWaitLabel } from "./work-model.js";
@@ -14,6 +17,8 @@ import { projectRepository, workFailureLabel, workSourceLabel, workWaitLabel } f
 /** One run as a row of a list. All texts are cleaned. */
 export type RunView = Readonly<{
   key: RunKey;
+  /** Its page; for a turn of a request, the request's. */
+  href: string;
   mark: FlowMark;
   agentName: string;
   /** The agent's page, while the server has the agent. */
@@ -24,7 +29,7 @@ export type RunView = Readonly<{
   pullRequest: string | null;
   /** The change's page, while there is one. */
   taskId: string | null;
-  /** The step, or what its action does. */
+  /** The step, what its action does, or where its request was made. */
   at: string;
   label: string;
   tone: StatusTone;
@@ -52,7 +57,22 @@ const OUTCOMES: Record<AgentRunOutcome, Readonly<{ label: string; tone: StatusTo
   nothingToSubmit: { label: "Changed nothing", tone: "notRecorded" },
   cancelled: { label: "Cancelled", tone: "notRecorded" },
   failed: { label: "Did not finish", tone: "blocked" },
+  asked: { label: "Asked", tone: "waiting" },
+  replied: { label: "Answered", tone: "waiting" },
+  defined: { label: "Wrote a definition", tone: "waiting" },
 };
+
+const REQUEST_FAILURES: Record<NonNullable<AgentRunDto["requestFailure"]>, string> = {
+  agentUnavailable: "No agent for it",
+  agentCouldNotStart: "Could not start",
+  signInMissing: "Never began to work",
+  agentStopped: "Stopped with an error",
+  noAnswer: "No answer",
+  timedOut: "Took too long",
+  serverRestarted: "Interrupted",
+};
+
+const UNTITLED: Partial<Record<AgentRunDto["kind"], string>> = { work: "Untitled work", request: "Untitled request" };
 
 export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Not yet", failed: "Failed" };
 
@@ -74,17 +94,19 @@ export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number):
   const outcome = OUTCOMES[run.outcome] ?? { label: cleanLine(run.outcome, 40), tone: "notRecorded" as const };
   const over = run.finishedAtEpochMs !== undefined;
   const cancellable = run.workState === "queued" || run.workState === "preparing" || run.workState === "working" ? run.workState : null;
+  const key = { projectId: run.projectId, kind: run.kind, id: run.id };
   return {
-    key: { projectId: run.projectId, kind: run.kind, id: run.id },
+    key,
+    href: routeHref(run.requestId ? { view: "request", projectId: run.projectId, requestId: run.requestId } : { view: "run", run: key }),
     mark: providerMark(run.provider),
     agentName: agentNameOf(run),
     agentId: snapshot.teamAgents?.agents.some((agent) => agent.id === run.teamAgentId) ? run.teamAgentId! : null,
     projectName: cleanLine(project?.project.name, 120) || "Unnamed Project",
-    title: cleanLine(run.title, 200) || (run.kind === "work" ? "Untitled work" : "Untitled change"),
+    title: cleanLine(run.title, 200) || (UNTITLED[run.kind] ?? "Untitled change"),
     pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
     taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
-    at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120),
-    label: outcome.label,
+    at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : ""),
+    label: (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? outcome.label,
     tone: outcome.tone,
     over,
     atEpochMs: run.atEpochMs,
@@ -146,6 +168,7 @@ export type RunDetailView = RunView & Readonly<{
   actionName: string;
   /** The change whose step asked for this work, while there is one. */
   askedByTaskId: string | null;
+  requestId: string | null;
   startedAtEpochMs: number | null;
   finishedAtEpochMs: number | null;
 }>;
@@ -155,6 +178,7 @@ function causeOf(detail: AgentRunGetResult): string {
   const step = cleanLine(workflow?.milestoneTitle ?? run.stepTitle, 200);
   if (workflow) return `The workflow asked for it, after "${step}" was answered ${workflow.answer} for #${workflow.pullRequestNumber}.`;
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
+  if (detail.conversation) return detail.conversation === "continued" ? "The agent went on with its earlier conversation." : "The earlier conversation could not be continued, so the agent read the whole thread again.";
   if (run.kind === "fix") return `"${step}" was answered no${detail.attempt ? `. This was attempt ${detail.attempt} to fix it` : ""}.`;
   if (run.kind === "action" && detail.answer) return `"${step}" was answered ${detail.answer}.`;
   return "";
@@ -166,13 +190,14 @@ function whyOf(detail: AgentRunGetResult): string {
   const finding = detail.finding === "unsure" ? "It could not tell what caused the problem." : detail.finding ? "This change did not cause the problem." : "";
   return [
     detail.failure ? workFailureLabel(detail.failure) : "",
+    run.requestFailure ? requestFailure({ failure: run.requestFailure }) : "",
     detail.actionReason ? actionReasonLabel(detail.actionReason) : "",
     finding,
     cleanText(detail.detail, 1_000),
   ].filter(Boolean).join(" ");
 }
 
-const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked" };
+const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked" };
 
 export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot, now: number): RunDetailView {
   const { run } = detail;
@@ -204,6 +229,7 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     stepTitle: cleanLine(run.stepTitle, 200),
     actionName: cleanLine(run.actionName, 200),
     askedByTaskId: detail.askedByTaskId !== undefined && project?.tasks.some((task) => task.id === detail.askedByTaskId) ? detail.askedByTaskId : null,
+    requestId: run.requestId ?? null,
     startedAtEpochMs: run.startedAtEpochMs ?? null,
     finishedAtEpochMs: run.finishedAtEpochMs ?? null,
   };

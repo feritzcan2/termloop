@@ -12,6 +12,8 @@ use crate::runtime::playbook_evaluation::workspace::EvaluationWorkspaceFailure;
 use crate::runtime::playbook_evaluation::workspace::tests::{FakeWorkspaces, install_fake_for};
 use crate::session_launch::{AgentMcpRole, PlannedEvaluator, planned_evaluator};
 
+mod runs;
+
 struct Chat {
     run: Run,
     workspaces: Option<Arc<FakeWorkspaces>>,
@@ -285,6 +287,14 @@ fn an_agent_at_a_turn_is_at_work_and_not_left_behind() {
         .find(|agent| agent.key.starts_with(&turn.session_id))
         .unwrap();
     assert!(agent.at_work);
+    let label = agent.label.clone();
+    assert_eq!(label.kind, Some(termloop_domain::AgentRunKind::Request));
+    assert_eq!(label.id.as_deref(), Some(turn.id.as_str()));
+    assert_eq!(label.title.as_deref(), Some("Export payments"));
+    // It is still the same run while its agent finishes.
+    chat.reply(&turn);
+    let activity = chat.runtime().server_activity();
+    assert!(activity.agents.iter().any(|agent| agent.label == label));
 }
 
 #[test]

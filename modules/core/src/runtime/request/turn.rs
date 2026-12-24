@@ -53,6 +53,8 @@ pub(super) struct RequestRun {
     project_id: String,
     workspace: Option<usize>,
     launched_at_epoch_ms: u64,
+    /// Since when it is no longer waiting, its checkout included.
+    pub(super) started_at_epoch_ms: u64,
     pub(super) phase: Phase,
     /// Set once its checkout is ready.
     pub(super) agent: Option<RunningAgent>,
@@ -81,7 +83,7 @@ pub(super) struct RunningAgent {
     exit_code: Option<u32>,
     /// How many messages it was given.
     pub(super) given: usize,
-    continues: bool,
+    pub(super) continues: bool,
     /// It took over from an agent whose conversation could not go on.
     pub(super) started_over: bool,
     /// What its conversation is once it answered.
@@ -279,11 +281,14 @@ impl CoreRuntime {
             project_id: request.project_id.clone(),
             workspace: request.workspace,
             launched_at_epoch_ms: now,
+            started_at_epoch_ms: now,
             phase: Phase::Preparing { is_over: false },
             agent: None,
         };
+        let project_id = request.project_id.clone();
         self.keep_request(request)?;
         self.requests.runs.insert(turn_id.clone(), run);
+        self.note_request_turn(&project_id, &turn_id, None);
         Ok(Some(RequestPreparation { turn_id, place }))
     }
 
@@ -334,20 +339,22 @@ impl CoreRuntime {
             Ok(checkout) => checkout,
             Err(failure) => {
                 let (problem, action) = failure.explanation();
-                self.requests.runs.remove(turn_id);
                 self.fail_request(
                     &request_id,
                     RequestFailure::AgentCouldNotStart,
                     Some(format!("{problem}. {action}.")),
                     now,
                 );
+                self.requests.runs.remove(turn_id);
                 return None;
             }
         };
+        let project_id = run.project_id.clone();
+        let commit = checkout.commit.clone();
         let planned = self.plan_request_agent(turn_id, &request_id, checkout);
         let Some((plan, agent)) = planned else {
-            self.requests.runs.remove(turn_id);
             self.fail_request(&request_id, RequestFailure::AgentCouldNotStart, None, now);
+            self.requests.runs.remove(turn_id);
             return None;
         };
         if let Some(run) = self.requests.runs.get_mut(turn_id) {
@@ -355,6 +362,7 @@ impl CoreRuntime {
             run.phase = Phase::Working;
             run.launched_at_epoch_ms = now;
         }
+        self.note_request_turn(&project_id, turn_id, commit);
         Some(Box::new(plan))
     }
 
@@ -581,16 +589,13 @@ impl CoreRuntime {
         };
         let request_id = run.request_id.clone();
         let continued = run.agent.as_ref().is_some_and(|agent| agent.continues);
-        self.let_go_of_request_run(turn_id);
         // An answer that broke the rules, or took too long, is no sign of a
         // lost conversation.
         let starts_over =
             continued && detail.is_none() && !matches!(failure, RequestFailure::TimedOut);
         if !starts_over {
             self.fail_request(&request_id, failure, detail, now);
-            return;
-        }
-        if let Some(mut request) = self.store.request(&request_id).cloned()
+        } else if let Some(mut request) = self.store.request(&request_id).cloned()
             && request.state == RequestState::Working
         {
             request.state = RequestState::WaitingForAgent;
@@ -598,6 +603,7 @@ impl CoreRuntime {
             // A write that fails leaves it to the next restart.
             let _ = self.keep_request(request);
         }
+        self.let_go_of_request_run(turn_id);
     }
 
     /// Stops whatever works on a request that ended.
@@ -628,6 +634,7 @@ impl CoreRuntime {
         self.pending_agent_forks.remove(&agent.session_id);
     }
 
+    /// While its run is still known, so that it is told when the turn started.
     fn fail_request(
         &mut self,
         request_id: &str,
@@ -639,13 +646,17 @@ impl CoreRuntime {
         if let Some(mut request) = self.store.request(request_id).cloned()
             && request.state.is_the_agents()
         {
+            let mut turn = self.current_request_turn(&request);
+            if let Some(turn) = &mut turn {
+                turn.failed(failure, now);
+            }
             request.fail(
                 failure,
                 detail,
                 termloop_platform::generate_opaque_id(),
                 now,
             );
-            let _ = self.keep_request(request);
+            let _ = self.keep_request_after_turn(request, turn);
         }
     }
 
