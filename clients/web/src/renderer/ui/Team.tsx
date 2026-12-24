@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TeamAgentDto } from "@termloop/contract/current";
 import { roleOfScope } from "../access/access-protocol.js";
-import { askAboutAgents, engineLabel, permissionLabel } from "../model/team-model.js";
-import { cleanLine } from "../model/untrusted.js";
+import { askAboutAgents } from "../model/team-model.js";
 import type { IdentityState } from "../state/decision.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TeamRuntimes } from "../state/team.js";
 import { routeHref, type TeamRoute } from "../state/route.js";
 import { accountDisplay } from "./AccountPanel.js";
+import { AgentsView } from "./Agents.js";
 import { ProgramRow, type AgentSetupControls } from "./AgentSetup.js";
-import { Face, ProgramMark } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
 import type { RunsAccess } from "./Runs.js";
@@ -28,7 +26,7 @@ export function TeamView(props: { route: TeamRoute; snapshot: TeamsSnapshot; ide
       <p>This server did not list its agents to this browser. It may run an older version.</p>
     </StatePanel></TeamPage>;
   }
-  if (route.view === "teamAgents") return <AgentsView agents={list.agents} askHref={access.admin ? askAboutAgents(snapshot, null, props.projectId) : null} />;
+  if (route.view === "teamAgents") return <AgentsView agents={list.agents} runs={props.runs} changed={snapshot.observedAtEpochMs} now={props.now} askHref={access.admin ? askAboutAgents(snapshot, null, props.projectId) : null} />;
   const agent = list.agents.find((value) => value.id === route.agentId);
   if (!agent) {
     return <TeamPage crumbs={[{ label: "Agents" }]}><StatePanel title="Agent not found">
@@ -43,38 +41,6 @@ function TeamPage(props: { crumbs: readonly Crumb[]; tools?: React.ReactNode; ch
   return <>
     <PageHead crumbs={props.crumbs}>{props.tools}</PageHead>
     <div className="page-body">{props.children}</div>
-  </>;
-}
-
-function attachedTo(agent: TeamAgentDto): string {
-  const active = agent.attachments.filter((attachment) => attachment.active);
-  const acts = active.length > 0 && active.every((attachment) => attachment.role === "acts");
-  const at = active.map((attachment) => `${cleanLine(attachment.projectName, 80)}: ${cleanLine(attachment.milestoneTitle, 80)}`).join(", ");
-  return at ? `${agent.permission === "write" ? "Works after" : acts ? "Acts after" : "Answers"} ${at}` : "In no step yet";
-}
-
-/** `askHref` leads to the assistant, which adds an agent when asked. */
-function AgentsView(props: { agents: readonly TeamAgentDto[]; askHref: string | null }) {
-  return <>
-    <PageHead crumbs={[{ label: "Agents" }]}>
-      <a className="button quiet" href={routeHref({ view: "teamTools" })}>Outside tools</a>
-      <a className="button quiet" href={routeHref({ view: "teamRuntimes" })}>Runtimes</a>
-      {props.askHref ? <a className="button" href={props.askHref}><Glyph name="add" />New agent</a> : null}
-    </PageHead>
-    <h2 className="visually-hidden">Agents</h2>
-    <ul className="rows">
-      {props.agents.map((agent) => {
-        const attached = attachedTo(agent);
-        return <li key={agent.id}><div className="row agent-row">
-          <Face kind="named" name={agent.name} />
-          <p className="agent-row-name"><a className="stretched" href={routeHref({ view: "teamAgent", agentId: agent.id })}>{cleanLine(agent.name, 80)}</a></p>
-          <p className="row-fact" title={cleanLine(agent.description, 240)}>{cleanLine(agent.description, 240)}</p>
-          <p className="row-fact" title={attached}>{attached}</p>
-          <p className="row-fact"><ProgramMark provider={agent.provider} />{engineLabel(agent)}</p>
-          <p className={`agent-permission${agent.permission === "write" ? " writes" : ""}`}>{permissionLabel(agent.permission)}</p>
-        </div></li>;
-      })}
-    </ul>
   </>;
 }
 

@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:aee77679ee171541712c7e75c2a21464130768c5e29f30accb69478a7498c89e";
+    "sha256:d643d741da630643c945d7f4ded0b81dfc3b8b3d6c7218e00e8c63cda2642d8e";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -3496,6 +3496,8 @@ pub struct AgentRunListResult {
     pub entries: Vec<AgentRunDto>,
     #[serde(rename = "nextCursor", skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -22669,9 +22671,14 @@ fn validate_agent_run_list_result(value: &Value) -> bool {
             field
                 .as_str()
                 .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
+        }) && object.get("total").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
         }) && object
             .keys()
-            .all(|key| ["current", "entries", "nextCursor"].contains(&key.as_str()))
+            .all(|key| ["current", "entries", "nextCursor", "total"].contains(&key.as_str()))
     })
 }
 

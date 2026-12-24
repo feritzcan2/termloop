@@ -6455,7 +6455,8 @@
       "properties": {
         "current": { "description": "Runs that are not over, those at work first. Only on the first page.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
         "entries": { "description": "Runs that are over, the newest first.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
-        "nextCursor": { "description": "Absent when nothing older is kept.", "type": "string", "minLength": 1, "maxLength": 400 }
+        "nextCursor": { "description": "Absent when nothing older is kept.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "total": { "description": "How many runs match, on every page together. Only on the first page.", "type": "integer", "minimum": 0 }
       }
     },
     "agentRunDto": {

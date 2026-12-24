@@ -92,6 +92,7 @@ export function fixtureRunsPort(now: () => number, work: () => readonly AgentWor
       const start = cursor === undefined ? 0 : Number(cursor);
       return settle({ ok: true, value: {
         current: cursor === undefined ? runs.filter((run) => run.finishedAtEpochMs === undefined) : [], entries: over.slice(start, start + limit),
+        ...(cursor === undefined ? { total: runs.length } : {}),
         ...(over.length > start + limit ? { nextCursor: String(start + limit) } : {}),
       } });
     },

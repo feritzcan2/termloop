@@ -157,10 +157,10 @@ describe("the agent and server routes", () => {
 describe("the agents", () => {
   const ASK_NEW = routeHref({ view: "workflow", projectId: SNAPSHOT.projects[0]!.project.id, ask: "new-agent" });
 
-  it("lists each with its engine, permission and steps, and sends an admin to the assistant for a new one", () => {
+  it("lists each with its model, access and steps, and sends an admin to the assistant for a new one", () => {
     const admin = page({ view: "teamAgents" }, true);
-    for (const text of ["PR Reviewer", "Claude · opus · high reasoning", "Answers Payments API: PR review", "Works after Mobile App: PR review", "In no step yet", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
-    expect(admin.match(/agent-permission writes">Write code/g)).toHaveLength(1);
+    for (const text of ["PR Reviewer", "opus", "Payments API: PR review", "Mobile App: PR review", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
+    expect(admin.match(/writes">Write code/g)).toHaveLength(1);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=");
   });
 

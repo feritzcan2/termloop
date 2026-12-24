@@ -120,6 +120,8 @@ fn pages_go_on_where_they_ended_while_new_runs_arrive() {
 
     let first = runs.list(json!({"limit": 100}));
     assert_eq!(ids(&first["current"]), ["at-work"]);
+    // All that match, not only those on the page.
+    assert_eq!(first["total"], 461);
     let mut seen = ids(&first["entries"])
         .into_iter()
         .map(str::to_owned)
@@ -136,6 +138,7 @@ fn pages_go_on_where_they_ended_while_new_runs_arrive() {
         );
         let page = runs.list(json!({"limit": 100, "cursor": cursor}));
         assert_eq!(page["current"], json!([]));
+        assert!(page.get("total").is_none());
         seen.extend(ids(&page["entries"]).into_iter().map(str::to_owned));
         cursor = page["nextCursor"].clone();
     }
