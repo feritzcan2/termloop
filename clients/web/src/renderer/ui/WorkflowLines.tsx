@@ -163,8 +163,10 @@ function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for all ch
     <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
     {parts.length ? <div className="line-answer" id={`${id}-answer`}>
-      <ul className="line-counts">{parts.map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul>
+      <ul className="line-counts">{parts.filter(({ key }) => key !== "waiting").map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul>
       <span className="line-bar" aria-hidden="true">{parts.map(({ key, count }) => <span key={key} className={`is-${key}`} style={{ flexGrow: count }} />)}</span>
+      {/* No answer, so it stands apart from the yes and the no. */}
+      {counts?.waiting ? <p className="line-later"><Glyph name="again" /><button type="button" onClick={() => props.onCounted(step.id, "waiting")}>{counts.waiting} not yet</button><span>, asked again</span></p> : null}
       {counts?.unchecked ? <p className="line-missing">{counts.noAccessTo ? `No access to ${counts.noAccessTo}` : "Something its agent needs is missing"}{props.toolsHref ? <> <a href={props.toolsHref}>Outside tools</a></> : null}</p> : null}
       {busy.length ? <p className="line-live"><span className="live-dot" />{busy.slice(0, 2).map((value) => `${value.text} ${value.label}`).join(", ")}{busy.length > 2 ? `, ${busy.length - 2} more` : ""}</p> : null}
     </div> : null}
@@ -217,7 +219,7 @@ function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "ex
     </Fragment>)}
     {nothing ? <>
       <Arrow down word="no" on={taken("no")} />
-      <p className="line-nothing" title="Nothing is done. It is asked again later."><Glyph name="none" /><span className="visually-hidden">Nothing is done</span></p>
+      <p className="line-nothing" title="Nothing is set up to follow a no"><Glyph name="none" /><span className="visually-hidden">Nothing is done</span></p>
     </> : null}
   </div>;
 }

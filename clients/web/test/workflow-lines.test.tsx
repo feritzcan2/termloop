@@ -219,7 +219,8 @@ describe("the page", () => {
 
   it("says nothing at a step nobody has reached", async () => {
     await show(project("proj-notify"));
-    expect(all(".line-counts li")).toEqual(["1 passed", "1 passed", "1 waiting"]);
+    expect(all(".line-counts li")).toEqual(["1 passed", "1 passed"]);
+    expect(all(".line-later")).toEqual(["1 not yet, asked again"]);
     expect(host.textContent).not.toMatch(/0 passed|Nobody|Each line/);
   });
 

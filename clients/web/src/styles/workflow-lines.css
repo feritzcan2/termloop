@@ -64,6 +64,11 @@
 .line-bar > :is(.is-needs, .is-unchecked) { background: var(--status-waiting); }
 .line-bar > :is(.is-checking, .is-fixing) { background: var(--status-evaluating); }
 .line-bar > .is-waiting { background: var(--border-strong); }
+/* Not yet: calm, for nobody has to do anything. */
+.line-later { display: flex; align-items: center; margin-top: .4286rem; color: var(--faint-foreground); }
+.line-later svg { flex: none; width: 1rem; height: 1rem; margin-right: .4286rem; }
+.line-later button { position: relative; z-index: 1; padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.line-later button:hover { text-decoration: underline; text-underline-offset: .2143rem; }
 .line-missing { margin-top: .4286rem; color: var(--warning-text); }
 .line-missing a { position: relative; z-index: 1; margin-left: .2857rem; }
 .line-live { display: flex; align-items: center; gap: .4286rem; margin-top: .4286rem; color: var(--foreground); }

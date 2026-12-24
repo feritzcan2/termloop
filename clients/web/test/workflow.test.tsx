@@ -130,7 +130,9 @@ describe("the lines", () => {
 
   it("counts the changes at their step, and beside it links each to its own page", async () => {
     await show();
-    expect(answers()).toEqual(["5 passed, 1 no, 1 checking, 2 waiting", "3 passed, 2 waiting", "2 passed, 1 waiting", "1 passed, 1 needs you"]);
+    expect(answers()).toEqual(["5 passed, 1 no, 1 checking", "3 passed", "2 passed", "1 passed, 1 needs you"]);
+    // Not yet is no answer, and is told apart from them.
+    expect(cards().map((card) => said(card.querySelector(".line-later")))).toEqual(["2 not yet, asked again", "2 not yet, asked again", "1 not yet, asked again", ""]);
     expect(cards().map((card) => said(card.querySelector(".line-live")))).toEqual(["Reviewing #418", "", "", ""]);
     expect(said(host.querySelector(".flow-counts"))).toBe("8 changes under way, 3 need you");
     await open(0);

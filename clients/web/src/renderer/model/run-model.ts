@@ -40,7 +40,7 @@ const OUTCOMES: Record<AgentRunOutcome, Readonly<{ label: string; tone: StatusTo
   preparing: { label: "Getting ready", tone: "evaluating" },
   running: { label: "Running", tone: "evaluating" },
   passed: { label: "Yes", tone: "passed" },
-  waiting: { label: "Not proven yet", tone: "waiting" },
+  waiting: { label: "Not yet", tone: "waiting" },
   blocked: { label: "No", tone: "blocked" },
   rewound: { label: "No, sent back", tone: "blocked" },
   interrupted: { label: "Interrupted", tone: "notRecorded" },
@@ -54,7 +54,7 @@ const OUTCOMES: Record<AgentRunOutcome, Readonly<{ label: string; tone: StatusTo
   failed: { label: "Did not finish", tone: "blocked" },
 };
 
-export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Waiting", failed: "Failed" };
+export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Not yet", failed: "Failed" };
 
 function projectOf(snapshot: TeamsSnapshot, projectId: string): TeamsProjectSnapshot | undefined {
   return snapshot.projects.find((value) => value.project.id === projectId);

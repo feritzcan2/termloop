@@ -98,8 +98,8 @@ function standing(change: ChangeView, { milestoneId: stepId, attention, verdict 
     return verdict === "evaluating" ? { text: `An agent compares #${deciding.number}`, tone: "busy" } : { text: `#${deciding.number} is not compared yet`, tone: "idle" };
   }
   if (verdict === "evaluating") return { text: step?.gate === "automatic" && !change.landings.length ? "Reviewing" : "Checking", tone: "busy" };
-  if (step?.nextAttemptAtEpochMs != null) return { text: `Looks again ${until(step.nextAttemptAtEpochMs, now)}`, tone: "idle" };
-  return { text: verdict === "pending" ? "Not checked yet" : verdict === "passed" ? "Answered yes" : "Waiting", tone: "idle" };
+  if (step?.nextAttemptAtEpochMs != null) return { text: `Not yet, looks again ${until(step.nextAttemptAtEpochMs, now)}`, tone: "idle" };
+  return { text: verdict === "pending" ? "Not checked yet" : verdict === "passed" ? "Answered yes" : "Not yet", tone: "idle" };
 }
 
 /** What people call a change: its ticket where each has its own, or its pull
