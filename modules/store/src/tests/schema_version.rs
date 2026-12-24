@@ -127,6 +127,21 @@ fn state_without_teams_data_stays_readable_for_an_older_daemon() {
 type Change = fn(&mut CurrentState);
 
 const TEAMS_CHANGES: &[(&str, Change)] = &[
+    ("environment setup", |state| {
+        state
+            .environment_setups
+            .push(termloop_domain::EnvironmentSetup {
+                project_id: state.projects[0].id.clone(),
+                state: termloop_domain::EnvironmentSetupState::Cancelled,
+                step: termloop_domain::EnvironmentSetupStep::Image,
+                started_at_epoch_ms: 5,
+                finished_at_epoch_ms: Some(9),
+                failure: None,
+                output: None,
+                tools: vec![],
+                build: None,
+            });
+    }),
     ("outside tool", |state| {
         state.outside_tools.allowed = vec!["mcp__tracker__read".into()];
     }),

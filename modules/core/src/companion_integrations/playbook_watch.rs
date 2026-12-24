@@ -380,6 +380,9 @@ impl CoreRuntime {
                 continue;
             };
             for (task, milestone) in self.tasks_at_steps(playbook) {
+                if self.task_belongs_to_teams(&task.id) {
+                    continue;
+                }
                 let Some(waiting_on) = self.current_wait(&task.id, milestone) else {
                     continue;
                 };

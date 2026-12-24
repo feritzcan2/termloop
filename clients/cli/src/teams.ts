@@ -14,6 +14,7 @@ import type {
   ProjectDto,
   ProjectTaskAutomationConfigurationDto,
   StewardConfigurationGetResult,
+  SystemVersionResult,
   TaskSourceImportPolicy,
   TaskSourceListResult,
   TaskSourcePullRequestDto,
@@ -740,7 +741,8 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
   const projects = await client.call("project.list");
   const project = projects.find((entry: ProjectDto) => entry.id === projectId);
   if (!project) throw new Error(`no Project ${projectId}; list them with termloopctl project-list`);
-  const [repository, integrations, github, sources, playbook, runtime, access, evaluator] = await Promise.all([
+  const [version, repository, integrations, github, sources, playbook, runtime, access, evaluator] = await Promise.all([
+    settle(client.call("system.version")),
     settle(client.call("gitHost.projectRepository", { projectId })),
     settle(client.call("integration.statusList", { refresh: true })),
     settle(client.call("githubApp.status")),
@@ -752,6 +754,7 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
   ]);
   return [
     { check: "Project", ok: true, detail: `${plain(project.name)} at ${plain(project.folder_path)}` },
+    ...teamsModeLines(version),
     repositoryLine(repository),
     githubLine(integrations, repository, github),
     ...sourceStatusLines(projectId, sources),
@@ -760,6 +763,21 @@ export async function teamsStatus(client: ControlCaller, projectId: string): Pro
     ...playbookStatusLines(projectId, playbook, runtime),
     ...accessLines(access),
   ];
+}
+
+/// Nothing for a daemon too old to say what it is.
+function teamsModeLines(version: Settled<SystemVersionResult>): StatusLine[] {
+  const check = "Teams mode";
+  switch ("value" in version ? version.value.serverMode : undefined) {
+    case "teams": return [{ check, ok: true, detail: "on" }];
+    case "desktop": return [{
+      check,
+      ok: false,
+      detail: "this is a Desktop daemon: it follows no pull requests and serves no dashboard.",
+      next: "set TERMLOOP_PRODUCT=teams in the environment the daemon starts with, and start it again",
+    }];
+    default: return [];
+  }
 }
 
 const TRUST_CHOICES: Record<string, string> = {

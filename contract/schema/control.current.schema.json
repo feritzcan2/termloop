@@ -9425,6 +9425,14 @@
           "minLength": 71,
           "maxLength": 71,
           "x-contract-identity": true
+        },
+        "serverMode": {
+          "type": "string",
+          "enum": [
+            "desktop",
+            "teams"
+          ],
+          "description": "What the daemon was started as: with TERMLOOP_PRODUCT=teams it runs TermLoop Teams, otherwise it is a Desktop daemon and answers no Teams method. Absent from daemons older than this field."
         }
       }
     },

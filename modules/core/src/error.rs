@@ -94,6 +94,12 @@ pub enum TaskAgentStartSuggestedAction {
 pub enum CoreError {
     #[error("method not found")]
     MethodNotFound,
+    /// A Desktop daemon was asked for something only TermLoop Teams does.
+    #[error(
+        "this daemon does not run TermLoop Teams; start it with {}=teams to turn Teams on",
+        termloop_domain::DAEMON_PRODUCT_VARIABLE
+    )]
+    NeedsTeams,
     #[error("invalid params: {0}")]
     InvalidParams(String),
     #[error("record not found")]

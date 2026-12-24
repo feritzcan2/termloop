@@ -14,15 +14,18 @@ use crate::{CoreError, CoreRuntime, store_error};
 
 impl CoreRuntime {
     /// Whether this Project has an enabled GitHub pull-request Task Source.
+    /// A Desktop daemon follows none.
     pub(crate) fn project_has_enabled_pull_request_source(&self, project_id: &str) -> bool {
-        self.store
-            .task_source_configurations()
-            .iter()
-            .any(|source| {
-                source.project_id == project_id
-                    && source.enabled
-                    && source.provider == TaskSourceProvider::GithubPullRequests
-            })
+        self.is_teams()
+            && self
+                .store
+                .task_source_configurations()
+                .iter()
+                .any(|source| {
+                    source.project_id == project_id
+                        && source.enabled
+                        && source.provider == TaskSourceProvider::GithubPullRequests
+                })
     }
 
     /// The import link of a Task that an enabled pull-request source of the

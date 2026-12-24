@@ -30,6 +30,15 @@ docker compose ps
 The first start creates the data volume and turns the dashboard on. It does
 that once; what you change later with `termloopctl access` is kept.
 
+### Teams mode
+
+A TermLoop daemon runs TermLoop Teams only when it starts with
+`TERMLOOP_PRODUCT=teams`. The image sets it, so there is nothing to do here.
+Set it yourself for a server you install without this image: in the environment
+of the daemon's service, before it starts. Without it the daemon is a Desktop
+one. It then keeps everything Teams stored, but runs none of it and serves no
+dashboard, until it is started with the setting again.
+
 ### Agent CLIs
 
 The image contains neither Claude Code nor Codex by default. They are separate
@@ -197,4 +206,6 @@ dashboard, the GitHub App and published verdicts work without an engine.
 - **The dashboard loads but cannot connect or pair.** Its address is not an
   allowed origin; `docker compose exec termloop termloopctl access status` lists
   them.
+- **"This daemon does not run TermLoop Teams."** It was started without
+  `TERMLOOP_PRODUCT=teams`; see [Teams mode](#teams-mode).
 - **It is not back after the host restarted.** Run `docker compose up -d`.

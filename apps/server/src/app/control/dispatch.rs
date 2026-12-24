@@ -900,6 +900,14 @@ async fn dispatch_inner(
         )
     } else if !protocol::METHODS.contains(&request.method.as_str()) {
         response_error(request.id, ErrorCode::MethodNotFound, "method not found")
+    } else if !super::super::product::answers(state.product, &request.method) {
+        // The one place a Desktop daemon refuses what only Teams does. Its
+        // answer is that of a daemon which never knew the method.
+        response_error(
+            request.id,
+            ErrorCode::MethodNotFound,
+            &termloop_core::CoreError::NeedsTeams.to_string(),
+        )
     } else if !protocol::validate_method_params(&request.method, &request.params) {
         response_error(
             request.id,
@@ -944,10 +952,10 @@ async fn dispatch_inner(
         let agent_fork_deadline = Instant::now() + Duration::from_secs(10);
         let result = match request.method.as_str() {
             "system.version" => Ok(
-                json!({ "product": "TermLoop", "version": env!("CARGO_PKG_VERSION"), "protocolVersion": CONTRACT_IDENTITY }),
+                json!({ "product": "TermLoop", "version": env!("CARGO_PKG_VERSION"), "protocolVersion": CONTRACT_IDENTITY, "serverMode": state.product.as_str() }),
             ),
             "system.capabilities" => Ok(
-                json!({ "methods": protocol::METHODS, "events": protocol::EVENTS, "terminalDataPlane": "binary-websocket" }),
+                json!({ "methods": super::super::product::answered_methods(state.product), "events": protocol::EVENTS, "terminalDataPlane": "binary-websocket" }),
             ),
             "system.ping" => Ok(json!({ "pong": true })),
             "system.connectionIdentity" => super::connection_identity::connection_identity(
@@ -1112,16 +1120,10 @@ async fn dispatch_inner(
                 let params =
                     serde_json::from_value::<protocol::AccessBrowserSetParams>(request.params)
                         .expect("validated access browser params");
-                let status = state
+                state
                     .access_plane
                     .set_browser_access(web_root, params.allowed_origins)
-                    .await;
-                state
-                    .core
-                    .lock()
                     .await
-                    .keep_run_history(state.access_plane.serves_dashboard());
-                status
                     .and_then(|status| {
                         serde_json::to_value(status).map_err(|error| error.to_string())
                     })
@@ -2161,6 +2163,9 @@ async fn dispatch_inner(
             ),
             Err(termloop_core::CoreError::MethodNotFound) => {
                 response_error(request.id, ErrorCode::MethodNotFound, "method not found")
+            }
+            Err(error @ termloop_core::CoreError::NeedsTeams) => {
+                response_error(request.id, ErrorCode::MethodNotFound, &error.to_string())
             }
             Err(termloop_core::CoreError::InvalidParams(message)) => {
                 response_error(request.id, ErrorCode::InvalidMessage, &message)

@@ -15,6 +15,8 @@ const cases = [
   [dockerfile, /^USER .*$/m, "", "CONTAINER_ROOT_USER"],
   [dockerfile, /ADD --checksum=\S+/, "ADD", "CONTAINER_DOWNLOAD_UNCHECKED"],
   [dockerfile, /^HEALTHCHECK/m, "LABEL", "CONTAINER_SHAPE"],
+  [dockerfile, "TERMLOOP_PRODUCT=teams", "TERMLOOP_PRODUCT=desktop", "CONTAINER_PRODUCT"],
+  [dockerfile, "ENV TERMLOOP_PRODUCT=teams \\\n    HOME", "ENV HOME", "CONTAINER_PRODUCT"],
   ["rust-toolchain.toml", /channel = "[^"]+"/, 'channel = "9.9.9"', "CONTAINER_DRIFT"],
   ["package.json", /pnpm@\d+\.\d+\.\d+/, "pnpm@9.9.9", "CONTAINER_DRIFT"],
   ["apps/server/src/app/access_plane.rs", /DEFAULT_ACCESS_PORT: u16 = [\d_]+/, "DEFAULT_ACCESS_PORT: u16 = 50_000", "CONTAINER_DRIFT"],

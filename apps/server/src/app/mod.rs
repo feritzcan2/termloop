@@ -46,6 +46,7 @@ mod playbook_evaluation;
 mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
+mod product;
 mod repository_action;
 mod request;
 mod runtime_health;
@@ -107,6 +108,7 @@ struct AgentResumeStallFile {
 
 #[derive(Clone)]
 struct AppState {
+    product: termloop_core::DaemonProduct,
     access_plane: access_plane::AccessPlane,
     attachments: attachments::AttachmentStore,
     control_token: Arc<str>,
@@ -325,6 +327,38 @@ fn default_tracing_filter() -> String {
     }
 }
 
+/// What TermLoop Teams connects to and works in. A Desktop daemon reads none
+/// of it.
+fn configure_teams(core: &mut termloop_core::CoreRuntime, state_directory: &std::path::Path) {
+    if let Err(error) = core.configure_github_app(state_directory) {
+        tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
+    }
+    if let Err(error) = core.configure_github_tokens(state_directory) {
+        tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
+    }
+    if let Err(error) = core.configure_slack(state_directory, slack_api()) {
+        tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
+    }
+    core.configure_evaluation_workspaces(Arc::new(
+        termloop_core::EvaluationWorktrees::new(state_directory)
+            .with_github(core.github_app_connection()),
+    ));
+    core.configure_evaluation_ci_results();
+    let run_containers = playbook_run_command::container_runtime(state_directory);
+    core.configure_run_containers(run_containers.clone());
+    playbook_run_command::sweep_orphans(run_containers);
+    playbook_fixer::sweep_leftovers(state_directory);
+}
+
+/// The loops that work only for TermLoop Teams. The others that do some work
+/// for it ask `AppState::product` themselves.
+fn run_teams(state: &AppState) {
+    tokio::spawn(slack::run(state.clone()));
+    server_health::watch(state);
+    tokio::spawn(control::run_verdict_publications(state.clone()));
+    tokio::spawn(playbook_action::run(state.clone()));
+}
+
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tracing_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_tracing_filter()));
@@ -338,6 +372,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("hook") {
         return crate::hook::run_hook_client().await;
     }
+    let product = product::from_environment()?;
     let runtime_directory = termloop_platform::runtime_directory()?;
     let _daemon_instance_lease =
         termloop_platform::acquire_daemon_instance_lease(&runtime_directory)?;
@@ -382,8 +417,8 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before any Session is restarted for this client launch, so those PTYs
     // open at the geometry their surface last had instead of the fallback.
     terminal.seed_terminal_grids(terminal_grids::load(&state_directory));
-    let access_plane =
-        access_plane::AccessPlane::open(&state_directory).map_err(std::io::Error::other)?;
+    let access_plane = access_plane::AccessPlane::open(&state_directory, product)
+        .map_err(std::io::Error::other)?;
     let attachments = attachments::AttachmentStore::new(state_directory.clone());
     let runtime_epoch = termloop_platform::generate_runtime_epoch();
     let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).await?;
@@ -467,13 +502,15 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
-    let mut core = termloop_core::CoreRuntime::open(
+    let mut core = termloop_core::CoreRuntime::open_for(
+        product,
         state_path(&state_directory),
         terminal.clone(),
         runtime_epoch,
     )?;
-    // Only a dashboard shows older runs, so nothing else keeps them.
-    core.keep_run_history(access_plane.serves_dashboard());
+    product::warn_about_kept_teams_data(product, &core);
+    // Only the dashboard shows older runs, so a Desktop daemon keeps none.
+    core.keep_run_history(product.is_teams());
     let shell_history_store = match termloop_core::ShellHistoryStore::open(&state_directory) {
         Ok(store) => Some(store),
         Err(error) => {
@@ -506,24 +543,9 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_endpoint,
         claude_mcp_config_path: claude_mcp_config_path.display().to_string(),
     });
-    if let Err(error) = core.configure_github_app(&state_directory) {
-        tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
+    if product.is_teams() {
+        configure_teams(&mut core, &state_directory);
     }
-    if let Err(error) = core.configure_github_tokens(&state_directory) {
-        tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
-    }
-    if let Err(error) = core.configure_slack(&state_directory, slack_api()) {
-        tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
-    }
-    core.configure_evaluation_workspaces(Arc::new(
-        termloop_core::EvaluationWorktrees::new(&state_directory)
-            .with_github(core.github_app_connection()),
-    ));
-    core.configure_evaluation_ci_results();
-    let run_containers = playbook_run_command::container_runtime(&state_directory);
-    core.configure_run_containers(run_containers.clone());
-    playbook_run_command::sweep_orphans(run_containers);
-    playbook_fixer::sweep_leftovers(&state_directory);
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()
@@ -570,6 +592,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let voice = termloop_core::VoiceService::new(secure_credentials.clone());
     let voice_settings = voice::VoiceSettingsStore::open(&state_directory);
     let state = AppState {
+        product,
         access_plane,
         attachments,
         control_token: Arc::from(token.as_str()),
@@ -642,13 +665,12 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(reconcile_terminal_activity(state.clone()));
     tokio::spawn(reconcile_claude_interrupts(state.clone()));
     tokio::spawn(keep_awake::supervise(state.clone()));
-    tokio::spawn(slack::run(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
-    server_health::watch(&state);
     tokio::spawn(control::run_task_source_deadlines(state.clone()));
-    tokio::spawn(control::run_verdict_publications(state.clone()));
-    tokio::spawn(playbook_action::run(state.clone()));
+    if product.is_teams() {
+        run_teams(&state);
+    }
     tokio::spawn(control::load_azure_devops_credential(state.clone()));
     tokio::spawn(reconcile_agent_runtime_signals(
         bridge_agent_runtime_signals(agent_runtime_signals),
