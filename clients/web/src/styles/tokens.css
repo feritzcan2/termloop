@@ -82,6 +82,7 @@
   --pull-merged: #a98bee;
   /* The ground a workflow is drawn on, and its cards. */
   --flow-ground: #111112;
+  --flow-dot: #29292d;
   --flow-card: #18181a;
   --card-shadow: 0 1px 2px rgba(0, 0, 0, .3);
   --danger-text: #e88d85;
@@ -129,6 +130,7 @@
   --pull-open: #1a7f37;
   --pull-merged: #7a4fd0;
   --flow-ground: #f9f9fb;
+  --flow-dot: #dcdce2;
   --flow-card: #ffffff;
   --card-shadow: 0 1px 2px rgba(20, 20, 40, .06);
   --danger-text: #ab332b;

@@ -1,15 +1,16 @@
 /* ---------- The lines of a workflow ----------
-   One row for each: what starts it on the left, then its steps, each with
-   the arrow that leads to it. The columns are the same in every row. Only a
-   step has a border. */
-.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; background: var(--flow-ground); }
+   One row for each: what starts it on the left, then its steps as a tree,
+   which scrolls sideways by itself. Its connectors are in workflow-tree.css. */
+/* The dots are one ground under every line and heading, and go up and down
+   with them. */
+.workflow-lines { flex: 1; min-width: 0; overflow-y: auto; background: var(--flow-ground) radial-gradient(circle, var(--flow-dot) .75px, transparent 1.1px) 0 0 / 14px 14px local; }
 .lines-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2857rem .8571rem; padding: .8571rem var(--page-gutter); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
 .lines-head h3 { font-size: 1.0714rem; font-weight: var(--weight-strong); }
 .lines-head h3 a { color: var(--foreground); }
 .lines-head .button { align-self: center; }
 .lines-head > p { flex-basis: 100%; color: var(--muted-foreground); }
 
-.line { display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: start; gap: 0 .5714rem; padding: 1.2857rem var(--page-gutter) 1.4286rem; }
+.line { display: grid; grid-template-columns: 14rem minmax(0, 1fr); align-items: start; gap: 0 .5714rem; padding: 1.2857rem 0 1.4286rem var(--page-gutter); }
 .line + .line { border-top: 1px solid var(--border); }
 
 /* What starts it. Its first line is level with the title of a card. */
@@ -22,23 +23,6 @@
 .line :is(h3, h4, .line-exit, .line-empty) button { padding: 0; border: 0; background: none; font: inherit; text-align: left; color: var(--foreground); cursor: pointer; overflow-wrap: anywhere; }
 .line-event h3 button:is(:hover, [aria-pressed="true"]) { text-decoration: underline; text-underline-offset: .2143rem; }
 .line.off h3 button { color: var(--muted-foreground); font-weight: var(--weight-medium); }
-
-/* Its steps. */
-.line-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 1.4286rem 0; }
-.line-cell { --beside: 1.1429rem; display: grid; grid-template-columns: 3.1429rem minmax(0, 1fr); grid-auto-rows: max-content; align-items: start; gap: var(--beside) 0; min-width: 0; }
-/* What starts together forks off one line, which runs down beside the cards. */
-.line-way { --way: var(--flow-taken); --turn: 1.1429rem; position: relative; align-self: stretch; }
-.line-way.off { --way: var(--flow-open); }
-.line-way.goes-down::before { content: ""; position: absolute; left: var(--turn); top: calc(1.4286rem - 1px); bottom: calc(-1 * var(--beside)); border-left: 1px solid var(--way); }
-.line-way.fork.goes-down::before { top: 0; }
-.line-way.fork > .line-arrow { margin-left: var(--turn); }
-.line-way.fork > .line-arrow::before { top: 0; border-left: 1px solid var(--way); border-bottom: 1px solid var(--way); border-top: 0; border-bottom-left-radius: .4286rem; }
-.line-arrow { display: block; position: relative; height: 1.4286rem; margin: 0 .5714rem; padding-right: .2857rem; font-size: var(--text-caption); line-height: 1.2857rem; text-align: center; color: var(--muted-foreground); --way: var(--flow-taken); }
-.line-arrow::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--way); }
-.line-arrow::after { content: ""; position: absolute; right: 0; bottom: -.2143rem; width: .4286rem; height: .4286rem; border: solid var(--way); border-width: 1px 1px 0 0; transform: rotate(45deg); }
-.line-arrow.off { --way: var(--flow-open); }
-.line-arrow.gap::before { border-top-style: dotted; }
-.line-arrow.gap::after { display: none; }
 
 .line-card { position: relative; padding: .6429rem .8571rem .7143rem; border: 1px solid var(--border-strong); border-radius: var(--radius-xl); background: var(--flow-card); box-shadow: var(--card-shadow); font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; transition: border-color .12s, box-shadow .12s; }
 .line-card h4 { font-size: var(--text-body); font-weight: var(--weight-strong); line-height: 1.4286rem; }
@@ -107,19 +91,9 @@
 .line-card.is-removed { border-style: dotted; }
 .line-card.is-removed h4 button, .line-act.is-removed .line-act-name { text-decoration: line-through; color: var(--muted-foreground); }
 
-/* Under a step: the way of its no, with arrows that point down. */
-.line-exits { font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.line-arrow.down { height: 1.7143rem; margin: .2857rem 0; padding: 0 0 0 1.8571rem; line-height: 1.7143rem; text-align: left; }
-.line-arrow.down::before { left: .9286rem; right: auto; top: 0; border-top: 0; border-left: 1px solid var(--way); }
-.line-arrow.down::after { left: .7143rem; right: auto; bottom: 0; transform: rotate(135deg); }
-.line-exits > .line-exit { padding: 0 calc(.8571rem + 1px); }
 .line :is(.line-exit, .line-empty) button { position: relative; z-index: 1; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
 .line :is(.line-exit, .line-empty) button:hover { text-decoration-color: currentColor; }
-/* Its middle is under the tip of the arrow. */
-.line-nothing { display: grid; width: 1.2857rem; margin-left: .2857rem; color: var(--faint-foreground); }
-.line-nothing svg { width: 1.2857rem; height: 1.2857rem; }
 .line-act-state { margin-top: .7143rem; color: var(--foreground); }
-.line-empty { padding: .7143rem 0 0 3.1429rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); }
 
 /* ---------- One change's state on every line, in lists ---------- */
 .line-states { display: flex; flex-wrap: wrap; gap: .1429rem .8571rem; min-width: 0; font-size: var(--text-caption); color: var(--muted-foreground); }
@@ -132,26 +106,7 @@
 .line-state-word { color: var(--foreground); white-space: nowrap; }
 
 @media (max-width: 1000px) { .line { grid-template-columns: 11rem minmax(0, 1fr); } }
-/* One below the other: the arrows then point down. */
 @media (max-width: 700px) {
-  .workflow-lines { flex: none; overflow: visible; }
-  .line { grid-template-columns: minmax(0, 1fr); padding-block: .7143rem 1.1429rem; }
-  .line-steps { grid-template-columns: minmax(0, 1fr); gap: 0; }
-  /* What starts beside a step comes first; the line goes on past it. */
-  .line-cell { --beside: .5714rem; grid-template-columns: 1.8571rem minmax(0, 1fr); row-gap: 0; }
-  .line-cell > :is(.line-way:not(.fork), .line-way:not(.fork) + *) { grid-column: 1 / -1; }
-  .line-cell > :is(.line-way.fork, .line-way.fork + *) { order: -1; margin-top: var(--beside); }
-  .line-way { --turn: .9286rem; }
-  .line-way.goes-down:not(.fork)::before { display: none; }
-  .line-way.fork::before { content: ""; position: absolute; left: var(--turn); top: calc(-1 * var(--beside)); bottom: calc(-1 * var(--beside)); border-left: 1px solid var(--way); }
-  .line-arrow { height: 1.7143rem; margin: .2857rem 0; padding: 0 0 0 1.8571rem; line-height: 1.7143rem; text-align: left; }
-  .line-arrow::before { left: .9286rem; right: auto; top: 0; border-top: 0; border-left: 1px solid var(--way); }
-  .line-way.fork > .line-arrow { height: 1.4286rem; margin: 0 .2857rem 0 var(--turn); padding: 0; }
-  .line-way.fork > .line-arrow::before { left: 0; right: 0; top: 0; }
-  .line-way.fork > .line-arrow::after { left: auto; right: 0; bottom: -.2143rem; transform: rotate(45deg); }
-  .line-arrow.gap::before { border-left-style: dotted; }
-  .line-arrow::after { left: .7143rem; right: auto; bottom: 0; transform: rotate(135deg); }
-  .line-empty { padding: .5714rem 0 0; }
-  /* Set in, so that the next arrow down is seen to be the line's. */
-  .line-exits { margin-left: 1.8571rem; }
+  .workflow-lines { flex: none; overflow: visible; background-image: none; }
+  .line { grid-template-columns: minmax(0, 1fr); padding: .7143rem var(--page-gutter) 1.1429rem; }
 }

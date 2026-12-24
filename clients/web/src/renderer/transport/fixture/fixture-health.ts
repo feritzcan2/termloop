@@ -83,7 +83,7 @@ function fixtureWorkFolders(kind: FixtureHealth, now: number): ServerHealthWorkF
   const unused = (projectId: string, repositoryBytes?: number): ServerHealthWorkFoldersDto => ({
     projectId, placeCount: 2, busy: [], waitingCount: 0, everUsed: false, ...(repositoryBytes && kind !== "new" ? { repositoryBytes } : {}),
   });
-  const others = ["proj-infra", "proj-billing", "proj-checkout", "proj-orders", "proj-search", "proj-notify", "proj-mailer"].map((id) => unused(id));
+  const others = ["proj-infra", "proj-billing", "proj-checkout", "proj-orders", "proj-search", "proj-notify", "proj-ledger", "proj-mailer"].map((id) => unused(id));
   if (kind === "new") return ["proj-payments", "proj-mobile", "proj-storefront", "proj-catalog"].map((id) => unused(id)).concat(others);
   return [
     {
