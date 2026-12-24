@@ -3557,13 +3557,20 @@
               "maxLength": 256
             },
             "kind": {
-              "description": "limits: other numbers for this Project's runs. warmCache: prepare its dependency cache again. setUp: set its environment up again; the admin goes on with it in the Project's settings.",
+              "description": "limits: other numbers for this Project's runs. warmCache: prepare its dependency cache again. setUp: set its environment up again; the admin goes on with it in the Project's settings. resizeEngine: let the server set the memory of Docker Desktop to engineMemoryMb once an admin applies it; only when container_help_read says that resize is possible, and projectId is the Project that needs it most.",
               "type": "string",
               "enum": [
                 "limits",
                 "warmCache",
-                "setUp"
+                "setUp",
+                "resizeEngine"
               ]
+            },
+            "engineMemoryMb": {
+              "description": "Only for resizeEngine: a whole number of MB, more than now and at most what resize says is the maximum, or the previous value.",
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 4194304
             },
             "limits": {
               "description": "Only for limits, and only the numbers that change.",

@@ -1913,6 +1913,14 @@
       "params": { "$ref": "#/$defs/containerEngineGetParams" },
       "result": { "$ref": "#/$defs/containerEngineGetResult" }
     },
+    "containerEngine.resize": {
+      "params": { "$ref": "#/$defs/containerEngineResizeParams" },
+      "result": { "$ref": "#/$defs/containerEngineResizeResult" }
+    },
+    "containerEngine.resizeCancel": {
+      "params": { "$ref": "#/$defs/containerEngineResizeCancelParams" },
+      "result": { "$ref": "#/$defs/containerEngineResizeResult" }
+    },
     "containerAssistant.get": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/containerAssistantGetResult" }
@@ -3028,6 +3036,8 @@
         "workflowAssistant.clear",
         "containerEngine.capacity",
         "containerEngine.get",
+        "containerEngine.resize",
+        "containerEngine.resizeCancel",
         "containerAssistant.get",
         "containerAssistant.send",
         "containerAssistant.cancel",
@@ -4261,6 +4271,7 @@
         "alreadyWarming",
         "evaluationCapacity",
         "engineMemory",
+        "engineRestarting",
         "containerRuntimeUnavailable"
       ]
     },
@@ -4533,6 +4544,7 @@
         "projectLimit",
         "evaluationCapacity",
         "engineMemory",
+        "engineRestarting",
         "baseBranchNotTracked",
         "teamAgentMissing",
         "teamAgentUnavailable",
@@ -5225,7 +5237,7 @@
           "x-rust-type": "u64"
         },
         "waitReason": {
-          "description": "evaluationCapacity or engineMemory, the last one it waited for.",
+          "description": "evaluationCapacity, engineMemory or engineRestarting, the last one it waited for.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64
@@ -5239,6 +5251,298 @@
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerEngineResizeProblem": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeProblem",
+      "description": "Why the server cannot set the engine's memory itself, so the steps by hand stay. notDockerDesktop: another engine. systemUnsupported: Docker Desktop on another system than macOS. dockerTooOld: Docker Desktop before 4.37, or without its command. settingsUnreadable: its settings are not as expected. engineNotAnswering: it says nothing about itself now. computerTooSmall: nothing larger is left to choose. More values may follow.",
+      "type": "string",
+      "enum": [
+        "notDockerDesktop",
+        "systemUnsupported",
+        "dockerTooOld",
+        "settingsUnreadable",
+        "engineNotAnswering",
+        "computerTooSmall"
+      ]
+    },
+    "containerEngineChangeState": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineChangeState",
+      "description": "working: see step. succeeded: the engine has the new memory. cancelled: called off before Docker was stopped. takenBack: it did not work, and Docker runs with what it had before; see failure. failed: it did not work, and Docker did not come back with the old value either; a person has to look.",
+      "type": "string",
+      "enum": [
+        "working",
+        "succeeded",
+        "cancelled",
+        "takenBack",
+        "failed"
+      ]
+    },
+    "containerEngineChangeStep": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineChangeStep",
+      "description": "In this order. waitingForRuns: no new run starts, and those at work finish. stopping: Docker stops. starting: the new value is written and Docker starts. checking: the engine is asked what it has. takingBack: the old value is written and Docker starts again.",
+      "type": "string",
+      "enum": [
+        "waitingForRuns",
+        "stopping",
+        "starting",
+        "checking",
+        "takingBack"
+      ]
+    },
+    "containerEngineChangeFailure": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineChangeFailure",
+      "description": "runsDidNotEnd: runs were still at work after 30 minutes, and Docker was not touched. otherContainers: other containers than those agreed to ran by then, and Docker was not touched. settingsUnreadable: Docker's settings were not as expected, or could not be written. dockerDidNotStop, dockerDidNotStart: within its time. wrongMemory: the engine came back with another memory than it was given. serverRestarted: the server stopped meanwhile and took it back. More values may follow.",
+      "type": "string",
+      "enum": [
+        "runsDidNotEnd",
+        "otherContainers",
+        "settingsUnreadable",
+        "dockerDidNotStop",
+        "dockerDidNotStart",
+        "wrongMemory",
+        "serverRestarted"
+      ]
+    },
+    "containerEngineChangeDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineChangeDto",
+      "description": "One change of the engine's memory by the server.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "state",
+        "fromMb",
+        "toMb",
+        "requestedBy",
+        "startedAtEpochMs"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "state": {
+          "$ref": "#/$defs/containerEngineChangeState"
+        },
+        "step": {
+          "description": "Present exactly while working.",
+          "$ref": "#/$defs/containerEngineChangeStep"
+        },
+        "fromMb": {
+          "description": "What Docker was set to before.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "toMb": {
+          "description": "What it is to be set to.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "runsLeft": {
+          "description": "With waitingForRuns: how many are still at work.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "waitsUntilEpochMs": {
+          "description": "With waitingForRuns: when it is given up.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "canCancel": {
+          "description": "Whether containerEngine.resizeCancel still works. Absent means no.",
+          "type": "boolean"
+        },
+        "failure": {
+          "description": "Present for takenBack and failed, and for cancelled when nobody called it off.",
+          "$ref": "#/$defs/containerEngineChangeFailure"
+        },
+        "requestedBy": {
+          "$ref": "#/$defs/playbookDecisionActorDto"
+        },
+        "startedAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "finishedAtEpochMs": {
+          "description": "Absent while working.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "containerEngineResizeDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "possible",
+        "history"
+      ],
+      "properties": {
+        "possible": {
+          "description": "Whether an admin can let the server set the memory of Docker Desktop. All of its containers stop for that, and Docker starts again.",
+          "type": "boolean"
+        },
+        "problem": {
+          "description": "Present exactly when it is not possible.",
+          "$ref": "#/$defs/containerEngineResizeProblem"
+        },
+        "currentMb": {
+          "description": "What Docker is set to. A little more than what the engine says it has.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "maximumMb": {
+          "description": "The most it can be set to on this computer. Only more than currentMb can be chosen, or previousMb.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "previousMb": {
+          "description": "What it was set to before the last change by the server, when it can be set back to that.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "change": {
+          "description": "The one at work.",
+          "$ref": "#/$defs/containerEngineChangeDto"
+        },
+        "history": {
+          "description": "Changes that are over, the newest first.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/containerEngineChangeDto"
+          }
+        }
+      }
+    },
+    "containerEngineOtherContainersDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineOtherContainersDto",
+      "description": "Running containers that are not of this server. They would be stopped with Docker, and the server starts none of them again.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "count",
+        "names"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "names": {
+          "description": "Sorted. Untrusted display text.",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "containerEngineResizeRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeRefusal",
+      "description": "notPossible: see resize.problem. alreadyWorking: one change at a time. outOfRange: neither more than now and at most resize.maximumMb, nor resize.previousMb. otherContainers: name exactly those in otherContainers to stop them too; the list may have changed since. notRunning: that change is over. tooLate: Docker is being stopped already. More values may follow.",
+      "type": "string",
+      "enum": [
+        "notPossible",
+        "alreadyWorking",
+        "outOfRange",
+        "otherContainers",
+        "notRunning",
+        "tooLate"
+      ]
+    },
+    "containerEngineResizeParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "memoryMb"
+      ],
+      "properties": {
+        "memoryMb": {
+          "description": "A whole number of MB of 1024 KB.",
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 4194304,
+          "x-rust-type": "u32"
+        },
+        "confirmedOtherContainers": {
+          "description": "The names of refusal otherContainers that the admin was shown and agreed to stop, all of them.",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "containerEngineResizeCancelParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeCancelParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "changeId"
+      ],
+      "properties": {
+        "changeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "containerEngineResizeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineResizeResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "resize"
+      ],
+      "properties": {
+        "accepted": {
+          "description": "The change is at work, or was called off. Its end comes with containerEngine.get.",
+          "type": "boolean"
+        },
+        "refusal": {
+          "$ref": "#/$defs/containerEngineResizeRefusal"
+        },
+        "otherContainers": {
+          "description": "Present exactly for otherContainers.",
+          "$ref": "#/$defs/containerEngineOtherContainersDto"
+        },
+        "resize": {
+          "$ref": "#/$defs/containerEngineResizeDto"
         }
       }
     },
@@ -5256,6 +5560,10 @@
         "runs"
       ],
       "properties": {
+        "resize": {
+          "description": "Setting the engine's memory from here.",
+          "$ref": "#/$defs/containerEngineResizeDto"
+        },
         "nowEpochMs": {
           "type": "integer",
           "minimum": 0,
@@ -5332,6 +5640,16 @@
         "proposalId"
       ],
       "properties": {
+        "confirmedOtherContainers": {
+          "description": "Only for applying resizeEngine, as with containerEngine.resize.",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
         "proposalId": {
           "type": "string",
           "minLength": 1,
@@ -5342,12 +5660,13 @@
     "containerProposalKind": {
       "x-codegen": true,
       "x-codegen-name": "ContainerProposalKind",
-      "description": "limits: other numbers for one Project's runs. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. More values may follow.",
+      "description": "limits: other numbers for one Project's runs. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. resizeEngine: let the server set Docker's memory, as containerEngine.resize does; projectId is the Project that needs it most. More values may follow.",
       "type": "string",
       "enum": [
         "limits",
         "warmCache",
-        "setUp"
+        "setUp",
+        "resizeEngine"
       ]
     },
     "containerRunLimitsDto": {
@@ -5405,6 +5724,18 @@
         "stale"
       ],
       "properties": {
+        "engineMemoryBeforeMb": {
+          "description": "With resizeEngine: what it was set to when it was made.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "engineMemoryMb": {
+          "description": "Present exactly for resizeEngine: what Docker is to be set to.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
         "id": {
           "type": "string",
           "minLength": 1,
@@ -5483,7 +5814,7 @@
     "containerAssistantRefusal": {
       "x-codegen": true,
       "x-codegen-name": "ContainerAssistantRefusal",
-      "description": "busy: one message is answered at a time. agentUnavailable: no agent on the server can answer. notRunning: that turn is over. notOpen: that proposal was applied, discarded, or replaced. movedOn: the Project's run environment changed since it was made. invalid: it cannot be done, for the reason in detail.",
+      "description": "busy: one message is answered at a time. agentUnavailable: no agent on the server can answer. notRunning: that turn is over. notOpen: that proposal was applied, discarded, or replaced. movedOn: the Project's run environment changed since it was made. invalid: it cannot be done, for the reason in detail. otherContainers: only for resizeEngine; apply it again and name exactly those to stop them too.",
       "type": "string",
       "enum": [
         "busy",
@@ -5491,7 +5822,8 @@
         "notRunning",
         "notOpen",
         "movedOn",
-        "invalid"
+        "invalid",
+        "otherContainers"
       ]
     },
     "containerAssistantResult": {
@@ -5504,6 +5836,10 @@
         "assistant"
       ],
       "properties": {
+        "otherContainers": {
+          "description": "Present exactly for otherContainers.",
+          "$ref": "#/$defs/containerEngineOtherContainersDto"
+        },
         "accepted": {
           "type": "boolean"
         },
@@ -5511,7 +5847,7 @@
           "$ref": "#/$defs/containerAssistantRefusal"
         },
         "detail": {
-          "description": "With invalid: what is wrong. For warmCache a value of projectRunCacheWarmRefusal.",
+          "description": "With invalid: what is wrong. For warmCache a value of projectRunCacheWarmRefusal, for resizeEngine one of containerEngineResizeRefusal.",
           "type": "string",
           "minLength": 1,
           "maxLength": 2048
@@ -6373,6 +6709,7 @@
         "projectLimit",
         "evaluationCapacity",
         "engineMemory",
+        "engineRestarting",
         "baseBranchNotTracked",
         "teamAgentMissing",
         "teamAgentUnavailable",
@@ -6772,13 +7109,14 @@
     "projectRunEnvironmentSetUpRefusal": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpRefusal",
-      "description": "proposalChanged: the repository, the server or the environment is no longer what was shown; ask again. alreadyRunning: for this Project. serverBusy: another Project is being set up, or no place for a container is free. engineMemory: the container engine has no memory left for it now. notEnoughDisk. notPossible: there is no proposal any more. notRunning: nothing to cancel, or too late.",
+      "description": "proposalChanged: the repository, the server or the environment is no longer what was shown; ask again. alreadyRunning: for this Project. serverBusy: another Project is being set up, or no place for a container is free. engineMemory: the container engine has no memory left for it now. engineRestarting: the container engine is being given more memory. notEnoughDisk. notPossible: there is no proposal any more. notRunning: nothing to cancel, or too late.",
       "type": "string",
       "enum": [
         "proposalChanged",
         "alreadyRunning",
         "serverBusy",
         "engineMemory",
+        "engineRestarting",
         "notEnoughDisk",
         "notPossible",
         "notRunning"
@@ -22562,7 +22900,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "engineMemory", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "outsideToolNotAllowed", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "engineMemory", "engineRestarting", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "outsideToolNotAllowed", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
             },
             { "type": "null" }
           ]
@@ -22622,6 +22960,7 @@
       "enum": [
         "evaluationCapacity",
         "engineMemory",
+        "engineRestarting",
         "teamAgentMissing",
         "teamAgentUnavailable",
         "fixerCannotWrite",
