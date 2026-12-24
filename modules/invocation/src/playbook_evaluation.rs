@@ -539,6 +539,7 @@ pub(super) fn resolve_headless_manifest(
             allowed_rules: &allowed_rules,
             denied_rules: &denied_rules,
             may_resume: false,
+            may_fork: false,
         },
         agent_id,
         cwd,

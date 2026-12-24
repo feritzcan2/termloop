@@ -1,5 +1,3 @@
-mod support;
-
 use std::fs;
 
 use termloop_gitio::{
@@ -7,7 +5,7 @@ use termloop_gitio::{
     WorktreeChangeSide,
 };
 
-use support::TestRepository;
+use crate::support::TestRepository;
 
 fn content(observed: &PreImageContent) -> &[u8] {
     match observed {

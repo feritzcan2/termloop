@@ -110,6 +110,13 @@ const FAILURES: Record<ProjectRunEnvironmentSetUpFailure, string> = {
   diskLimit: "It needed more disk space than it may use.",
   timedOut: "It took too long and was stopped.",
   configurationChanged: "Somebody changed the run environment meanwhile, and it was left as they made it.",
+  installFailed: "What the Project depends on could not be installed.",
+  buildFailed: "The Project itself did not build there.",
+  noSpace: "Docker's disk is full.",
+  notRecognised: "The server does not know a tool the repository asks for.",
+  agentUnavailable: "No agent that could work it out is available.",
+  agentGaveUp: "The setup agent found no way to build it.",
+  interrupted: "The server stopped several times during the setup.",
 };
 
 /** How a setup that did not succeed ended. */

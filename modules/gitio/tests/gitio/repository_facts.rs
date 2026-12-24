@@ -1,12 +1,10 @@
-mod support;
-
 use std::fs;
 use std::sync::{Arc, Barrier};
 use std::time::Duration;
 
 use termloop_gitio::{GitError, GitFailureKind, GitRefName, GitRunner, HeadState};
 
-use support::{TestDirectory, TestRepository};
+use crate::support::{TestDirectory, TestRepository};
 
 #[test]
 fn repository_facts_cover_unborn_attached_detached_bare_and_subdirectories() {

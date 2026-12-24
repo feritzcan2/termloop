@@ -1,5 +1,3 @@
-mod support;
-
 use std::fs;
 use std::path::Path;
 
@@ -7,7 +5,7 @@ use termloop_gitio::{
     GitError, GitRunner, HeadState, SourceControlRejection, WorktreeChangeKind, WorktreeChangeSide,
 };
 
-use support::TestRepository;
+use crate::support::TestRepository;
 
 /// The runner under test reads ambient configuration, so each fixture pins
 /// identity, signing, and hooks in repository-local config, which wins.

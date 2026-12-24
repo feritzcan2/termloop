@@ -24,6 +24,7 @@ pub(super) struct ActionDraft {
     tools: Option<Vec<String>>,
     repository: Option<bool>,
     waits: Option<bool>,
+    continues_step: Option<String>,
 }
 
 pub(super) fn completed_actions(
@@ -48,6 +49,7 @@ fn comment(draft: ActionDraft) -> Result<PlaybookStepAction, String> {
         || draft.tools.is_some()
         || draft.repository.is_some()
         || draft.waits.is_some()
+        || draft.continues_step.is_some()
     {
         return Err("a comment action has only a text".into());
     }
@@ -112,12 +114,16 @@ fn agent_action(mut draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepActi
         outside_services,
         repository,
         job_id: draft.job_id,
+        continues_step: draft.continues_step,
     }))
 }
 
 fn pull_request_action(draft: ActionDraft, jobs: &[Job]) -> Result<PlaybookStepAction, String> {
     const INCOMPLETE: &str =
         "a pullRequest action needs the jobId of a pullRequest Job, or a name and instructions";
+    if draft.continues_step.is_some() {
+        return Err("a pullRequest action always starts fresh; leave continuesStep out".into());
+    }
     if draft.text.is_some() || draft.tools.is_some() || draft.repository.is_some() {
         return Err(
             "a pullRequest action has instructions and neither text, tools, nor repository".into(),

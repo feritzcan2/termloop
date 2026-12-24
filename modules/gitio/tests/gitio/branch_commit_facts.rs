@@ -1,12 +1,10 @@
-mod support;
-
 use std::fs;
 
 use termloop_gitio::{
     BranchCommitState, BranchCommitUnavailable, GitRunner, WorktreeChangeKind, WorktreeDiffContent,
 };
 
-use support::TestRepository;
+use crate::support::TestRepository;
 
 #[test]
 fn counts_commits_not_reachable_from_the_local_remote_default_ref() {

@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ChangeView } from "../model/change-model.js";
 import { formatAgo } from "../model/duration.js";
 import type { FlowRelease } from "../model/flow-changes.js";
@@ -12,17 +12,29 @@ import { Glyph } from "./icons.js";
 import { Part, type LinesProps, type Pointing } from "./WorkflowCards.js";
 import { WorkflowTree } from "./WorkflowTree.js";
 
+/** How long a step stays marked after going to it. */
+const FOUND_MS = 2_000;
+
 /** The workflow, one row for each line: what starts it, then its steps as a
     tree that runs to the right. */
 export function WorkflowLines(props: LinesProps) {
   const [pointed, setPointed] = useState<string | null>(null);
+  const [found, setFound] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (found === null) return;
+    const timer = setTimeout(() => setFound(null), FOUND_MS);
+    return () => clearTimeout(timer);
+  }, [found]);
   const pointing: Pointing = {
-    id: pointed, point: setPointed,
+    id: pointed, point: setPointed, found,
     go: (id) => {
       const target = [...root.current?.querySelectorAll<HTMLElement>("[data-step]") ?? []].find((value) => value.dataset.step === id);
-      target?.scrollIntoView?.({ block: "nearest" });
-      target?.focus();
+      if (!target) return;
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      (target.closest(".line-card") ?? target).scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: still ? "auto" : "smooth" });
+      target.focus({ preventScroll: true });
+      setFound(id);
     },
   };
   /** The details open beside the lines and take some of their width. */

@@ -18,7 +18,7 @@ import { KindBadge } from "./StepKind.js";
 import { DecisionPanel, type DecisionControls } from "./DecisionPanel.js";
 import { SetUpEnvironment } from "./SetUpEnvironment.js";
 import { TerminalsSection } from "./TerminalPanel.js";
-import { TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
+import { RunAgain, TryAgain, type ActAgain, type CheckAgain } from "./TryAgain.js";
 import { AttentionNote, Elapsed, PageHead, PullRequestRef, StepStateBadge, VerdictBadge } from "./parts.js";
 
 export type { DecisionControls } from "./DecisionPanel.js";
@@ -301,8 +301,9 @@ function StepActionRuns(props: { projectId: string; runs: readonly ActionRunView
       <div className="team-run-main">
         <p>{run.sentTo ? sentWords(run.sentTo) : run.on}{run.headCommit ? <span className="quiet"> at <span className="mono">{run.headCommit}</span></span> : null}{run.commentUrl ? <>, <a href={run.commentUrl} target="_blank" rel="noopener noreferrer nofollow">open the comment</a></> : null}{run.pullRequest ? <>, <strong>{run.pullRequest.label}</strong></> : null}{run.pullRequests.length ? <>, opened {run.pullRequests.map(({ number, url }, index) => <Fragment key={number}>{index ? ", " : ""}{url ? <a href={url} target="_blank" rel="noopener noreferrer nofollow">#{number}</a> : `#${number}`}</Fragment>)}</> : null}</p>
         {run.message ? <p className="team-run-evidence">{run.message}</p> : null}
+        {run.note ? <p className="team-run-evidence quiet">{run.note}</p> : null}
         {run.reason ? <p className="team-run-evidence">{run.reason}<SetUpEnvironment projectId={props.projectId} remedy={run.remedy} /></p> : null}
-        {run.repeatId && props.onActAgain ? <TryAgain act={() => props.onActAgain!(run.repeatId!)} warning={run.mayRepeat ? "TermLoop does not repeat it by itself. If it did happen, trying again does it twice." : undefined} /> : null}
+        <RunAgain run={run} onActAgain={props.onActAgain} />
       </div>
       <Elapsed since={run.atEpochMs} now={props.now} />
     </li>)}

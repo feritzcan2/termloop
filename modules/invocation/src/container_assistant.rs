@@ -74,6 +74,7 @@ pub fn container_assistant_headless(
             allowed_rules: &CLAUDE_TOOLS,
             denied_rules: &CLAUDE_DENIED,
             may_resume: true,
+            may_fork: false,
         },
         agent_id,
         cwd,

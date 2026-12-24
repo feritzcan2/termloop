@@ -8,7 +8,7 @@ use super::*;
 
 pub(super) const WORKFLOW_ASSISTANT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.workflow-assistant",
-    version: 14,
+    version: 15,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.workflow-assistant.md"),
 };
 
@@ -110,6 +110,7 @@ pub fn workflow_assistant_headless(
             allowed_rules: &CLAUDE_ALLOWED,
             denied_rules: &denied,
             may_resume: true,
+            may_fork: false,
         },
         agent_id,
         cwd,

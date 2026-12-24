@@ -822,6 +822,8 @@ impl CoreRuntime {
         terminal: TerminalService,
         runtime_epoch: u64,
     ) -> Result<Self, CoreError> {
+        #[cfg(test)]
+        termloop_platform::test_support::skip_disk_waits();
         store
             .reconcile_session_relocations(&write_authority)
             .map_err(store_error)?;

@@ -779,6 +779,8 @@ fn a_project_gets_few_pull_requests_a_day_and_one_at_a_time() {
             pull_request: None,
             sent_to: None,
             opened: Vec::new(),
+            answered_by_agent: false,
+            note: None,
         };
         (room, run)
     };

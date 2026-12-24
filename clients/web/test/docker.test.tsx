@@ -204,7 +204,7 @@ describe("in the dashboard", () => {
   const admin = (docker: FixtureDocker) => createFixtureTransport({ scenario: "admin", docker });
   const viewer = (port = fixtureDocker("tooSmall", () => NOW)) => ({ ...createFixtureTransport({ scenario: "viewer" }), docker: port });
   const main = () => container.querySelector("main")!;
-  const row = () => container.querySelector<HTMLElement>('.nav-item[href="#/docker"]');
+  const row = () => [...container.querySelectorAll<HTMLElement>(".nav-shared .nav-item")].at(-1)!;
   const chat = () => main().querySelector<HTMLElement>(".docker-chat")!;
   const button = (label: string) => [...chat().querySelectorAll("button")].find((candidate) => candidate.textContent === label);
   const press = async (label: string) => { act(() => button(label)!.click()); await settle(0); };
@@ -221,17 +221,18 @@ describe("in the dashboard", () => {
   });
   afterEach(() => { act(() => root.unmount()); container.remove(); vi.useRealTimers(); });
 
-  it.each([["ok", "Docker", false], ["new", "Docker", false], ["tight", "Docker is nearly full", true], ["tooSmall", "Docker is too small", true], ["missing", "Docker is not installed", true], ["stopped", "Docker is not running", true]] as const)("the menu says %s as %s", async (kind, label, marked) => {
+  it.each([["ok", "Server", false], ["new", "Server", false], ["tight", "Server: Docker is nearly full", true], ["tooSmall", "Server: Docker is too small", true], ["missing", "Server: Docker is not installed", true], ["stopped", "Server: Docker is not running", true]] as const)("the menu says %s as %s", async (kind, label, marked) => {
     await open(admin(kind), "#/runs");
-    expect(row()!.textContent).toBe(label);
-    expect(row()!.querySelector(".status-dot") !== null).toBe(marked);
+    expect(row().textContent).toBe(label);
+    expect(row().querySelector(".status-dot") !== null).toBe(marked);
   });
 
   it("asks and tells a viewer nothing", async () => {
     const port = fixtureDocker("tooSmall", () => NOW);
     const asked = [vi.spyOn(port, "capacity"), vi.spyOn(port, "get"), vi.spyOn(port, "assistant")];
     await open(viewer(port));
-    expect(row()).toBeNull();
+    expect(row().textContent).toBe("Server");
+    expect(container.querySelector('[href="#/docker"]')).toBeNull();
     expect(main().textContent).toContain("Only an admin can see this");
     expect(chat()).toBeNull();
     for (const one of asked) expect(one).not.toHaveBeenCalled();
@@ -243,12 +244,12 @@ describe("in the dashboard", () => {
     let onSnapshot: (() => void) | undefined;
     const transport = { ...source, docker: { ...source.docker!, capacity: async () => answer }, subscribe: (listener: Parameters<TeamsTransport["subscribe"]>[0]) => { onSnapshot = () => listener({ kind: "snapshot", snapshot: demoSnapshot(Date.now()) }); return source.subscribe(listener); } };
     await open(transport, "#/runs");
-    expect(row()!.textContent).toBe("Docker");
+    expect(row().textContent).toBe("Server");
     for (const next of [{ ok: true as const, value: { state: "tight" as const, reasons: [] } }, { ok: false as const, message: "no" }]) {
       answer = next;
       act(() => onSnapshot!());
       await settle();
-      expect(row()!.textContent).toBe("Docker is nearly full");
+      expect(row().textContent).toBe("Server: Docker is nearly full");
     }
   });
 
@@ -375,7 +376,7 @@ describe("in the dashboard", () => {
     vi.spyOn(source.docker!, "get").mockImplementation(running.get);
     await settle(5_000);
     expect(finding().querySelector("h3")!.textContent).toBe("Docker has 16 GB. Four heavy commands fit at once.");
-    expect(row()!.textContent).toBe("Docker");
+    expect(row().textContent).toBe("Server");
   });
 
   it("says how our own change ended when Docker did not start again", async () => {
@@ -408,7 +409,7 @@ describe("in the dashboard", () => {
     await settle(20_000);
     expect(finding().textContent).toContain("The server set Docker from 8 GB to 16 GB");
     expect(finding().textContent).toContain("Set it back to 8 GB");
-    expect(row()!.textContent).toBe("Docker");
+    expect(row().textContent).toBe("Server");
     expect(main().querySelector("#docker-changes")).not.toBeNull();
   });
 

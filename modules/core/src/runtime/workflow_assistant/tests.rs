@@ -528,6 +528,51 @@ fn an_agent_action_is_proposed_in_full_with_the_tools_it_needs() {
 }
 
 #[test]
+fn an_action_that_continues_is_proposed_shown_and_applied() {
+    const SEND: &str = "mcp__claude_ai_Chat__send_message";
+    let mut talk = Talk::asked("Tell the developer what the review found");
+    talk.read();
+    let mut steps = talk.kept_steps();
+    let step = steps[0]["id"].clone();
+    steps[0]["teamAgentId"] = json!("pr-reviewer");
+    let action = |more: Value| {
+        let mut action = json!({
+            "kind": "agent", "name": "Tell what it found",
+            "instructions": "Say what you found.", "tools": [SEND],
+        });
+        for (key, value) in more.as_object().unwrap() {
+            action[key] = value.clone();
+        }
+        action
+    };
+    let mut propose = |action: Value| {
+        steps[0]["onYesActions"] = json!([action]);
+        talk.propose(json!({"title": "Tell them", "workflow": {"steps": steps}}))
+    };
+    for (refused, why) in [
+        (json!({"continuesStep": step}), "needs the Team agent"),
+        (
+            json!({"continuesStep": "gone", "teamAgentId": "pr-reviewer"}),
+            "does not have",
+        ),
+    ] {
+        let answer = propose(action(refused));
+        assert_eq!(answer["status"], "refused");
+        assert!(answer.to_string().contains(why), "{answer}");
+    }
+    let answer = propose(action(
+        json!({"continuesStep": step, "teamAgentId": "pr-reviewer"}),
+    ));
+    assert_eq!(answer["status"], "delivered", "{answer}");
+    let shown = talk.view()["proposal"]["content"]["workflow"]["steps"][0].clone();
+    assert_eq!(shown["onYesActions"][0]["continuesStep"], step);
+    assert_eq!(talk.decide("apply")["accepted"], true);
+    // The assistant reads the choice again, and can take it back.
+    let kept = talk.playbook()["milestones"][0]["onYesActions"][0].clone();
+    assert_eq!(kept["continuesStep"], step);
+}
+
+#[test]
 fn a_team_agent_with_outside_tools_is_proposed_and_applied_by_an_admin() {
     const QUERY: &str = "mcp__claude_ai_Logs__query";
     let mut talk = Talk::asked("After development, check in the logs that it is used");

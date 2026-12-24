@@ -1,11 +1,9 @@
-mod support;
-
 use std::fs;
 use std::time::Duration;
 
 use termloop_gitio::{GitError, GitRunner, RegisteredPathState, WorktreeCheckout, WorktreeMarker};
 
-use support::{TestDirectory, TestRepository};
+use crate::support::{TestDirectory, TestRepository};
 
 #[test]
 fn worktree_facts_cover_main_linked_detached_locked_and_missing_paths() {

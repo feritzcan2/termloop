@@ -58,6 +58,14 @@ function answeredBy(step: PlaybookMilestoneDto, agents: NamedAgents): string {
     what follows each. */
 export type StepStory = Readonly<{ who: string; yes: string; no: string; /** What follows where it cannot be told. */ unclear: string | null }>;
 
+/** Who answers a step and how often, in a few words. */
+export function stepByline(step: PlaybookMilestoneDto, agents: NamedAgents, path: ChangePath): string {
+  const every = duration(step.retryDelaySeconds);
+  if (laterBranch(step, path) !== null || !agentDecides(step)) return `TermLoop looks every ${every}`;
+  if (step.gate === "human") return `${cleanLine(step.approver, 80) || "A person"} approves`;
+  return `${step.teamAgentId ? agentName(step.teamAgentId, agents) : DEFAULT_AGENT}, looks again after ${every}`;
+}
+
 /** `attempts` is how often its fixer may try, where that is known. */
 export function stepStory(steps: Steps, index: number, agents: NamedAgents, attempts: number | null, path: ChangePath, independent = false): StepStory {
   const step = steps[index]!;

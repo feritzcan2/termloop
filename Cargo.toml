@@ -75,6 +75,11 @@ opt-level = 3
 [profile.dev.package.serde_json]
 opt-level = 3
 
+# A daemon hashes whole executables as it starts, which took seconds unoptimized
+# in every test that starts one.
+[profile.dev.package.sha2]
+opt-level = 3
+
 [profile.dev.package.termloop-domain]
 opt-level = 1
 

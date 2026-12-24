@@ -477,6 +477,12 @@ impl CoreRuntime {
                 step.title
             )));
         }
+        if let Some(problem) = std::iter::once(&configuration.milestones)
+            .chain(configuration.saved_pipelines.iter().map(|p| &p.milestones))
+            .find_map(|milestones| termloop_domain::playbook_continues_step_problem(milestones))
+        {
+            return Err(CoreError::InvalidParams(problem));
+        }
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
         }

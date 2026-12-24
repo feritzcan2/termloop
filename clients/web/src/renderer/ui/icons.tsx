@@ -74,7 +74,7 @@ export function GateIcon(props: { gate: GateKind }) {
   }
 }
 
-export type GlyphName = "chevron" | "close" | "less" | "overview" | "attention" | "board" | "list" | "branch" | "person" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "workflow" | "again" | "tick" | "comment" | "channel" | "panel" | "settings" | "health" | "container" | "none";
+export type GlyphName = "chevron" | "close" | "less" | "overview" | "attention" | "board" | "list" | "branch" | "person" | "pullRequest" | "sun" | "moon" | "auto" | "signOut" | "key" | "add" | "agent" | "people" | "workflow" | "again" | "tick" | "comment" | "channel" | "panel" | "settings" | "health" | "server" | "none" | "returns";
 
 export function Glyph(props: { name: GlyphName }) {
   const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
@@ -107,8 +107,8 @@ export function Glyph(props: { name: GlyphName }) {
       return <svg {...BOX}><path d="M7 2.5v9M2.5 7h9" {...stroke} /></svg>;
     case "health":
       return <svg {...BOX}><path d="M1.4 7.4h2.5l1.6-3.8 2.8 7 1.6-3.2h2.7" {...stroke} /></svg>;
-    case "container":
-      return <svg {...BOX}><path d="M7 1.8 11.8 4.4v5.2L7 12.2 2.2 9.6V4.4ZM2.2 4.4 7 7l4.8-2.6M7 7v5.2" {...stroke} /></svg>;
+    case "server":
+      return <svg {...BOX}><path d="M2 2.2h10v4H2zM2 7.8h10v4H2zM4.2 4.2h.01M4.2 9.8h.01" {...stroke} /></svg>;
     case "agent":
       return <svg {...BOX}><rect x="2.4" y="4.4" width="9.2" height="7" rx="1.8" {...stroke} /><path d="M7 2v2.4M5.3 7.4v.6M8.7 7.4v.6" {...stroke} /></svg>;
     case "people":
@@ -131,6 +131,8 @@ export function Glyph(props: { name: GlyphName }) {
       return <svg {...BOX}><rect x="1.8" y="2.4" width="10.4" height="9.2" rx="1.6" {...stroke} /><path d="M5.4 2.4v9.2" {...stroke} /></svg>;
     case "settings":
       return <svg {...BOX}><path d="M1.8 4.2h5M10.4 4.2h1.8M1.8 9.8h1.8M7.2 9.8h5" {...stroke} /><circle cx="8.6" cy="4.2" r="1.7" {...stroke} /><circle cx="5.4" cy="9.8" r="1.7" {...stroke} /></svg>;
+    case "returns":
+      return <svg {...BOX}><path d="M4.8 3.2 2.2 5.8l2.6 2.6M2.2 5.8h6.2a3 3 0 0 1 0 6H6.2" {...stroke} /></svg>;
     case "none":
       return <svg {...BOX}><circle cx="7" cy="7" r="4.6" {...stroke} /><path d="m3.8 10.2 6.4-6.4" {...stroke} /></svg>;
     case "key":

@@ -242,7 +242,8 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;
   if (route.view === "request") return <RequestPage key={route.requestId} {...requests} requestId={route.requestId} />;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} now={now} />;
+  const actAgain = port && admin && connected ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));
@@ -251,7 +252,6 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
       <p><a href={boardHref}>Back to the changes</a></p>
     </StatePanel></PanelPage>;
   }
-  const actAgain = port && admin && connected && !change.off ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
   const unmatched = change.off ? undefined : flowChanges(project, changePathOf(project), now)?.unmatched.filter((pull) => pull.ownTaskId === change.taskId || pull.changes.some((value) => value.taskId === change.taskId));
-  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} admin={admin} decide={props.decide} terminals={props.terminals} onActAgain={actAgain} onCheckAgain={change.off ? null : checkAgain} />;
+  return <ChangeDetailView change={change} now={now} {...(unmatched ? { unmatched } : {})} admin={admin} decide={props.decide} terminals={props.terminals} onActAgain={change.off ? null : actAgain} onCheckAgain={change.off ? null : checkAgain} />;
 }

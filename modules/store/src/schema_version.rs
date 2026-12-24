@@ -113,6 +113,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         environment_automations,
         playbook_fixer_runs,
         playbook_action_runs,
+        playbook_step_conversations,
         agent_work,
         workflow_assistant_conversations,
         requests,
@@ -141,6 +142,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         || !environment_automations.is_empty()
         || !playbook_fixer_runs.is_empty()
         || !playbook_action_runs.is_empty()
+        || !playbook_step_conversations.is_empty()
         || !agent_work.is_empty()
         || !workflow_assistant_conversations.is_empty()
         || !requests.is_empty()

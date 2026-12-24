@@ -29,8 +29,8 @@ pub use container_assistant::{
     container_assistant_headless,
 };
 pub use outside_action::{
-    LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext, REPOSITORY_ACTION_TOOLS,
-    RepositoryActionFacts, outside_action_headless, outside_tool_reading,
+    EarlierWork, LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext,
+    REPOSITORY_ACTION_TOOLS, RepositoryActionFacts, outside_action_headless, outside_tool_reading,
 };
 pub use playbook_evaluation::{
     PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
@@ -388,6 +388,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
         workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
         outside_action::OUTSIDE_ACTION_TEMPLATE,
+        outside_action::CONTINUED_ACTION_TEMPLATE,
         developer_message::DEVELOPER_MESSAGE_TEMPLATE,
         outside_action::REPOSITORY_ACTION_TEMPLATE,
         outside_action::OUTSIDE_TOOL_READING_TEMPLATE,

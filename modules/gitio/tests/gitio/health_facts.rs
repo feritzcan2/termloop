@@ -1,5 +1,3 @@
-mod support;
-
 use std::ffi::OsStr;
 use std::fs;
 use std::path::PathBuf;
@@ -11,7 +9,7 @@ use termloop_gitio::{
     WorktreeHealthObservation,
 };
 
-use support::{TestDirectory, TestRepository, hermetic_git};
+use crate::support::{TestDirectory, TestRepository, hermetic_git};
 
 fn observe_without_index_change(
     runner: &GitRunner,
@@ -426,7 +424,7 @@ fn health_observation_disables_fsmonitor_and_ambient_trace_sinks() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "health_observation_disables_fsmonitor_and_ambient_trace_sinks",
+            "health_facts::health_observation_disables_fsmonitor_and_ambient_trace_sinks",
             "--nocapture",
         ])
         .env(CHILD_FLAG, "1")
@@ -505,7 +503,7 @@ fn complete_health_process_bound_counts_descendant_git_invocations() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "complete_health_process_bound_counts_descendant_git_invocations",
+            "health_facts::complete_health_process_bound_counts_descendant_git_invocations",
             "--nocapture",
         ])
         .env(CHILD_FLAG, "1")

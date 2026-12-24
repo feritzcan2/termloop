@@ -156,10 +156,10 @@ describe("the agent and server routes", () => {
 describe("the agents", () => {
   const ASK_NEW = routeHref({ view: "workflow", projectId: SNAPSHOT.projects[0]!.project.id, ask: "new-agent" });
 
-  it("lists each with its engine, permission and steps, and sends an admin to the assistant for a new one", () => {
+  it("lists each with its model, access and steps, and sends an admin to the assistant for a new one", () => {
     const admin = page({ view: "teamAgents" }, true);
-    for (const text of ["PR Reviewer", "Claude · opus · high reasoning", "Answers Payments API: PR review", "Works after Mobile App: PR review", "In no step yet", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
-    expect(admin.match(/agent-permission writes">Write code/g)).toHaveLength(1);
+    for (const text of ["PR Reviewer", "opus", "Payments API: PR review", "Mobile App: PR review", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
+    expect(admin.match(/writes">Write code/g)).toHaveLength(1);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=");
   });
 
@@ -262,10 +262,10 @@ describe("the outside tools", () => {
 describe("the dashboard around it", () => {
   const state: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "reported", identity: ADMIN } };
 
-  it("leads to every server page, and edits only for a full-scope connection", () => {
+  it("leads to the agents and the server, and edits only for a full-scope connection", () => {
     const source = { getState: () => state, subscribe: () => () => {}, team: PORT };
     const menu = renderToStaticMarkup(createElement(App, { source }));
-    for (const view of ["teamAgents", "teamMembers", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
+    for (const view of ["teamAgents", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
     for (const view of ["teamTools", "teamRuntimes"] as const) expect(page({ view: "teamAgents" }, false)).toContain(`href="${routeHref({ view })}"`);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=new-agent");
     expect(page({ view: "teamAgents" }, true)).toContain("ask=new-agent");

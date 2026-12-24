@@ -1,4 +1,4 @@
-import { Fragment, useId } from "react";
+import { Fragment, useId, type ReactNode } from "react";
 import type { ChangeView } from "../model/change-model.js";
 import { sentWords } from "../model/developer-message.js";
 import type { SideAction } from "../model/flow-actions.js";
@@ -33,8 +33,9 @@ export type LinesProps = Readonly<{
   now: number;
 }>;
 
-/** Pointing at a step from a "no" of another one. */
-export type Pointing = Readonly<{ id: string | null; point: (id: string | null) => void; go: (id: string) => void }>;
+/** Pointing at a step from a card or a way that names it. `found` is the one
+    just gone to. */
+export type Pointing = Readonly<{ id: string | null; found: string | null; point: (id: string | null) => void; go: (id: string) => void }>;
 
 export function Part(props: { part: AnswerPart }) {
   return <span className={props.part.tone ? `says-${props.part.tone}` : undefined}>{props.part.text}</span>;
@@ -51,7 +52,7 @@ export function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for
   const answers = parts.filter((part) => part !== failed);
   const busy = answer ? [] : props.flow?.at.get(step.id)?.filter((value) => value.tone === "busy") ?? [];
   const told = answer ? answer.parts.length > 0 : parts.length > 0;
-  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : busy.length ? " live" : ""}`} aria-labelledby={`${id}-title`}>
+  return <article className={`line-card${selected ? " selected" : ""}${props.pointing.id === step.id ? " pointed" : ""}${props.pointing.found === step.id ? " found" : ""}${mark ? ` is-${mark}` : ""}${counts?.unchecked ? " asks" : busy.length ? " live" : ""}`} aria-labelledby={`${id}-title`}>
     {mark ? <MarkWord mark={mark} /> : null}
     <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${told ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
     <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
@@ -100,24 +101,28 @@ export function Leads({ exit, pointing }: { exit: ExitWords; pointing: Pointing 
   const { to } = exit;
   return <>
     {exit.text.charAt(0).toUpperCase() + exit.text.slice(1)}
-    {to ? <> <button
-      type="button" onMouseEnter={() => pointing.point(to.id)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(to.id)} onBlur={() => pointing.point(null)} onClick={() => pointing.go(to.id)}
-    >{to.title}</button></> : null}
+    {to ? <> <StepLink to={to.id} pointing={pointing}>{to.title}</StepLink></> : null}
     {exit.fresh ? <> <MarkWord mark="changed" /></> : null}
   </>;
 }
 
-/** The service it goes to, else who does it. */
+/** Goes to a step wherever it is drawn. */
+function StepLink(props: { to: string; pointing: Pointing; children: ReactNode }) {
+  const { to, pointing } = props;
+  return <button
+    type="button" onMouseEnter={() => pointing.point(to)} onMouseLeave={() => pointing.point(null)} onFocus={() => pointing.point(to)} onBlur={() => pointing.point(null)}
+    onClick={(event) => { event.stopPropagation(); pointing.go(to); }}
+  >{props.children}</button>;
+}
+
+/** Who does it, the same as on a step. */
 function ActMark({ action }: { action: SideAction }) {
-  if (action.recipient) return <Face kind="person" name="" />;
-  const service = action.tools.find((tool) => tool.mark && tool.mark !== "service");
-  if (service?.mark) return <span className="face plain"><Mark mark={service.mark} /></span>;
   return action.kind === "comment" ? <span className="face plain"><Glyph name="comment" /></span> : <Face kind={action.who === "Default agent" ? "agent" : "named"} name={action.who} />;
 }
 
 /** What is done after an answer: a card like a step's, without a yes or no of
     its own. */
-export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction }>) {
+export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction; pointing: Pointing }>) {
   const { stepId, action, change } = props;
   const run = change?.steps.find((value) => value.milestoneId === stepId)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
   const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
@@ -126,7 +131,9 @@ export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideA
   return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
     {action.mark ? <MarkWord mark={action.mark} /> : null}
     <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(stepId)}>{action.title}</button></h4>
-    <p className="line-who"><ActMark action={action} /><span title={action.recipientTitle ?? undefined}>{action.recipient ?? who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={`${action.title} ${who}`} /></span><ProgramMark provider={action.provider} /></p>
+    <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={who} /></span><ProgramMark provider={action.provider} /></p>
+    {action.continues ? <p className="line-under"><Glyph name="returns" /><StepLink to={action.continues.id} pointing={props.pointing}>{action.continues.text}</StepLink></p> : null}
+    {action.recipient ? <p className="line-under" title={action.recipientTitle ?? undefined}>{action.recipient}</p> : null}
     {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}{part.sent ? <button type="button" onClick={() => props.onSent(stepId, action.answer)}>{part.text}</button> : <Part part={part} />}</Fragment>)}</p> : null}
   </article>;
 }

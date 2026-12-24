@@ -60,7 +60,7 @@ fn evaluation_forks_apply_selected_model_and_permissions_with_visible_instructio
             assert_eq!(
                 launch.delivered_prompt().unwrap(),
                 asset_body(include_str!(
-                    "../../../resources/prompts/builtin.agent.playbook-evaluator.md"
+                    "../../../../resources/prompts/builtin.agent.playbook-evaluator.md"
                 ))
             );
             let prompt = launch.delivered_prompt().unwrap();
@@ -122,7 +122,7 @@ fn an_open_evaluation_reminder_is_visible_versioned_and_names_the_tools() {
     assert_eq!(
         prompt.delivered_prompt(),
         asset_body(include_str!(
-            "../../../resources/prompts/builtin.agent.playbook-evaluator-retry.md"
+            "../../../../resources/prompts/builtin.agent.playbook-evaluator-retry.md"
         ))
         .trim_end()
     );
@@ -207,7 +207,7 @@ fn a_fresh_evaluator_carries_the_task_context_as_untrusted_data() {
         assert_eq!(launch.provenance().template_version, 12);
         let prompt = launch.delivered_prompt().unwrap();
         let instructions = asset_body(include_str!(
-            "../../../resources/prompts/builtin.agent.playbook-evaluator.md"
+            "../../../../resources/prompts/builtin.agent.playbook-evaluator.md"
         ));
         assert!(prompt.starts_with(instructions.trim_end()));
         assert!(prompt.contains("- Step: Reviewed"));
@@ -410,14 +410,14 @@ fn an_unattended_claude_evaluator_runs_once_in_print_mode_with_read_only_tools()
     let prompt = launch.delivered_prompt().unwrap();
     assert_eq!(args.last().unwrap(), prompt);
     let instructions = asset_body(include_str!(
-        "../../../resources/prompts/builtin.agent.playbook-evaluator.md"
+        "../../../../resources/prompts/builtin.agent.playbook-evaluator.md"
     ));
     assert!(prompt.starts_with(instructions.trim_end()));
     assert!(prompt.contains("- Pull request: \"acme/widgets#7\""));
     assert!(
         prompt.ends_with(
             asset_body(include_str!(
-                "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
+                "../../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
             ))
             .trim()
         )
@@ -1121,7 +1121,7 @@ fn the_no_exit_section_tells_a_no_from_a_missing_source() {
     assert!(section.contains("`waitingOn` kind `connector`: that is not a no"));
     // The evaluator's own prompt does not change for steps without one.
     assert!(
-        !include_str!("../../../resources/prompts/builtin.agent.playbook-evaluator.md")
+        !include_str!("../../../../resources/prompts/builtin.agent.playbook-evaluator.md")
             .contains("onNo")
     );
 }
@@ -1131,7 +1131,7 @@ fn the_no_exit_section_tells_a_no_from_a_missing_source() {
 #[test]
 fn an_unattended_evaluator_tells_a_no_from_not_yet() {
     let rule =
-        include_str!("../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md");
+        include_str!("../../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md");
     assert!(rule.contains("- `blocked` is no:"));
     assert!(rule.contains("- `pending` is not yet, which is no answer:"));
     assert!(rule.contains("`waitingOn` kind `connector`"));
