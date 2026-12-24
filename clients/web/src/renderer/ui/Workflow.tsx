@@ -13,6 +13,7 @@ import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, typ
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { proposedBuild } from "../model/request-flow.js";
+import { stepGroups } from "../model/step-groups.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { environmentUse, proposedFlow } from "../model/workflow-proposal.js";
@@ -173,7 +174,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);
   const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
   const enabled = environment?.enabled ?? false;
-  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled }), [drawn, shown, names, path, enabled]);
+  const attempts = environment?.attempts ?? null;
+  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled, attempts }), [drawn, shown, names, path, enabled, attempts]);
   const all = useMemo(() => projectChanges(props.project), [props.project]);
   const counts = useMemo(() => lineCounts(all), [all]);
   const followed = useMemo(() => {
@@ -243,9 +245,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
             onTry={number!.key === "unchecked" && props.onCheckAgain ? (taskId) => props.onCheckAgain!({ projectId: project.id, taskId, milestoneId: selected!.id }) : null}
           /> : step ? <StepPanel
-            {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
+            {...step} agents={names} attempts={attempts} readingOnly={readingOnly} projectId={project.id} path={path}
             followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
-            here={changes?.at.get(selected!.id) ?? []} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
+            groups={stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath)} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
             add={canAsk && !shown ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index) : [] } : null}
           /> : details.kind === "changes" ? <>

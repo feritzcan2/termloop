@@ -3,6 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybookDeterministicCheckDto, PlaybookDto, WorkflowAssistantDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { projectChanges } from "../src/renderer/model/change-model.js";
+import { changePathOf } from "../src/renderer/model/change-path.js";
+import { flowChanges } from "../src/renderer/model/flow-changes.js";
+import { lineCounts } from "../src/renderer/model/line-changes.js";
+import { offChange } from "../src/renderer/model/off-change.js";
+import { stepGroups } from "../src/renderer/model/step-groups.js";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
 import type { WorkflowPort } from "../src/renderer/state/workflow.js";
@@ -142,18 +148,33 @@ describe("the lines", () => {
     expect(cards().map((card) => said(card.querySelector(".line-live")))).toEqual(["Reviewing #418", "", "", ""]);
     expect(said(host.querySelector(".flow-counts"))).toBe("8 changes under way, 3 need you");
     await open(0);
-    expect([...side()!.querySelectorAll(".step-changes h4 a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["4 here", "#/projects/proj-payments?list&step=pr-review"], ["1 needs you", "#/projects/proj-payments?attention&list&step=pr-review"]]);
-    const first = side()!.querySelector(".step-changes li")!;
-    expect(first.querySelector("a")!.textContent).toBe("#409 Retry webhook delivery with jitter");
+    // The same numbers as on the card, what waits for a person first.
+    expect([...side()!.querySelectorAll(".step-group h4")].map(said)).toEqual(["No 1", "Checking 1", "Not yet 2", "Passed 5"]);
+    expect(side()!.querySelector<HTMLDetailsElement>(".step-how")!.open).toBe(false);
+    const first = side()!.querySelector(".step-group li")!;
+    expect(said(first.querySelector(".step-change-name"))).toBe("Retry webhook delivery with jitter");
+    expect(said(first.querySelector(".step-change-number"))).toBe("#409");
+    expect(said(first.querySelector(".step-change-brief"))).toContain("The retry ceiling changed from 5 to 12 attempts");
     expect(first.querySelector("a")!.getAttribute("href")).toMatch(/^#\/projects\/proj-payments\/changes\//);
-    expect(first.querySelector(".step-change-state")!.textContent).toBe("Needs you, answered no");
-    expect(first.querySelector(".step-change-reason")!.textContent).toContain("The retry ceiling changed from 5 to 12 attempts");
-    expect(first.querySelector(".step-change-pull")!.getAttribute("href")).toMatch(/^https:\/\/github\.com\/.*\/409$/);
+    expect(first.querySelector(".step-change-more p")!.textContent).toBe("Needs you, answered no");
+    expect(first.querySelector(".step-change-full")!.textContent).toContain("The retry ceiling changed from 5 to 12 attempts");
+    expect(first.querySelector(".step-change-links a:last-child")!.getAttribute("href")).toMatch(/^https:\/\/github\.com\/.*\/409$/);
     await show({ project: project("proj-checkout") });
     expect(answers()[0]).toContain("29 no");
     await open(0);
-    expect(side()!.querySelectorAll(".step-changes li")).toHaveLength(20);
-    expect(side()!.textContent).toContain("All 30");
+    const group = side()!.querySelector(".step-group")!;
+    expect([said(group.querySelector("h4")), group.querySelectorAll("li").length]).toEqual(["No 29", 5]);
+    await press(button("Show more, 24 left"));
+    expect(group.querySelectorAll("li")).toHaveLength(25);
+  });
+
+  it("folds away the changes whose developer is off, and counts them apart", () => {
+    const all = projectChanges(PAYMENTS);
+    const path = changePathOf(PAYMENTS);
+    const here = flowChanges(PAYMENTS, path, NOW)!.at.get("pr-review")!;
+    const off = all.map((change) => change.taskId === here[0]!.taskId ? offChange(change) : change);
+    const groups = stepGroups(off, here, lineCounts(off).steps.get("pr-review"), "pr-review", path);
+    expect(groups.map(({ word, changes }) => `${word} ${changes.length}`)).toEqual(["Checking 1", "Not yet 2", "Passed 5", "Off for this developer 1"]);
   });
 
   it("opens the filtered list from a number", async () => {
@@ -197,7 +218,7 @@ describe("the lines", () => {
     expect(said(event(2))).toContain("in a second PR1 change4 wait for it, 3 need you");
     expect(notices()).toBe("#340 matches several changes: PAY-86, PAY-85. Decide which one it belongs to. Once it is merged, pass the step of that change by hand. TermLoop follows it as a change of its own.");
     await open(2);
-    expect(side()!.querySelector(".step-change-title")!.textContent).toContain("PAY-70");
+    expect(side()!.querySelector(".step-change-name")!.textContent).toContain("PAY-70");
     // How changes travel is told at the start, not above the lines.
     await press(start());
     expect(side()!.textContent).toContain("Every change goes to master in a second pull request of its own. TermLoop matches the two by commits, code or ticket.");
@@ -267,7 +288,8 @@ describe("the lines", () => {
     expect([...side()!.querySelectorAll(".step-exits dd")].map((exit) => exit.textContent)).toEqual(["It goes on to Merged to main.", "Code Fixer fixes the problem and pushes a commit, then the question is asked again. If that does not help, a comment is posted on the pull request, then it stops and waits for you."]);
     for (const text of ["What Code Fixer is toldResolve what", "Comments if not fixed{{step}} answered {{answer}}.", "A change comes to one step 3 times"]) expect(side()!.textContent).toContain(text);
     // Its agent may run commands, and this Project has no run environment.
-    expect(side()!.querySelector(".step-note")!.textContent).toBe("This agent runs no tests or other commands here, because the Project has no run environment turned on. It answers from what it reads.");
+    expect(side()!.querySelector(".step-note")!.textContent).toBe("Cannot run tests here");
+    expect(side()!.querySelector(".step-how")!.textContent).toContain("This agent runs no tests or other commands here, because the Project has no run environment turned on.");
     expect(forms()).toBe(0);
     await open(1);
     expect(side()!.querySelector(".step-note")).toBeNull();
