@@ -49,9 +49,20 @@ struct PlaybookUpdateDraft {
 
 /// Refuses control, bidirectional, and invisible formatting characters in
 /// the names a Playbook update writes: pipeline names, step titles and
-/// approvers, and watch titles.
-fn draft_display_text(draft: &PlaybookUpdateDraft) -> Result<(), CoreError> {
-    crate::require_display_text("activePipelineName", &draft.active_pipeline_name)?;
+/// approvers, and watch titles. A name the stored Playbook already has stays
+/// accepted, so one saved before this rule can still be edited.
+fn draft_display_text(
+    draft: &PlaybookUpdateDraft,
+    current: Option<&PlaybookConfiguration>,
+) -> Result<(), CoreError> {
+    let stored = current.map(stored_display_text).unwrap_or_default();
+    let require = |field: &str, value: &str| {
+        if stored.contains(value) {
+            return Ok(());
+        }
+        crate::require_display_text(field, value)
+    };
+    require("activePipelineName", &draft.active_pipeline_name)?;
     let milestones = draft.milestones.iter().chain(
         draft
             .saved_pipelines
@@ -59,18 +70,30 @@ fn draft_display_text(draft: &PlaybookUpdateDraft) -> Result<(), CoreError> {
             .flat_map(|pipeline| pipeline.milestones.iter()),
     );
     for milestone in milestones {
-        crate::require_display_text("milestone title", &milestone.title)?;
+        require("milestone title", &milestone.title)?;
         if let Some(approver) = &milestone.approver {
-            crate::require_display_text("milestone approver", approver)?;
+            require("milestone approver", approver)?;
         }
     }
     for pipeline in &draft.saved_pipelines {
-        crate::require_display_text("saved pipeline name", &pipeline.name)?;
+        require("saved pipeline name", &pipeline.name)?;
     }
     for watch in draft.watches.iter().flatten() {
-        crate::require_display_text("watch title", &watch.title)?;
+        require("watch title", &watch.title)?;
     }
     Ok(())
+}
+
+fn stored_display_text(playbook: &PlaybookConfiguration) -> HashSet<&str> {
+    std::iter::once(playbook.active_pipeline_name.as_str())
+        .chain(playbook.saved_pipelines.iter().map(|p| p.name.as_str()))
+        .chain(playbook.watches.iter().map(|watch| watch.title.as_str()))
+        .chain(
+            playbook.all_milestones().flat_map(|step| {
+                std::iter::once(step.title.as_str()).chain(step.approver.as_deref())
+            }),
+        )
+        .collect()
 }
 
 /// Tells a present `null` apart from an absent field.
@@ -227,7 +250,7 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         let draft: PlaybookUpdateDraft = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("playbook".into()))?;
-        draft_display_text(&draft)?;
+        draft_display_text(&draft, self.store.playbook_for_project(&draft.project_id))?;
         if !self.project_exists(&draft.project_id) {
             return Err(CoreError::NotFound);
         }
