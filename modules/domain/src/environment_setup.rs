@@ -78,6 +78,10 @@ pub enum EnvironmentSetupFailure {
     InstallFailed,
     /// The Project's own build did not work.
     BuildFailed,
+    /// A package registry wants a password that no admin gave yet.
+    RegistryPasswordNeeded,
+    /// It does not take the one an admin gave.
+    RegistryPasswordRejected,
     /// The engine's disk is full.
     NoSpace,
     /// The server has no recipe for what the repository names.

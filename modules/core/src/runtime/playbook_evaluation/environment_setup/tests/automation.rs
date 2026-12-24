@@ -11,13 +11,13 @@ const NEWER: &str = "2222222222222222222222222222222222222222";
 const RUBY: [(&str, &str); 2] = [("Gemfile", ""), ("app.rb", "")];
 
 impl Setting {
-    fn automatic() -> Self {
+    pub(super) fn automatic() -> Self {
         let mut setting = Self::new();
         setting.run.runtime.prepare_environments_automatically();
         setting
     }
 
-    fn holds(&self, files: &[(&str, &str)]) {
+    pub(super) fn holds(&self, files: &[(&str, &str)]) {
         *self.repository.files.lock().unwrap() = tree(files);
     }
 
@@ -31,12 +31,12 @@ impl Setting {
             .unwrap()
     }
 
-    fn does_nothing(&mut self) -> bool {
+    pub(super) fn does_nothing(&mut self) -> bool {
         matches!(self.look(), AutomaticStep::Nothing)
     }
 
     /// As the server's loop: the ways it tried, until it does nothing more.
-    fn prepares(&mut self) -> Vec<RunEnvironmentSource> {
+    pub(super) fn prepares(&mut self) -> Vec<RunEnvironmentSource> {
         let mut tried = vec![];
         while let AutomaticStep::SetUp(plan) = self.look() {
             let run_id = plan.run_id().to_owned();
@@ -48,11 +48,11 @@ impl Setting {
         tried
     }
 
-    fn automation(&self) -> Value {
+    pub(super) fn automation(&self) -> Value {
         self.status()["automation"].clone()
     }
 
-    fn builds_here(&self) -> bool {
+    pub(super) fn builds_here(&self) -> bool {
         let runtime = &self.run.runtime;
         assert!(runtime.environment_for_changes(&self.run.project).is_ok());
         runtime.enabled_run_environment(&self.run.project).is_ok()

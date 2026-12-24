@@ -10,6 +10,7 @@ use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writa
 use super::cache_layer::{CacheLayer, is_layer};
 use super::proxy::{network_name, proxy_name};
 use super::public_only::guard_name;
+use super::registry_relay::relay_name;
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -55,6 +56,9 @@ impl ContainerRuntime {
         let proxied = request.environment.network.uses_proxy();
         if proxied {
             containers.push(proxy_name(name));
+            if self.registries_for(request).is_some() {
+                containers.push(relay_name(name));
+            }
         }
         if request.environment.network == RunNetwork::Internet {
             containers.push(guard_name(name));
@@ -183,6 +187,9 @@ impl ContainerRuntime {
 
     /// Removes everything of one run. False when something may still exist.
     pub(super) fn remove_run(&self, parts: &RunParts) -> bool {
+        if let Some(name) = parts.containers.first() {
+            self.end_relay(name);
+        }
         // Every one is tried, whatever happened to the others.
         let containers = parts
             .containers

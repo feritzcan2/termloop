@@ -9,11 +9,14 @@
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::process::{ChildStdin, ChildStdout};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use termloop_domain::{ProjectRunEnvironment, RunNetwork};
-use termloop_platform::{Cancellation, CommandOutputTail, CommandRequest, CommandTermination};
+use termloop_platform::{
+    Cancellation, CommandOutputTail, CommandRequest, CommandTermination, PipedProcess,
+};
 
 mod arguments;
 pub mod cache;
@@ -27,6 +30,7 @@ pub(crate) mod measures;
 pub(crate) mod memory_gate;
 pub mod proxy;
 mod public_only;
+pub(crate) mod registry_relay;
 pub(crate) mod remaining;
 mod removal;
 pub(crate) mod trial;
@@ -207,6 +211,12 @@ pub trait ContainerCli: Send + Sync {
         timeout: Duration,
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer>;
+
+    /// Starts the program and keeps talking to it, until the first part of
+    /// the answer is dropped.
+    fn converse(&self, _arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        None
+    }
 }
 
 /// The program found on the server's `PATH`.
@@ -224,6 +234,16 @@ impl HostCli {
                 .map(|executable| executable.path().to_owned());
         }
         path.clone()
+    }
+
+    fn request(&self, arguments: &[String]) -> Option<CommandRequest> {
+        let mut request = CommandRequest::new(self.path()?).args(arguments);
+        for variable in ENGINE_VARIABLES {
+            if let Some(value) = std::env::var_os(variable) {
+                request = request.environment(variable, value);
+            }
+        }
+        Some(request)
     }
 }
 
@@ -252,18 +272,13 @@ impl ContainerCli for HostCli {
         output_max_bytes: usize,
     ) -> Option<ContainerAnswer> {
         let (head_max, tail_max) = split(output_max_bytes);
-        let mut request = CommandRequest::new(self.path()?)
-            .args(arguments)
+        let mut request = self
+            .request(arguments)?
             .timeout(timeout)
             .cancelled_by(cancelled)
             .output_limit(head_max);
         if let Some(input) = input {
             request = request.stdin(input.to_vec());
-        }
-        for variable in ENGINE_VARIABLES {
-            if let Some(value) = std::env::var_os(variable) {
-                request = request.environment(variable, value);
-            }
         }
         let (outcome, stdout_tail) =
             termloop_platform::run_command_keeping_tail(request, tail_max).ok()?;
@@ -276,6 +291,10 @@ impl ContainerCli for HostCli {
             stdout_tail,
             stderr: outcome.stderr,
         })
+    }
+
+    fn converse(&self, arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        termloop_platform::spawn_piped(&self.request(arguments)?).ok()
     }
 }
 
@@ -299,6 +318,8 @@ pub struct ContainerRuntime {
     layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
     limits: SetupLimits,
+    /// Those of private packages that this one's warm-ups may reach.
+    registries: OnceLock<Arc<registry_relay::RegistryAccess>>,
 }
 
 impl ContainerRuntime {
@@ -337,6 +358,7 @@ impl ContainerRuntime {
             gate: Arc::default(),
             layer_support: Arc::default(),
             limits: SetupLimits::default(),
+            registries: OnceLock::new(),
         }
     }
 
@@ -543,7 +565,8 @@ impl ContainerRuntime {
                 self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
                     .is_some_and(|answer| answer.success())
             })
-            .then_some(())
+            .then(|| self.trust_relay(name, request))
+            .flatten()
             .ok_or(RunContainerFailure::CopyFailed.into())
     }
 

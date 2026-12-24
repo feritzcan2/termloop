@@ -14,6 +14,7 @@ use termloop_domain::{
 use termloop_platform::Cancellation;
 
 use super::{DetectedEnvironment, Proposal};
+use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
@@ -67,6 +68,7 @@ pub struct EnvironmentSetupPlan {
     request: EvaluationWorkspaceRequest,
     volume: String,
     proposal: Proposal,
+    registries: PackageRegistries,
     /// Then a Project that does not build has no environment of this kind.
     must_build: bool,
 }
@@ -86,6 +88,18 @@ struct Made {
 pub(super) enum Ended {
     Cancelled,
     Failed(Failure, Option<String>),
+    /// The packages are behind a password.
+    Registry(RegistryNeed, Option<String>),
+}
+
+impl RegistryNeed {
+    pub(super) fn failure(&self) -> Failure {
+        if self.is_rejected {
+            Failure::RegistryPasswordRejected
+        } else {
+            Failure::RegistryPasswordNeeded
+        }
+    }
 }
 
 impl From<Failure> for Ended {
@@ -186,6 +200,10 @@ impl EnvironmentSetupPlan {
         let mut cache = None;
         if proposal.environment.has_cache() {
             self.goes_on()?;
+            let access = self.registries.access_of(&self.request.project_id);
+            if let Some(access) = &access {
+                containers.reach_registries(access.clone());
+            }
             let started = termloop_platform::current_epoch_ms();
             let warmed = containers.warm_up(&request);
             *leftover = warmed.leftover;
@@ -194,15 +212,21 @@ impl EnvironmentSetupPlan {
                 .into_iter()
                 .map(recorded)
                 .collect::<Vec<_>>();
-            if let Some(failed) = commands
+            let failed = commands
                 .iter()
                 .find(|command| command.exit_code != Some(0))
-                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit))
-            {
-                return Err(Ended::Failed(
-                    Failure::CacheFailed,
-                    kept(&format!("{}\n{}", failed.command, failed.output)),
-                ));
+                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit));
+            let need = self.registries.settle(
+                &self.request.project_id,
+                access.as_deref(),
+                failed.map(|command| command.output.as_str()),
+            );
+            if let Some(failed) = failed {
+                let output = kept(&format!("{}\n{}", failed.command, failed.output));
+                return Err(match need {
+                    Some(need) => Ended::Registry(need, output),
+                    None => Ended::Failed(Failure::CacheFailed, output),
+                });
             }
             if let Some(failure) = warmed.failure {
                 return Err(container_failed(failure).into());
@@ -367,6 +391,7 @@ impl CoreRuntime {
         if let Some(refusal) = self.environment_set_up_refusal(project_id) {
             return Ok(Err(refusal));
         }
+        self.note_named_registries(project_id, detected.registries);
         let Some(proposal) = detected.proposal else {
             return Ok(Err(NOT_POSSIBLE));
         };
@@ -463,6 +488,7 @@ impl CoreRuntime {
                 known_bases: Vec::new(),
             },
             volume,
+            registries: self.package_registries.clone(),
             must_build,
             proposal,
         }))
@@ -534,7 +560,9 @@ impl CoreRuntime {
             _ if running.cancelled.is_cancelled() => (EnvironmentSetupState::Cancelled, None),
             Ok(_) => (EnvironmentSetupState::Succeeded, None),
             Err(Ended::Cancelled) => (EnvironmentSetupState::Cancelled, None),
-            Err(Ended::Failed(_, output)) => (EnvironmentSetupState::Failed, output.clone()),
+            Err(Ended::Failed(_, output) | Ended::Registry(_, output)) => {
+                (EnvironmentSetupState::Failed, output.clone())
+            }
         };
         self.note_lease_outcome(run_id, outcome, output);
         let pool = &mut self.playbook_evaluation.workspaces;
@@ -572,6 +600,11 @@ impl CoreRuntime {
             Err(Ended::Failed(failure, output)) => {
                 record.state = EnvironmentSetupState::Failed;
                 record.failure = Some(failure);
+                record.output = output;
+            }
+            Err(Ended::Registry(need, output)) => {
+                record.state = EnvironmentSetupState::Failed;
+                record.failure = Some(need.failure());
                 record.output = output;
             }
         }

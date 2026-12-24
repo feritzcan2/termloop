@@ -162,6 +162,7 @@ impl ContainerRuntime {
                     .unwrap_or_default(),
             )
         };
+        let written = self.registry_routes(request) + &written;
         let configuration = self.configuration_path(name);
         termloop_platform::write_mounted_file(&configuration, written.as_bytes()).map_err(
             |error| {
@@ -177,6 +178,8 @@ impl ContainerRuntime {
             &network_arguments(server_id, name, request),
         )
         .ok_or(RunContainerFailure::NetworkUnavailable)?;
+        self.start_relay(server_id, name, request, image)
+            .ok_or(failed)?;
         let proxy = proxy_name(name);
         self.run_proxy(
             &proxy,

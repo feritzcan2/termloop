@@ -11,6 +11,7 @@ mod keep_awake;
 pub mod mcp_settings;
 mod outside_services;
 mod outside_tools;
+pub mod package_registries;
 mod product;
 pub mod project;
 mod project_run_environment;
@@ -363,6 +364,7 @@ pub struct CoreRuntime {
     pub(crate) provider_cache: termloop_store::ProviderCacheHandle,
     pub(crate) github_client: Option<termloop_providers::GitHubClient>,
     pub(crate) github_app: github_app::GitHubAppSetup,
+    pub(crate) package_registries: package_registries::PackageRegistries,
     pub(crate) slack: slack::SlackConnection,
     pub(crate) azure_devops_client: Option<termloop_providers::AzureDevOpsClient>,
     azure_devops_credential: termloop_providers::AzureDevOpsCredential,
@@ -902,6 +904,7 @@ impl CoreRuntime {
             provider_cache,
             github_client: None,
             github_app: github_app::GitHubAppSetup::default(),
+            package_registries: package_registries::PackageRegistries::default(),
             slack: slack::SlackConnection::default(),
             azure_devops_client: None,
             azure_devops_credential: termloop_providers::AzureDevOpsCredential::default(),

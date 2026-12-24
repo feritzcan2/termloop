@@ -10,6 +10,7 @@ mod disk;
 mod internet;
 mod measures;
 mod proxy;
+mod registry_relay;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 
@@ -47,6 +48,13 @@ impl FakeCli {
 }
 
 impl ContainerCli for FakeCli {
+    /// A relay's container that is ready and never has a connection.
+    fn converse(&self, arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        self.calls.lock().unwrap().push(arguments.to_vec());
+        let ready = r"printf '\1\0\0\0\0\0\0\0\0'; exec cat > /dev/null";
+        termloop_platform::spawn_piped(&CommandRequest::new("/bin/sh").args(["-c", ready])).ok()
+    }
+
     fn call(
         &self,
         arguments: &[String],

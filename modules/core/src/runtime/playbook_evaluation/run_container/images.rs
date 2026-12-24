@@ -6,11 +6,12 @@
 //! server's label and name.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::process::{ChildStdin, ChildStdout};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use termloop_platform::{Cancellation, CommandOutputTail};
+use termloop_platform::{Cancellation, CommandOutputTail, PipedProcess};
 
 use termloop_domain::ProjectRunEnvironment;
 use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
@@ -139,6 +140,10 @@ impl ContainerCli for LimitedCli {
     ) -> Option<ContainerAnswer> {
         self.call_limited(arguments, input, timeout, output_max_bytes)
     }
+
+    fn converse(&self, arguments: &[String]) -> Option<(PipedProcess, ChildStdin, ChildStdout)> {
+        self.cli.converse(arguments)
+    }
 }
 
 impl ContainerRuntime {
@@ -167,6 +172,7 @@ impl ContainerRuntime {
             gate: self.gate.clone(),
             layer_support: self.layer_support.clone(),
             limits,
+            registries: OnceLock::new(),
         }))
     }
 

@@ -427,6 +427,8 @@ struct Engine {
     facts: &'static str,
     proxy: bool,
     fails: &'static str,
+    /// What a failure prints.
+    says: &'static str,
     /// Of the image, once it was asked for.
     label: Option<&'static str>,
 }
@@ -435,6 +437,7 @@ const ENGINE: Engine = Engine {
     facts: "8\t34359738368\t/no/such/folder",
     proxy: true,
     fails: "nothing at all",
+    says: "it broke",
     label: None,
 };
 
@@ -454,7 +457,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
         if engine.fails.split('|').any(|part| all.contains(part)) {
             return Some(ContainerAnswer {
                 code: Some(7),
-                stdout: b"it broke".to_vec(),
+                stdout: engine.says.into(),
                 stderr: if call[0] == "exec" {
                     vec![]
                 } else {
@@ -1143,3 +1146,4 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 }
 
 mod automation;
+mod registry_wait;

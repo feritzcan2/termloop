@@ -49,7 +49,7 @@ struct NextLook {
 
 /// What a setup cannot begin without. None of it is a failed attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wait {
+pub(super) enum Wait {
     Docker,
     DockerUnsupported,
     TrackedBranch,
@@ -194,6 +194,9 @@ fn reason_of(attempt: &EnvironmentAttempt) -> String {
             };
         }
         Failure::ImageFailed => "the tools could not be installed",
+        Failure::RegistryPasswordNeeded | Failure::RegistryPasswordRejected => {
+            return super::registry_wait::reason(attempt);
+        }
         Failure::CacheFailed => "the dependencies could not be downloaded",
         Failure::InstallFailed => "the dependencies could not be installed without the network",
         Failure::ToolFailed => "an installed tool did not answer",
@@ -235,20 +238,23 @@ impl CoreRuntime {
         })
     }
 
-    fn automation_of(&self, project_id: &str) -> EnvironmentAutomation {
+    pub(super) fn automation_of(&self, project_id: &str) -> EnvironmentAutomation {
         self.store
             .environment_automation(project_id)
             .cloned()
             .unwrap_or_else(|| EnvironmentAutomation::new(project_id))
     }
 
-    fn keep_automation(&mut self, automation: EnvironmentAutomation) -> Result<(), CoreError> {
+    pub(super) fn keep_automation(
+        &mut self,
+        automation: EnvironmentAutomation,
+    ) -> Result<(), CoreError> {
         self.store
             .keep_environment_automation(&self.write_authority, automation)
             .map_err(store_error)
     }
 
-    fn look_later(&mut self, project_id: &str, after_ms: u64, waits_for: Option<Wait>) {
+    pub(super) fn look_later(&mut self, project_id: &str, after_ms: u64, waits_for: Option<Wait>) {
         self.playbook_evaluation.workspaces.automatic.looks.insert(
             project_id.to_owned(),
             NextLook {
@@ -297,6 +303,7 @@ impl CoreRuntime {
         if !self.project_exists(project_id) || !self.prepares_environment_of(project_id) {
             return Ok(AutomaticStep::Nothing);
         }
+        self.note_named_registries(project_id, detected.registries.take());
         let Some(mut survey) = detected.survey.take() else {
             let wait = match detected.missing.first().map(|missing| missing.reason) {
                 Some(MissingReason::ContainerRuntimeUnavailable) => Wait::Docker,
@@ -449,6 +456,18 @@ impl CoreRuntime {
             Some(Ended::Failed(Failure::ConfigurationChanged, _)) => {
                 self.look_later(project_id, 0, None);
             }
+            Some(Ended::Registry(need, output)) => {
+                let failed = EnvironmentAttempt {
+                    step: Some(step),
+                    detail: Some(need.host.to_string()),
+                    output: output.clone(),
+                    ..attempt(tries.source, need.failure())
+                };
+                goes_past(&mut automation, has_environment, failed);
+                // An agent has no password either.
+                automation.next = (!has_environment).then_some(Source::General);
+                self.look_later(project_id, 0, None);
+            }
             Some(Ended::Failed(failure, output)) => match Wait::behind(*failure) {
                 Some(wait) => self.look_later(project_id, wait.lasts_ms(), Some(wait)),
                 None => {
@@ -577,6 +596,7 @@ impl CoreRuntime {
         if let Some(wait) = waits_for {
             status["waitingFor"] = json!(wait.code());
         }
+        self.add_registry_wait(project_id, &mut status);
         Some(status)
     }
 }
