@@ -1124,6 +1124,18 @@ fn the_no_exit_section_tells_a_no_from_a_missing_source() {
     );
 }
 
+/// An unattended step has no Steward to sort an obstacle from a wait, so every
+/// one of them is told, whether or not its no leads anywhere.
+#[test]
+fn an_unattended_evaluator_tells_a_no_from_not_yet() {
+    let rule = include_str!(
+        "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
+    );
+    assert!(rule.contains("- `blocked` is no:"));
+    assert!(rule.contains("- `pending` is not yet, which is no answer:"));
+    assert!(rule.contains("`waitingOn` kind `connector`"));
+}
+
 #[test]
 fn a_comparison_rule_names_both_pull_requests_and_takes_only_commits() {
     let (first, second, base) = ("a".repeat(40), "b".repeat(40), "c".repeat(40));
