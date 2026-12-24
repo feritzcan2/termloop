@@ -1216,6 +1216,7 @@ mod tests {
             "outsideTool.list",
             "outsideTool.update",
             "playbook.checkAgain",
+            "playbook.tryStep",
             "playbook.actionRunAgain",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));

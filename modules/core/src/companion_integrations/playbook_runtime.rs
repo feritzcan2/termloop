@@ -722,6 +722,35 @@ impl CoreRuntime {
         })
     }
 
+    /// The question of a step for a Task that need not stand there. What an
+    /// earlier check of the step said is left out, so that it is asked anew.
+    pub(crate) fn step_assignment_for_trial(
+        &self,
+        project_id: &str,
+        milestone_id: &str,
+        task_id: &str,
+    ) -> Option<PlaybookStepAssignment> {
+        let playbook = self.store.playbook_for_project(project_id)?;
+        let index = playbook
+            .milestones
+            .iter()
+            .position(|milestone| milestone.id == milestone_id)?;
+        let standing = self.task_line_of_step(task_id, milestone_id)?;
+        Some(PlaybookStepAssignment {
+            project_id: project_id.to_owned(),
+            milestone: playbook.milestones[index].clone(),
+            waiting: vec![PlaybookWaitingTask {
+                task_id: standing.task.id.clone(),
+                title: standing.task.title.clone(),
+                due_at_epoch_ms: 0,
+                last_evidence: None,
+                passed_earlier_steps: standing.passed_earlier_steps(&playbook.milestones, index),
+                agent_report: None,
+            }],
+            due_at_epoch_ms: 0,
+        })
+    }
+
     /// When this on-demand Routine next has something to answer, or `None`
     /// when no Task stands at any question it owns.
     ///
@@ -1558,6 +1587,7 @@ impl CoreRuntime {
         self.project_off_changes(&project_id, &mut view);
         self.project_playbook_fixers(&project_id, &mut view);
         self.project_playbook_actions(&project_id, &mut view);
+        self.project_step_trials(&project_id, &mut view);
         Ok(view)
     }
 }

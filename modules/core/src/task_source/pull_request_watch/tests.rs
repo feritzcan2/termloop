@@ -160,6 +160,7 @@ impl Watch {
             exit_taken: None,
             commands: None,
             reading_only: false,
+            trial: false,
             team_agent_id: None,
         };
         runtime

@@ -391,6 +391,7 @@ fn evaluation_is_new(evaluation: &PlaybookEvaluationRecord) -> bool {
         team_agent_id,
         commands,
         reading_only,
+        trial,
     } = evaluation;
     let wake_is_new = steward_wake.is_some_and(|wake| match wake.reason {
         PlaybookStewardWakeReason::StepPassed
@@ -414,6 +415,7 @@ fn evaluation_is_new(evaluation: &PlaybookEvaluationRecord) -> bool {
         || team_agent_id.is_some()
         || commands.is_some()
         || *reading_only
+        || *trial
 }
 
 fn version_is_new(version: &ConfigurationVersion) -> bool {

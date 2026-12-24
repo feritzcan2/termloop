@@ -27,6 +27,7 @@ pub(crate) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
         exit_taken: None,
         commands: None,
         reading_only: false,
+        trial: false,
         team_agent_id: None,
     }
 }

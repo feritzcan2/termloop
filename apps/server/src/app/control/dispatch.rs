@@ -2089,7 +2089,7 @@ async fn dispatch_inner(
         if result.is_ok()
             && matches!(
                 request.method.as_str(),
-                "playbook.actionRunAgain" | "playbook.checkAgain"
+                "playbook.actionRunAgain" | "playbook.checkAgain" | "playbook.tryStep"
             )
         {
             state.tracker_runtime_wake.notify_one();

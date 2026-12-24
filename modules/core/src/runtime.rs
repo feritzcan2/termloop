@@ -138,6 +138,7 @@ impl CoreRuntime {
             "teamAgent.delete" => self.delete_team_agent(params),
             "outsideTool.update" => self.update_outside_tools(params),
             "playbook.checkAgain" => self.check_playbook_step_again(params),
+            "playbook.tryStep" => self.try_playbook_step(params),
             "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),

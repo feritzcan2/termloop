@@ -26,6 +26,8 @@ export interface TeamPort {
   allowOutsideTools(allowed: readonly string[], expectedRevision: number, /** Absent leaves them as they are. */ allowedServices?: readonly string[]): Promise<TeamResult<OutsideToolUpdateResult>>;
   /** Has a step asked now about one change. */
   checkAgain(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
+  /** Has a step's agent look at one change, with nothing following from it. */
+  tryStep(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
   /** Has an ended agent action run once more. */
   actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;
 }

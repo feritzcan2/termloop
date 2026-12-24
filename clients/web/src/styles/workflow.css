@@ -77,6 +77,13 @@ main > .workflow { flex: 1 1 0; }
 .step-change-links { display: flex; flex-wrap: wrap; gap: 0 .8571rem; margin-top: .2857rem; font-size: var(--text-caption); }
 .step-change-links a { color: var(--muted-foreground); }
 .step-followed h4 { font-weight: var(--weight-strong); }
+.step-trials time { margin-left: .5714rem; color: var(--muted-foreground); font-size: var(--text-caption); }
+.step-trials-earlier { margin-top: .2857rem; }
+.step-trials-earlier > summary { font-size: var(--text-caption); color: var(--muted-foreground); cursor: pointer; }
+.step-try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2857rem .5714rem; align-items: center; }
+.step-try > label, .step-try > .field-hint, .step-try > .access-error { grid-column: 1 / -1; }
+.step-try > label { font-size: var(--text-label); font-weight: var(--weight-medium); }
+.step-try > select { min-width: 0; width: 100%; }
 .step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
 .step-add > summary { list-style: none; cursor: pointer; }
 .step-add > summary::-webkit-details-marker { display: none; }

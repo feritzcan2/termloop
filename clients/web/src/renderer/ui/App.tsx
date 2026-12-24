@@ -34,6 +34,7 @@ import { Shell } from "./Shell.js";
 import { SlackView } from "./Slack.js";
 import { TeamView } from "./Team.js";
 import type { CheckAgain } from "./TryAgain.js";
+import type { TryStep } from "./TryStep.js";
 import type { TeamAccess } from "./TeamAgent.js";
 import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
 
@@ -209,7 +210,8 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;
   if (route.view === "request") return <RequestPage key={route.requestId} {...requests} requestId={route.requestId} />;
   const actAgain = port && admin && connected ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} now={now} />;
+  const tryStep: TryStep | null = port && admin && connected ? async (at) => { const result = await port.tryStep(at.projectId, at.taskId, at.milestoneId); return result.ok ? null : result.message; } : null;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} onTryStep={tryStep} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));

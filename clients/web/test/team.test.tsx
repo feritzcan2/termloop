@@ -93,18 +93,21 @@ describe("what the agent and server pages send", () => {
   it("has a step asked again, and leaves whole services alone unless they change", async () => {
     const { server, team, unsubscribe } = await signedIn(ADMIN);
     const sent: unknown[] = [];
-    for (const method of ["playbook.checkAgain", "outsideTool.update"]) server.handle(method, (params) => { sent.push({ method, params }); return method === "outsideTool.update" ? { revision: 3, allowed: [] } : { stateRevision: 1 }; });
+    for (const method of ["playbook.checkAgain", "playbook.tryStep", "outsideTool.update"]) server.handle(method, (params) => { sent.push({ method, params }); return method === "outsideTool.update" ? { revision: 3, allowed: [] } : { stateRevision: 1 }; });
     await team.checkAgain("p", "t", "m");
+    await team.tryStep("p", "t", "m");
     await team.allowOutsideTools(["mcp__a__b"], 2);
     await team.allowOutsideTools([], 3, []);
     expect(sent).toEqual([
       { method: "playbook.checkAgain", params: { projectId: "p", taskId: "t", milestoneId: "m" } },
+      { method: "playbook.tryStep", params: { projectId: "p", taskId: "t", milestoneId: "m" } },
       { method: "outsideTool.update", params: { allowed: ["mcp__a__b"], expectedRevision: 2 } },
       { method: "outsideTool.update", params: { allowed: [], expectedRevision: 3, allowedServices: [] } },
     ]);
     unsubscribe();
     const viewer = await signedIn(VIEWER);
     expect(await viewer.team.checkAgain("p", "t", "m")).toEqual({ ok: false, message: "This device can only view." });
+    expect(await viewer.team.tryStep("p", "t", "m")).toEqual({ ok: false, message: "This device can only view." });
     viewer.unsubscribe();
   });
 

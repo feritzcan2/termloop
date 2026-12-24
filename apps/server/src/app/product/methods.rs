@@ -42,6 +42,7 @@ pub(super) const TEAMS_METHODS: &[&str] = &[
     "outsideTool.list",
     "outsideTool.update",
     "playbook.checkAgain",
+    "playbook.tryStep",
     "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",

@@ -65,7 +65,7 @@ export const FIXTURE_OUTSIDE_TOOLS: OutsideToolListResult = {
 
 /** The agent and server pages against nothing; a viewer is refused as the server would
     refuse it. */
-export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; agentSetup?: FixtureAgentSetup; actAgain?: (projectId: string, runId: string) => void; checkAgain?: (projectId: string, taskId: string, milestoneId: string) => void }>): TeamPort {
+export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => number; agentSetup?: FixtureAgentSetup; actAgain?: (projectId: string, runId: string) => void; checkAgain?: (projectId: string, taskId: string, milestoneId: string) => void; tryStep?: (projectId: string, taskId: string, milestoneId: string) => void }>): TeamPort {
   let tools = FIXTURE_OUTSIDE_TOOLS;
   const agentSetup = options.agentSetup ?? fixtureAgentSetup(options);
   const refused = { ok: false, message: "This device can only view." } as const;
@@ -84,6 +84,10 @@ export function fixtureTeam(options: Readonly<{ admin: boolean; now: () => numbe
     },
     checkAgain: (projectId, taskId, milestoneId) => {
       if (options.admin) options.checkAgain?.(projectId, taskId, milestoneId);
+      return settle(options.admin ? { ok: true, value: null } : refused);
+    },
+    tryStep: (projectId, taskId, milestoneId) => {
+      if (options.admin) options.tryStep?.(projectId, taskId, milestoneId);
       return settle(options.admin ? { ok: true, value: null } : refused);
     },
     actAgain: (projectId, runId) => {

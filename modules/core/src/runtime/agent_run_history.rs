@@ -616,6 +616,9 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
+        if matches!(run, AgentRun::Check(check) if check.trial) {
+            set("trial", Some(json!(true)));
+        }
         if let AgentRun::Work(work) = run {
             set("workState", Some(json!(work.state)));
         }

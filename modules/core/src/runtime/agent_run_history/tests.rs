@@ -56,6 +56,7 @@ impl Runs {
             exit_taken: None,
             commands: None,
             reading_only: false,
+            trial: false,
             team_agent_id: Some("removed-agent".into()),
         };
         let runtime = &mut self.run.runtime;

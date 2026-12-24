@@ -66,6 +66,10 @@ pub struct PlaybookEvaluationRecord {
     /// turned on when the check was planned, so it only read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading_only: bool,
+    /// An admin tried the step with this change: it answered nothing, and
+    /// nothing followed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trial: bool,
 }
 
 /// Whether a finished check asked the Steward to act, and why. A requested
@@ -327,6 +331,7 @@ mod tests {
             exit_taken: None,
             commands: None,
             reading_only: false,
+            trial: false,
             team_agent_id: None,
         }
     }

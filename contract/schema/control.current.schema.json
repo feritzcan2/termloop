@@ -1833,6 +1833,10 @@
       "params": { "$ref": "#/$defs/playbookCheckAgainParams" },
       "result": { "$ref": "#/$defs/playbookCheckAgainResult" }
     },
+    "playbook.tryStep": {
+      "params": { "$ref": "#/$defs/playbookTryStepParams" },
+      "result": { "$ref": "#/$defs/playbookTryStepResult" }
+    },
     "playbook.actionRunAgain": {
       "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
       "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
@@ -3016,6 +3020,7 @@
         "outsideTool.list",
         "outsideTool.update",
         "playbook.checkAgain",
+        "playbook.tryStep",
         "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
@@ -6484,6 +6489,7 @@
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "trial": { "description": "True for a check that only tried its step: nothing followed from it.", "type": "boolean" },
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
@@ -21953,6 +21959,50 @@
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
+    "playbookTryStepParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryStepParams",
+      "description": "Has the agent of a step look at a pull request's Task now, wherever that Task stands, without anything following from it: no answer is stored, the Task does not move, and no action, fixer, or message starts. The trial and what came of it are in playbook.runtime's stepTrials. Refused while the step is being tried, and for a step no agent answers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "taskId", "milestoneId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expectedRevision": { "description": "The state revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTryStepResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryStepResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialId", "stateRevision"],
+      "properties": {
+        "trialId": { "description": "The id of its entry in stepTrials.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookStepTrialDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepTrialDto",
+      "description": "One trial of a step. It is no answer of the step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "milestoneId", "taskId", "taskTitle", "outcome", "startedAtEpochMs", "hasRun"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskId": { "description": "The Task may no longer exist.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskTitle": { "description": "The title it had. Untrusted.", "type": "string", "minLength": 1, "maxLength": 4096 },
+        "outcome": { "type": "string", "enum": ["inProgress", "passed", "waiting", "blocked", "failed", "interrupted", "rewound"] },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "description": "Absent while it runs, like evidence.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "evidence": { "description": "What the agent said, or why it said nothing. Untrusted.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "hasRun": { "description": "Whether agentRun.get has it, as a check with this id. False before its agent starts and when that never happened.", "type": "boolean" }
+      }
+    },
     "playbookActionRunAgainParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookActionRunAgainParams",
@@ -23043,6 +23093,12 @@
           "type": "array",
           "maxItems": 200,
           "items": { "$ref": "#/$defs/playbookActionRunDto" }
+        },
+        "stepTrials": {
+          "description": "The newest trials of each step, at most five for one, the newest first. Absent when there was none.",
+          "type": "array",
+          "maxItems": 120,
+          "items": { "$ref": "#/$defs/playbookStepTrialDto" }
         },
         "pullRequestNeeds": {
           "description": "What the steps that open a pull request need and the Project lacks. Absent when no step opens one or nothing is known to be missing.",

@@ -834,6 +834,7 @@ impl CoreRuntime {
         if let Some(runtime) = runtime.as_object_mut() {
             runtime.remove("taskRoutes");
             runtime.remove("actionRuns");
+            runtime.remove("stepTrials");
         }
         // Whoever decides about a step needs every Task that stands there, in
         // whatever line; the lines themselves would grow the result again.

@@ -51,6 +51,8 @@ describe("one run", () => {
     expect(old).toMatchObject({ agentName: "Night Watch", agentId: null, taskId: null, title: "An old change" });
     expect(runView(run({ teamAgentId: "gone" }), SNAPSHOT, NOW)).toMatchObject({ agentName: "Deleted agent", title: "Untitled change", pullRequest: null });
     expect(runView(run({ provider: "codex" }), SNAPSHOT, NOW).agentName).toBe("Codex");
+    // A step that was only tried is told apart from one that was answered.
+    expect(runView(run({ outcome: "blocked", trial: true }), SNAPSHOT, NOW).label).toBe("Test: No");
   });
 
   it("has words for every outcome", () => {

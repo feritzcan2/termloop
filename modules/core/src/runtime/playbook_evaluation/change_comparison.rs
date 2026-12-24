@@ -30,6 +30,9 @@ impl CoreRuntime {
             .and_then(|milestone| milestone.deterministic_check.as_ref())
             .filter(|check| check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch)
             .and_then(|check| check.base_branch.as_deref());
+        if self.is_step_trial(&capability.check_id) {
+            return LaterPullRequest::None;
+        }
         match (self.claimed_step_task_id(capability), branch) {
             (Some(task_id), Some(branch))
                 if !self

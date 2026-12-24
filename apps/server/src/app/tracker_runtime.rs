@@ -227,7 +227,8 @@ pub(super) async fn run_tracker_deadlines(state: AppState) {
                     let due = core.admit_due_steward_wakes(now);
                     // Playbook steps go to their own evaluators and never
                     // wait for the Steward to be idle.
-                    let steps = core.admit_due_playbook_steps(now);
+                    let mut steps = core.admit_due_playbook_steps(now);
+                    steps.extend(core.take_requested_step_trials());
                     if let Ok(mut capabilities) = state.tracker_report_capabilities.lock() {
                         capabilities.retain_current(&core, now);
                     }

@@ -1,4 +1,4 @@
-import type { PlaybookDto } from "@termloop/contract/current";
+import type { PlaybookDto, PlaybookStepTrialDto } from "@termloop/contract/current";
 import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
@@ -153,6 +153,19 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
         processingTaskIds: [...new Set([...runtime.processingTaskIds, taskId])],
         evaluations: [...runtime.evaluations.filter((value) => value.taskId !== taskId || value.routineId !== routineId), { routineId, taskId, mode: "freshEvaluator", sessionId: null, sourceSessionId: null, reason: null }],
       } });
+    },
+    tryStep: (projectId, taskId, milestoneId) => {
+      const start = current?.projects.find((value) => value.project.id === projectId);
+      const task = start?.tasks.find((value) => value.id === taskId);
+      if (!start?.runtime || !task) return;
+      const id = `trial-${now()}`;
+      const put = (trial: PlaybookStepTrialDto) => {
+        const project = current?.projects.find((value) => value.project.id === projectId);
+        if (project?.runtime) putProject({ ...project, runtime: { ...project.runtime, stepTrials: [trial, ...(project.runtime.stepTrials ?? []).filter((value) => value.id !== id)] } });
+      };
+      const trial = { id, milestoneId, taskId, taskTitle: task.title, outcome: "inProgress", startedAtEpochMs: now(), hasRun: false } as const;
+      put(trial);
+      setTimer(() => put({ ...trial, outcome: "blocked", finishedAtEpochMs: now(), evidence: "The change has no test for an expired session." }), latencyMs + 3_000);
     },
     actAgain: (projectId, runId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);

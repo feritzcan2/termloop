@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:1b42f7c892d839eb20410a843215a3649d79c1219c2c8184c0f75326f5e4a81e";
+    "sha256:e03c73287fad8bcdf7c18c7989cb92d2d9412af0e809705322612033815e862f";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -514,6 +514,7 @@ pub const METHODS: &[&str] = &[
     "outsideTool.list",
     "outsideTool.update",
     "playbook.checkAgain",
+    "playbook.tryStep",
     "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",
@@ -3533,6 +3534,8 @@ pub struct AgentRunDto {
     pub step_title: Option<String>,
     #[serde(rename = "actionName", skip_serializing_if = "Option::is_none")]
     pub action_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trial: Option<bool>,
     #[serde(rename = "workState", skip_serializing_if = "Option::is_none")]
     pub work_state: Option<AgentWorkState>,
     #[serde(rename = "requestId", skip_serializing_if = "Option::is_none")]
@@ -11250,6 +11253,49 @@ pub struct PlaybookCheckAgainResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
+pub struct PlaybookTryStepParams {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "expectedRevision", skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookTryStepResult {
+    #[serde(rename = "trialId")]
+    pub trial_id: String,
+    #[serde(rename = "stateRevision")]
+    pub state_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PlaybookStepTrialDto {
+    pub id: String,
+    #[serde(rename = "milestoneId")]
+    pub milestone_id: String,
+    #[serde(rename = "taskId")]
+    pub task_id: String,
+    #[serde(rename = "taskTitle")]
+    pub task_title: String,
+    pub outcome: String,
+    #[serde(rename = "startedAtEpochMs")]
+    pub started_at_epoch_ms: u64,
+    #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub finished_at_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
+    #[serde(rename = "hasRun")]
+    pub has_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct PlaybookActionRunAgainParams {
     #[serde(rename = "projectId")]
     pub project_id: String,
@@ -12127,6 +12173,8 @@ pub struct PlaybookRuntimeResult {
     pub fixer_waits: Option<Vec<PlaybookFixerWaitDto>>,
     #[serde(rename = "actionRuns", skip_serializing_if = "Option::is_none")]
     pub action_runs: Option<Vec<PlaybookActionRunDto>>,
+    #[serde(rename = "stepTrials", skip_serializing_if = "Option::is_none")]
+    pub step_trials: Option<Vec<PlaybookStepTrialDto>>,
     #[serde(rename = "pullRequestNeeds", skip_serializing_if = "Option::is_none")]
     pub pull_request_needs: Option<Vec<PlaybookPullRequestNeed>>,
     #[serde(rename = "processingTaskIds")]
@@ -16119,6 +16167,7 @@ fn validate_method(value: &Value) -> bool {
             "outsideTool.list",
             "outsideTool.update",
             "playbook.checkAgain",
+            "playbook.tryStep",
             "playbook.actionRunAgain",
             "developer.list",
             "developer.setEnabled",
@@ -22779,6 +22828,7 @@ fn validate_agent_run_dto(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 400)
             })
+            && object.get("trial").is_none_or(|field| field.is_boolean())
             && object
                 .get("workState")
                 .is_none_or(|field| validate_agent_work_state(field))
@@ -22814,6 +22864,7 @@ fn validate_agent_run_dto(value: &Value) -> bool {
                     "pullRequestNumber",
                     "stepTitle",
                     "actionName",
+                    "trial",
                     "workState",
                     "requestId",
                     "channelName",
@@ -43358,6 +43409,138 @@ fn validate_playbook_check_again_result(value: &Value) -> bool {
     clippy::len_zero,
     clippy::redundant_closure
 )]
+fn validate_playbook_try_step_params(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("projectId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("expectedRevision").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.keys().all(|key| {
+            ["projectId", "taskId", "milestoneId", "expectedRevision"].contains(&key.as_str())
+        })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_try_step_result(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("trialId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("stateRevision").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["trialId", "stateRevision"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_playbook_step_trial_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("id").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("milestoneId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
+        }) && object.get("taskId").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+        }) && object.get("taskTitle").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object.get("outcome").is_some_and(|field| {
+            field.as_str().is_some_and(|text| {
+                [
+                    "inProgress",
+                    "passed",
+                    "waiting",
+                    "blocked",
+                    "failed",
+                    "interrupted",
+                    "rewound",
+                ]
+                .contains(&text)
+            })
+        }) && object.get("startedAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("finishedAtEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("evidence").is_none_or(|field| {
+            field.as_str().is_some_and(|text| {
+                text.chars().count() >= 1 && text.chars().count() <= 600 && text.len() <= 600
+            })
+        }) && object.get("hasRun").is_some_and(|field| field.is_boolean())
+            && object.keys().all(|key| {
+                [
+                    "id",
+                    "milestoneId",
+                    "taskId",
+                    "taskTitle",
+                    "outcome",
+                    "startedAtEpochMs",
+                    "finishedAtEpochMs",
+                    "evidence",
+                    "hasRun",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
 fn validate_playbook_action_run_again_params(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.get("projectId").is_some_and(|field| {
@@ -45618,6 +45801,13 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                         .iter()
                         .all(|item| validate_playbook_action_run_dto(item))
             })
+        }) && object.get("stepTrials").is_none_or(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 120
+                    && items
+                        .iter()
+                        .all(|item| validate_playbook_step_trial_dto(item))
+            })
         }) && object.get("pullRequestNeeds").is_none_or(|field| {
             field.as_array().is_some_and(|items| {
                 items.len() >= 1
@@ -45728,6 +45918,7 @@ fn validate_playbook_runtime_result(value: &Value) -> bool {
                     "fixerRuns",
                     "fixerWaits",
                     "actionRuns",
+                    "stepTrials",
                     "pullRequestNeeds",
                     "processingTaskIds",
                     "evaluations",
@@ -55604,6 +55795,10 @@ pub fn validate_method_params(method: &str, params: &Value) -> bool {
             serde_json::from_value::<PlaybookCheckAgainParams>(params.clone()).is_ok()
                 && validate_playbook_check_again_params(params)
         }
+        "playbook.tryStep" => {
+            serde_json::from_value::<PlaybookTryStepParams>(params.clone()).is_ok()
+                && validate_playbook_try_step_params(params)
+        }
         "playbook.actionRunAgain" => {
             serde_json::from_value::<PlaybookActionRunAgainParams>(params.clone()).is_ok()
                 && validate_playbook_action_run_again_params(params)
@@ -56857,6 +57052,10 @@ pub fn validate_method_result(method: &str, result: &Value) -> bool {
         "playbook.checkAgain" => {
             serde_json::from_value::<PlaybookCheckAgainResult>(result.clone()).is_ok()
                 && validate_playbook_check_again_result(result)
+        }
+        "playbook.tryStep" => {
+            serde_json::from_value::<PlaybookTryStepResult>(result.clone()).is_ok()
+                && validate_playbook_try_step_result(result)
         }
         "playbook.actionRunAgain" => {
             serde_json::from_value::<PlaybookActionRunAgainResult>(result.clone()).is_ok()
