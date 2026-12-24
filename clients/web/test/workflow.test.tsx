@@ -86,8 +86,8 @@ describe("the lines", () => {
     expect(told[1]).toContain('If yes: posts a comment on the pull request, then Shipped to TestFlight. After a yes, Claude does "Tell Dana in Chat" outside TermLoop; the change does not wait for it. If no: wait, ask again.');
     expect(told[2]).toContain("If yes: Done. If no: PR review.");
     expect(beside(0)).toEqual(["no", "Fix itCode FixerElse it stops", "", "Comment on the pull requestTermLoop1 posted"]);
-    // A merge that is only waited for has no other way.
-    expect(beside(1)).toEqual([]);
+    // A no that leads nowhere is drawn too, and says so.
+    expect(beside(1)).toEqual(["no", "Nothing is done"]);
     expect(beside(2)).toEqual(["no", "Back to PR review"]);
     // What follows a yes stands in the line, before the next step.
     expect(along(0).map(([word]) => word)).toEqual(["", "yes", "yes", "", ""]);
@@ -111,7 +111,7 @@ describe("the lines", () => {
     await show();
     expect(cards().map((card) => said(card.querySelector(".line-who")))).toEqual(["PR Reviewer", "Read by TermLoop", "Environment Verifier, uses Logs", "Approval: release captain"]);
     // A face for who answers, and the program a Team agent runs on.
-    expect(cards().map((card) => card.querySelector(".line-who .face")!.getAttribute("data-initials"))).toEqual(["PR", null, "EV", null]);
+    expect(cards().map((card) => card.querySelector(".line-who .face")!.classList.contains("plain"))).toEqual([false, true, false, true]);
     expect(cards().map((card) => card.querySelector(".program-mark")?.getAttribute("title") ?? null)).toEqual(["Runs on Claude", null, "Runs on Claude", null]);
     expect(host.textContent).not.toContain("Code and CI");
   });

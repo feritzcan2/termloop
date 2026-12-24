@@ -67,10 +67,9 @@
 .line-card.asks { border-color: var(--status-waiting); background: color-mix(in srgb, var(--status-waiting) 7%, var(--flow-card)); }
 /* Who does it. */
 .line-who { display: flex; align-items: center; gap: .6429rem; margin-top: .3571rem; }
-.face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); font-size: .7143rem; font-weight: var(--weight-strong); line-height: 1; color: #fff; }
-.face::before { content: attr(data-initials); }
+.face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); color: #fff; }
+.face > svg { width: 1.2143rem; height: 1.2143rem; }
 .face.plain { color: var(--muted-foreground); background: var(--muted); }
-.face.plain::before { content: none; }
 .face .flow-mark { width: 1.1429rem; height: 1.1429rem; }
 .program-mark { display: grid; }
 .program-mark .flow-mark { width: 1.1429rem; height: 1.1429rem; color: var(--foreground); }
@@ -100,6 +99,9 @@
 .line-exits > .line-exit { padding: 0 calc(.8571rem + 1px); }
 .line :is(.line-exit, .line-empty) button { position: relative; z-index: 1; text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: .2143rem; }
 .line :is(.line-exit, .line-empty) button:hover { text-decoration-color: currentColor; }
+/* Its middle is under the tip of the arrow. */
+.line-nothing { display: grid; width: 1.2857rem; margin-left: .2857rem; color: var(--faint-foreground); }
+.line-nothing svg { width: 1.2857rem; height: 1.2857rem; }
 .line-act-state { margin-top: .7143rem; color: var(--foreground); }
 .line-empty { padding: .7143rem 0 0 3.1429rem; font-size: var(--text-label); line-height: 1.4286rem; color: var(--muted-foreground); }
 

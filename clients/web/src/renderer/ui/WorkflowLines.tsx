@@ -94,7 +94,7 @@ function Line(props: LinesProps & Readonly<{ row: LineRow; at: number; pointing:
             <Arrow word={before && !before.actions.some((action) => action.answer === "yes") ? "yes" : ""} on={walked(index)} gap={before !== undefined && !before.goesOn && before.mark !== "removed"} />
             <div>
               <Card {...props} card={card} answer={answer} />
-              <Exits {...props} asked={card} answer={answer} />
+              <Exits {...props} asked={card} answer={answer} asks={card.mark !== "removed"} />
             </div>
           </li>
           {after.map((action, at) => <li key={at} className="line-cell">
@@ -182,13 +182,14 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
 
 /** The way of a no, and of a yes that does not go on along the line: down from
     the step, with the same arrows and cards. */
-function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "exits" | "actions">; /** Null for all changes. */ answer: CardAnswer | null; pointing: Pointing }>) {
+function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "exits" | "actions">; /** Null for all changes. */ answer: CardAnswer | null; /** Its no is drawn even where it leads to nothing. */ asks?: boolean; pointing: Pointing }>) {
   const { asked: { step, exits, actions }, answer } = props;
   const taken = (which: ExitWords["answer"]) => !answer || answer[which];
   const fixing = exits.filter((exit) => exit.fixer);
   const done = actions.filter((action) => action.answer === "no");
   const plain = exits.filter((exit) => !exit.fixer);
-  if (!exits.length && !done.length) return null;
+  const nothing = props.asks && !done.length && !exits.some((exit) => exit.answer === "no");
+  if (!exits.length && !done.length && !nothing) return null;
   return <div className="line-exits">
     {fixing.map((exit) => <Fragment key="fixer">
       <Arrow down word={exit.answer} on={taken(exit.answer)} />
@@ -206,6 +207,10 @@ function Exits(props: LinesProps & Readonly<{ asked: Pick<CardView, "step" | "ex
       <Arrow down word={exit.answer === "no" && done.length ? "" : exit.answer} on={taken(exit.answer)} />
       <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
     </Fragment>)}
+    {nothing ? <>
+      <Arrow down word="no" on={taken("no")} />
+      <p className="line-nothing" title="Nothing is done. It is asked again later."><Glyph name="none" /><span className="visually-hidden">Nothing is done</span></p>
+    </> : null}
   </div>;
 }
 

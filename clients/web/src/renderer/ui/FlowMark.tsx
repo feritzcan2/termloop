@@ -35,9 +35,7 @@ export function nameColor(name: string): string {
 export function Face(props: { kind: "named" | "agent" | "person" | "termloop"; name: string }) {
   if (props.kind === "person") return <span className="face plain" aria-hidden="true"><Glyph name="person" /></span>;
   if (props.kind === "termloop") return <span className="face plain" aria-hidden="true"><GateIcon gate="deterministic" /></span>;
-  if (props.kind === "agent") return <span className="face plain" aria-hidden="true"><Glyph name="agent" /></span>;
-  const words = props.name.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  return <span className={`face ${nameColor(props.name)}`} aria-hidden="true" data-initials={words.length > 1 ? words[0]![0]!.toUpperCase() + words[1]![0]!.toUpperCase() : props.name.slice(0, 2)} />;
+  return <span className={`face ${props.kind === "named" ? nameColor(props.name) : "plain"}`} aria-hidden="true"><Glyph name="agent" /></span>;
 }
 
 /** The mark of the program a Team agent runs on, where that is known. */
