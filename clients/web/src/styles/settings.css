@@ -19,6 +19,14 @@
 .settings-page .team-list li { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1rem; padding: .4286rem 0; }
 .settings-page .team-list li > :first-child { color: var(--muted-foreground); }
 .settings-page details > * + * { margin-top: .4286rem; }
+.settings-page .setup-downloads { margin: .2857rem 0 0; padding-left: 1.2rem; }
+.set-up-link { white-space: nowrap; }
+/* What a setup does, one line each. */
+.settings-page .setup-steps { margin-bottom: 0; padding-left: 1.4rem; display: grid; gap: .2857rem; }
+.setup-steps li { color: var(--muted-foreground); }
+.setup-steps li.now, .setup-steps li.ended { color: inherit; font-weight: 600; }
+.setup-steps li span { margin-left: .5714rem; color: var(--muted-foreground); font-weight: 400; }
+.settings-page .environment-details > summary { width: fit-content; }
 .settings-page ol.github-steps { margin-bottom: 0; padding-left: 1.2rem; display: grid; gap: .2857rem; }
 
 /* Readiness of the server, one line each. */

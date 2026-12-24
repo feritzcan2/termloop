@@ -25,6 +25,7 @@ import type { RunEnvironmentAccess } from "./RunEnvironment.js";
 import { RequestPage } from "./Request.js";
 import { RequestsView, type RequestsAccess } from "./Requests.js";
 import { RunPage } from "./Run.js";
+import { MaySetUpEnvironment } from "./SetUpEnvironment.js";
 import { RunsView, type RunsAccess } from "./Runs.js";
 import { Shell } from "./Shell.js";
 import { SlackView } from "./Slack.js";
@@ -82,7 +83,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} />
+        <MaySetUpEnvironment value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySetUpEnvironment>
       </main>
     </div></Shell>
   </>;
@@ -182,7 +183,7 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} onCheckAgain={checkAgain} />;
-  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;

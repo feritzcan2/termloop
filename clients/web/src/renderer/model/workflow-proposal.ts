@@ -7,7 +7,7 @@ import { permissionLabel } from "./team-model.js";
 import type { ProposedBuild } from "./request-flow.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact, type NamedAgents } from "./workflow-facts.js";
-import { actionName, stepActions, stepAgentAction } from "./workflow-actions.js";
+import { actionName, stepActions, stepAgentAction, stepPullRequest } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
 export type ChangeMark = "added" | "changed" | "removed";
@@ -236,6 +236,18 @@ export function proposalAttention(proposal: WorkflowProposalDto, playbook: Playb
     told.push({ kind: "outsideAction", milestoneId: step.id, milestoneTitle: step.title, answer, actionName: actionName(action), ...(agent ? { teamAgentName: agent } : {}), ...also });
   }
   return told;
+}
+
+/** What a proposal adds that wants the run environment: "write" where nothing
+    starts without it, "run" where agents would only read. Null when it adds
+    neither, so what stood there before is not warned about again. */
+export function environmentUse(content: WorkflowProposalContentDto, playbook: PlaybookDto | null, agents: readonly Pick<TeamAgentDto, "id" | "permission">[], build: ProposedBuild | null): "write" | "run" | null {
+  const permission = (id: string | null | undefined) => (content.teamAgents?.find((agent) => agent.id === id) ?? agents.find((agent) => agent.id === id))?.permission;
+  const steps = (content.workflow?.steps ?? []).map((step) => ({ step, before: playbook?.milestones.find((value) => value.id === step.id) }));
+  const writes = steps.some(({ step, before }) => step.fixerTeamAgentId && step.fixerTeamAgentId !== before?.fixerTeamAgentId
+    || (["yes", "no"] as const).some((answer) => stepPullRequest(step, answer) && !(before && stepPullRequest(before, answer))));
+  if (writes || build && build.mark !== "removed") return "write";
+  return steps.some(({ step, before }) => step.teamAgentId !== before?.teamAgentId && permission(step.teamAgentId) === "run") ? "run" : null;
 }
 
 /** What must not be overlooked before applying, one line each. */

@@ -155,6 +155,8 @@ export type RunDetailView = RunView & Readonly<{
   said: string;
   /** Why it waits, failed or changed nothing. */
   why: string;
+  /** Because the Project has no run environment. */
+  environmentMissing: boolean;
   criteria: readonly CriterionView[];
   commands: string;
   model: string;
@@ -215,6 +217,7 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     asked: cleanText(detail.asked, 8_192),
     said: cleanText(detail.evidence ?? detail.summary, 1_000),
     why: whyOf(detail),
+    environmentMissing: run.outcome === "queued" ? detail.waitReason === "runEnvironmentMissing" : detail.actionReason === "runEnvironmentOff",
     criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({
       criterion: cleanLine(criterion, 300), evidence: cleanText(evidence, 600), ...(CRITERIA[status] ?? { label: cleanLine(status, 40), tone: "notRecorded" as const }),
     })),

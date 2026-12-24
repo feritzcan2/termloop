@@ -8,7 +8,7 @@ import { routeHref } from "../src/renderer/state/route.js";
 import type { ProjectSettingsPort } from "../src/renderer/state/project-settings.js";
 import type { RunEnvironmentPort, RunEnvironmentStatus } from "../src/renderer/state/run-environment.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
-import { fixtureEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
+import { fixtureEnvironment, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
 import { ProjectSettingsView } from "../src/renderer/ui/ProjectSettings.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -41,7 +41,7 @@ describe("the workflow on the settings page", () => {
     const admin = options.admin ?? true;
     const access = { admin, connected: true };
     const settings: ProjectSettingsPort = { setPublishResults: async () => ({ ok: true, value: null }) };
-    const environments: RunEnvironmentPort = { read: async () => ({ ok: true, value: options.environment! }), save: async (_base, next) => ({ ok: true, value: next }), warmCache: async () => ({ ok: true, value: null }) };
+    const environments: RunEnvironmentPort = { ...fixtureRunEnvironment(admin), read: async () => ({ ok: true, value: options.environment! }), save: async (_base, next) => ({ ok: true, value: next }), warmCache: async () => ({ ok: true, value: null }) };
     const app = { status: async () => ({ ok: true, value: options.github! }) } as unknown as GitHubAppPort;
     await act(async () => root.render(createElement(ProjectSettingsView, {
       project: { ...PROJECT, playbook: options.playbook ?? PLAYBOOK }, now: NOW, teamAgents: options.agents ?? AGENTS,

@@ -24,7 +24,7 @@ const PUBLICATION_FAILURES: Record<NonNullable<NonNullable<TaskSourcePullRequest
 
 /** One Project's settings. Everyone sees them; `edit` lets an admin change
     them. */
-export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; now: number }) {
+export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit: SettingsControls | null; teamAgents?: readonly TeamAgentDto[] | undefined; runEnvironment?: RunEnvironmentAccess; github?: GitHubAppAccess; /** The section the link here named. */ openAt?: "runEnvironment" | undefined; now: number }) {
   const [environmentSaves, setEnvironmentSaves] = useState(0);
   const { project } = props.project;
   const sources = props.project.pullRequestSources;
@@ -40,7 +40,7 @@ export function ProjectSettingsView(props: { project: TeamsProjectSnapshot; edit
         {props.edit ? null : <p className="field-hint">Only an admin can change these settings.</p>}
       </section>
       <StepAgentsSection key={`steps:${project.id}`} projectId={project.id} playbook={props.project.playbook} agents={props.teamAgents} runEnvironment={props.runEnvironment} github={props.github} environmentSaves={environmentSaves} />
-      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
+      {props.runEnvironment ? <RunEnvironmentSection key={project.id} projectId={project.id} access={props.runEnvironment} opened={props.openAt === "runEnvironment"} onSaved={() => setEnvironmentSaves((value) => value + 1)} /> : null}
     </div>
   </>;
 }

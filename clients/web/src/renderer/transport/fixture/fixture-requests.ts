@@ -124,6 +124,13 @@ export function fixtureRequests(now: number): readonly Request[] {
   }).sort((left, right) => right.updatedAtEpochMs - left.updatedAtEpochMs);
 }
 
+/** An approved request of a Project whose run environment is not set up. */
+export function fixtureHeldRequest(now: number): Request {
+  const like = fixtureRequests(now).find((request) => request.id === "req-holidays")!;
+  const title = "Find products by their supplier's number";
+  return { ...like, id: "req-supplier", projectId: "proj-catalog", title, definition: { ...like.definition!, id: "def-supplier", title }, messages: [], build: { teamAgentName: "Code Fixer", baseBranch: "main", waitReason: "runEnvironmentMissing" } };
+}
+
 /** What new requests of a Project go through; the assistant changes it. */
 export type FixtureRequestFlows = Readonly<{ of: (projectId: string) => RequestFlow; build: (projectId: string, build: RequestFlow["build"] | null) => void }>;
 
@@ -142,7 +149,7 @@ export function fixtureRequestFlows(): FixtureRequestFlows {
 /** Requests in memory. Nothing answers them, so one given back to the agent
     stays with it. */
 export function fixtureRequestsPort(admin: boolean, now: () => number, flows: FixtureRequestFlows = fixtureRequestFlows()): RequestsPort {
-  let requests = fixtureRequests(now());
+  let requests = [...fixtureRequests(now()), fixtureHeldRequest(now())];
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 200));
   const missing = { ok: false, message: "The server no longer has this request." } as const;
   const act = (id: string, open: (request: Request) => boolean, change: (request: Request) => Partial<Request>): Promise<RequestChangeResult> => {

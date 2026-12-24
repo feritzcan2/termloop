@@ -1,9 +1,9 @@
-import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDto } from "@termloop/contract/current";
+import type { ContainerAllowListDto, ContainerRuntimeDto, ProjectRunCacheDto, ProjectRunCacheWarmRefusal, ProjectRunCacheWarmUpOutcome, ProjectRunEnvironmentDetectResult, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpResult } from "@termloop/contract/current";
 import { cleanLine } from "../model/untrusted.js";
 
 /** How one Project's agents run commands, as the server has it, and whether
     the server could run any now. */
-export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto; cache?: ProjectRunCacheDto }>;
+export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto; cache?: ProjectRunCacheDto; /** The newest setup by button. */ setUp?: ProjectRunEnvironmentSetUpDto }>;
 
 export type RunEnvironmentResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
@@ -14,6 +14,11 @@ export interface RunEnvironmentPort {
   save(base: ProjectRunEnvironmentDto, next: ProjectRunEnvironmentDto): Promise<RunEnvironmentResult<ProjectRunEnvironmentDto>>;
   /** Starts filling the Project's dependency cache in the background. */
   warmCache(projectId: string): Promise<RunEnvironmentResult<null>>;
+  /** Looks at what the repository needs; null on a server that cannot. */
+  detect(projectId: string): Promise<RunEnvironmentResult<ProjectRunEnvironmentDetectResult | null>>;
+  /** Sets up exactly the proposal with this hash. */
+  setUp(projectId: string, proposalHash: string): Promise<RunEnvironmentResult<ProjectRunEnvironmentSetUpResult>>;
+  cancelSetUp(projectId: string): Promise<RunEnvironmentResult<ProjectRunEnvironmentSetUpResult>>;
 }
 
 /** The server's bounds, repeated so the form can say them. */

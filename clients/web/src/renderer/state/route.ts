@@ -12,6 +12,8 @@ import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
     - `#/projects/<projectId>?list&step=<id>`  the changes at one step
     - `#/projects/<projectId>/changes/<taskId>`  one change's path
     - `#/projects/<projectId>/settings`      the Project's settings
+    - `#/projects/<projectId>/settings/run-environment`  the same, at its run
+      environment
     - `#/projects/<projectId>/developers`    whose pull requests agents work on
     - `#/projects/<projectId>/requests`      what people asked for in Slack
     - `#/projects/<projectId>/requests?only=<part>`  the open ones that wait
@@ -53,7 +55,7 @@ export type Route =
   | TeamRoute
   | Readonly<{ view: "board"; projectId: string; attentionOnly: boolean; layout?: "list"; step?: string }>
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
-  | Readonly<{ view: "projectSettings"; projectId: string }>
+  | Readonly<{ view: "projectSettings"; projectId: string; /** What the page opens at. */ section?: "runEnvironment" }>
   | Readonly<{ view: "developers"; projectId: string }>
   | Readonly<{ view: "requests"; projectId: string; /** Only the open ones that wait for this. */ only?: RequestPart }>
   | Readonly<{ view: "request"; projectId: string; requestId: string }>
@@ -159,6 +161,7 @@ export function parseRoute(hash: string): Route {
     };
   }
   if (segments[2] === "settings" && segments.length === 3) return { view: "projectSettings", projectId };
+  if (segments[2] === "settings" && segments[3] === "run-environment" && segments.length === 4) return { view: "projectSettings", projectId, section: "runEnvironment" };
   if (segments[2] === "developers" && segments.length === 3) return { view: "developers", projectId };
   if (segments[2] === "requests" && segments.length <= 4) {
     const requestId = decode(segments[3] ?? "");
@@ -214,7 +217,7 @@ export function routeHref(route: Route): string {
     case "change":
       return `#/projects/${encodeURIComponent(route.projectId)}/changes/${encodeURIComponent(route.taskId)}`;
     case "projectSettings":
-      return `#/projects/${encodeURIComponent(route.projectId)}/settings`;
+      return `#/projects/${encodeURIComponent(route.projectId)}/settings${route.section ? "/run-environment" : ""}`;
     case "developers":
       return `#/projects/${encodeURIComponent(route.projectId)}/developers`;
     case "requests":

@@ -20,6 +20,8 @@ export type ActionRunView = Readonly<{
   reason: string;
   /** What the acting agent said about it, its own words. */
   message: string;
+  /** What it waits for or failed on is the Project's run environment. */
+  environmentMissing: boolean;
   /** It could not be done, or nobody knows whether it was. */
   error: boolean;
   /** Trying it again may do it twice. */
@@ -192,6 +194,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         on: acts ? `${actionName(run)}, on ${run.answer}` : run.answer === "yes" ? "Comment on yes" : "Comment on no",
         headCommit: shortCommit(run.headCommit),
         reason: waits,
+        environmentMissing: (run.reason ?? run.waitReason) === "runEnvironmentOff" || !run.reason && opens && run.waitReason === "runEnvironmentMissing",
         message: cleanText(run.message, 600),
         error: state.tone === "error",
         // An agent that says it failed may have done a part of it.
