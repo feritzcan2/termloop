@@ -1,4 +1,5 @@
 import type { WorkflowAssistantSubjectKind } from "@termloop/contract/current";
+import { REQUEST_PARTS, type RequestPart } from "../model/request-flow.js";
 import { repositoryInputProblem } from "./project-setup.js";
 import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
 
@@ -13,6 +14,8 @@ import { RUN_KINDS, RUN_RESULTS, type RunFilter, type RunKey } from "./runs.js";
     - `#/projects/<projectId>/settings`      the Project's settings
     - `#/projects/<projectId>/developers`    whose pull requests agents work on
     - `#/projects/<projectId>/requests`      what people asked for in Slack
+    - `#/projects/<projectId>/requests?only=<part>`  the open ones that wait
+      for the same thing
     - `#/projects/<projectId>/requests/<requestId>`  one request
     - `#/projects/<projectId>/workflow`      its steps and where each answer leads
     - `#/projects/<projectId>/workflow?ask=<kind>:<id>`  the same, about to ask
@@ -52,7 +55,7 @@ export type Route =
   | Readonly<{ view: "change"; projectId: string; taskId: string }>
   | Readonly<{ view: "projectSettings"; projectId: string }>
   | Readonly<{ view: "developers"; projectId: string }>
-  | Readonly<{ view: "requests"; projectId: string }>
+  | Readonly<{ view: "requests"; projectId: string; /** Only the open ones that wait for this. */ only?: RequestPart }>
   | Readonly<{ view: "request"; projectId: string; requestId: string }>
   | Readonly<{ view: "workflow"; projectId: string; ask?: WorkflowAsk; taskId?: string }>;
 
@@ -159,7 +162,9 @@ export function parseRoute(hash: string): Route {
   if (segments[2] === "developers" && segments.length === 3) return { view: "developers", projectId };
   if (segments[2] === "requests" && segments.length <= 4) {
     const requestId = decode(segments[3] ?? "");
-    return requestId ? { view: "request", projectId, requestId } : { view: "requests", projectId };
+    if (requestId) return { view: "request", projectId, requestId };
+    const only = REQUEST_PARTS.find((part) => query.split("&").includes(`only=${part}`));
+    return { view: "requests", projectId, ...(only ? { only } : {}) };
   }
   if (segments[2] === "workflow" && segments.length === 3) {
     const flags = query.split("&");
@@ -213,7 +218,7 @@ export function routeHref(route: Route): string {
     case "developers":
       return `#/projects/${encodeURIComponent(route.projectId)}/developers`;
     case "requests":
-      return `#/projects/${encodeURIComponent(route.projectId)}/requests`;
+      return `#/projects/${encodeURIComponent(route.projectId)}/requests${route.only ? `?only=${route.only}` : ""}`;
     case "request":
       return `#/projects/${encodeURIComponent(route.projectId)}/requests/${encodeURIComponent(route.requestId)}`;
     case "workflow": {

@@ -16,8 +16,11 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         let params: StartParams = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("agent work".into()))?;
-        // Only an answered step is one.
-        if params.source == AgentWorkSource::Workflow {
+        // Only an answered step or an approved request is one.
+        if matches!(
+            params.source,
+            AgentWorkSource::Workflow | AgentWorkSource::Request
+        ) {
             return Err(CoreError::InvalidParams("source".into()));
         }
         let title = params.title.trim().to_owned();
@@ -62,6 +65,7 @@ impl CoreRuntime {
             detail: None,
             commands: None,
             origin: None,
+            request: None,
             finding: None,
         };
         if let Some(known) = self
@@ -189,7 +193,7 @@ impl CoreRuntime {
     pub(crate) fn project_agent_work(&self, work: &AgentWorkRecord) -> Value {
         let mut row = json!(work);
         if let Some(fields) = row.as_object_mut() {
-            for private in ["requestId", "repository", "baseCommit", "origin"] {
+            for private in ["requestId", "repository", "baseCommit", "origin", "request"] {
                 fields.remove(private);
             }
         }
@@ -201,6 +205,12 @@ impl CoreRuntime {
                 "milestoneTitle": origin.milestone_title,
                 "answer": origin.answer,
                 "pullRequestNumber": origin.pull_request_number,
+            });
+        }
+        if let Some(request) = &work.request {
+            row["request"] = json!({
+                "requestId": request.request_id,
+                "title": request.title,
             });
         }
         if work.state == AgentWorkState::Queued

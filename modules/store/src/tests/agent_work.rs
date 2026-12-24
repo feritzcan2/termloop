@@ -32,6 +32,7 @@ pub(crate) fn work(id: &str) -> AgentWorkRecord {
         detail: None,
         commands: None,
         origin: None,
+        request: None,
         finding: None,
     }
 }

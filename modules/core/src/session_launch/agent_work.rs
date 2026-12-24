@@ -62,6 +62,7 @@ impl CoreRuntime {
                     evidence: origin.evidence.clone(),
                     finds_cause: origin.finds_cause,
                 }),
+            approved: work.request.clone(),
         });
         Ok(Some(plan))
     }

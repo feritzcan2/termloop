@@ -25,6 +25,12 @@ pub(super) const AGENT_WORK_WORKFLOW_TEMPLATE: PromptTemplate = PromptTemplate {
     authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work-workflow.md"),
 };
 
+pub(super) const AGENT_WORK_REQUEST_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.agent.agent-work-request",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work-request.md"),
+};
+
 pub(super) const AGENT_WORK_CAUSE_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.agent-work-cause",
     version: 1,
@@ -60,8 +66,10 @@ pub struct AgentWorkContext {
     pub protected_paths: Vec<String>,
     pub files_max: usize,
     pub file_max_bytes: usize,
-    /// `None` for work a person asked for.
+    /// Only for work a workflow asked for.
     pub answered: Option<AgentWorkAnswer>,
+    /// Only for an approved request: the definition to build.
+    pub approved: Option<termloop_domain::AgentWorkRequest>,
 }
 
 /// The names of the asset's values, in the order it uses them.
@@ -140,6 +148,23 @@ pub fn agent_work_headless(
         if answered.finds_cause {
             sections.push((&AGENT_WORK_CAUSE_TEMPLATE, Vec::new()));
         }
+    }
+    if let Some(approved) = &context.approved {
+        if !approved.is_valid() {
+            return Err(InvocationError::InvalidPromptBinding);
+        }
+        let definition = serde_json::to_string(&serde_json::json!({
+            "title": approved.title,
+            "goal": approved.goal,
+            "acceptanceCriteria": approved.acceptance_criteria,
+            "outOfScope": approved.out_of_scope,
+            "notes": approved.notes,
+        }))
+        .expect("strings serialize");
+        sections.push((
+            &AGENT_WORK_REQUEST_TEMPLATE,
+            vec![("definition", definition)],
+        ));
     }
     playbook_fixer::unattended_change_launch(
         agent_id,

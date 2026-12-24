@@ -141,6 +141,7 @@ impl CoreRuntime {
             "workflowAssistant.get" => self.get_workflow_assistant(params),
             "request.list" => self.list_requests(params),
             "request.get" => self.get_request(params),
+            "requestFlow.get" => self.get_request_flow(params),
             "agentRun.list" => self.list_agent_runs(params),
             "agentRun.get" => self.get_agent_run(params),
             "agentWork.list" => self.list_agent_work(params),

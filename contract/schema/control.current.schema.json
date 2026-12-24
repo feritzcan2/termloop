@@ -46,7 +46,8 @@
       "githubApp.status",
       "slack.status",
       "request.list",
-      "request.get"
+      "request.get",
+      "requestFlow.get"
     ],
     "control.hook": [
       "agent.observe"
@@ -1912,6 +1913,10 @@
       "params": { "$ref": "#/$defs/requestParams" },
       "result": { "$ref": "#/$defs/requestChangeResult" }
     },
+    "requestFlow.get": {
+      "params": { "$ref": "#/$defs/requestFlowGetParams" },
+      "result": { "$ref": "#/$defs/requestFlowGetResult" }
+    },
     "workflow.creatorPreview": {
       "params": { "$ref": "#/$defs/workflowCreatorParams" },
       "result": { "$ref": "#/$defs/quickActionPreviewResult" }
@@ -2979,6 +2984,7 @@
         "request.decide",
         "request.cancel",
         "request.retry",
+        "requestFlow.get",
         "workflow.creatorPreview",
         "workflow.creatorLaunch",
         "workflow.creatorDraftGet",
@@ -4406,7 +4412,8 @@
         "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
         "createdAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "updatedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
-        "source": { "$ref": "#/$defs/requestSourceDto" }
+        "source": { "$ref": "#/$defs/requestSourceDto" },
+        "build": { "description": "Present exactly on a request that is built once it is approved. Fixed when the request was made.", "$ref": "#/$defs/requestBuildDto" }
       }
     },
     "requestDto": {
@@ -4429,8 +4436,121 @@
         "source": { "$ref": "#/$defs/requestSourceDto" },
         "messages": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/requestMessageDto" } },
         "definition": { "$ref": "#/$defs/requestDefinitionDto" },
+        "build": { "description": "Present exactly on a request that is built once it is approved. Fixed when the request was made.", "$ref": "#/$defs/requestBuildDto" },
         "failure": { "$ref": "#/$defs/requestFailure" },
         "detail": { "description": "What exactly was wrong, when it is known.", "type": "string", "minLength": 1, "maxLength": 1000 }
+      }
+    },
+    "requestBuildDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestBuildDto",
+      "description": "What becomes of the approved definition: a Team agent writes the change and TermLoop opens its pull request. Nothing starts before the approval. request.retry starts it once more after it failed or was cancelled, for the same definition.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["teamAgentName", "baseBranch"],
+      "properties": {
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "baseBranch": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "workId": { "description": "The newest agentWork made for it. Absent until the approval started one.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "state": { "description": "Of that work, kept after its record is gone.", "$ref": "#/$defs/agentWorkState" },
+        "waitReason": { "description": "Why the work has not started yet.", "$ref": "#/$defs/requestBuildWaitReason" },
+        "failure": { "$ref": "#/$defs/agentWorkFailure" },
+        "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
+        "pullRequestUrl": { "type": "string", "minLength": 9, "maxLength": 512, "pattern": "^https://" }
+      }
+    },
+    "requestBuildWaitReason": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestBuildWaitReason",
+      "description": "tooManyOpen: the Project has as much requested work as it may, so this one is not in the queue yet. The others are those of agentWork.",
+      "type": "string",
+      "enum": [
+        "tooManyOpen",
+        "projectLimit",
+        "evaluationCapacity",
+        "baseBranchNotTracked",
+        "teamAgentMissing",
+        "teamAgentUnavailable",
+        "teamAgentCannotWrite",
+        "githubAppMissing",
+        "githubAppNotInstalled",
+        "githubAppSuspended",
+        "githubAppContentsRead",
+        "githubAppPullRequestsRead",
+        "githubTokenRejected",
+        "githubTokenContentsRead",
+        "githubTokenPullRequestsRead",
+        "githubUnavailable",
+        "repositoryUnavailable",
+        "workspaceFailed",
+        "runEnvironmentMissing",
+        "containerRuntimeUnavailable",
+        "runImageMissing",
+        "runContainerFailed",
+        "runDiskLimit",
+        "runCacheMissing",
+        "runNetworkUnavailable",
+        "runProxyImageMissing",
+        "runProxyFailed"
+      ]
+    },
+    "requestFlowGetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFlowGetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      }
+    },
+    "requestFlowGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFlowGetResult",
+      "description": "What happens to new requests of a Project. Changes arrive as the invalidation of the Playbook topic, like those of requests.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["flow"],
+      "properties": {
+        "flow": { "$ref": "#/$defs/requestFlowDto" }
+      }
+    },
+    "requestFlowDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFlowDto",
+      "description": "The way of a request: people ask in a linked channel, the agent defines it, a person approves. With build, a Team agent then writes the change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "agentName", "channels"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "agentName": { "description": "The agent that defines requests.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "channels": { "description": "The linked channels. Empty when nobody can ask from a chat.", "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/requestFlowChannelDto" } },
+        "build": { "description": "Absent when the approval is the end.", "$ref": "#/$defs/requestFlowBuildDto" }
+      }
+    },
+    "requestFlowChannelDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFlowChannelDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channelId", "channelName", "approverNames"],
+      "properties": {
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "channelName": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "approverNames": { "description": "Who may approve there, beside every admin at the dashboard.", "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 256 } }
+      }
+    },
+    "requestFlowBuildDto": {
+      "x-codegen": true,
+      "x-codegen-name": "RequestFlowBuildDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["teamAgentId", "teamAgentName", "baseBranch"],
+      "properties": {
+        "teamAgentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "teamAgentName": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "baseBranch": { "description": "Where the work starts from and its pull request goes.", "type": "string", "minLength": 1, "maxLength": 255 }
       }
     },
     "requestAuthorDto": {
@@ -4747,8 +4867,20 @@
           "items": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9-]{1,64}$" }
         },
         "teamAgents": { "description": "The Team agents that are added or replaced.", "type": "array", "maxItems": 20, "items": {"$ref": "#/$defs/workflowProposalTeamAgentDto"} },
+        "requestFlow": { "description": "Absent when what happens to new requests stays as it is.", "$ref": "#/$defs/workflowProposalRequestFlowDto" },
         "outsideTools": { "description": "Exact names of outside tools that are not allowed on the server yet and that applying the proposal allows. The server reads them from the content above; absent when there are none.", "type": "array", "maxItems": 200, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "outsideServices": { "description": "The same for whole services, by the name people use, whose tools are not known because the account is not connected.", "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
+      }
+    },
+    "workflowProposalRequestFlowDto": {
+      "x-codegen": true,
+      "x-codegen-name": "WorkflowProposalRequestFlowDto",
+      "description": "What happens to requests made from now on. Those that exist keep their way.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "build": { "description": "Who writes the change once a definition is approved. Absent: nobody, the approval is the end.", "$ref": "#/$defs/requestFlowBuildDto" }
       }
     },
     "workflowProposalAttentionKind": {
@@ -5187,9 +5319,9 @@
     "agentWorkSource": {
       "x-codegen": true,
       "x-codegen-name": "AgentWorkSource",
-      "description": "Where a request came from. workflow: a step of the Project's workflow was answered; agentWork.start refuses it, and requestedBy then says local. More values may follow.",
+      "description": "Where a request came from. workflow: a step of the Project's workflow was answered; agentWork.start refuses it, and requestedBy then says local. request: a definition was approved; the same holds. More values may follow.",
       "type": "string",
-      "enum": ["dashboard", "cli", "workflow"]
+      "enum": ["dashboard", "cli", "workflow", "request"]
     },
     "agentWorkStartResult": {
       "x-codegen": true,
@@ -5407,6 +5539,18 @@
         "pullRequestNumber": { "description": "The pull request of the change that was answered about.", "type": "integer", "minimum": 1, "x-rust-type": "u64" }
       }
     },
+    "agentWorkRequestDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentWorkRequestDto",
+      "description": "Which approved request it builds.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId", "title"],
+      "properties": {
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
     "agentWorkFinding": {
       "x-codegen": true,
       "x-codegen-name": "AgentWorkFinding",
@@ -5444,6 +5588,7 @@
         "detail": { "description": "More about the end, for a person. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
         "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
         "workflow": { "description": "Present exactly for the source workflow.", "$ref": "#/$defs/agentWorkWorkflowDto" },
+        "request": { "description": "Present exactly for the source request.", "$ref": "#/$defs/agentWorkRequestDto" },
         "finding": { "description": "Only with nothingToSubmit.", "$ref": "#/$defs/agentWorkFinding" }
       }
     },

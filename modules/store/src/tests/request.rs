@@ -159,3 +159,116 @@ fn a_conversation_is_forgotten_two_weeks_after_the_end() {
     assert!(store.requests().is_empty());
     std::fs::remove_file(path).unwrap();
 }
+
+fn buildable(id: &str) -> RequestRecord {
+    let mut request = request(id);
+    let definition = termloop_domain::RequestDefinition {
+        id: "definition".into(),
+        title: "Payments export".into(),
+        goal: "Export a month.".into(),
+        acceptance_criteria: vec!["Every payment is there.".into()],
+        out_of_scope: vec![],
+        notes: None,
+        state: termloop_domain::RequestDefinitionState::Open,
+        decided_by: None,
+        decided_at_epoch_ms: None,
+    };
+    request.turn = None;
+    request.definition = Some(definition);
+    request.build = Some(termloop_domain::RequestBuild::new(
+        termloop_domain::RequestFlowBuild {
+            team_agent_id: "writer".into(),
+            base_branch: "main".into(),
+        },
+        "Writer".into(),
+    ));
+    request.approve(dana(), format!("approved-{id}"), 20);
+    request
+}
+
+#[test]
+fn a_build_and_its_work_are_stored_together_and_once() {
+    let (path, mut store, authority) = temp_store("build");
+    let approved = buildable("a");
+    store.keep_request(&authority, approved.clone()).unwrap();
+    let work = |id: &str, request: &RequestRecord| termloop_domain::AgentWorkRecord {
+        project_id: "project-a".into(),
+        source: termloop_domain::AgentWorkSource::Request,
+        request: Some(termloop_domain::AgentWorkRequest::new(
+            request.id.clone(),
+            request.definition.as_ref().unwrap(),
+        )),
+        ..super::agent_work::work(id)
+    };
+    let started = |id: &str, attempts| {
+        let mut next = approved.clone();
+        let build = next.build.as_mut().unwrap();
+        build.attempts = attempts;
+        build.work = Some(termloop_domain::RequestBuildWork {
+            id: id.into(),
+            state: termloop_domain::AgentWorkState::Queued,
+            failure: None,
+            repository: None,
+            pull_request_number: None,
+        });
+        next
+    };
+    // Not the work it names, not counted, or of another request.
+    for (next, work) in [
+        (started("w1", 1), work("w2", &approved)),
+        (started("w1", 0), work("w1", &approved)),
+        (started("w1", 1), work("w1", &buildable("b"))),
+    ] {
+        assert!(store.start_request_build(&authority, next, work).is_err());
+    }
+    assert!(store.agent_work().is_empty());
+    store
+        .start_request_build(&authority, started("w1", 1), work("w1", &approved))
+        .unwrap();
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(store.agent_work().len(), 1);
+    assert!(
+        store
+            .start_request_build(&authority, started("w2", 2), work("w2", &approved))
+            .is_err()
+    );
+    assert_eq!(store.agent_work().len(), 1);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_request_flow_is_kept_with_its_project_and_absent_until_it_is_set() {
+    let (path, mut store, authority) = temp_store("flow");
+    store
+        .set_request_flow_build(&authority, "project-a", None)
+        .unwrap();
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("request_flows")
+    );
+    let build = termloop_domain::RequestFlowBuild {
+        team_agent_id: "writer".into(),
+        base_branch: "main".into(),
+    };
+    for _ in 0..2 {
+        store
+            .set_request_flow_build(&authority, "project-a", Some(build.clone()))
+            .unwrap();
+    }
+    assert!(
+        store
+            .set_request_flow_build(&authority, "elsewhere", Some(build.clone()))
+            .is_err()
+    );
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    let flow = store.request_flow("project-a").unwrap();
+    assert_eq!((flow.revision, flow.build.as_ref()), (1, Some(&build)));
+    store
+        .set_request_flow_build(&authority, "project-a", None)
+        .unwrap();
+    assert_eq!(store.request_flow("project-a").unwrap().revision, 2);
+    std::fs::remove_file(path).unwrap();
+}

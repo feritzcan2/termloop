@@ -3,7 +3,8 @@
 //! out in order: a later one waits until the one before is settled.
 
 use termloop_domain::{
-    RequestAuthor, RequestDefinition, RequestFailure, RequestPerson, RequestPostKind, RequestRecord,
+    RequestAuthor, RequestBuildNews, RequestDefinition, RequestFailure, RequestPerson,
+    RequestPostKind, RequestRecord,
 };
 
 use crate::{CoreError, CoreRuntime};
@@ -39,6 +40,9 @@ pub enum RequestPostContent {
     },
     Definition {
         definition: RequestDefinition,
+        /// Who builds it, and on which branch, as soon as it is approved.
+        /// Whoever approves has to be told.
+        builds: Option<(String, String)>,
     },
     Approved {
         definition: RequestDefinition,
@@ -50,6 +54,10 @@ pub enum RequestPostContent {
     Failed {
         failure: RequestFailure,
         detail: Option<String>,
+    },
+    /// Of the work the approval started.
+    Build {
+        news: RequestBuildNews,
     },
 }
 
@@ -160,7 +168,12 @@ fn content(request: &RequestRecord, kind: &RequestPostKind) -> Option<RequestPos
         }
         RequestPostKind::Definition { .. } => RequestPostContent::Definition {
             definition: request.definition.clone()?,
+            builds: request
+                .build
+                .as_ref()
+                .map(|build| (build.team_agent_name.clone(), build.base_branch.clone())),
         },
+        RequestPostKind::Build { news } => RequestPostContent::Build { news: news.clone() },
         RequestPostKind::Approved => RequestPostContent::Approved {
             definition: request.definition.clone()?,
             by: request.definition.as_ref()?.decided_by.clone()?,

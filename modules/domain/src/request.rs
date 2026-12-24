@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ResumeRef;
+use crate::{RequestBuild, RequestBuildNews, ResumeRef};
 
 /// Open requests of one Project.
 pub const REQUESTS_OPEN_MAX: usize = 20;
@@ -233,13 +233,18 @@ pub enum RequestPostKind {
         by: RequestPerson,
     },
     Failed,
+    /// Of the work the approval started.
+    #[serde(rename_all = "camelCase")]
+    Build {
+        news: RequestBuildNews,
+    },
 }
 
 impl RequestPostKind {
     fn message_id(&self) -> Option<&str> {
         match self {
             Self::Reply { message_id } | Self::Definition { message_id } => Some(message_id),
-            Self::Approved | Self::Cancelled { .. } | Self::Failed => None,
+            Self::Approved | Self::Cancelled { .. } | Self::Failed | Self::Build { .. } => None,
         }
     }
 }
@@ -291,6 +296,10 @@ pub struct RequestRecord {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub posts: Vec<RequestPost>,
+    /// Who builds it once it is approved. Decided when it was made: absent,
+    /// the approval is its end whatever its Project does later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<RequestBuild>,
 }
 
 /// What an agent answered.
@@ -312,7 +321,7 @@ pub fn valid_request_text(text: &str, max: usize) -> bool {
             .any(|character| character.is_control() && !matches!(character, '\n' | '\t'))
 }
 
-fn one_line(value: &str, max_bytes: usize) -> bool {
+pub(crate) fn one_line(value: &str, max_bytes: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_bytes && !value.chars().any(char::is_control)
 }
 
@@ -480,6 +489,7 @@ impl RequestRecord {
             failure: None,
             detail: None,
             posts: Vec::new(),
+            build: None,
         }
     }
 
@@ -647,6 +657,29 @@ impl RequestRecord {
         self.post(post_id, RequestPostKind::Approved);
     }
 
+    /// The build of an approved request that is not over, one that has not
+    /// started included.
+    pub fn open_build(&self) -> Option<&RequestBuild> {
+        self.build
+            .as_ref()
+            .filter(|build| self.state == RequestState::Approved && !build.is_over())
+    }
+
+    /// Tells the thread what became of the build. That it waits is no news
+    /// any more once something else happened.
+    pub fn tell_of_build(&mut self, news: RequestBuildNews, post_id: String, now: u64) {
+        self.updated_at_epoch_ms = now;
+        self.posts.retain(|post| {
+            !matches!(
+                post.kind,
+                RequestPostKind::Build {
+                    news: RequestBuildNews::Waits { .. }
+                }
+            )
+        });
+        self.post(post_id, RequestPostKind::Build { news });
+    }
+
     pub fn cancel(&mut self, by: RequestPerson, post_id: String, now: u64) {
         self.replace_definition();
         self.failure = None;
@@ -751,6 +784,9 @@ impl RequestRecord {
                 .conversation
                 .as_ref()
                 .is_none_or(|conversation| conversation.reference.validate())
+            && self.build.as_ref().is_none_or(|build| {
+                build.is_valid() && (build.work.is_none() || self.state == RequestState::Approved)
+            })
             && self.posts.iter().all(|post| {
                 one_line(&post.id, 128)
                     && post

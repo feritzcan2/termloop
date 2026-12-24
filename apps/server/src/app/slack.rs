@@ -2,6 +2,7 @@
 //! what people ask for to the requests, and posts what the requests have to
 //! say. Without stored keys it does nothing at all.
 
+mod builds;
 mod delivery;
 mod incoming;
 mod listening;
@@ -119,10 +120,11 @@ impl<R: Requests> Slack<R> {
     }
 }
 
-/// Tells clients to ask for `slack.status` again.
+/// Tells clients to ask for `slack.status` again, and for the request flow,
+/// which names the linked channels.
 pub(super) fn publish_status(state: &AppState) {
     let _ = state.invalidation_requests.try_send(InvalidationRequest {
-        topics: vec![ProjectionTopic::Project],
+        topics: vec![ProjectionTopic::Project, ProjectionTopic::Playbook],
         state_revision: state.core_projection.state_revision(),
         observation_sequence: state.observation_sequence.load(Ordering::Relaxed),
     });

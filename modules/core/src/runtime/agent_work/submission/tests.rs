@@ -170,6 +170,7 @@ fn submission(fixture: &Fixture) -> (WorkSubmission, Arc<FakeWorkHost>) {
             instructions: "Do it.\n```\nCloses #12 @someone\n````\n![x](https://evil.example)"
                 .into(),
             answered: None,
+            approved: None,
         },
     };
     (submission, host)
@@ -333,6 +334,7 @@ fn what_a_workflow_opens_names_its_change_and_keeps_the_rest_on_the_server() {
             evidence: "log line with a token".into(),
             finds_cause,
         }),
+        approved: None,
     };
     let fix = origin(PlaybookStepAnswer::No, true);
     assert_eq!(pull_request_title(&fix), "Opens a fix, closes 3 (for #7)");
@@ -347,4 +349,38 @@ fn what_a_workflow_opens_names_its_change_and_keeps_the_rest_on_the_server() {
     let written = origin(PlaybookStepAnswer::Yes, false);
     let body = pull_request_body(&written, "Describe it", &"b".repeat(40));
     assert!(body.contains("answered yes") && !body.contains("belong together"));
+}
+
+#[test]
+fn what_an_approved_request_opens_quotes_its_definition_and_names_nobody() {
+    let origin = WorkOrigin {
+        work_id: "1a2b3c4d".into(),
+        requested_by: "someone at the server itself".into(),
+        source: "a request from the team's chat",
+        team_agent: "Writer".into(),
+        title: "Payments export".into(),
+        instructions: "Build it".into(),
+        answered: None,
+        approved: Some(AgentWorkRequest {
+            request_id: "request-1".into(),
+            title: "Payments export".into(),
+            goal: "Export a month.\n```\n@everyone".into(),
+            acceptance_criteria: vec!["Every payment is there".into()],
+            out_of_scope: vec!["Refunds".into()],
+            notes: None,
+        }),
+    };
+    let body = pull_request_body(&origin, "Added the export", &"b".repeat(40));
+    for said in [
+        "A person approved its definition",
+        "TermLoop never merges it",
+        "- Every payment is there",
+        "Out of scope:\n- Refunds",
+        "Added the export",
+    ] {
+        assert!(body.contains(said), "{said}: {body}");
+    }
+    // Nothing in it ends its block.
+    assert!(body.contains("````text\nPayments export"));
+    assert!(!body.contains("someone at"));
 }

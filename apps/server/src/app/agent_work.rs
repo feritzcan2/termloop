@@ -47,11 +47,15 @@ pub(super) async fn advance(state: &AppState) {
         let now = termloop_platform::current_epoch_ms();
         let ended = core.end_finished_agent_work(now);
         let workflow = core.advance_workflow_pull_requests(now);
+        let started = core.advance_request_builds(now);
         let (due, changed) = core.plan_due_agent_work(now);
-        (ended || workflow || changed, due)
+        // Why one waits is only known now.
+        let requests = core.advance_request_builds(now) || started;
+        (ended || workflow || changed || requests, due)
     };
     if changed {
-        invalidate(state).await;
+        // Also what a request's thread is told.
+        super::request::invalidate(state).await;
     }
     for preparation in due {
         tokio::spawn(launch(state.clone(), preparation));

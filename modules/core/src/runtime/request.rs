@@ -4,7 +4,8 @@
 //! This is the seam to a chat. A channel reports messages and decisions here
 //! and fetches what its thread is still to be told (`post.rs`); nothing here
 //! knows how a chat works. The agent's side is in `turn.rs` and `answer.rs`.
-//! A request changes nothing else: approving it starts no work.
+//! Approving one starts work only when it was made in a Project whose
+//! requests are built (`build.rs`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +20,7 @@ use crate::session_launch::PRODUCT_OWNER_PROVIDER;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
 mod answer;
+mod build;
 mod post;
 mod runs;
 mod turn;
@@ -238,7 +240,13 @@ impl CoreRuntime {
             None if !self.store.has_room_for_open_request(&incoming.project_id) => {
                 return Ok(RequestIntake::TooManyOpen);
             }
-            None => new_request(incoming, message),
+            None => {
+                let build = self.build_of_new_request(&incoming.project_id);
+                RequestRecord {
+                    build,
+                    ..new_request(incoming, message)
+                }
+            }
         };
         let request_id = request.id.clone();
         self.keep_request(request)?;
@@ -326,7 +334,9 @@ impl CoreRuntime {
                 }
             }
         }
-        self.keep_request(request)?;
+        self.keep_request(request.clone())?;
+        // Kept already, so a start that fails now is made up for later.
+        self.advance_request_build(request, now);
         Ok(RequestChange::Made)
     }
 
@@ -390,6 +400,16 @@ impl CoreRuntime {
 
     fn retry_request(&mut self, request_id: &str, now: u64) -> Result<RequestChange, CoreError> {
         let mut request = self.known_request(request_id)?;
+        if request.state == RequestState::Approved {
+            let busy = request.open_build().is_some();
+            return Ok(if self.retry_request_build(request, now)? {
+                RequestChange::Made
+            } else if busy {
+                RequestChange::Refused(RequestRefusal::Busy)
+            } else {
+                RequestChange::Refused(RequestRefusal::NotOpen)
+            });
+        }
         let refusal = if request.state.is_the_agents() {
             RequestRefusal::Busy
         } else if request.state != RequestState::Failed {
@@ -447,7 +467,7 @@ impl CoreRuntime {
         if let Some(permalink) = &request.thread.permalink {
             source["permalink"] = json!(permalink);
         }
-        json!({
+        let mut summary = json!({
             "id": request.id,
             "projectId": request.project_id,
             "title": request.title,
@@ -460,7 +480,11 @@ impl CoreRuntime {
             "createdAtEpochMs": request.created_at_epoch_ms,
             "updatedAtEpochMs": request.updated_at_epoch_ms,
             "source": source,
-        })
+        });
+        if let Some(build) = self.request_build_value(request) {
+            summary["build"] = build;
+        }
+        summary
     }
 
     /// Everything of it that people may see: not where its agent's own

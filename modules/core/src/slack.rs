@@ -430,11 +430,22 @@ impl CoreRuntime {
         self.store.slack_links().of_workspace(&session.workspace.id)
     }
 
+    /// The links people see: those of the connected workspace, or all that are
+    /// kept while none is.
+    pub(crate) fn current_slack_links(&self) -> &[SlackLink] {
+        match &self.slack.live().session {
+            Some(session) => self.slack_links_of(session),
+            None => &self.store.slack_links().links,
+        }
+    }
+
     /// Exactly what a client may know of the connection.
     pub fn slack_status(&self) -> Value {
+        // Looks at the connection itself, so before that is held.
+        let links = self.current_slack_links();
         let live = self.slack.live();
         let mut status = json!({ "createAppUrl": create_app_url() });
-        let links = match &live.session {
+        match &live.session {
             Some(session) => {
                 status["workspaceName"] = session.workspace.name.as_str().into();
                 status["botName"] = session.workspace.bot_name.as_str().into();
@@ -445,7 +456,6 @@ impl CoreRuntime {
                     SlackLine::Down(_) => "disconnected",
                 }
                 .into();
-                self.slack_links_of(session)
             }
             None => {
                 status["state"] = if live.unreadable {
@@ -454,9 +464,8 @@ impl CoreRuntime {
                     "notConnected"
                 }
                 .into();
-                &self.store.slack_links().links
             }
-        };
+        }
         if live.unreadable {
             status["reason"] = "storedUnreadable".into();
         } else if let (Some(_), SlackLine::Down(why)) = (&live.session, &live.line) {

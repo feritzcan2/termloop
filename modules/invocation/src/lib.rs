@@ -372,6 +372,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
         agent_work::AGENT_WORK_WORKFLOW_TEMPLATE,
         agent_work::AGENT_WORK_CAUSE_TEMPLATE,
+        agent_work::AGENT_WORK_REQUEST_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
         team_agent::PRODUCT_OWNER_TEMPLATE,

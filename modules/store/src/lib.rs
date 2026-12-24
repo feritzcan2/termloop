@@ -177,6 +177,10 @@ struct CurrentState {
     /// state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     requests: Vec<termloop_domain::RequestRecord>,
+    /// Who builds Projects' approved requests. Omitted while no admin ever
+    /// said so, so earlier state serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    request_flows: Vec<termloop_domain::RequestFlow>,
     /// How Projects' changes really travel, as counted. Omitted when nobody
     /// asked, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -316,6 +320,7 @@ impl Default for CurrentState {
             agent_work: vec![],
             workflow_assistant_conversations: vec![],
             requests: vec![],
+            request_flows: vec![],
             project_change_histories: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],

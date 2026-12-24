@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { changeTextProblem, type RequestDecision, type RequestDefinition } from "../state/requests.js";
+import { builderName } from "../model/request-flow.js";
+import { cleanLine } from "../model/untrusted.js";
+import { changeTextProblem, type RequestBuild, type RequestDecision, type RequestDefinition } from "../state/requests.js";
 
 /** Cancels a request, once the person said so twice. */
 export function CancelRequest(props: { disabled: boolean; onCancel: () => Promise<boolean> }) {
@@ -15,8 +17,8 @@ type Opened = Readonly<{ kind: RequestDecision; /** The definition the person re
 
 /** Approves the definition on screen, or asks the agent to change it. Both
     take a second step, which ends when another definition takes its place. */
-export function DecideDefinition(props: { definition: RequestDefinition; channel: string; disabled: boolean; onDecide: (definitionId: string, decision: RequestDecision, text?: string) => Promise<boolean> }) {
-  const { definition, disabled } = props;
+export function DecideDefinition(props: { definition: RequestDefinition; /** What follows the approval. */ build: RequestBuild | undefined; channel: string; disabled: boolean; onDecide: (definitionId: string, decision: RequestDecision, text?: string) => Promise<boolean> }) {
+  const { definition, build, disabled } = props;
   const [opened, setOpened] = useState<Opened | null>(null);
   const [text, setText] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -33,9 +35,9 @@ export function DecideDefinition(props: { definition: RequestDefinition; channel
     if (await props.onDecide(definition.id, kind, kind === "change" ? text : undefined)) { setText(""); close(); }
   };
   if (current === "approve") return <div className="request-decide">
-    <p>Approve this definition? It cannot be changed afterwards.</p>
+    <p>Approve this definition? It cannot be changed afterwards.{build ? ` ${builderName(build)} then writes the code from ${cleanLine(build.baseBranch, 255)}, and TermLoop opens a pull request.` : ""}</p>
     <div className="access-actions">
-      <button type="button" className="button primary" disabled={disabled} onClick={() => void decide("approve")}>Yes, approve it</button>
+      <button type="button" className="button primary" disabled={disabled} onClick={() => void decide("approve")}>{build ? "Yes, approve and build" : "Yes, approve it"}</button>
       <button type="button" className="button" onClick={close}>Not yet</button>
     </div>
   </div>;
@@ -56,7 +58,7 @@ export function DecideDefinition(props: { definition: RequestDefinition; channel
   return <div className="request-decide">
     {opened ? <p className="access-notice" role="status">The agent wrote this definition while you were deciding. Read it first.</p> : null}
     <div className="access-actions">
-      <button type="button" className="button primary" disabled={disabled} onClick={() => open("approve")}>Approve</button>
+      <button type="button" className="button primary" disabled={disabled} onClick={() => open("approve")}>{build ? "Approve and build" : "Approve"}</button>
       <button type="button" className="button" disabled={disabled} onClick={() => open("change")}>Ask for a change</button>
     </div>
   </div>;

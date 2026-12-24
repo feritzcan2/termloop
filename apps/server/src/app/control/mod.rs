@@ -1186,7 +1186,7 @@ mod tests {
         }
         // Everyone paired reads the requests; only an admin device decides
         // about them.
-        for method in ["request.list", "request.get"] {
+        for method in ["request.list", "request.get", "requestFlow.get"] {
             assert!(scope_allows_method(ClientScope::ReadOnly, method));
         }
         for method in ["request.decide", "request.cancel", "request.retry"] {

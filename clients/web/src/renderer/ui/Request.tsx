@@ -1,8 +1,10 @@
 import { useCallback, useState, type ReactNode } from "react";
 import { agentHasIt, failureNeedsRuntimes, messageAuthor, personLabel, requestFailure, requestStanding, requestTitle } from "../model/request-model.js";
+import { builderName, requestPart } from "../model/request-flow.js";
 import { approversOf, channelLabel, personName, slackUrl } from "../model/slack-model.js";
 import { formatTimestamp } from "../model/duration.js";
-import { cleanLine, cleanText } from "../model/untrusted.js";
+import { cleanLine, cleanText, httpsUrl } from "../model/untrusted.js";
+import { workFailureLabel, workWaitLabel } from "../model/work-model.js";
 import type { Request, RequestChangeResult, RequestDefinition, RequestMessage } from "../state/requests.js";
 import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
@@ -19,7 +21,7 @@ export function RequestPage(props: { project: TeamsProjectSnapshot; requestId: s
   const { project } = props.project;
   const port = access.connected ? access.port : null;
   const read = useCallback(() => port!.get(requestId), [port, requestId]);
-  const { state, show } = usePolled(port ? read : null, (request: Request) => agentHasIt(request.state), props.changed);
+  const { state, show } = usePolled(port ? read : null, (request: Request) => agentHasIt(request), props.changed);
   const slack = useSlackStatus(access);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +55,7 @@ export function RequestPage(props: { project: TeamsProjectSnapshot; requestId: s
     cancel={admin && !over ? <CancelRequest disabled={disabled} onCancel={() => run(() => admin.cancel(request.id))} /> : null}
     retry={admin ? <button type="button" className="button" disabled={disabled} aria-busy={busy || undefined} onClick={() => void run(() => admin.retry(request.id))}><Glyph name="again" />Try again</button> : null}
     decide={admin && request.definition ? <DecideDefinition
-      definition={request.definition} channel={channelLabel(request.source.channelName)} disabled={disabled}
+      definition={request.definition} build={request.build} channel={channelLabel(request.source.channelName)} disabled={disabled}
       onDecide={(definitionId, decision, text) => run(() => admin.decide(request.id, definitionId, decision, text))}
     /> : null}
   />;
@@ -66,6 +68,9 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
   const standing = requestStanding(request, props.approvers);
   const thread = slackUrl(request.source.permalink);
   const failed = request.state === "failed";
+  const build = request.state === "approved" ? request.build : undefined;
+  const pullUrl = httpsUrl(build?.pullRequestUrl);
+  const run = build?.workId ? routeHref({ view: "run", run: { projectId: request.projectId, kind: "work", id: build.workId } }) : null;
   return <article className="detail request-detail" aria-labelledby="request-title">
     <PageHead crumbs={requestsCrumbs(props.project, title)}>{props.cancel}</PageHead>
     <div className="detail-layout">
@@ -73,11 +78,16 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
         <h2 id="request-title">{title}</h2>
         <p className={`request-standing${standing.group === "person" ? " asks" : ""}`} role="status">
           <StatusIcon tone={standing.tone} />
-          <span>{standing.label}{request.state === "waitingForPerson" && thread ? <a href={thread} target="_blank" rel="noopener noreferrer nofollow">Answer in Slack</a> : null}</span>
+          <span>{standing.label}{request.state === "waitingForPerson" && thread ? <a href={thread} target="_blank" rel="noopener noreferrer nofollow">Answer in Slack</a> : null}{build?.pullRequestNumber === undefined ? null : pullUrl ? <a href={pullUrl} target="_blank" rel="noopener noreferrer nofollow">#{build.pullRequestNumber}</a> : ` #${build.pullRequestNumber}`}</span>
         </p>
         {failed ? <div className="request-failure">
           <p>{requestFailure(request)}{failureNeedsRuntimes(request) ? <> <a href={routeHref({ view: "teamRuntimes" })}>See Runtimes</a></> : null}</p>
           {request.detail ? <p className="quiet">{cleanText(request.detail, 2_000)}</p> : null}
+          {props.retry}
+        </div> : null}
+        {build?.waitReason && requestPart(request) === "building" ? <p className="quiet">{workWaitLabel(build.waitReason)}</p> : null}
+        {build?.state === "failed" || build?.state === "cancelled" ? <div className="request-failure">
+          {build.failure ? <p>{workFailureLabel(build.failure)}</p> : null}
           {props.retry}
         </div> : null}
         {props.error ? <p className="access-error" role="alert">{props.error}</p> : null}
@@ -97,6 +107,8 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
           <div><dt>Channel</dt><dd>{channelLabel(request.source.channelName)}</dd></div>
           {thread ? <div><dt>Thread</dt><dd><a href={thread} target="_blank" rel="noopener noreferrer nofollow">Open in Slack</a></dd></div> : null}
           <div><dt>Agent</dt><dd><a href={routeHref({ view: "teamAgent", agentId: request.teamAgentId })}>{cleanLine(request.teamAgentName, 100) || "Unnamed agent"}</a></dd></div>
+          {request.build ? <div><dt>Builder</dt><dd>{builderName(request.build)}</dd></div> : null}
+          {run ? <div><dt>Build run</dt><dd><a href={run}>See the run</a></dd></div> : null}
           <div><dt>Agent runs</dt><dd><a href={routeHref(runsRoute(request.projectId))}>See the Project's runs</a></dd></div>
           <div><dt>Asked</dt><dd>{formatTimestamp(request.createdAtEpochMs)}</dd></div>
           <div><dt>Last activity</dt><dd>{formatTimestamp(request.updatedAtEpochMs)}</dd></div>

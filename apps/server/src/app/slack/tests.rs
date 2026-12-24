@@ -198,6 +198,7 @@ fn definition(id: &str) -> PostContent {
         acceptance_criteria: vec!["A refund arrives".into()],
         out_of_scope: vec![],
         notes: None,
+        builds: None,
     })
 }
 

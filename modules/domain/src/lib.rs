@@ -97,6 +97,11 @@ pub use request::{
     RequestPostKind, RequestRecord, RequestState, RequestThread, RequestTurn, request_title,
     valid_request_text,
 };
+mod request_build;
+pub use request_build::{
+    AgentWorkRequest, RequestBuild, RequestBuildNews, RequestBuildWork, RequestFlow,
+    RequestFlowBuild,
+};
 mod request_turn;
 pub use request_turn::{RequestTurnConversation, RequestTurnEnd, RequestTurnRecord};
 mod workflow_assistant;

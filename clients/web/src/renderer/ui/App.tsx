@@ -185,9 +185,9 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
-  if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} />;
+  if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;
   if (route.view === "request") return <RequestPage key={route.requestId} {...requests} requestId={route.requestId} />;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} now={now} />;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));

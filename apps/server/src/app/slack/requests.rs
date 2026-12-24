@@ -160,7 +160,7 @@ fn thread_post(post: DueRequestPost) -> ThreadPost {
                 started_over,
                 definition_stands,
             },
-            RequestPostContent::Definition { definition } => {
+            RequestPostContent::Definition { definition, builds } => {
                 PostContent::Definition(DefinitionContent {
                     request_id: post.request_id,
                     definition_id: definition.id,
@@ -169,8 +169,10 @@ fn thread_post(post: DueRequestPost) -> ThreadPost {
                     acceptance_criteria: definition.acceptance_criteria,
                     out_of_scope: definition.out_of_scope,
                     notes: definition.notes,
+                    builds,
                 })
             }
+            RequestPostContent::Build { news } => super::builds::post(news),
             RequestPostContent::Approved { by, .. } => PostContent::Approved { by: by.name },
             RequestPostContent::Cancelled { by } => PostContent::Cancelled { by: by.name },
             // The detail is for an admin, on the dashboard.

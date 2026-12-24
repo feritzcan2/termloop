@@ -7,7 +7,7 @@ use termloop_domain::RequestDefinition;
 
 pub(super) const PRODUCT_OWNER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.product-owner",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.product-owner.md"),
 };
 

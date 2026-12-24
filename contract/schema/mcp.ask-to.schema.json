@@ -3368,6 +3368,40 @@
               "items": {
                 "$ref": "#/$defs/workflowProposalTeamAgentInput"
               }
+            },
+            "requestFlow": {
+              "description": "What happens to requests from the chat once a person approved their definition. Leave it out to keep it.",
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "build"
+              ],
+              "properties": {
+                "build": {
+                  "description": "A Team agent writes the change and TermLoop opens its pull request; null: the approval is the end.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "additionalProperties": false,
+                  "required": [
+                    "teamAgentId",
+                    "baseBranch"
+                  ],
+                  "properties": {
+                    "teamAgentId": {
+                      "description": "A Team agent with the permission write.",
+                      "type": "string",
+                      "maxLength": 64
+                    },
+                    "baseBranch": {
+                      "description": "One of trackedBranches.",
+                      "type": "string",
+                      "maxLength": 255
+                    }
+                  }
+                }
+              }
             }
           }
         }

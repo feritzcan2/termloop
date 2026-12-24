@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use termloop_domain::{
-    PastAgentRun, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX, RequestRecord, RequestState,
-    RequestTurnRecord,
+    AgentWorkRecord, PastAgentRun, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX, RequestRecord,
+    RequestState, RequestTurnRecord,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -33,7 +33,9 @@ fn drop_oldest_finished(state: &mut CurrentState, project_id: &str) {
             .requests
             .iter()
             .enumerate()
-            .filter(|(_, request)| request.project_id == project_id)
+            .filter(|(_, request)| {
+                request.project_id == project_id && request.open_build().is_none()
+            })
             .filter_map(|(index, request)| Some((request.finished_at_epoch_ms?, index)))
             .collect::<Vec<_>>();
         if finished.len() <= REQUESTS_FINISHED_MAX {
@@ -134,6 +136,46 @@ impl Store {
                 .pending_runs
                 .past_run(PastAgentRun::Request(ended));
         }
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
+    /// Starts the work an approved request is waiting for, and says so on the
+    /// request, in one commit: a daemon that stops never starts it twice.
+    pub fn start_request_build(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        next: RequestRecord,
+        work: AgentWorkRecord,
+    ) -> Result<(), StoreError> {
+        let at = self
+            .state
+            .requests
+            .iter()
+            .position(|known| known.id == next.id)
+            .ok_or(StoreError::NotFound)?;
+        let known = &self.state.requests[at];
+        let attempts =
+            |request: &RequestRecord| request.open_build().map_or(0, |build| build.attempts);
+        if !next.is_valid()
+            || known.open_build().is_none_or(|build| build.work.is_some())
+            || attempts(&next) != attempts(known) + 1
+            || next
+                .open_build()
+                .and_then(|build| build.work.as_ref())
+                .is_none_or(|asked| asked.id != work.id)
+            || work.project_id != next.project_id
+            || work
+                .request
+                .as_ref()
+                .is_none_or(|request| request.request_id != next.id)
+        {
+            return Err(StoreError::ConstraintViolation);
+        }
+        let previous = self.state.clone();
+        if !super::agent_work::push_queued(&mut self.state, work) {
+            return Err(StoreError::ConstraintViolation);
+        }
+        self.state.requests[at] = next;
         self.commit_or_restore(previous).map(|_| ())
     }
 

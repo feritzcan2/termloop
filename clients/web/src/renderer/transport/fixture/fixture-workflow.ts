@@ -2,6 +2,7 @@ import type {
   ChangeHistoryDto, ConfigurationVersionDto, PlaybookDecisionActorDto, PlaybookDto, PlaybookJobDto, PlaybookMilestoneDraftDto, PlaybookMilestoneDto, TeamAgentDto, WorkflowAssistantDto, WorkflowProposalDto,
 } from "@termloop/contract/current";
 import type { WorkflowSubject } from "../../state/route.js";
+import type { FixtureRequestFlows } from "./fixture-requests.js";
 import { FIXTURE_FIND, FIXTURE_LOGS, FIXTURE_SEND } from "./fixture-team.js";
 import { refusalMessage, type AssistantResult, type WorkflowPort } from "../../state/workflow.js";
 
@@ -104,6 +105,14 @@ export function fixtureLogsProposal(playbook: PlaybookDto): WorkflowProposalDto 
   };
 }
 
+/** Whether approved requests are built. */
+export function fixtureBuildProposal(on: boolean): WorkflowProposalDto {
+  return {
+    id: "proposal-build", title: on ? "Build requests once they are approved" : "Stop building approved requests", state: "open", movedOn: false, attention: [],
+    content: { requestFlow: on ? { build: { teamAgentId: "agent-code-fixer", teamAgentName: "Code Fixer", baseBranch: "main" } } : {} },
+  };
+}
+
 const linesOf = (playbook: PlaybookDto | null) => playbook?.independentLines ? { independentLines: true } : {};
 
 /** What the assistant proposes when each line should start by itself. */
@@ -136,6 +145,7 @@ export function fixtureHistory(way: "second" | "release" | "single", now: number
     : { ...base, branches: branches([["development", 104], ["master", 14]]), hops: [{ ...hop, ...counts, changes: 96, released: 88, sameCode: 3, directPushes: 1, notFound: 4, releasePullRequests: 7, secondPullRequests: 3 }] };
 }
 
+const BUILD_REPLY = "This decides what follows an approval in Slack. It counts for requests made from now on; the ones there are keep the way they started with.";
 const COUNTED_REPLY = "Most changes reach master in a pull request of their own: 73 of the 81 in the last 90 days, usually two days after development. Six more came as hotfixes that never were on development, and two were pushed directly.\n\nI suggest the path with a second pull request for each change. A hotfix stays possible; TermLoop then follows it as a change of its own.";
 const LINES_REPLY = "Each line then starts when its own event happens: the pull request is opened, or the change reaches the branch. No line waits for another, so a change that was merged early is still checked. The steps stay as they are. Changes that already reached a branch are not checked there after the fact.";
 const LOGS_REPLY = "After the check on dev, a new agent, Usage Checker, looks in the logs whether the change is used there without errors. While there are no calls yet, it looks again every hour.";
@@ -151,6 +161,8 @@ export type FixtureWorkflowOptions = Readonly<{
   playbookOf: (projectId: string) => PlaybookDto | null;
   putPlaybook: (playbook: PlaybookDto) => void;
   putAgents: (agents: readonly Omit<TeamAgentDto, "attachments" | "builtIn">[]) => void;
+  /** What the assistant turns Build on and off in. */
+  flows?: FixtureRequestFlows;
   now: () => number;
   /** How long the assistant seems to work. */
   answerAfterMs?: number;
@@ -197,8 +209,8 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
     if (current.turn?.id !== turnId || current.turn.state !== "working") return;
     const playbook = playbookOf(projectId);
     const said = current.messages.at(-1)?.text ?? "";
-    const proposal = playbook && /\bindependently\b/i.test(said) ? fixtureLinesProposal(playbook) : playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bapprove\b/i.test(said) ? fixtureGitHubProposal(playbook) : playbook && /\bchat\b/i.test(said) ? fixtureActProposal(playbook) : playbook && /\bcomment instead\b/i.test(said) ? fixtureCommentProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(said) ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
-    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-github" ? GITHUB_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-comment" ? COMMENT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : proposal.id === "proposal-lines" ? LINES_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
+    const proposal = options.flows && /\bbuild/i.test(said) ? fixtureBuildProposal(!options.flows.of(projectId).build) : playbook && /\bindependently\b/i.test(said) ? fixtureLinesProposal(playbook) : playbook && current.changeHistory && playbook.changePath === undefined ? fixturePathProposal(playbook) : playbook && /\bapprove\b/i.test(said) ? fixtureGitHubProposal(playbook) : playbook && /\bchat\b/i.test(said) ? fixtureActProposal(playbook) : playbook && /\bcomment instead\b/i.test(said) ? fixtureCommentProposal(playbook) : playbook?.milestones.some((step) => step.id === "verified-dev") && /\blogs\b/i.test(said) ? fixtureLogsProposal(playbook) : fixtureProposal(playbook);
+    put({ ...current, turn: { ...current.turn, state: "answered" }, proposal, messages: [...current.messages, { id: `m-${next++}`, author: "assistant", text: proposal.id === "proposal-build" ? BUILD_REPLY : proposal.id === "proposal-path" ? COUNTED_REPLY : proposal.id === "proposal-github" ? GITHUB_REPLY : proposal.id === "proposal-act" ? ACT_REPLY : proposal.id === "proposal-comment" ? COMMENT_REPLY : proposal.id === "proposal-logs" ? LOGS_REPLY : proposal.id === "proposal-lines" ? LINES_REPLY : REPLY, sentAtEpochMs: now(), proposalId: proposal.id }] });
   };
 
   return {
@@ -248,8 +260,9 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
       const { proposal } = current;
       if (!admin) return refused;
       if (proposal?.id !== proposalId || proposal.state !== "open") return { ok: false, message: refusalMessage("notOpen", ""), standing: current };
-      const { workflow, teamAgents = [] } = proposal.content;
+      const { workflow, requestFlow, teamAgents = [] } = proposal.content;
       const before = playbookOf(projectId);
+      if (requestFlow) options.flows?.build(projectId, requestFlow.build ?? null);
       if (workflow) {
         if (before && !versions.has(projectId)) keep(before, "", []);
         const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({ ...step, routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));

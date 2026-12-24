@@ -23,6 +23,9 @@ pub struct DefinitionContent {
     pub acceptance_criteria: Vec<String>,
     pub out_of_scope: Vec<String>,
     pub notes: Option<String>,
+    /// The Team agent that builds it as soon as it is approved, and the
+    /// branch its pull request goes to.
+    pub builds: Option<(String, String)>,
 }
 
 /// What TermLoop has to say in a thread.
@@ -51,6 +54,13 @@ pub enum PostContent {
     /// `why` is TermLoop's own fixed text.
     Failed {
         why: String,
+    },
+    /// What became of the work the approval started, in TermLoop's own fixed
+    /// text.
+    Build(String),
+    PullRequest {
+        number: u64,
+        url: String,
     },
     /// TermLoop's own fixed text.
     Notice(String),
@@ -208,10 +218,19 @@ fn definition(content: &DefinitionContent) -> Vec<Value> {
         "definition": content.definition_id,
     })
     .to_string();
+    let approve = match &content.builds {
+        Some((agent, branch)) => {
+            blocks.extend(line(&format!(
+                "Once this is approved, {agent} writes the change and TermLoop opens a pull request to {branch}. TermLoop never merges it."
+            )));
+            "Approve and build"
+        }
+        None => "Approve",
+    };
     blocks.push(json!({
         "type": "actions",
         "elements": [
-            button("Approve", ACTION_APPROVE, &value, true),
+            button(approve, ACTION_APPROVE, &value, true),
             button("Change", ACTION_CHANGE, &value, false),
         ],
     }));
@@ -262,7 +281,13 @@ impl PostContent {
                 blocks.push(context("Write in this thread to try again."));
                 blocks
             }
-            Self::Approved { .. } | Self::Cancelled { .. } | Self::Notice(_) => {
+            Self::PullRequest { number, url } => {
+                vec![section(&format!(
+                    "The change is ready to be looked at: <{}|pull request #{number}>. TermLoop never merges it.",
+                    escape(url).replace('|', "")
+                ))]
+            }
+            Self::Approved { .. } | Self::Cancelled { .. } | Self::Build(_) | Self::Notice(_) => {
                 line(&self.notice())
             }
         }
@@ -277,7 +302,8 @@ impl PostContent {
             Self::ChangeAsked { by, .. } => format!("{by} asked for a change."),
             Self::Cancelled { by } => format!("{by} cancelled this request."),
             Self::Failed { why } => why.clone(),
-            Self::Notice(text) => text.clone(),
+            Self::PullRequest { number, .. } => format!("Pull request #{number} is open."),
+            Self::Build(text) | Self::Notice(text) => text.clone(),
         }
     }
 

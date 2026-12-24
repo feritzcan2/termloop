@@ -264,6 +264,7 @@ fn definition() -> DefinitionContent {
         acceptance_criteria: vec!["A refund <@U1> works".into()],
         out_of_scope: vec!["Partial refunds".into()],
         notes: None,
+        builds: None,
     }
 }
 
@@ -282,6 +283,10 @@ fn nothing_anybody_wrote_can_ping_or_fake_a_link() {
             by: hostile.into(),
             text: hostile.into(),
         },
+        PostContent::Definition(DefinitionContent {
+            builds: Some((hostile.into(), hostile.into())),
+            ..definition()
+        }),
         PostContent::Approved { by: hostile.into() },
         PostContent::Cancelled { by: hostile.into() },
     ] {
@@ -409,4 +414,32 @@ fn the_app_is_created_with_the_smallest_rights_and_no_public_address() {
         manifest["oauth_config"]["scopes"]["bot"],
         json!(REQUIRED_SCOPES)
     );
+}
+
+#[test]
+fn whoever_approves_is_told_when_that_starts_a_build() {
+    let label = |content: &DefinitionContent| {
+        let message = PostContent::Definition(content.clone())
+            .messages("p1")
+            .remove(0);
+        let blocks = message.blocks.as_array().unwrap().clone();
+        let actions = blocks.iter().find(|block| block["type"] == "actions");
+        (
+            actions.unwrap()["elements"][0]["text"]["text"].clone(),
+            message.blocks.to_string(),
+        )
+    };
+    assert_eq!(label(&definition()).0, "Approve");
+    let (approve, blocks) = label(&DefinitionContent {
+        builds: Some(("Writer".into(), "main".into())),
+        ..definition()
+    });
+    assert_eq!(approve, "Approve and build");
+    assert!(blocks.contains("Writer writes the change") && blocks.contains("to main"));
+    let opened = PostContent::PullRequest {
+        number: 7,
+        url: "https://github.com/acme/widgets/pull/7".into(),
+    };
+    let blocks = opened.messages("p2").remove(0).blocks.to_string();
+    assert!(blocks.contains("<https://github.com/acme/widgets/pull/7|pull request #7>"));
 }

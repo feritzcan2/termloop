@@ -10,7 +10,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use termloop_domain::{AgentWorkFailure, AgentWorkOrigin, PlaybookStepAnswer, fold_case};
+use termloop_domain::{
+    AgentWorkFailure, AgentWorkOrigin, AgentWorkRequest, PlaybookStepAnswer, fold_case,
+};
 use termloop_gitio::{GitError, ObjectId, PreparedRepository, PushOutcome};
 use termloop_providers::{
     GitHubAppConnection, GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository,
@@ -273,6 +275,8 @@ pub(crate) struct WorkOrigin {
     pub(crate) instructions: String,
     /// The answer that asked for it, when a workflow did.
     pub(crate) answered: Option<AgentWorkOrigin>,
+    /// The definition a person approved, when a request did.
+    pub(crate) approved: Option<AgentWorkRequest>,
 }
 
 /// One submission, ready to run outside the core lock.
@@ -394,6 +398,9 @@ fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> S
     if let Some(answered) = &origin.answered {
         return workflow_pull_request_body(origin, answered, summary, base_commit);
     }
+    if let Some(approved) = &origin.approved {
+        return request_pull_request_body(origin, approved, summary, base_commit);
+    }
     let request = format!("{}\n\n{}", origin.title, origin.instructions);
     format!(
         "TermLoop opened this pull request for a request a person made. An agent wrote the change.\n\n\
@@ -405,6 +412,46 @@ fn pull_request_body(origin: &WorkOrigin, summary: &str, base_commit: &str) -> S
         origin.work_id,
         quoted(summary),
         quoted(&request),
+    )
+}
+
+/// The definition was checked for what may not be public before anyone saw
+/// it. Who asked and who approved stays in the chat.
+fn request_pull_request_body(
+    origin: &WorkOrigin,
+    approved: &AgentWorkRequest,
+    summary: &str,
+    base_commit: &str,
+) -> String {
+    let listed = |items: &[String]| {
+        items
+            .iter()
+            .map(|item| format!("- {item}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut definition = format!(
+        "{}\n\n{}\n\nAcceptance criteria:\n{}",
+        approved.title,
+        approved.goal,
+        listed(&approved.acceptance_criteria)
+    );
+    if !approved.out_of_scope.is_empty() {
+        definition.push_str("\n\nOut of scope:\n");
+        definition.push_str(&listed(&approved.out_of_scope));
+    }
+    if let Some(notes) = &approved.notes {
+        definition.push_str("\n\nNotes:\n");
+        definition.push_str(notes);
+    }
+    format!(
+        "TermLoop opened this pull request for a request from the team's chat. A person approved its definition; an agent wrote the change, and no person has looked at it yet. TermLoop never merges it.\n\n\
+         - Written by the Team agent: {}\n- Started from: {base_commit}\n- Request: {}\n\n\
+         What the agent says it changed:\n\n{}\n\nThe approved definition:\n\n{}\n",
+        inert(&origin.team_agent, NAME_MAX_CHARS),
+        origin.work_id,
+        quoted(summary),
+        quoted(&definition),
     )
 }
 
