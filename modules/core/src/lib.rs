@@ -91,7 +91,7 @@ pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
 pub use runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{
-    ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
+    CommandUser, ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
     RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
 };
 pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;

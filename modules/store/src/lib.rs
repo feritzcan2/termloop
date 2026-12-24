@@ -155,6 +155,10 @@ struct CurrentState {
     /// one up, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     project_run_environments: Vec<termloop_domain::ProjectRunEnvironment>,
+    /// Their networks were chosen since runs can use the internet. Omitted
+    /// until one is saved, so earlier state stays as it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    runs_know_the_internet: bool,
     /// Omitted until an admin chose any, so earlier state stays as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shared_run_limits: Option<termloop_domain::SharedRunLimits>,
@@ -328,6 +332,7 @@ impl Default for CurrentState {
             pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
             project_run_environments: vec![],
+            runs_know_the_internet: false,
             shared_run_limits: None,
             environment_setups: vec![],
             environment_automations: vec![],

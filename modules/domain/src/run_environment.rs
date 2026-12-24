@@ -46,6 +46,17 @@ pub enum RunNetwork {
     /// HTTP and HTTPS to the named hosts alone, through a proxy of the run's
     /// own. Nothing else has a route.
     AllowList,
+    /// HTTP and HTTPS to every public address, through a proxy of the run's
+    /// own that refuses all others. Its commands may install programs in
+    /// their container. What a Project gets that nobody decided about.
+    Internet,
+}
+
+impl RunNetwork {
+    /// Whether a run gets a proxy, which is then its only way out.
+    pub fn uses_proxy(self) -> bool {
+        matches!(self, Self::AllowList | Self::Internet)
+    }
 }
 
 /// Where a run's `/workspace` and home directory are kept.
@@ -143,7 +154,7 @@ impl ProjectRunEnvironment {
             project_id: project_id.to_owned(),
             enabled: false,
             image: String::new(),
-            network: RunNetwork::None,
+            network: RunNetwork::Internet,
             memory_mb: RUN_MEMORY_DEFAULT_MB,
             cpus: RUN_CPUS_DEFAULT,
             command_timeout_seconds: RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS,
@@ -154,7 +165,7 @@ impl ProjectRunEnvironment {
             workspace_storage: None,
             disk_mb: None,
             warm_up_commands: None,
-            warm_up_network: None,
+            warm_up_network: Some(RunNetwork::Internet),
             warm_up_branch: None,
             cache_copy: None,
             allowed_hosts: None,
@@ -179,6 +190,23 @@ impl ProjectRunEnvironment {
 
     pub fn effective_disk_mb(&self) -> u32 {
         self.disk_mb.unwrap_or(RUN_DISK_DEFAULT_MB)
+    }
+
+    /// What was kept before runs could use the internet: no network was what
+    /// nobody had chosen, and the server itself chose a setup's hosts.
+    pub fn open_to_the_internet(&mut self) {
+        // Such an image is one that a setup of this server made.
+        let own_list = self.source.is_some() || self.image.starts_with("termloop-env/");
+        if self.network == RunNetwork::None {
+            self.network = RunNetwork::Internet;
+        }
+        match self.effective_warm_up_network() {
+            RunNetwork::None => {}
+            RunNetwork::AllowList if own_list => {}
+            _ => return,
+        }
+        self.warm_up_network = Some(RunNetwork::Internet);
+        self.warm_up_allowed_hosts = None;
     }
 
     pub fn effective_warm_up_network(&self) -> RunNetwork {
@@ -396,7 +424,7 @@ pub(crate) fn run_limits_problem(
 fn hosts_in_use(network: RunNetwork, hosts: Option<&Vec<String>>) -> Option<Vec<String>> {
     Some(match network {
         RunNetwork::AllowList => hosts.cloned().unwrap_or_default(),
-        RunNetwork::None | RunNetwork::Open => vec![],
+        RunNetwork::None | RunNetwork::Open | RunNetwork::Internet => vec![],
     })
 }
 
@@ -703,6 +731,7 @@ mod tests {
         assert!(!value.has_cache());
         value.warm_up_commands = Some(vec![]);
         assert!(!value.has_cache());
+        value.network = RunNetwork::None;
         value.warm_up_commands = Some(vec!["npm ci --cache /cache".into()]);
         value.warm_up_network = Some(RunNetwork::Open);
         value.warm_up_branch = Some(String::new());

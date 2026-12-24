@@ -1673,6 +1673,22 @@
         "$ref": "#/$defs/githubTokenRemoveResult"
       }
     },
+    "packageRegistry.list": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/packageRegistryStatusDto" }
+    },
+    "packageRegistry.give": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.replace": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.remove": {
+      "params": { "$ref": "#/$defs/packageRegistryRemoveParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
     "slack.status": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/slackStatusDto" }
@@ -2996,6 +3012,10 @@
         "githubToken.choiceCancel",
         "githubToken.check",
         "githubToken.remove",
+        "packageRegistry.list",
+        "packageRegistry.give",
+        "packageRegistry.replace",
+        "packageRegistry.remove",
         "slack.status",
         "slack.connect",
         "slack.disconnect",
@@ -3941,9 +3961,9 @@
     "projectRunNetwork": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunNetwork",
-      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own.",
+      "description": "none: commands reach no network. open: commands reach the internet and this server's network. allowList: HTTP and HTTPS to the allowed hosts alone, through a proxy of the run's own. internet: HTTP and HTTPS to every public address, through a proxy that refuses private addresses and this server; commands may install programs in their container. The default.",
       "type": "string",
-      "enum": ["none", "open", "allowList"]
+      "enum": ["none", "open", "allowList", "internet"]
     },
     "projectRunEnvironmentDto": {
       "x-codegen": true,
@@ -6974,9 +6994,29 @@
     "projectEnvironmentWait": {
       "x-codegen": true,
       "x-codegen-name": "ProjectEnvironmentWait",
-      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. The server looks again by itself.",
+      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. registryPassword: a private package registry wants a password from an admin, see registry. The server looks again by itself.",
       "type": "string",
-      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server"]
+      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server", "registryPassword"]
+    },
+    "packageRegistryKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryKind",
+      "description": "npm: also pnpm and Yarn. maven: also Gradle. pip: also uv and Poetry.",
+      "type": "string",
+      "enum": ["nuget", "npm", "maven", "pip", "composer", "rubygems", "go", "cargo"]
+    },
+    "projectRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRegistryNeedDto",
+      "description": "missing: no admin gave a password for it. rejected: the registry does not take the one the server has. It can be there beside a ready environment, which stays in use.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "reason"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "reason": { "type": "string", "enum": ["missing", "rejected"] }
+      }
     },
     "projectEnvironmentAttemptDto": {
       "x-codegen": true,
@@ -6989,7 +7029,7 @@
         "source": { "$ref": "#/$defs/projectEnvironmentLevel" },
         "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
         "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
-        "detail": { "description": "What the server has no recipe for. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "detail": { "description": "What the server has no recipe for, or the host of the registry that wants a password. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
         "output": { "description": "The end of what failed printed. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
       }
     },
@@ -7005,6 +7045,7 @@
         "level": { "description": "Of the environment that is on, when the server made it.", "$ref": "#/$defs/projectEnvironmentLevel" },
         "explanation": { "description": "One or two sentences for people. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1200 },
         "waitingFor": { "$ref": "#/$defs/projectEnvironmentWait" },
+        "registry": { "$ref": "#/$defs/projectRegistryNeedDto" },
         "attempts": { "description": "What did not work, the newest last.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/projectEnvironmentAttemptDto" } },
         "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" }
       }
@@ -7385,7 +7426,7 @@
     "projectRunEnvironmentSetUpFailure": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpFailure",
-      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
+      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone. registryPasswordNeeded: a private package registry, named in detail, wants a password nobody gave. registryPasswordRejected: it does not take the one the server has.",
       "type": "string",
       "enum": [
         "containerRuntimeUnavailable",
@@ -7404,7 +7445,9 @@
         "notRecognised",
         "agentUnavailable",
         "agentGaveUp",
-        "interrupted"
+        "interrupted",
+        "registryPasswordNeeded",
+        "registryPasswordRejected"
       ]
     },
     "projectRunEnvironmentBuildDto": {
@@ -26008,6 +26051,104 @@
       "required": ["status"],
       "properties": {
         "status": { "$ref": "#/$defs/slackStatusDto" }
+      }
+    },
+    "packageRegistryState": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryState",
+      "description": "unchecked: stored, and the registry was not asked with it yet. accepted, rejected: what the registry last answered.",
+      "type": "string",
+      "enum": ["unchecked", "accepted", "rejected"]
+    },
+    "packageRegistryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryDto",
+      "description": "One registry the server has a password for. Neither the password nor the user name is ever told.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "state", "sinceEpochMs", "givenAtEpochMs", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "description": "Absent while no Project names the registry.", "$ref": "#/$defs/packageRegistryKind" },
+        "state": { "$ref": "#/$defs/packageRegistryState" },
+        "sinceEpochMs": { "description": "When state began.", "type": "integer", "minimum": 0 },
+        "givenAtEpochMs": { "type": "integer", "minimum": 0 },
+        "projectIds": { "description": "Whose tracked branch names it.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryNeedDto",
+      "description": "A registry that Projects wait for and that has no password.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "projectIds": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryStatusDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryStatusDto",
+      "description": "For admins only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registries", "needed"],
+      "properties": {
+        "registries": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/packageRegistryDto" } },
+        "needed": { "type": "array", "items": { "$ref": "#/$defs/packageRegistryNeedDto" } },
+        "storedUnreadable": { "description": "The stored passwords cannot be read: they have to be given again.", "type": "boolean" }
+      }
+    },
+    "packageRegistryPasswordParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryPasswordParams",
+      "description": "One password for each host, for the whole server. It is used only to fetch packages for Projects whose tracked branch names the host, and is also the permission to reach exactly that host on a private address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "password"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "userName": { "description": "Only for a registry that wants one; an access token mostly needs none.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-secret": true,
+          "description": "A password or an access token. Write only: no answer, event, or log ever holds it."
+        }
+      }
+    },
+    "packageRegistryRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRemoveParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 }
+      }
+    },
+    "packageRegistryRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRefusal",
+      "description": "alreadyGiven: use packageRegistry.replace. notGiven: there is none to replace or remove. rejected: the registry was asked and does not take it; what was stored before stays. storageFailed: it could not be written. unavailable: this server cannot keep one.",
+      "type": "string",
+      "enum": ["hostMalformed", "userNameMalformed", "passwordMalformed", "alreadyGiven", "notGiven", "tooMany", "rejected", "storageFailed", "unavailable"]
+    },
+    "packageRegistryChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryChangeResult",
+      "description": "refusal is there exactly when accepted is false: nothing changed then.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "status"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/packageRegistryRefusal" },
+        "status": { "$ref": "#/$defs/packageRegistryStatusDto" }
       }
     },
     "slackConnectParams": {

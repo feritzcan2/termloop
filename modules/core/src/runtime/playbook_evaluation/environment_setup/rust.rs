@@ -100,7 +100,6 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
     // for a part that was left out here.
     recipe.sets("RUSTUP_TOOLCHAIN", name);
     recipe.sets("CARGO_HOME", format!("{RUN_CACHE}/cargo"));
-    recipe.sets("CARGO_NET_OFFLINE", "true");
     recipe.finds_programs_in("/usr/local/cargo/bin");
     recipe.answers("cargo --version", format!("cargo {version}"));
     recipe.tool(EnvironmentTool::Rust, version, found_in);
@@ -126,7 +125,7 @@ pub(super) fn add(files: &Files, recipe: &mut Recipe) {
             &hosts,
             inside(
                 folder,
-                &format!("CARGO_HOME=/cache/cargo CARGO_NET_OFFLINE=false cargo fetch{locked}"),
+                &format!("CARGO_HOME=/cache/cargo cargo fetch{locked}"),
             ),
         );
         recipe.builds_with(inside(folder, &format!("cargo build{locked} --workspace")));

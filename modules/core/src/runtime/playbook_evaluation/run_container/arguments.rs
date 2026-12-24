@@ -45,6 +45,15 @@ pub(super) const PROXY_VARIABLES: [&str; 10] = [
     "ALL_PROXY",
     "all_proxy",
 ];
+/// The same for tools that do not read those.
+pub(super) const OWN_PROXY_VARIABLES: [(&str, &str); 3] = [
+    (
+        "JAVA_TOOL_OPTIONS",
+        "-Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128",
+    ),
+    ("YARN_HTTP_PROXY", PROXY_URL),
+    ("YARN_HTTPS_PROXY", PROXY_URL),
+];
 /// Makes fresh volumes writable for the run's user, as a folder in memory is.
 /// Root of the container needs no capability for it: it owns them.
 const PREPARE: &str = r#"chmod 1777 "$@""#;
@@ -112,18 +121,15 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
     ]
 }
 
-/// The same for a container that makes an image: it may write its own files
-/// and give them owners, as installing programs takes, and nothing more.
-pub(super) fn setup_confinement(request: &RunContainerRequest) -> Vec<String> {
+/// The same for a container in which programs are installed: its own files can
+/// be written, and root in it may do what a package manager does. Each of
+/// these is needed by `apt-get`: files get owners (CHOWN) and modes (FOWNER),
+/// folders of other users are written (DAC_OVERRIDE), and it downloads as a
+/// user of its own (SETGID, SETUID). A user who is not root gets none of them.
+pub(super) fn installing_confinement(request: &RunContainerRequest) -> Vec<String> {
     let mut arguments = confinement(request);
     arguments.retain(|argument| argument != "--read-only");
-    for capability in [
-        "CHOWN",
-        "DAC_OVERRIDE",
-        "FOWNER",
-        "SETGID",
-        "SETUID",
-    ] {
+    for capability in ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"] {
         arguments.push(format!("--cap-add={capability}"));
     }
     arguments
@@ -219,7 +225,7 @@ pub(super) fn create_arguments(
         match environment.network {
             RunNetwork::None => "none".into(),
             RunNetwork::Open => "bridge".into(),
-            RunNetwork::AllowList => network_name(name),
+            RunNetwork::AllowList | RunNetwork::Internet => network_name(name),
         },
         "--user".into(),
         if request.makes_image {
@@ -228,8 +234,8 @@ pub(super) fn create_arguments(
             run_user(request, rootless)
         },
     ]);
-    arguments.extend(if request.makes_image {
-        setup_confinement(request)
+    arguments.extend(if request.installs_programs() {
+        installing_confinement(request)
     } else {
         confinement(request)
     });
@@ -262,7 +268,7 @@ pub(super) fn create_arguments(
         "--env".into(),
         "CI=1".into(),
     ]);
-    let proxied = environment.network == RunNetwork::AllowList;
+    let proxied = environment.network.uses_proxy();
     for variable in PROXY_VARIABLES {
         let value = match variable.to_ascii_uppercase().as_str() {
             "HTTP_PROXY" | "HTTPS_PROXY" if proxied => PROXY_URL,
@@ -270,6 +276,11 @@ pub(super) fn create_arguments(
             _ => "",
         };
         arguments.extend(["--env".into(), format!("{variable}={value}")]);
+    }
+    if environment.network == RunNetwork::Internet {
+        for (variable, value) in OWN_PROXY_VARIABLES {
+            arguments.extend(["--env".into(), format!("{variable}={value}")]);
+        }
     }
     if proxied {
         // The engine still answers for names on the run's own network. Names

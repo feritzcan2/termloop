@@ -4,7 +4,7 @@ use serde_json::Value;
 use termloop_domain::EnvironmentTool;
 
 use super::files::{Files, join};
-use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, inside};
+use super::recipe::{DOCKER_HUB, MissingReason, Note, RUN_CACHE, Recipe, cache_first, inside};
 use super::versions::{Choice, Version, choose};
 
 /// The one taken when a range allows it comes first.
@@ -186,15 +186,18 @@ fn add_folder(
         Manager::Npm => (
             "npm",
             "npm ci --ignore-scripts --no-audit --no-fund --cache /cache/npm".to_owned(),
-            "npm ci --ignore-scripts --no-audit --no-fund --offline".to_owned(),
+            cache_first("npm ci --ignore-scripts --no-audit --no-fund", "--offline"),
             "npm run build",
         ),
         Manager::Pnpm => (
             "pnpm",
             format!("pnpm install --frozen-lockfile --ignore-scripts {}", pnpm_folders("/cache")),
-            format!(
-                "pnpm install --frozen-lockfile --ignore-scripts --offline {}",
-                pnpm_folders(RUN_CACHE)
+            cache_first(
+                &format!(
+                    "pnpm install --frozen-lockfile --ignore-scripts {}",
+                    pnpm_folders(RUN_CACHE)
+                ),
+                "--offline",
             ),
             "pnpm run build",
         ),
@@ -202,8 +205,10 @@ fn add_folder(
             "yarn",
             "yarn install --frozen-lockfile --ignore-scripts --non-interactive --cache-folder /cache/yarn"
                 .to_owned(),
-            "yarn install --frozen-lockfile --ignore-scripts --non-interactive --offline"
-                .to_owned(),
+            cache_first(
+                "yarn install --frozen-lockfile --ignore-scripts --non-interactive",
+                "--offline",
+            ),
             "yarn run build",
         ),
         // It knows its proxy by names of its own.
@@ -211,7 +216,7 @@ fn add_folder(
             "yarn",
             r#"YARN_HTTP_PROXY="$HTTP_PROXY" YARN_HTTPS_PROXY="$HTTPS_PROXY" YARN_ENABLE_NETWORK=1 YARN_GLOBAL_FOLDER=/cache/yarn yarn install --immutable"#
                 .to_owned(),
-            "yarn install --immutable".to_owned(),
+            "{ YARN_ENABLE_NETWORK=0 yarn install --immutable || yarn install --immutable; }".to_owned(),
             "yarn run build",
         ),
     };
@@ -242,7 +247,7 @@ fn add_unlocked(recipe: &mut Recipe, folder: &str, manifest: &Value, manager: Ma
             (
                 "npm",
                 format!("{install} --cache /cache/npm"),
-                format!("{install} --offline"),
+                cache_first(&install, "--offline"),
                 "npm run build",
             )
         }
@@ -251,7 +256,10 @@ fn add_unlocked(recipe: &mut Recipe, folder: &str, manifest: &Value, manager: Ma
             (
                 "pnpm",
                 format!("{install} {}", pnpm_folders("/cache")),
-                format!("{install} --offline {}", pnpm_folders(RUN_CACHE)),
+                cache_first(
+                    &format!("{install} {}", pnpm_folders(RUN_CACHE)),
+                    "--offline",
+                ),
                 "pnpm run build",
             )
         }
@@ -260,7 +268,7 @@ fn add_unlocked(recipe: &mut Recipe, folder: &str, manifest: &Value, manager: Ma
             (
                 "yarn",
                 format!("{install} --cache-folder /cache/yarn"),
-                format!("{install} --offline"),
+                cache_first(install, "--offline"),
                 "yarn run build",
             )
         }
@@ -376,7 +384,6 @@ fn install(
             } else {
                 recipe.sets("YARN_GLOBAL_FOLDER", format!("{RUN_CACHE}/yarn"));
                 recipe.sets("YARN_ENABLE_GLOBAL_CACHE", "1");
-                recipe.sets("YARN_ENABLE_NETWORK", "0");
                 recipe.sets("YARN_ENABLE_SCRIPTS", "0");
                 recipe.sets("YARN_ENABLE_TELEMETRY", "0");
             }

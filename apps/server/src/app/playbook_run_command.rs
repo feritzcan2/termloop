@@ -11,8 +11,9 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
-    AllowListState, CacheWarmUpEnd, CacheWarmUpPlan, ContainerEngineWatch, ContainerProgram,
-    ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
+    AllowListState, CacheWarmUpEnd, CacheWarmUpPlan, CommandUser, ContainerEngineWatch,
+    ContainerProgram, ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES,
+    RunCommandRefusal,
 };
 
 use super::AppState;
@@ -81,9 +82,14 @@ pub(super) async fn run(
     }
     let container = state.core.lock().await.run_container_of(token)?;
     let timeout_seconds = params.timeout_seconds;
+    let user = if params.as_root == Some(true) {
+        CommandUser::Root
+    } else {
+        CommandUser::Own
+    };
     let running = container.clone();
     let output =
-        tokio::task::spawn_blocking(move || running.run_command(&command, timeout_seconds))
+        tokio::task::spawn_blocking(move || running.run_command(&command, timeout_seconds, user))
             .await
             .unwrap_or(Err(RunCommandRefusal::ContainerGone));
     if output == Err(RunCommandRefusal::DiskLimit) {

@@ -7,7 +7,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_FIXER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-fixer",
-    version: 3,
+    version: 4,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.playbook-fixer.md"),
 };
 

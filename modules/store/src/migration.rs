@@ -8,6 +8,18 @@ use super::validation::validate_current_state;
 use super::{CurrentState, StoreError};
 
 pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bool), StoreError> {
+    let (mut state, migrated) = decode_and_migrate_schema(bytes)?;
+    if state.runs_know_the_internet || state.project_run_environments.is_empty() {
+        return Ok((state, migrated));
+    }
+    for environment in &mut state.project_run_environments {
+        environment.open_to_the_internet();
+    }
+    state.runs_know_the_internet = true;
+    Ok((state, true))
+}
+
+fn decode_and_migrate_schema(bytes: &[u8]) -> Result<(CurrentState, bool), StoreError> {
     let mut value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| StoreError::Io(error.to_string()))?;
     let removed_retired_session_topics = remove_retired_session_topics(&mut value)?;

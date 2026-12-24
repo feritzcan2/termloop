@@ -7,6 +7,7 @@
 //! value reaches it as one argument of an argument vector; nothing passes a
 //! shell on the server. All calls block, so none is made under the core lock.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -25,6 +26,7 @@ pub(crate) mod images;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
 pub mod proxy;
+mod public_only;
 pub(crate) mod remaining;
 mod removal;
 pub(crate) mod trial;
@@ -413,10 +415,24 @@ impl ContainerRuntime {
         if !self.has_image(&request.environment.image)? {
             return Err(RunContainerFailure::ImageMissing);
         }
-        let proxy_image = match request.environment.network {
-            RunNetwork::AllowList => Some(self.check_allow_list()?),
-            _ => None,
+        let mut request = Cow::Borrowed(request);
+        let proxy_image = if request.environment.network.uses_proxy() {
+            match self.check_allow_list() {
+                Ok(image) => Some(image),
+                Err(
+                    RunContainerFailure::NetworkUnavailable
+                    | RunContainerFailure::ProxyImageMissing,
+                ) if request.does_without_the_internet() => {
+                    (self.warn)("a run got no network, as the engine has no proxy that limits it");
+                    request.to_mut().environment.network = RunNetwork::None;
+                    None
+                }
+                Err(failure) => return Err(failure),
+            }
+        } else {
+            None
         };
+        let request = &*request;
         let rootless = self.is_rootless();
         let name = format!(
             "{}{}",
@@ -450,10 +466,11 @@ impl ContainerRuntime {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
             name,
-            makes_image: request.makes_image,
+            installs_programs: request.installs_programs(),
             disk: DiskBudget::new(
                 folders,
                 parts.layer.is_some(),
+                request.installs_programs(),
                 request.environment.effective_disk_mb(),
             ),
             parts,
@@ -584,6 +601,21 @@ pub struct RunContainerRequest {
     pub makes_image: bool,
 }
 
+impl RunContainerRequest {
+    /// Whether programs can be installed in its container.
+    pub(super) fn installs_programs(&self) -> bool {
+        self.makes_image || self.environment.network == RunNetwork::Internet
+    }
+
+    /// A run still judges and changes code when the engine cannot offer the
+    /// internet as it must be. What fetches for others has to say so instead.
+    fn does_without_the_internet(&self) -> bool {
+        self.environment.network == RunNetwork::Internet
+            && !self.makes_image
+            && !matches!(self.cache, RunCacheMount::Fill(_))
+    }
+}
+
 /// A container ready for its evaluator, with how its setup went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedRun {
@@ -602,6 +634,15 @@ pub struct RunCommandOutput {
     pub seconds_left: u64,
 }
 
+/// Who a command runs as in the container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandUser {
+    /// The run's user, who owns its files and no program.
+    Own,
+    /// Root of the container, with what installing programs takes.
+    Root,
+}
+
 /// Why a command did not run. Fixed text the agent reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RunCommandRefusal {
@@ -609,6 +650,10 @@ pub enum RunCommandRefusal {
         "Commands are not available to this run: its Team agent needs the Run commands permission, its Project an enabled run environment, and the run its container."
     )]
     NotAvailable,
+    #[error(
+        "Commands of this run cannot be root: programs can only be installed when the run's network is `internet`. Nothing ran, and it does not count."
+    )]
+    NoRoot,
     #[error("Another command of this run is still running. Run one command at a time.")]
     Busy,
     #[error(
@@ -669,7 +714,8 @@ pub struct RunContainer {
     /// `None` when nothing of it is on disk.
     disk: Option<DiskBudget>,
     environment: ProjectRunEnvironment,
-    makes_image: bool,
+    /// Its commands can be root there, see `run_command`.
+    installs_programs: bool,
     reads_cache: bool,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -810,7 +856,11 @@ impl RunContainer {
         &self,
         command: &str,
         timeout_seconds: Option<u32>,
+        user: CommandUser,
     ) -> Result<RunCommandOutput, RunCommandRefusal> {
+        if user == CommandUser::Root && !self.installs_programs {
+            return Err(RunCommandRefusal::NoRoot);
+        }
         let timeout = {
             let mut state = lock(&self.state);
             if state.closed {
@@ -835,7 +885,7 @@ impl RunContainer {
                 .min(self.command_timeout())
                 .min(left)
         };
-        let ran = self.execute(command, timeout, RUN_OUTPUT_MAX_BYTES, true);
+        let ran = self.execute_as(user, command, timeout, RUN_OUTPUT_MAX_BYTES, true);
         let mut state = lock(&self.state);
         state.busy = false;
         if matches!(ran, Err(RunCommandRefusal::EngineBusy)) {
@@ -868,19 +918,46 @@ impl RunContainer {
         output_max_bytes: usize,
         gives_up: bool,
     ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
-        let arguments = [
-            "exec",
-            "--workdir",
-            "/workspace",
-            "--",
-            &self.name,
-            "sh",
-            "-c",
-            EXECUTE,
-            "termloop",
+        self.execute_as(
+            CommandUser::Own,
             command,
+            timeout,
+            output_max_bytes,
+            gives_up,
+        )
+    }
+
+    fn execute_as(
+        &self,
+        user: CommandUser,
+        command: &str,
+        timeout: Duration,
+        output_max_bytes: usize,
+        gives_up: bool,
+    ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
+        let user: &[&str] = match user {
+            CommandUser::Own => &[],
+            CommandUser::Root => &["--user", "0:0"],
+        };
+        let arguments = [
+            &["exec"],
+            user,
+            &[
+                "--workdir",
+                "/workspace",
+                "--",
+                &self.name,
+                "sh",
+                "-c",
+                EXECUTE,
+                "termloop",
+                command,
+            ],
         ]
-        .map(str::to_owned);
+        .concat()
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
         let text = bounded_excerpt(command, COMMAND_TEXT_MAX_BYTES);
         let (pass, waited) = self.wait_for_memory(&text, gives_up)?;
         let began = (termloop_platform::current_epoch_ms(), Instant::now());
@@ -965,13 +1042,18 @@ impl RunContainer {
     /// it cannot be killed there, the container goes, and with it every
     /// further command of this run.
     fn kill_commands(&self) {
-        let killed = self
-            .runtime
-            .call(
-                &["exec", "--", &self.name, "sh", "-c", KILL_ALL],
-                KILL_TIMEOUT,
-            )
-            .is_some_and(|answer| answer.success());
+        // Neither user may end what the other began.
+        let users: &[&[&str]] = if self.installs_programs {
+            &[&[], &["--user", "0:0"]]
+        } else {
+            &[&[]]
+        };
+        let killed = users.iter().all(|user| {
+            let command = ["--", &self.name, "sh", "-c", KILL_ALL];
+            self.runtime
+                .call(&[&["exec"], *user, &command].concat(), KILL_TIMEOUT)
+                .is_some_and(|answer| answer.success())
+        });
         if !killed {
             self.close_and_remove();
         }

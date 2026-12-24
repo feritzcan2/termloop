@@ -1,8 +1,9 @@
-//! The only way out of a run whose network is an allow-list. The run's
+//! The only way out of a run whose network is an allow-list or the internet. The run's
 //! container is attached to an internal network of its own, on which nothing
 //! but the run's proxy exists and which has no route anywhere. The proxy, a
 //! Squid in a container of its own, is also attached to the engine's bridge
-//! and forwards HTTP and HTTPS to the hosts an admin named.
+//! and forwards HTTP and HTTPS to the hosts an admin named, or to every
+//! public address, see [`super::public_only`].
 //!
 //! The proxy never sees the workspace, the cache, or a credential; its one
 //! file is the configuration written here, mounted read-only.
@@ -10,7 +11,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use termloop_domain::RunNetwork;
+
 use super::arguments::{container_user, labels};
+use super::public_only::{
+    CLOSED, CLOUD_ADDRESSES, NOT_PUBLIC_IPV4, NOT_PUBLIC_IPV6, guard_arguments, refused_ranges,
+};
 use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
     ENGINE_VARIABLES, INSPECT_TIMEOUT, RunContainerFailure, RunContainerRequest,
@@ -148,23 +154,28 @@ impl ContainerRuntime {
         image: &str,
     ) -> Result<(), RunContainerFailure> {
         let failed = RunContainerFailure::ProxyFailed;
-        let hosts = request
-            .environment
-            .allowed_hosts
-            .as_deref()
-            .unwrap_or_default();
+        let public_only = request.environment.network == RunNetwork::Internet;
+        let written = if public_only {
+            public_squid_configuration()
+        } else {
+            squid_configuration(
+                request
+                    .environment
+                    .allowed_hosts
+                    .as_deref()
+                    .unwrap_or_default(),
+            )
+        };
         let configuration = self.configuration_path(name);
-        termloop_platform::write_mounted_file(
-            &configuration,
-            squid_configuration(hosts).as_bytes(),
-        )
-        .map_err(|error| {
-            let reason = one_line(&error.to_string(), ENGINE_ERROR_MAX_BYTES);
-            (self.warn)(&format!(
-                "a run's proxy configuration could not be written: {reason}"
-            ));
-            failed
-        })?;
+        termloop_platform::write_mounted_file(&configuration, written.as_bytes()).map_err(
+            |error| {
+                let reason = one_line(&error.to_string(), ENGINE_ERROR_MAX_BYTES);
+                (self.warn)(&format!(
+                    "a run's proxy configuration could not be written: {reason}"
+                ));
+                failed
+            },
+        )?;
         self.answered_or_warned(
             "a run's network could not be created",
             &network_arguments(server_id, name, request),
@@ -181,6 +192,10 @@ impl ContainerRuntime {
             &["network", "connect", "--", "bridge", &proxy].map(str::to_owned),
         )
         .ok_or(failed)?;
+        if public_only {
+            self.close_what_is_not_public(server_id, name, request, image)
+                .ok_or(failed)?;
+        }
         let began = Instant::now();
         loop {
             let answer = self.call(
@@ -196,6 +211,33 @@ impl ContainerRuntime {
             }
             std::thread::sleep(READY_PAUSE);
         }
+    }
+
+    /// Before the run exists. Without it there is no run.
+    fn close_what_is_not_public(
+        &self,
+        server_id: &str,
+        name: &str,
+        request: &RunContainerRequest,
+        image: &str,
+    ) -> Option<()> {
+        let Some(ranges) = refused_ranges() else {
+            (self.warn)("this server's own addresses are not known, so no run may use a network");
+            return None;
+        };
+        let arguments = guard_arguments(server_id, name, request, image, &ranges);
+        let answer = self.cli.call(&arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES);
+        if answer
+            .as_ref()
+            .is_some_and(|answer| answer.success() && answer.stdout.starts_with(CLOSED))
+        {
+            return Some(());
+        }
+        self.warn_of(
+            "private addresses could not be closed to a run",
+            answer.as_ref(),
+        );
+        None
     }
 
     /// Starts the proxy's container, again after a short pause when the
@@ -351,7 +393,7 @@ pub(super) fn proxy_arguments(
     Some(arguments)
 }
 
-/// Squid's whole configuration. `hosts` were validated as plain names, so
+/// Squid's configuration for an allow-list. `hosts` were validated as plain names, so
 /// only the dots of one mean anything in a pattern. It forwards to nothing
 /// but those, on the two ports, and never to an address that is the proxy's
 /// own or a cloud's metadata service, whatever a name resolves to.
@@ -376,11 +418,36 @@ pub(super) fn squid_configuration(hosts: &[String]) -> String {
     } else {
         "http_access deny !allowed_ports\nhttp_access deny !allowed\nhttp_access deny own_addresses\nhttp_access allow all\n"
     };
-    format!(
-        "http_port {PROXY_PORT}\n\
-         {allowed}\
+    configuration(&format!(
+        "{allowed}\
          acl allowed_ports port 80 443\n\
          acl own_addresses dst 0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 ::1/128 fe80::/10\n\
+         {access}"
+    ))
+}
+
+/// The same for the internet. What a name resolves to is looked at here for a
+/// clear answer; the kernel refuses it once more when it is connected to.
+pub(super) fn public_squid_configuration() -> String {
+    let not_public = NOT_PUBLIC_IPV4
+        .iter()
+        .chain(&CLOUD_ADDRESSES)
+        .chain(&NOT_PUBLIC_IPV6)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    configuration(&format!(
+        "acl allowed_ports port 80 443\n\
+         acl not_public dst {not_public}\n\
+         http_access deny !allowed_ports\n\
+         http_access deny not_public\n\
+         http_access allow all\n"
+    ))
+}
+
+fn configuration(access: &str) -> String {
+    format!(
+        "http_port {PROXY_PORT}\n\
          {access}\
          cache deny all\n\
          cache_mem 0 MB\n\
