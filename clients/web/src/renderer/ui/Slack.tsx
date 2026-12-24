@@ -18,7 +18,7 @@ export function SlackView(props: { access: SlackAccess; projects: readonly Teams
   const read = useCallback(() => port!.status(), [port]);
   const { state, show, again } = usePolled(port && connected ? read : null, (status: SlackStatus) => status.state === "connecting", null);
   return <>
-    <PageHead crumbs={[{ label: "Settings" }, { label: "Slack" }]}>
+    <PageHead crumbs={[{ label: "Integrations" }, { label: "Slack" }]}>
       {port ? <button type="button" className="button" disabled={!connected || state.kind === "loading"} onClick={() => void again()}><Glyph name="again" />Check again</button> : null}
     </PageHead>
     <div className="settings-page">

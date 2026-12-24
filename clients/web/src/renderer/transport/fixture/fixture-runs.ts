@@ -9,12 +9,13 @@ const HEAD = "7c1e9f04a2b85d36e0f1c2a3b4d5e6f708192a3b";
 const PUSHED = "9d5ed678fe57bcca610140957afab571d3b2c1a0";
 
 type Rest = Omit<AgentRunGetResult, "run">;
-type Seed = Omit<AgentRunDto, "atEpochMs" | "startedAtEpochMs" | "finishedAtEpochMs"> & Readonly<{ ago: number; took?: number; detail?: Rest }>;
+type Seed = Omit<AgentRunDto, "atEpochMs" | "startedAtEpochMs" | "finishedAtEpochMs"> & Readonly<{ ago: number; took?: number; /** Nobody knows when it started, or it has not. */ unstarted?: true; detail?: Rest }>;
 
 const REVIEWER = { teamAgentId: "pr-reviewer", agentName: "PR Reviewer", provider: "claude" } as const;
 const VERIFIER = { teamAgentId: "environment-verifier", agentName: "Environment Verifier", provider: "claude", model: "opus" } as const;
 const NOTES = { teamAgentId: "agent-release-notes", agentName: "Release Notes Checker", provider: "codex" } as const;
 const FIXER = { teamAgentId: "agent-code-fixer", agentName: "Code Fixer", provider: "claude" } as const;
+const OWNER = { kind: "request", projectId: "proj-payments", teamAgentId: "agent-product-owner", agentName: "Product Owner", provider: "claude", channelName: "payments-ideas" } as const;
 const ASKED_REVIEW = "Is the code good?\n\n- It does what its title says.\n- It has a test for what it changes.\n- Nothing in it should block merging.";
 
 /** One run of every kind and result, over a few days and two Projects. */
@@ -34,13 +35,21 @@ const SEEDS: readonly Seed[] = [
   { id: "run-09", kind: "check", projectId: "proj-payments", ...VERIFIER, result: "failed", outcome: "interrupted", taskId: "task-rates", title: "Round settlement totals with banker's rounding", pullRequestNumber: 395, stepTitle: "Verified on dev", ago: DAY + 4 * HOUR, took: 70_000, detail: { asked: "Does it work on the dev site?", evidence: "The server stopped before this check ended." } },
   { id: "run-10", kind: "work", projectId: "proj-mobile", ...FIXER, result: "no", outcome: "nothingToSubmit", title: "The receipts list is empty after a sign-out", stepTitle: "Works on the dev site?", actionName: "Opens a fix pull request", workState: "nothingToSubmit", ago: 2 * DAY + HOUR, took: 6 * MINUTE, detail: { workflow: { milestoneTitle: "Works on the dev site?", answer: "no", pullRequestNumber: 335 }, answer: "no", finding: "notCausedByChange", detail: "The dev site was being restarted when it was checked.", baseBranch: "main", commit: HEAD, commands: { ran: 3, failed: 0, lastExitCode: 0 } } },
   { id: "run-11", kind: "check", projectId: "proj-payments", teamAgentId: "agent-log-reader", agentName: "Log Reader", provider: "codex", result: "no", outcome: "rewound", title: "Read the exchange rate once a day", pullRequestNumber: 1102, stepTitle: "Quiet in the logs", ago: 5 * DAY, took: 3 * MINUTE + 5_000, detail: { evidence: "The rate is read on every request again: 4,112 reads in the last hour.", asked: "Are the logs quiet since this change was deployed?" } },
+  { ...OWNER, id: "run-21", result: "waiting", outcome: "queued", requestId: "req-search", title: "Search payments by order number", ago: MINUTE, unstarted: true },
+  { ...OWNER, id: "run-22", result: "running", outcome: "running", requestId: "req-statement", title: "Let merchants choose the text on card statements", ago: 2 * MINUTE, detail: { conversation: "continued" } },
+  { ...OWNER, id: "run-23", result: "waiting", outcome: "asked", requestId: "req-reminders", title: "Remind customers before their card expires", ago: 41 * MINUTE, took: 3 * MINUTE + 8_000 },
+  { ...OWNER, id: "run-24", result: "waiting", outcome: "defined", requestId: "req-partial-refunds", title: "Refund part of a payment", ago: 5 * HOUR, took: 4 * MINUTE + 2_000, detail: { conversation: "continued" } },
+  { ...OWNER, id: "run-25", result: "failed", outcome: "failed", requestFailure: "agentStopped", requestId: "req-webhook", title: "Tell merchants when a webhook keeps failing", ago: 7 * HOUR, took: 21_000 },
+  { ...OWNER, id: "run-26", result: "failed", outcome: "failed", requestFailure: "noAnswer", requestId: "req-partial-refunds", title: "Refund part of a payment", ago: 2 * DAY + 20 * MINUTE, took: 2 * MINUTE, detail: { conversation: "startedOver" } },
+  // From before turns were kept.
+  { ...OWNER, id: "run-27", result: "waiting", outcome: "defined", requestId: "req-export", title: "Export settlements as CSV", ago: 5 * DAY - 12 * MINUTE, took: 0, unstarted: true },
   // From before anything but the record itself was kept.
   { id: "run-12", kind: "check", projectId: "proj-payments", teamAgentId: "agent-gone", provider: "claude", result: "yes", outcome: "passed", title: "Drop the old currency table", stepTitle: "Reviewed", ago: 61 * DAY, took: 2 * MINUTE },
 ];
 
-function read({ ago, took, detail, ...run }: Seed, now: number): AgentRunGetResult {
+function read({ ago, took, unstarted, detail, ...run }: Seed, now: number): AgentRunGetResult {
   const startedAtEpochMs = now - ago;
-  return { ...detail, run: { ...run, atEpochMs: startedAtEpochMs, startedAtEpochMs, ...(took === undefined ? {} : { finishedAtEpochMs: startedAtEpochMs + took }) } };
+  return { ...detail, run: { ...run, atEpochMs: startedAtEpochMs, ...(unstarted ? {} : { startedAtEpochMs }), ...(took === undefined ? {} : { finishedAtEpochMs: startedAtEpochMs + took }) } };
 }
 
 const WORK_OUTCOMES = {

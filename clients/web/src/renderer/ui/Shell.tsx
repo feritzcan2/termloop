@@ -71,9 +71,12 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
 const SERVER_ROWS: readonly Row[] = [
   { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }), glyph: "agent" },
   { place: "github", label: "GitHub", href: routeHref({ view: "github" }), glyph: "branch" },
-  { place: "slack", label: "Slack", href: routeHref({ view: "slack" }), glyph: "channel" },
   { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }), glyph: "person" },
   { place: "health", label: "Health", href: routeHref({ view: "health" }), glyph: "health" },
+];
+
+const INTEGRATION_ROWS: readonly Row[] = [
+  { place: "slack", label: "Slack", href: routeHref({ view: "slack" }), glyph: "channel" },
 ];
 
 type MenuControl = Readonly<{
@@ -172,6 +175,8 @@ export function Shell(props: { state: ProjectionState; route: Route; /** The cho
           <ul className="nav-list">{rows.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
           <h2 className="nav-section">Server</h2>
           <ul className="nav-list">{SERVER_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
+          <h2 className="nav-section">Integrations</h2>
+          <ul className="nav-list">{INTEGRATION_ROWS.map((row) => <NavRow key={row.place} row={row} current={current(row)} />)}</ul>
         </nav>
         {narrow ? null : account}
       </aside>

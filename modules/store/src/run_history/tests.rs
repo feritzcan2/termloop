@@ -391,3 +391,36 @@ fn a_reset_assistant_forgets_the_checks_and_nothing_else() {
         .collect::<Vec<_>>();
     assert_eq!(kinds, [AgentRunKind::Work]);
 }
+
+#[test]
+fn a_turn_is_kept_with_the_request_that_it_ended_in_or_not_at_all() {
+    let folder = Folder::new();
+    let mut store = folder.with_projects(&["project-a", "project-b"]);
+    let request = crate::tests::request::request("1");
+    store.keep_request(&authority(), request.clone()).unwrap();
+    let mut turn = termloop_domain::RequestTurnRecord::current(&request).unwrap();
+    let mut next = request.clone();
+    let running = store.keep_request_after_turn(&authority(), next.clone(), turn.clone());
+    assert!(running.is_err());
+
+    turn.failed(termloop_domain::RequestFailure::NoAnswer, 20);
+    let mut elsewhere = next.clone();
+    elsewhere.id = "other".into();
+    assert!(
+        store
+            .keep_request_after_turn(&authority(), elsewhere, turn.clone())
+            .is_err()
+    );
+    next.fail(
+        termloop_domain::RequestFailure::NoAnswer,
+        None,
+        "post".into(),
+        20,
+    );
+    store
+        .keep_request_after_turn(&authority(), next, turn.clone())
+        .unwrap();
+    assert_eq!(past(&mut store, "project-a"), [turn.id.clone()]);
+    assert!(past(&mut store, "project-b").is_empty());
+    assert_eq!(past(&mut folder.open(), "project-a"), [turn.id]);
+}

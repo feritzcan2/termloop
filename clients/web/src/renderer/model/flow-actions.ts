@@ -21,17 +21,21 @@ export type SideAction = Readonly<{
   tools: readonly FlowTool[];
   /** Whom a message goes to and where, for one to the developer. */
   recipient: string | null;
+  /** The same as a full sentence part, where there is room. */
+  recipientTitle: string | null;
+  /** The change goes on only once its pull request landed. */
+  waits: boolean;
   mark: ChangeMark | null;
 }>;
 
-type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "tools" | "recipient">>;
+type Told = Pick<SideAction, "title"> & Partial<Pick<SideAction, "effect" | "tools" | "recipient" | "recipientTitle" | "waits">>;
 
 /** How each kind is told. A new kind needs one entry here; one without an
     entry shows only its name. */
 const KINDS: Readonly<Partial<Record<string, (action: PlaybookStepActionDto) => Told>>> = {
   comment: () => ({ title: "Comment on the pull request" }),
-  agent: (action) => toDeveloper(action) ? { title: cleanLine(action.name, 80) || MESSAGE_NAME, recipient: recipientWords(action) } : ({ title: actionName(action), tools: serviceTools(action.tools ?? [], action.outsideServices) }),
-  pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR" }),
+  agent: (action) => toDeveloper(action) ? { title: cleanLine(action.name, 80) || MESSAGE_NAME, recipient: recipientWords(action, "PR author"), recipientTitle: recipientWords(action) } : ({ title: actionName(action), tools: serviceTools(action.tools ?? [], action.outsideServices) }),
+  pullRequest: (action) => ({ title: actionName(action), effect: action.waits ? "opens a PR and waits" : "opens a PR", waits: action.waits ?? false }),
 };
 
 const BY_AGENT: ReadonlySet<string> = new Set(["agent", "pullRequest"]);
@@ -42,7 +46,7 @@ function plain(action: PlaybookStepActionDto): Told {
 
 export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => ({
-    effect: "", tools: [], recipient: null, who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
+    effect: "", tools: [], recipient: null, recipientTitle: null, waits: false, who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark,
   });
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [

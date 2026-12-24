@@ -85,7 +85,7 @@ impl CoreRuntime {
             unattended.insert(session_id, (run_id, RunLabel::default()));
         }
         for (turn_id, session_id) in self.requests.sessions() {
-            unattended.insert(session_id, (turn_id, RunLabel::default()));
+            unattended.insert(session_id, (turn_id, self.request_turn_label(turn_id)));
         }
         for (run_id, label) in unattended.values() {
             if label.id.is_some() {

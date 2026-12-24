@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
 use termloop_domain::{
-    AgentWorkRecord, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX, RequestRecord, RequestState,
+    AgentWorkRecord, PastAgentRun, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX, RequestRecord,
+    RequestState, RequestTurnRecord,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -73,6 +74,28 @@ impl Store {
         _authority: &CoreWriteAuthority,
         next: RequestRecord,
     ) -> Result<(), StoreError> {
+        self.keep_with(next, None)
+    }
+
+    /// The same for one whose agent's turn ended. The turn itself is only
+    /// kept among the past agent runs.
+    pub fn keep_request_after_turn(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        next: RequestRecord,
+        ended: RequestTurnRecord,
+    ) -> Result<(), StoreError> {
+        if !ended.is_valid() || ended.end.is_none() || ended.request_id != next.id {
+            return Err(StoreError::ConstraintViolation);
+        }
+        self.keep_with(next, Some(ended))
+    }
+
+    fn keep_with(
+        &mut self,
+        next: RequestRecord,
+        ended: Option<RequestTurnRecord>,
+    ) -> Result<(), StoreError> {
         let known = self.request(&next.id);
         let opens =
             !next.state.is_finished() && known.is_none_or(|known| known.state.is_finished());
@@ -108,6 +131,11 @@ impl Store {
             None => self.state.requests.push(next),
         }
         drop_oldest_finished(&mut self.state, &project_id);
+        if let Some(ended) = ended {
+            self.state
+                .pending_runs
+                .past_run(PastAgentRun::Request(ended));
+        }
         self.commit_or_restore(previous).map(|_| ())
     }
 

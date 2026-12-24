@@ -22,6 +22,7 @@ use crate::{CoreError, CoreRuntime, required_string, store_error};
 mod answer;
 mod build;
 mod post;
+mod runs;
 mod turn;
 
 pub use post::{DueRequestPost, RequestPostContent, RequestPostRetry};
@@ -387,8 +388,12 @@ impl CoreRuntime {
         if request.state.is_closed() {
             return Ok(RequestChange::Refused(RequestRefusal::NotOpen));
         }
+        let mut turn = self.current_request_turn(&request);
+        if let Some(turn) = &mut turn {
+            turn.cancelled(now);
+        }
         request.cancel(named(by), termloop_platform::generate_opaque_id(), now);
-        self.keep_request(request)?;
+        self.keep_request_after_turn(request, turn)?;
         self.stop_request_run(request_id);
         Ok(RequestChange::Made)
     }

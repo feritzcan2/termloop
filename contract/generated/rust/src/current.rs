@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:cad215975593e6dfb6e068f3c41cdfb69d42691fb2680d2d2adc96a001ad5c62";
+    "sha256:e7a0798515ea9907368b85c47d7084085161fd0808619da417abfd59af9fab64";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2676,6 +2676,8 @@ pub enum AgentRunKind {
     Action,
     #[serde(rename = "work")]
     Work,
+    #[serde(rename = "request")]
+    Request,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -2726,6 +2728,12 @@ pub enum AgentRunOutcome {
     Cancelled,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "asked")]
+    Asked,
+    #[serde(rename = "replied")]
+    Replied,
+    #[serde(rename = "defined")]
+    Defined,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2920,6 +2928,12 @@ pub struct AgentRunDto {
     pub action_name: Option<String>,
     #[serde(rename = "workState", skip_serializing_if = "Option::is_none")]
     pub work_state: Option<AgentWorkState>,
+    #[serde(rename = "requestId", skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(rename = "channelName", skip_serializing_if = "Option::is_none")]
+    pub channel_name: Option<String>,
+    #[serde(rename = "requestFailure", skip_serializing_if = "Option::is_none")]
+    pub request_failure: Option<RequestFailure>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2979,6 +2993,8 @@ pub struct AgentRunGetResult {
     pub workflow: Option<AgentWorkWorkflowDto>,
     #[serde(rename = "askedByTaskId", skip_serializing_if = "Option::is_none")]
     pub asked_by_task_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -19674,7 +19690,7 @@ fn validate_workflow_assistant_dto(value: &Value) -> bool {
 fn validate_agent_run_kind(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| ["check", "fix", "action", "work"].contains(&text))
+        .is_some_and(|text| ["check", "fix", "action", "work", "request"].contains(&text))
 }
 
 #[allow(
@@ -19720,6 +19736,9 @@ fn validate_agent_run_outcome(value: &Value) -> bool {
             "nothingToSubmit",
             "cancelled",
             "failed",
+            "asked",
+            "replied",
+            "defined",
         ]
         .contains(&text)
     })
@@ -20341,6 +20360,19 @@ fn validate_agent_run_dto(value: &Value) -> bool {
             && object
                 .get("workState")
                 .is_none_or(|field| validate_agent_work_state(field))
+            && object.get("requestId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object.get("channelName").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
+            && object
+                .get("requestFailure")
+                .is_none_or(|field| validate_request_failure(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -20361,6 +20393,9 @@ fn validate_agent_run_dto(value: &Value) -> bool {
                     "stepTitle",
                     "actionName",
                     "workState",
+                    "requestId",
+                    "channelName",
+                    "requestFailure",
                 ]
                 .contains(&key.as_str())
             })
@@ -20502,6 +20537,11 @@ fn validate_agent_run_get_result(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
             })
+            && object.get("conversation").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["continued", "startedOver"].contains(&text))
+            })
             && object.keys().all(|key| {
                 [
                     "run",
@@ -20527,6 +20567,7 @@ fn validate_agent_run_get_result(value: &Value) -> bool {
                     "source",
                     "workflow",
                     "askedByTaskId",
+                    "conversation",
                 ]
                 .contains(&key.as_str())
             })

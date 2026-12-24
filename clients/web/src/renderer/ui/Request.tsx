@@ -4,6 +4,7 @@ import { approversOf, channelLabel, personName, slackUrl } from "../model/slack-
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine, cleanText } from "../model/untrusted.js";
 import type { Request, RequestChangeResult, RequestDefinition, RequestMessage } from "../state/requests.js";
+import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import { Glyph, StatusIcon } from "./icons.js";
@@ -96,6 +97,7 @@ function RequestDetail(props: { request: Request; approvers: Parameters<typeof r
           <div><dt>Channel</dt><dd>{channelLabel(request.source.channelName)}</dd></div>
           {thread ? <div><dt>Thread</dt><dd><a href={thread} target="_blank" rel="noopener noreferrer nofollow">Open in Slack</a></dd></div> : null}
           <div><dt>Agent</dt><dd><a href={routeHref({ view: "teamAgent", agentId: request.teamAgentId })}>{cleanLine(request.teamAgentName, 100) || "Unnamed agent"}</a></dd></div>
+          <div><dt>Agent runs</dt><dd><a href={routeHref(runsRoute(request.projectId))}>See the Project's runs</a></dd></div>
           <div><dt>Asked</dt><dd>{formatTimestamp(request.createdAtEpochMs)}</dd></div>
           <div><dt>Last activity</dt><dd>{formatTimestamp(request.updatedAtEpochMs)}</dd></div>
         </dl>

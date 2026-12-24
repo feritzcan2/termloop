@@ -142,6 +142,7 @@ impl ProjectRunHistory {
             AgentRunKind::Fix,
             AgentRunKind::Action,
             AgentRunKind::Work,
+            AgentRunKind::Request,
         ] {
             let mut kept = self
                 .runs
@@ -326,7 +327,17 @@ impl CurrentState {
             .iter()
             .filter(|run| run.project_id == project_id)
             .map(|run| run.id.as_str());
-        checks.chain(fixes).chain(actions).chain(work).collect()
+        let turns = self
+            .requests
+            .iter()
+            .filter(|request| request.project_id == project_id)
+            .filter_map(|request| Some(request.turn.as_ref()?.id.as_str()));
+        checks
+            .chain(fixes)
+            .chain(actions)
+            .chain(work)
+            .chain(turns)
+            .collect()
     }
 }
 

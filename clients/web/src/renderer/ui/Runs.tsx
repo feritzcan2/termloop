@@ -143,7 +143,7 @@ function RunRow({ run }: { run: RunView }) {
     <StatusIcon tone={run.tone} />
     <time className="run-time" dateTime={new Date(run.atEpochMs).toISOString()} title={at}>{at.slice(11, 16)}</time>
     <p className="run-agent" title={run.agentName}><Mark mark={run.mark} /><span>{run.agentName}</span></p>
-    <p className="run-title"><a className="stretched" href={routeHref({ view: "run", run: run.key })} title={run.title}>{run.title}</a>{run.pullRequest ? <span className="run-number">{run.pullRequest}</span> : null}</p>
+    <p className="run-title"><a className="stretched" href={run.href} title={run.title}>{run.title}</a>{run.pullRequest ? <span className="run-number">{run.pullRequest}</span> : null}</p>
     <p className="row-fact run-place" title={place}>{place}</p>
     <p className="run-result">{run.label}</p>
     <p className="run-duration">{run.duration}</p>
