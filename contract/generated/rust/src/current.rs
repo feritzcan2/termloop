@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:6bdd03b247ab7f289b901e1d113c3afd622e5b0c10a694d1a62f9ba35caace9b";
+    "sha256:b61fa8074f0733adf46049c401481bd2144a05e130ae02abc7ace533f90aac7a";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -11895,6 +11895,8 @@ pub struct SlackChannelDto {
     pub name: String,
     #[serde(rename = "isPrivate")]
     pub is_private: bool,
+    #[serde(rename = "botInChannel")]
+    pub bot_in_channel: bool,
     #[serde(rename = "projectId", skip_serializing_if = "Option::is_none")]
     pub project_id: Option<String>,
 }
@@ -44086,14 +44088,17 @@ fn validate_slack_channel_dto(value: &Value) -> bool {
         }) && object
             .get("isPrivate")
             .is_some_and(|field| field.is_boolean())
+            && object
+                .get("botInChannel")
+                .is_some_and(|field| field.is_boolean())
             && object.get("projectId").is_none_or(|field| {
                 field
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
             })
-            && object
-                .keys()
-                .all(|key| ["id", "name", "isPrivate", "projectId"].contains(&key.as_str()))
+            && object.keys().all(|key| {
+                ["id", "name", "isPrivate", "botInChannel", "projectId"].contains(&key.as_str())
+            })
     })
 }
 

@@ -14,6 +14,7 @@ fn links_for(project_id: &str) -> SlackLinks {
             name: "Dana".into(),
         }],
         linked_at_epoch_ms: 5,
+        turned_down: vec![],
     };
     links.put("T1", link).unwrap();
     links
@@ -52,7 +53,9 @@ fn links_survive_a_restart_and_go_with_their_project() {
             .record_slack_links(&authority, links_for("no-project"))
             .is_err()
     );
-    let links = links_for("project-1");
+    let mut links = links_for("project-1");
+    assert!(store.record_slack_links(&authority, links.clone()).unwrap());
+    links.turn_down("C1", "1700000000.000100", 1_700_000_000_000);
     assert!(store.record_slack_links(&authority, links.clone()).unwrap());
     assert!(!store.record_slack_links(&authority, links.clone()).unwrap());
     drop(store);

@@ -4,11 +4,13 @@ use serde_json::json;
 
 use crate::encode_path_segment;
 
-/// What the bot needs, and nothing else: mentions; the channels it is in,
-/// their members and messages; to answer; and who is a full member.
-pub const REQUIRED_SCOPES: [&str; 7] = [
+/// What the bot needs, and nothing else: mentions; the channels, their members
+/// and messages; to join a public one an admin links; to answer; and who is a
+/// full member.
+pub const REQUIRED_SCOPES: [&str; 8] = [
     "app_mentions:read",
     "channels:history",
+    "channels:join",
     "channels:read",
     "chat:write",
     "groups:history",

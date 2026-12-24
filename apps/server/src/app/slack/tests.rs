@@ -11,6 +11,7 @@ use tokio::sync::watch;
 
 use super::super::core_lock::MonitoredMutex;
 use super::incoming::{EARLIER_UNREAD, NOT_LINKED};
+use super::requests::RequestIntake;
 use super::{Pace, Slack};
 use fake::{APP_KEY, BOT_KEY, Desk, FakeSlack, Instead};
 
@@ -135,6 +136,23 @@ impl Office {
         });
     }
 
+    /// The daemon's part stops and starts, and reads its state again.
+    async fn restart(&self) {
+        self.stop.send(true).unwrap();
+        eventually("the line is dropped", || !self.slack.is_connected()).await;
+        self.stop.send_replace(false);
+        let mut core = CoreRuntime::open(
+            self.directory.join("state.json"),
+            termloop_terminal::TerminalService::default(),
+            2,
+        )
+        .unwrap();
+        core.configure_slack(&self.directory, SlackApi::local(&self.slack.base))
+            .unwrap();
+        *self.core.lock().await = core;
+        self.listen().await;
+    }
+
     async fn listen(&self) {
         self.start();
         eventually("Slack is connected", || self.slack.is_connected()).await;
@@ -227,7 +245,7 @@ async fn nothing_is_stored_when_a_check_fails_and_each_failure_has_its_words() {
     assert!(
         missing
             .to_string()
-            .contains("app_mentions:read, channels:history")
+            .contains("app_mentions:read, channels:history, channels:join")
     );
     office.slack.world().scopes = fake::SCOPES.into();
     office.slack.world().app_of_bot = "A0OTHER".into();
@@ -335,7 +353,8 @@ async fn an_admin_links_only_channels_and_people_that_are_safe() {
     assert_eq!(
         list.execute().await.unwrap(),
         json!({ "truncated": false, "channels": [{
-            "id": "CPAY", "name": "payments", "isPrivate": true, "projectId": office.project,
+            "id": "CPAY", "name": "payments", "isPrivate": true, "botInChannel": true,
+            "projectId": office.project,
         }] })
     );
     assert_eq!(
@@ -353,6 +372,138 @@ async fn an_admin_links_only_channels_and_people_that_are_safe() {
     office.slack.world().workspace = "T1".into();
     office.connect().await.unwrap();
     assert_eq!(office.status().await["links"], json!([]));
+}
+
+#[tokio::test]
+async fn linking_a_public_channel_and_nothing_else_makes_the_bot_join_it() {
+    let office = Office::open().await;
+    let slack = &office.slack;
+    let list = async || {
+        let list = office.core.lock().await;
+        let list = list.plan_slack_channels(&json!({ "query": "op" })).unwrap();
+        list.execute().await.unwrap()["channels"].clone()
+    };
+    let row = json!([{
+        "id": "COPS", "name": "operations", "isPrivate": false, "botInChannel": false,
+    }]);
+    assert_eq!(list().await, row);
+    assert_eq!(list().await, row);
+    assert_eq!(slack.world().count("conversations.list"), 1);
+    // Its people can be chosen before the bot is in it, if Slack shows them.
+    let people = async || {
+        let plan = office.core.lock().await;
+        let plan = plan
+            .plan_slack_people(&json!({ "channelId": "COPS" }))
+            .unwrap();
+        plan.execute().await
+    };
+    assert_eq!(
+        people().await.unwrap()["people"].as_array().unwrap().len(),
+        2
+    );
+    slack.instead("conversations.members", Instead::Refuse("not_in_channel"));
+    assert!(matches!(
+        people().await,
+        Err(CoreError::SlackRefused(SlackRefusal::PeopleHidden))
+    ));
+
+    // Refused for another reason, it does not join.
+    assert!(office.link("COPS", &["UGUEST"]).await.is_err());
+    assert!(office.link("CSHARED", &[]).await.is_err());
+    assert_eq!(slack.world().count("conversations.join"), 0);
+    for (error, expected) in [
+        (
+            Instead::Refuse("app_cannot_join_channel"),
+            SlackRefusal::JoinRefused,
+        ),
+        (Instead::Refuse("no_permission"), SlackRefusal::JoinRefused),
+        (
+            Instead::Refuse("missing_scope"),
+            SlackRefusal::ScopesMissing(vec!["unknown".into()]),
+        ),
+        (Instead::Limit(3), SlackRefusal::RateLimited),
+    ] {
+        slack.instead("conversations.join", error);
+        match office.link("COPS", &["UDANA"]).await {
+            Err(CoreError::SlackRefused(refusal)) => assert_eq!(refusal, expected),
+            other => panic!("not refused: {other:?}"),
+        }
+        assert_eq!(office.status().await["links"].as_array().unwrap().len(), 1);
+    }
+    office.link("COPS", &["UDANA"]).await.unwrap();
+    let joined = slack.world().count("conversations.join");
+    assert_eq!(office.status().await["links"][1]["botInChannel"], true);
+
+    // Somebody removes the bot: it stays out until an admin links again.
+    slack.world().channels[1]["is_member"] = false.into();
+    slack.instead("conversations.history", Instead::Refuse("not_in_channel"));
+    slack.instead("conversations.history", Instead::Refuse("not_in_channel"));
+    slack.hang_up();
+    for _ in 0..500 {
+        if office.status().await["links"][1]["botInChannel"] == false {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(office.status().await["links"][1]["botInChannel"], false);
+    assert_eq!(slack.world().count("conversations.join"), joined);
+    office.link("COPS", &["UDANA"]).await.unwrap();
+    assert_eq!(slack.world().count("conversations.join"), joined + 1);
+    assert_eq!(office.status().await["links"][1]["botInChannel"], true);
+
+    // Without the link the bot stays there, and does nothing.
+    let remove = json!({ "channelId": "COPS" });
+    office.core.lock().await.remove_slack_link(&remove).unwrap();
+    slack.world().channels[1]["is_archived"] = true.into();
+    assert!(matches!(
+        office.link("COPS", &[]).await,
+        Err(CoreError::SlackRefused(SlackRefusal::ChannelArchived))
+    ));
+}
+
+#[tokio::test]
+async fn a_mention_that_was_turned_down_never_starts_a_request_later() {
+    let office = Office::open().await;
+    let slack = &office.slack;
+    let mut mentions = Vec::new();
+    for (envelope, no) in [
+        ("e1", RequestIntake::TooManyOpen),
+        ("e2", RequestIntake::AgentUnavailable),
+    ] {
+        *office.desk.no.lock().unwrap() = Some(no);
+        let mention = slack.write("UDANA", None, "<@UBOT> a private idea");
+        slack.tell(envelope, "CPAY", "app_mention", &mention);
+        office.acknowledged(envelope).await;
+        mentions.push(mention);
+    }
+    assert_eq!(slack.whispers("UDANA").len(), 2);
+    *office.desk.no.lock().unwrap() = None;
+    assert!(!office.written().contains("a private idea"));
+
+    // There is room again, the daemon starts again and reads what it missed.
+    slack.write("UOCTO", None, "<@UBOT> missed");
+    office.restart().await;
+    eventually("the missed one is found", || {
+        !office.desk.texts().is_empty()
+    })
+    .await;
+    // Slack may also send one of them again.
+    slack.tell("e3", "CPAY", "message", &mentions[0]);
+    office.acknowledged("e3").await;
+    assert_eq!(office.desk.texts(), [["missed"]]);
+    assert_eq!(slack.whispers("UDANA").len(), 2);
+
+    // Nor does what was said in a channel before it was linked.
+    let early = slack.write("UDANA", None, "<@UBOT> too early");
+    slack.world().messages.last_mut().unwrap().0 = "COPS".into();
+    slack.tell("e4", "COPS", "app_mention", &early);
+    office.acknowledged("e4").await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    office.link("COPS", &[]).await.unwrap();
+    office.restart().await;
+    slack.say("e5", "UOCTO", None, "<@UBOT> last");
+    office.acknowledged("e5").await;
+    assert_eq!(office.desk.texts(), [["missed"], ["last"]]);
 }
 
 #[tokio::test]

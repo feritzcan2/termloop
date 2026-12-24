@@ -10,6 +10,8 @@ const CHANNEL_PAGES_MAX: usize = 10;
 const MEMBER_PAGES_MAX: usize = 5;
 const THREAD_PAGES_MAX: usize = 15;
 const PAGE: &str = "200";
+/// The most Slack allows: a list can be asked for only 20 times a minute.
+const CHANNEL_PAGE: &str = "999";
 
 /// Whose bot key it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +30,8 @@ pub struct SlackChannel {
     pub id: String,
     pub name: String,
     pub private: bool,
+    pub archived: bool,
+    pub bot_inside: bool,
     /// People of another organization read along.
     pub shared_outside: bool,
 }
@@ -66,6 +70,18 @@ fn name(candidates: &[&Value]) -> Option<String> {
             .join(" ");
         let cut: String = cleaned.chars().take(NAME_MAX_CHARS).collect();
         Some(cut.trim().to_owned()).filter(|name| !name.is_empty())
+    })
+}
+
+fn channel_of(channel: &Value) -> Option<SlackChannel> {
+    Some(SlackChannel {
+        id: text(&channel["id"])?,
+        name: name(&[&channel["name"]])?,
+        private: channel["is_private"] == true,
+        archived: channel["is_archived"] == true,
+        bot_inside: channel["is_member"] == true,
+        shared_outside: channel["is_ext_shared"] == true
+            || channel["is_pending_ext_shared"] == true,
     })
 }
 
@@ -116,7 +132,8 @@ impl SlackApi {
         Ok(text(&answer.body["bot"]["app_id"]))
     }
 
-    /// The channels the bot was invited to, and whether there are more.
+    /// The workspace's public channels and the private ones the bot was
+    /// invited to, without archived ones, and whether there are more.
     pub async fn channels(
         &self,
         keys: &SlackKeys,
@@ -124,35 +141,47 @@ impl SlackApi {
         let mut channels = Vec::new();
         let mut cursor = String::new();
         for _ in 0..CHANNEL_PAGES_MAX {
-            let answer = self
-                .call(
-                    &keys.bot,
-                    "users.conversations",
-                    &[
-                        ("types", "public_channel,private_channel"),
-                        ("exclude_archived", "true"),
-                        ("limit", PAGE),
-                        ("cursor", &cursor),
-                    ],
-                )
-                .await?;
-            for channel in answer.body["channels"].as_array().into_iter().flatten() {
-                if let (Some(id), Some(name)) = (text(&channel["id"]), name(&[&channel["name"]])) {
-                    channels.push(SlackChannel {
-                        id,
-                        name,
-                        private: channel["is_private"] == true,
-                        shared_outside: channel["is_ext_shared"] == true
-                            || channel["is_pending_ext_shared"] == true,
-                    });
-                }
-            }
-            match next_cursor(&answer.body) {
+            let fields = [
+                ("types", "public_channel,private_channel"),
+                ("exclude_archived", "true"),
+                ("limit", CHANNEL_PAGE),
+                ("cursor", &cursor),
+            ];
+            let body = match self.call(&keys.bot, "conversations.list", &fields).await {
+                Ok(answer) => answer.body,
+                // Some of them are better than none.
+                Err(SlackFailure::RateLimited { .. }) if !channels.is_empty() => break,
+                Err(failure) => return Err(failure),
+            };
+            let page = body["channels"].as_array().into_iter().flatten();
+            channels.extend(
+                page.filter_map(channel_of).filter(|channel| {
+                    !channel.archived && (!channel.private || channel.bot_inside)
+                }),
+            );
+            match next_cursor(&body) {
                 Some(next) => cursor = next,
                 None => return Ok((channels, false)),
             }
         }
         Ok((channels, true))
+    }
+
+    /// One channel; a private one only when the bot is in it.
+    pub async fn channel(&self, keys: &SlackKeys, id: &str) -> Result<SlackChannel, SlackFailure> {
+        let answer = self
+            .call(&keys.bot, "conversations.info", &[("channel", id)])
+            .await?;
+        channel_of(&answer.body["channel"])
+            .filter(|channel| channel.id == id)
+            .ok_or(SlackFailure::Refused)
+    }
+
+    /// Puts the bot into a public channel; nothing changes when it is there.
+    pub async fn join(&self, keys: &SlackKeys, channel: &str) -> Result<(), SlackFailure> {
+        self.call(&keys.bot, "conversations.join", &[("channel", channel)])
+            .await
+            .map(|_| ())
     }
 
     /// The ids of everybody in a channel, and whether there are more.

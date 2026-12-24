@@ -22,7 +22,7 @@ use super::super::requests::{
 
 pub(super) const BOT_KEY: &str = "xoxb-invented-bot-key";
 pub(super) const APP_KEY: &str = "xapp-1-A0TERMLOOP-invented-app-key";
-pub(super) const SCOPES: &str = "app_mentions:read,channels:read,groups:read,channels:history,groups:history,chat:write,users:read";
+pub(super) const SCOPES: &str = "app_mentions:read,channels:read,groups:read,channels:history,channels:join,groups:history,chat:write,users:read";
 
 pub(super) type Fields = HashMap<String, String>;
 
@@ -114,7 +114,21 @@ impl World {
                 "ok": true,
                 "url": format!("{}/socket?ticket=invented-ticket", base.replace("http", "ws")),
             }),
-            "users.conversations" => json!({ "ok": true, "channels": self.channels }),
+            "conversations.list" => json!({ "ok": true, "channels": self.channels }),
+            "conversations.info" | "conversations.join" => {
+                let id = field("channel");
+                let channel = self.channels.iter_mut().find(|known| known["id"] == id);
+                match channel {
+                    Some(channel) => {
+                        if method == "conversations.join" {
+                            assert!(channel["is_private"].is_null(), "only by invitation");
+                            channel["is_member"] = true.into();
+                        }
+                        json!({ "ok": true, "channel": channel })
+                    }
+                    None => json!({ "ok": false, "error": "channel_not_found" }),
+                }
+            }
             "conversations.members" => json!({
                 "ok": true, "members": self.users.keys().collect::<Vec<_>>(),
             }),
@@ -287,7 +301,7 @@ impl FakeSlack {
                 app_of_bot: "A0TERMLOOP".into(),
                 users,
                 channels: vec![
-                    json!({ "id": "CPAY", "name": "payments", "is_private": true }),
+                    json!({ "id": "CPAY", "name": "payments", "is_private": true, "is_member": true }),
                     json!({ "id": "COPS", "name": "operations" }),
                     json!({ "id": "CSHARED", "name": "partners", "is_ext_shared": true }),
                 ],
@@ -414,6 +428,8 @@ pub(super) struct Desk {
     pub(super) given_up: Mutex<Vec<String>>,
     /// So many of the next messages cannot be stored.
     pub(super) broken: Mutex<usize>,
+    /// The next messages are answered with this.
+    pub(super) no: Mutex<Option<RequestIntake>>,
 }
 
 impl Desk {
@@ -455,6 +471,9 @@ impl Requests for Desk {
         if *broken > 0 {
             *broken -= 1;
             return Err(NotRecorded);
+        }
+        if let Some(no) = self.no.lock().unwrap().clone() {
+            return Ok(no);
         }
         let mut requests = self.requests.lock().unwrap();
         let known = requests.iter().any(|kept| {

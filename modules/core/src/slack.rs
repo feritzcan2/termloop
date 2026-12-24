@@ -10,7 +10,7 @@ mod links;
 
 pub use connecting::{SlackConnect, SlackDisconnect, missing_scopes};
 pub use links::{CheckedSlackLink, SlackChannelList, SlackLinkCheck, SlackPeopleList};
-pub use termloop_domain::SlackLink;
+pub use termloop_domain::{SLACK_MISSED_MAX_MS, SlackLink};
 pub use termloop_providers::slack::{
     DefinitionContent, PostContent, PostMark, SlackApi, SlackChoice, SlackClick, SlackEvent,
     SlackFailure, SlackFrame, SlackKeys, SlackPerson, SlackPost, SlackSocket, SlackSocketEnd,
@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use termloop_providers::slack::{SlackStored, create_app_url};
+use termloop_providers::slack::{SlackChannel, SlackStored, create_app_url};
 use tokio::sync::watch;
 
 use crate::{CoreError, CoreRuntime};
@@ -36,6 +36,9 @@ const DOCUMENT_MAX_BYTES: usize = 64 * 1024;
 /// How long what Slack said of a person is believed.
 const PERSON_KEPT: Duration = Duration::from_secs(10 * 60);
 const PEOPLE_KEPT_MAX: usize = 2_000;
+/// How long a list of channels is good for: an admin types a name, letter by
+/// letter, and Slack answers 20 lists a minute.
+const CHANNELS_KEPT: Duration = Duration::from_secs(30);
 
 /// Why something about Slack was not done. Fixed admin-facing copy; it holds
 /// no key and nothing Slack answered but the names of scopes.
@@ -77,8 +80,22 @@ pub enum SlackRefusal {
     NotConnected,
     #[error("Slack was connected again or disconnected meanwhile; try again")]
     Changed,
-    #[error("the bot is not in this channel. Invite it there, then try again")]
+    #[error(
+        "the bot does not see this channel. If it is private, invite the bot there, then try again"
+    )]
     ChannelNotVisible,
+    #[error("this channel is archived. Choose another one")]
+    ChannelArchived,
+    #[error(
+        "Slack does not let the bot join this channel by itself. Invite it there, then try again"
+    )]
+    JoinRefused,
+    #[error("Slack did not say whether the bot joined this channel; it was not linked. Try again")]
+    JoinUnclear,
+    #[error(
+        "Slack does not show who is in this channel while the bot is not. Save the link first, then choose who may approve"
+    )]
+    PeopleHidden,
     #[error(
         "this channel is shared with another organization, which would read the agent's answers. Choose another one"
     )]
@@ -187,13 +204,19 @@ struct Live {
     people: HashMap<String, (Instant, SlackPerson)>,
     /// Linked channels Slack said the bot is not in.
     closed_channels: HashSet<String>,
+    channels: Option<(Instant, KnownChannels)>,
 }
+
+/// The channels, and whether there are more.
+type KnownChannels = Arc<(Vec<SlackChannel>, bool)>;
 
 struct Shared {
     live: Mutex<Live>,
     store: Mutex<Option<SlackKeyStore>>,
     /// One change of the keys at a time, from Slack's answer to the file.
     changing: tokio::sync::Mutex<()>,
+    /// One list of channels at a time: those who wait use the same.
+    listing: tokio::sync::Mutex<()>,
     generation: watch::Sender<u64>,
 }
 
@@ -215,9 +238,11 @@ impl SlackConnection {
                     line: SlackLine::Connecting,
                     people: HashMap::new(),
                     closed_channels: HashSet::new(),
+                    channels: None,
                 }),
                 store: Mutex::new(None),
                 changing: tokio::sync::Mutex::new(()),
+                listing: tokio::sync::Mutex::new(()),
                 generation: watch::Sender::new(0),
             }),
         }
@@ -274,6 +299,7 @@ impl SlackConnection {
                 line: SlackLine::Connecting,
                 people: HashMap::new(),
                 closed_channels: HashSet::new(),
+                channels: None,
             };
         });
     }
@@ -333,6 +359,22 @@ impl SlackConnection {
             }
         }
         Ok(person)
+    }
+
+    /// The channels an admin can choose from, at most half a minute old.
+    async fn channels(&self, session: &SlackSession) -> Result<KnownChannels, SlackFailure> {
+        let _one = self.shared.listing.lock().await;
+        if let Some((read_at, channels)) = &self.live().channels
+            && read_at.elapsed() < CHANNELS_KEPT
+        {
+            return Ok(channels.clone());
+        }
+        let channels: KnownChannels = self.api.channels(&session.keys).await?.into();
+        let mut live = self.live();
+        if Self::is_current(&live, session) {
+            live.channels = Some((Instant::now(), channels.clone()));
+        }
+        Ok(channels)
     }
 
     /// Records whether the bot is in a linked channel; whether that is news.

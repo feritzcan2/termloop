@@ -23342,7 +23342,7 @@
           "items": { "$ref": "#/$defs/slackPersonDto" }
         },
         "botInChannel": {
-          "description": "false: Slack said the bot is not in the channel any more; invite it again.",
+          "description": "false: Slack said the bot is not in the channel any more. It joins a public one again when the link is saved again; a private one needs an invitation.",
           "type": "boolean"
         }
       }
@@ -23429,11 +23429,15 @@
       "x-codegen-name": "SlackChannelDto",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "isPrivate"],
+      "required": ["id", "name", "isPrivate", "botInChannel"],
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 32 },
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "isPrivate": { "type": "boolean" },
+        "botInChannel": {
+          "description": "false: the bot joins this public channel when it is linked.",
+          "type": "boolean"
+        },
         "projectId": {
           "description": "The Project the channel is linked to already.",
           "type": "string",
@@ -23445,7 +23449,7 @@
     "slackChannelsResult": {
       "x-codegen": true,
       "x-codegen-name": "SlackChannelsResult",
-      "description": "Only channels the bot was invited to.",
+      "description": "The workspace's public channels, and the private ones the bot was invited to; no archived ones.",
       "type": "object",
       "additionalProperties": false,
       "required": ["channels", "truncated"],
@@ -23487,7 +23491,7 @@
     "slackLinkPutParams": {
       "x-codegen": true,
       "x-codegen-name": "SlackLinkPutParams",
-      "description": "Links a channel to a Project, or changes who may approve in a channel that is linked to it already.",
+      "description": "Links a channel to a Project, or changes who may approve in a channel that is linked to it already. The bot joins a public channel first when it is not in it; a private one needs an invitation.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "channelId", "approverIds"],

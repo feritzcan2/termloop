@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use termloop_domain::{SlackApprover, SlackLink, SlackLinkRefusal, valid_slack_id};
+use termloop_providers::slack::SlackFailure;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
@@ -55,6 +56,14 @@ fn slack_id_param(params: &Value, name: &str) -> Result<String, CoreError> {
     })
 }
 
+fn refused_link(refusal: SlackLinkRefusal) -> CoreError {
+    match refusal {
+        SlackLinkRefusal::ChannelTaken => refuse(SlackRefusal::ChannelTaken),
+        SlackLinkRefusal::TooManyChannels => refuse(SlackRefusal::TooManyChannels),
+        SlackLinkRefusal::Invalid => CoreError::InvalidParams("channelId".into()),
+    }
+}
+
 impl CoreRuntime {
     fn slack_session(&self) -> Result<SlackSession, CoreError> {
         self.slack
@@ -99,6 +108,16 @@ impl CoreRuntime {
         {
             return Err(CoreError::NotFound);
         }
+        let channel_id = slack_id_param(params, "channelId")?;
+        let session = self.slack_session()?;
+        // Known before the bot joins anything.
+        if let Some(refusal) =
+            self.store
+                .slack_links()
+                .refusal(&session.workspace.id, &project_id, &channel_id)
+        {
+            return Err(refused_link(refusal));
+        }
         let mut approver_ids = Vec::new();
         for id in params["approverIds"].as_array().into_iter().flatten() {
             let id = id.as_str().filter(|id| valid_slack_id(id));
@@ -109,10 +128,10 @@ impl CoreRuntime {
         }
         Ok(SlackLinkCheck {
             project_id,
-            channel_id: slack_id_param(params, "channelId")?,
+            channel_id,
             approver_ids,
             connection: self.slack.clone(),
-            session: self.slack_session()?,
+            session,
         })
     }
 
@@ -125,17 +144,35 @@ impl CoreRuntime {
         let mut links = self.store.slack_links().clone();
         links
             .put(&session.workspace.id, link)
-            .map_err(|refusal| match refusal {
-                SlackLinkRefusal::ChannelTaken => refuse(SlackRefusal::ChannelTaken),
-                SlackLinkRefusal::TooManyChannels => refuse(SlackRefusal::TooManyChannels),
-                SlackLinkRefusal::Invalid => CoreError::InvalidParams("channelId".into()),
-            })?;
+            .map_err(refused_link)?;
         self.store
             .record_slack_links(&self.write_authority, links)
             .map(|_| ())
             .map_err(store_error)
     }
 
+    /// Remembers that a message in a linked channel was answered with a no, so
+    /// that it starts nothing when it is found again.
+    pub fn turn_down_slack_message(
+        &mut self,
+        session: &SlackSession,
+        channel_id: &str,
+        message_key: &str,
+        now: u64,
+    ) -> Result<(), CoreError> {
+        if self.slack_links_of(session).is_empty() {
+            return Ok(());
+        }
+        let mut links = self.store.slack_links().clone();
+        links.turn_down(channel_id, message_key, now);
+        self.store
+            .record_slack_links(&self.write_authority, links)
+            .map(|_| ())
+            .map_err(store_error)
+    }
+
+    /// The bot stays in the channel: leaving takes a scope that would let it
+    /// change channels as well.
     pub fn remove_slack_link(&mut self, params: &Value) -> Result<(), CoreError> {
         let channel_id = slack_id_param(params, "channelId")?;
         let mut links = self.store.slack_links().clone();
@@ -151,20 +188,22 @@ impl SlackChannelList {
     /// Asks Slack. Never call under the core lock.
     pub async fn execute(self) -> Result<Value, CoreError> {
         let deadline = Instant::now() + LIST_DEADLINE;
-        let (channels, more) =
-            timeout_at(deadline, self.connection.api.channels(&self.session.keys))
-                .await
-                .map_err(|_| refuse(SlackRefusal::Unreachable))?
-                .map_err(|failure| refuse(while_connected(failure)))?;
+        let known = timeout_at(deadline, self.connection.channels(&self.session))
+            .await
+            .map_err(|_| refuse(SlackRefusal::Unreachable))?
+            .map_err(|failure| refuse(while_connected(failure)))?;
+        let (channels, more) = (&known.0, known.1);
         for (linked, _) in &self.linked {
-            let inside = channels.iter().any(|channel| channel.id == *linked);
+            let inside = channels
+                .iter()
+                .any(|channel| channel.id == *linked && channel.bot_inside);
             if inside || !more {
                 self.connection
                     .set_in_channel(&self.session, linked, inside);
             }
         }
         let mut found: Vec<_> = channels
-            .into_iter()
+            .iter()
             .filter(|channel| channel.name.to_lowercase().contains(&self.query))
             .collect();
         found.sort_by(|left, right| left.name.cmp(&right.name));
@@ -177,6 +216,7 @@ impl SlackChannelList {
                     "id": channel.id,
                     "name": channel.name,
                     "isPrivate": channel.private,
+                    "botInChannel": channel.bot_inside,
                 });
                 if let Some((_, project)) = self.linked.iter().find(|(id, _)| *id == channel.id) {
                     row["projectId"] = project.as_str().into();
@@ -200,7 +240,14 @@ impl SlackPeopleList {
         let (mut members, more) = timeout_at(deadline, members)
             .await
             .map_err(|_| refuse(SlackRefusal::Unreachable))?
-            .map_err(|failure| refuse(while_connected(failure)))?;
+            .map_err(|failure| {
+                refuse(match failure {
+                    SlackFailure::ChannelClosed | SlackFailure::Refused => {
+                        SlackRefusal::PeopleHidden
+                    }
+                    failure => while_connected(failure),
+                })
+            })?;
         let mut truncated = more || members.len() > PEOPLE_ANSWERED_MAX;
         members.truncate(PEOPLE_ANSWERED_MAX);
         let mut waiting = members.into_iter();
@@ -232,7 +279,8 @@ impl SlackPeopleList {
 }
 
 impl SlackLinkCheck {
-    /// Asks Slack whether the bot is in the channel and who the people are.
+    /// Asks Slack about the channel and the people and, last, puts the bot
+    /// into a public channel. Nothing else makes it join one.
     /// Never call under the core lock.
     pub async fn execute(self) -> Result<CheckedSlackLink, CoreError> {
         let deadline = Instant::now() + LIST_DEADLINE;
@@ -243,18 +291,19 @@ impl SlackLinkCheck {
     }
 
     async fn check(self) -> Result<CheckedSlackLink, SlackRefusal> {
-        let (channels, _) = self
-            .connection
-            .api
-            .channels(&self.session.keys)
+        let (api, keys) = (&self.connection.api, &self.session.keys);
+        let channel = api
+            .channel(keys, &self.channel_id)
             .await
             .map_err(while_connected)?;
-        let channel = channels
-            .into_iter()
-            .find(|channel| channel.id == self.channel_id)
-            .ok_or(SlackRefusal::ChannelNotVisible)?;
+        if channel.archived {
+            return Err(SlackRefusal::ChannelArchived);
+        }
         if channel.shared_outside {
             return Err(SlackRefusal::ChannelShared);
+        }
+        if channel.private && !channel.bot_inside {
+            return Err(SlackRefusal::ChannelNotVisible);
         }
         let mut approvers = Vec::new();
         for id in &self.approver_ids {
@@ -271,6 +320,17 @@ impl SlackLinkCheck {
                 name: person.name,
             });
         }
+        if !channel.bot_inside {
+            api.join(keys, &channel.id)
+                .await
+                .map_err(|failure| match failure {
+                    SlackFailure::Refused | SlackFailure::ChannelClosed => {
+                        SlackRefusal::JoinRefused
+                    }
+                    SlackFailure::Unclear => SlackRefusal::JoinUnclear,
+                    failure => while_connected(failure),
+                })?;
+        }
         self.connection
             .set_in_channel(&self.session, &channel.id, true);
         Ok(CheckedSlackLink {
@@ -281,6 +341,7 @@ impl SlackLinkCheck {
                 private: channel.private,
                 approvers,
                 linked_at_epoch_ms: 0,
+                turned_down: Vec::new(),
             },
             session: self.session,
         })

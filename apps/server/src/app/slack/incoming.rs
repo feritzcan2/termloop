@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use termloop_core::slack::{
-    PostContent, SlackChoice, SlackClick, SlackEvent, SlackFailure, SlackLink, SlackPerson,
-    SlackPost, SlackSession, plain_message, slack_ts_epoch_ms, slack_ts_micros,
+    PostContent, SLACK_MISSED_MAX_MS, SlackChoice, SlackClick, SlackEvent, SlackFailure, SlackLink,
+    SlackPerson, SlackPost, SlackSession, plain_message, slack_ts_epoch_ms, slack_ts_micros,
 };
 use tokio::time::sleep;
 
@@ -21,8 +21,6 @@ use super::requests::{
     RequestIntake, Requests, SlackAuthor,
 };
 
-/// How far back a mention missed while disconnected still starts a request.
-const MISSED_MAX_MS: u64 = 24 * 60 * 60 * 1_000;
 /// Threads per channel that are searched for a missed mention.
 const MISSED_THREADS_MAX: usize = 20;
 const EARLIER_MESSAGES_MAX: usize = 50;
@@ -186,8 +184,12 @@ impl<'a, R: Requests> Listener<'a, R> {
             .await
             .into_iter()
             .find(|open| open.channel_id == channel && open.thread_key == thread);
-        // A mention may come first without its files, then with them.
-        if (!mention && known.is_none()) || (handled && !post.has_files) {
+        // A mention may come first without its files, then with them. What was
+        // answered with a no stays that way, however often it is found.
+        if (!mention && known.is_none())
+            || (handled && !post.has_files)
+            || link.has_turned_down(&post.ts)
+        {
             return Ok(());
         }
         let Some(person) = self.member(user).await? else {
@@ -196,6 +198,7 @@ impl<'a, R: Requests> Listener<'a, R> {
         let mut request = known.as_ref().map(|open| open.request_id.clone());
         if !handled {
             let text = cut(plain_message(&post.text, self.bot()));
+            let mut turned_down = false;
             let answer = if text.is_empty() {
                 request.is_none().then_some(NO_TEXT)
             } else {
@@ -209,13 +212,31 @@ impl<'a, R: Requests> Listener<'a, R> {
                         None
                     }
                     RequestIntake::Duplicate | RequestIntake::NoSuchRequest => None,
-                    RequestIntake::Closed => Some(CLOSED),
-                    RequestIntake::TooManyOpen => Some(TOO_MANY),
-                    RequestIntake::AgentUnavailable => Some(NO_AGENT),
+                    no => {
+                        turned_down = true;
+                        Some(match no {
+                            RequestIntake::Closed => CLOSED,
+                            RequestIntake::TooManyOpen => TOO_MANY,
+                            _ => NO_AGENT,
+                        })
+                    }
                 }
             };
+            if turned_down {
+                self.slack
+                    .core
+                    .lock()
+                    .await
+                    .turn_down_slack_message(
+                        self.session,
+                        channel,
+                        &post.ts,
+                        termloop_platform::current_epoch_ms(),
+                    )
+                    .map_err(|_| Later(None))?;
+            }
             if let Some(line) = answer
-                && mention
+                && (mention || known.is_some())
                 && arrival == Arrival::Live
             {
                 self.whisper(channel, whisper_in, user, line).await;
@@ -438,7 +459,7 @@ impl<'a, R: Requests> Listener<'a, R> {
                 Err(failure) => unless_passing(failure)?,
             }
         }
-        let day_ago = termloop_platform::current_epoch_ms().saturating_sub(MISSED_MAX_MS);
+        let day_ago = termloop_platform::current_epoch_ms().saturating_sub(SLACK_MISSED_MAX_MS);
         for link in &links {
             let channel = link.channel_id.as_str();
             let posts = match api.newest_messages(&self.session.keys, channel).await {

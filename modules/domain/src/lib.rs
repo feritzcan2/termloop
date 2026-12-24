@@ -214,8 +214,8 @@ mod slack_link;
 mod task_change_pull_request;
 mod task_landing;
 pub use slack_link::{
-    SLACK_APPROVERS_MAX, SLACK_CHANNELS_PER_PROJECT_MAX, SLACK_LINKS_MAX, SLACK_NAME_MAX_CHARS,
-    SlackApprover, SlackLink, SlackLinkRefusal, SlackLinks, valid_slack_id,
+    SLACK_APPROVERS_MAX, SLACK_CHANNELS_PER_PROJECT_MAX, SLACK_LINKS_MAX, SLACK_MISSED_MAX_MS,
+    SLACK_NAME_MAX_CHARS, SlackApprover, SlackLink, SlackLinkRefusal, SlackLinks, valid_slack_id,
 };
 
 mod task_source;
