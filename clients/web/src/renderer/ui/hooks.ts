@@ -8,7 +8,9 @@ import type { ProjectionState } from "../state/projection-store.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { DevelopersPort } from "../state/developers.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import type { RequestsPort } from "../state/requests.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
+import type { SlackPort } from "../state/slack.js";
 import type { TeamPort } from "../state/team.js";
 import type { WorkflowPort } from "../state/workflow.js";
 import { chosenProject, homeRoute, keepProject, readProject, rememberedProject, routeProject } from "../state/project-choice.js";
@@ -42,6 +44,10 @@ export type ProjectionSource = Readonly<{
   github?: GitHubAppPort | undefined;
   /** Reads Checks and saves workflows; absent when the source cannot. */
   workflow?: WorkflowPort | undefined;
+  /** Reads and changes the Slack connection; absent when the source cannot. */
+  slack?: SlackPort | undefined;
+  /** Reads and decides requests from Slack; absent when the source cannot. */
+  requests?: RequestsPort | undefined;
 }>;
 
 export function useProjection(source: ProjectionSource): ProjectionState {

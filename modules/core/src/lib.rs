@@ -16,6 +16,7 @@ mod run_configuration;
 mod server_health;
 mod settings_improvement;
 mod skills;
+pub mod slack;
 mod source_control;
 mod task_source;
 pub use outside_tools::{
@@ -90,6 +91,11 @@ pub use runtime::playbook_fixer::{
     ChangeSubmissionRefusal, FixerPreparation, PreparedFixer, PushedChange, SubmissionFailure,
     sweep_fixer_commits,
 };
+pub use runtime::request::{
+    DueRequestPost, EarlierRequestMessage, IncomingRequestMessage, OpenRequestThread,
+    PreparedRequestCheckout, RequestChange, RequestDecision, RequestIntake, RequestPostContent,
+    RequestPostRetry, RequestPreparation, RequestRefusal,
+};
 pub use runtime::server_activity::ServerActivity;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::work_folders::ProjectWorkFolders;
@@ -149,6 +155,9 @@ pub use termloop_domain::{KeepAwakeMode, KeepAwakePreference};
 pub use termloop_domain::{PlaybookCriterionCheck, PlaybookCriterionStatus};
 pub use termloop_domain::{PlaybookDecisionActor, PlaybookHandDecision};
 pub use termloop_domain::{PlaybookExitProblem, PlaybookExitProblemKind, PlaybookStepAnswer};
+pub use termloop_domain::{
+    RequestAuthor, RequestDefinition, RequestFailure, RequestPerson, RequestPersonKind,
+};
 pub use termloop_invocation::REPOSITORY_ACTION_TOOLS;
 pub use termloop_invocation::SettingsEntryKind;
 /// Integration status probes and the daemon-held Azure DevOps PAT handle.
@@ -253,6 +262,7 @@ pub struct CoreRuntime {
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
+    pub(crate) requests: runtime::request::RequestRuntime,
     pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
     pub(crate) outside_services: outside_services::OutsideServices,
     pub(crate) outside_actions: runtime::outside_action::OutsideActionRuntime,
@@ -331,6 +341,7 @@ pub struct CoreRuntime {
     pub(crate) provider_cache: termloop_store::ProviderCacheHandle,
     pub(crate) github_client: Option<termloop_providers::GitHubClient>,
     pub(crate) github_app: github_app::GitHubAppSetup,
+    pub(crate) slack: slack::SlackConnection,
     pub(crate) azure_devops_client: Option<termloop_providers::AzureDevOpsClient>,
     azure_devops_credential: termloop_providers::AzureDevOpsCredential,
     pub(crate) git_host_local_facts: companion_integrations::GitHostLocalFactsCache,
@@ -785,6 +796,9 @@ impl CoreRuntime {
             .settle_workflow_assistant_on_restart(&write_authority)
             .map_err(store_error)?;
         store
+            .settle_requests_on_restart(&write_authority)
+            .map_err(store_error)?;
+        store
             .settle_outside_actions_on_restart(
                 &write_authority,
                 termloop_platform::current_epoch_ms(),
@@ -804,6 +818,7 @@ impl CoreRuntime {
             playbook_evaluation: Default::default(),
             playbook_fixer: Default::default(),
             agent_work: Default::default(),
+            requests: Default::default(),
             workflow_assistant: Default::default(),
             outside_services: Default::default(),
             outside_actions: Default::default(),
@@ -856,6 +871,7 @@ impl CoreRuntime {
             provider_cache,
             github_client: None,
             github_app: github_app::GitHubAppSetup::default(),
+            slack: slack::SlackConnection::default(),
             azure_devops_client: None,
             azure_devops_credential: termloop_providers::AzureDevOpsCredential::default(),
             git_host_local_facts: companion_integrations::GitHostLocalFactsCache::default(),
@@ -1039,6 +1055,7 @@ impl CoreRuntime {
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, capability_runtime_epoch, next.state);
         self.observe_workflow_assistant_turn(session_id, capability_runtime_epoch, next.state);
+        self.observe_request_turn(session_id, capability_runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(
                 session_id,
@@ -1389,6 +1406,7 @@ impl CoreRuntime {
         self.observe_task_agent_work(session_id, previous, next);
         self.observe_playbook_evaluator_turn(session_id, runtime_epoch, next.state);
         self.observe_workflow_assistant_turn(session_id, runtime_epoch, next.state);
+        self.observe_request_turn(session_id, runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(session_id, runtime_epoch, next.sequence)?
         } else {

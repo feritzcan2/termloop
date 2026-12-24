@@ -383,6 +383,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             environment = environment.with_explicit(variable, path);
         }
     }
+    let mcp_is_present = mcp.is_some();
     if let Some(mcp) = mcp {
         environment = environment.with_explicit("TERMLOOP_MCP_TOKEN", mcp.token);
     }
@@ -398,9 +399,12 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             (u64::from(seconds) * 1_000).to_string(),
         );
     }
-    if claude_account_services {
-        // Without it print mode starts before any of the account's services
-        // is connected, and the run never sees them.
+    // Print mode starts before a server is connected and may never see its
+    // tools. The launch's own is waited for with `sleep`, where there is a
+    // shell.
+    let cannot_wait =
+        claude_print.is_some_and(|print| mcp_is_present && !print.tools.contains(&"Bash"));
+    if claude_account_services || cannot_wait {
         environment = environment.with_explicit(CLAUDE_MCP_NONBLOCKING_VARIABLE, "0");
     }
     if let Some(context) = session_start_context {

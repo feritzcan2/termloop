@@ -84,6 +84,9 @@ impl CoreRuntime {
         for (run_id, session_id) in self.workflow_assistant.sessions() {
             unattended.insert(session_id, (run_id, RunLabel::default()));
         }
+        for (turn_id, session_id) in self.requests.sessions() {
+            unattended.insert(session_id, (turn_id, RunLabel::default()));
+        }
         for (run_id, label) in unattended.values() {
             if label.id.is_some() {
                 runs.insert((*run_id).to_owned(), label.clone());

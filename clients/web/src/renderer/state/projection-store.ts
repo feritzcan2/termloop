@@ -7,7 +7,9 @@ import type { ProjectSetupPort } from "./project-setup.js";
 import type { AgentWorkPort } from "./agent-work.js";
 import type { HealthPort } from "./health.js";
 import type { RunsPort } from "./runs.js";
+import type { RequestsPort } from "./requests.js";
 import type { RunEnvironmentPort } from "./run-environment.js";
+import type { SlackPort } from "./slack.js";
 import type { TeamPort } from "./team.js";
 import type { WorkflowPort } from "./workflow.js";
 import type { TeamsSnapshot } from "./teams-snapshot.js";
@@ -103,6 +105,12 @@ export class ProjectionStore {
   /** Present only when the transport serves the Workflow page. */
   readonly workflow: WorkflowPort | undefined;
 
+  /** Present only when the transport serves the Slack page. */
+  readonly slack: SlackPort | undefined;
+
+  /** Present only when the transport serves requests from Slack. */
+  readonly requests: RequestsPort | undefined;
+
   constructor(private readonly transport: TeamsTransport) {
     const decide = transport.decide?.bind(transport);
     this.decide = decide ? (decision) => decide(decision) : undefined;
@@ -116,6 +124,8 @@ export class ProjectionStore {
     this.team = transport.team;
     this.github = transport.github;
     this.workflow = transport.workflow;
+    this.slack = transport.slack;
+    this.requests = transport.requests;
   }
 
   start(): void {

@@ -1960,6 +1960,10 @@ async fn dispatch_inner(
                 )
                 .await
             }
+            "request.decide" | "request.cancel" | "request.retry" => {
+                let actor = connection_actor(state, remote_device_id);
+                super::super::request::change(&request.method, request.params, actor, state).await
+            }
             "agentWork.cancel" => {
                 super::super::agent_work::cancel(request.params, state).await
             }
@@ -1994,6 +1998,15 @@ async fn dispatch_inner(
             | "githubToken.check"
             | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
+            }
+            "slack.status"
+            | "slack.connect"
+            | "slack.disconnect"
+            | "slack.channels"
+            | "slack.people"
+            | "slack.linkPut"
+            | "slack.linkRemove" => {
+                super::handlers::slack(&request.method, request.params, state).await
             }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await

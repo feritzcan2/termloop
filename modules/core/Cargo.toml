@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# A fake Slack on this machine, for the daemon's own tests.
+test-support = ["termloop-providers/test-support"]
+
 [dependencies]
 termloop-agent-runtime = { path = "../agent-runtime" }
 base64.workspace = true

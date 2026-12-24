@@ -23,12 +23,12 @@ use termloop_platform::RunningProcess;
 
 use super::folders_in;
 use super::work_folders::clones_in;
-use crate::EVALUATION_WORKSPACES_PER_PROJECT;
 use crate::runtime::playbook_evaluation::run_container::remaining::RunPart;
 use crate::runtime::playbook_evaluation::workspace_worktree::{
     EVALUATION_WORKTREES_DIRECTORY, slot_name,
 };
 use crate::runtime::playbook_fixer::submission::CHECKOUTS_FOLDER;
+use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::{RunLabel, ServerActivity};
 
 pub(super) const LEFT_BEHIND_AFTER_MS: u64 = 10 * 60 * 1_000;
@@ -469,7 +469,7 @@ pub(super) fn unneeded_checkouts(state_directory: &Path, activity: &ServerActivi
             add(pool, None);
             continue;
         }
-        let pooled = (0..EVALUATION_WORKSPACES_PER_PROJECT)
+        let pooled = (0..REQUEST_WORKSPACES.end)
             .map(slot_name)
             .collect::<Vec<_>>();
         for checkout in folders_in(&state_directory.join(&pool)) {

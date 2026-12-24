@@ -1181,8 +1181,7 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
         })
         .is_err()
     );
-    // Never another provider, a wider permission, a resumed or forked
-    // conversation, or the Codex execution policy at the same time.
+    // Never another provider, a wider permission, a forked conversation, or the Codex execution policy at the same time.
     assert!(resolve(request("codex")).is_err());
     assert!(
         resolve(LaunchRequest {
@@ -1196,7 +1195,7 @@ fn claude_print_policy_is_exact_and_only_for_a_read_only_claude_launch() {
             .unwrap();
     assert!(
         resolve(LaunchRequest {
-            conversation: handle.resume(),
+            conversation: handle.fork(),
             ..request("claude")
         })
         .is_err()

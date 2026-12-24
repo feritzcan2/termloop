@@ -13,6 +13,7 @@ mod outside_evidence;
 mod personal_agent;
 mod playbook_evaluation;
 mod playbook_fixer;
+mod product_owner;
 mod profiles;
 mod workflow_assistant;
 pub use agent_work::{AgentWorkAnswer, AgentWorkContext, agent_work_headless};
@@ -72,6 +73,10 @@ pub use run_environment::{
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
+pub use product_owner::{
+    PRODUCT_OWNER_MCP_TOOLS, PRODUCT_OWNER_THREAD_MAX_BYTES, ProductOwnerCheckout,
+    ProductOwnerContext, ProductOwnerMessage, product_owner_headless,
+};
 pub use profiles::{AgentProfile, agent_profile, agent_profiles};
 use std::path::Path;
 #[cfg(test)]
@@ -369,6 +374,9 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         agent_work::AGENT_WORK_CAUSE_TEMPLATE,
         team_agent::PR_REVIEWER_TEMPLATE,
         team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
+        team_agent::PRODUCT_OWNER_TEMPLATE,
+        product_owner::PRODUCT_OWNER_TEMPLATE,
+        product_owner::PRODUCT_OWNER_FOLLOW_UP_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,
         ASK_TO_REPLY_TEMPLATE,
         ASK_TO_RESUME_TEMPLATE,

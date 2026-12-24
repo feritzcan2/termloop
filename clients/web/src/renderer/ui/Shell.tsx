@@ -10,15 +10,17 @@ import { Glyph, type GlyphName } from "./icons.js";
 import { needWords, NeedsDot, ProjectSwitch } from "./ProjectSwitch.js";
 
 /** The rows of the menu. The route decides which one is open. */
-export type Place = "overview" | "changes" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "members" | "health";
+export type Place = "overview" | "changes" | "requests" | "workflow" | "developers" | "runs" | "settings" | "agents" | "github" | "slack" | "members" | "health";
 
 /** The row a page belongs to; null for one that has none. */
 export function placeOf(route: Route): Place | null {
   switch (route.view) {
-    case "overview": case "workflow": case "developers": case "github": case "health":
+    case "overview": case "workflow": case "developers": case "requests": case "github": case "slack": case "health":
       return route.view;
     case "board": case "change":
       return "changes";
+    case "request":
+      return "requests";
     case "runs": case "run": case "newWork":
       return "runs";
     case "projectSettings":
@@ -33,7 +35,7 @@ export function placeOf(route: Route): Place | null {
 }
 
 /** Pages below a row's own: the row is marked, but is not the page itself. */
-const BELOW: readonly Route["view"][] = ["change", "run", "newWork", "teamAgent", "teamTools", "teamRuntimes"];
+const BELOW: readonly Route["view"][] = ["change", "request", "run", "newWork", "teamAgent", "teamTools", "teamRuntimes"];
 
 type Row = Readonly<{
   place: Place;
@@ -58,6 +60,7 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
   const developers = state.snapshot?.projects.find((value) => value.project.id === projectId)?.developers;
   return [
     { place: "changes", label: "Changes", href: routeHref(homeRoute(projectId)), glyph: "pullRequest", count: project && { value: project.changeCount, words: `${project.changeCount} open` }, needs: project?.attentionCount ?? 0 },
+    { place: "requests", label: "Requests", href: routeHref({ view: "requests", projectId }), glyph: "comment" },
     { place: "workflow", label: "Workflow", href: routeHref({ view: "workflow", projectId }), glyph: "workflow" },
     { place: "developers", label: "Developers", href: routeHref({ view: "developers", projectId }), glyph: "people", count: developers?.onlyEnabled ? { value: developers.developers.length, words: `${developers.developers.length} opened a pull request` } : undefined },
     runs,
@@ -68,6 +71,7 @@ function projectRows(state: ProjectionState, model: Overview | null, projectId: 
 const SERVER_ROWS: readonly Row[] = [
   { place: "agents", label: "Agents", href: routeHref({ view: "teamAgents" }), glyph: "agent" },
   { place: "github", label: "GitHub", href: routeHref({ view: "github" }), glyph: "branch" },
+  { place: "slack", label: "Slack", href: routeHref({ view: "slack" }), glyph: "channel" },
   { place: "members", label: "Members", href: routeHref({ view: "teamMembers" }), glyph: "person" },
   { place: "health", label: "Health", href: routeHref({ view: "health" }), glyph: "health" },
 ];

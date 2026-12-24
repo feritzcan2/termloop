@@ -7,6 +7,7 @@ pub(crate) mod agent_work;
 mod outside_action;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
+mod product_owner;
 mod unattended_playbook_evaluator;
 mod workflow_assistant;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
@@ -42,6 +43,7 @@ pub use history_repair::{
     ObservedProviderHistoryRepair, ProviderHistoryRepairOutcome, ProviderHistoryRepairPlan,
 };
 pub use lifecycle::ReconciledSessionExits;
+pub(crate) use product_owner::{PRODUCT_OWNER_PROVIDER, ProductOwnerLaunch};
 pub use relocation::{
     ObservedSessionRelocationPreview, SessionRelocationPreviewOutcome, SessionRelocationPreviewPlan,
 };
@@ -170,6 +172,7 @@ pub struct AgentLaunchPlan {
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
     agent_work_context: Option<termloop_invocation::AgentWorkContext>,
     pub(crate) outside_action_context: Option<termloop_invocation::OutsideActionContext>,
+    product_owner: Option<ProductOwnerLaunch>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -273,6 +276,11 @@ pub enum AgentMcpRole {
     WorkflowAssistant {
         turn_id: String,
     },
+    /// Answers people about what they asked for, or defines it. It can call
+    /// nothing else.
+    ProductOwner {
+        turn_id: String,
+    },
     /// Does one thing outside TermLoop with the tools its action names. Here
     /// it can only say what came of it, once.
     OutsideAction {
@@ -315,6 +323,7 @@ impl AgentMcpRole {
             Self::WorkflowAssistant { .. } => {
                 termloop_invocation::AgentMcpProfile::WorkflowAssistant
             }
+            Self::ProductOwner { .. } => termloop_invocation::AgentMcpProfile::ProductOwner,
             Self::OutsideAction { .. } => termloop_invocation::AgentMcpProfile::OutsideAction,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
@@ -332,6 +341,7 @@ impl AgentMcpRole {
             | Self::PlaybookFixer { .. }
             | Self::AgentWork { .. }
             | Self::WorkflowAssistant { .. }
+            | Self::ProductOwner { .. }
             | Self::OutsideAction { .. } => AgentResumeLane::Ordinary,
         }
     }
@@ -773,6 +783,7 @@ impl CoreRuntime {
             playbook_fixer_context: None,
             agent_work_context: None,
             outside_action_context: None,
+            product_owner: None,
         })
     }
 
@@ -1913,6 +1924,7 @@ impl CoreRuntime {
         self.revalidate_playbook_fixer_launch(plan)?;
         self.revalidate_agent_work_launch(plan)?;
         self.revalidate_workflow_assistant_launch(plan)?;
+        self.revalidate_product_owner_launch(plan)?;
         self.revalidate_outside_action_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
@@ -2072,6 +2084,12 @@ impl CoreRuntime {
             workflow_assistant::workflow_assistant_launch(
                 plan,
                 conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::ProductOwner { .. }) {
+            product_owner::product_owner_launch(
+                plan,
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
             )

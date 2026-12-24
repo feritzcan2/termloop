@@ -1184,6 +1184,22 @@ mod tests {
             }
             assert!(!cancellation_safe_method(method));
         }
+        // Everyone paired reads the requests; only an admin device decides
+        // about them.
+        for method in ["request.list", "request.get"] {
+            assert!(scope_allows_method(ClientScope::ReadOnly, method));
+        }
+        for method in ["request.decide", "request.cancel", "request.retry"] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
         // Which outside tools the server's agent has, and which of them agent
         // actions may use, is for an admin alone; so is acting once more.
         for method in [
@@ -1264,6 +1280,27 @@ mod tests {
             "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
+        // Everyone paired sees whether Slack is connected and which channels
+        // are linked; only an admin device changes either or lists people.
+        assert!(scope_allows_method(ClientScope::ReadOnly, "slack.status"));
+        for method in [
+            "slack.connect",
+            "slack.disconnect",
+            "slack.channels",
+            "slack.people",
+            "slack.linkPut",
+            "slack.linkRemove",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [

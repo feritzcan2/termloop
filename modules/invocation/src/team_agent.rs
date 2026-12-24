@@ -4,7 +4,7 @@
 use super::*;
 use termloop_domain::{
     TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES,
-    TEAM_AGENT_PR_REVIEWER_ID, TeamAgent, TeamAgentPermission,
+    TEAM_AGENT_PR_REVIEWER_ID, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent, TeamAgentPermission,
 };
 
 pub(super) const PR_REVIEWER_TEMPLATE: PromptTemplate = PromptTemplate {
@@ -19,6 +19,12 @@ pub(super) const ENVIRONMENT_VERIFIER_TEMPLATE: PromptTemplate = PromptTemplate 
     authored_body: include_str!(
         "../../../resources/prompts/builtin.team-agent.environment-verifier.md"
     ),
+};
+
+pub(super) const PRODUCT_OWNER_TEMPLATE: PromptTemplate = PromptTemplate {
+    id: "builtin.team-agent.product-owner",
+    version: 1,
+    authored_body: include_str!("../../../resources/prompts/builtin.team-agent.product-owner.md"),
 };
 
 pub(super) const PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE: PromptTemplate = PromptTemplate {
@@ -54,6 +60,12 @@ pub fn built_in_team_agents() -> Vec<TeamAgent> {
             "Environment Verifier",
             "Checks that a merged change works where its branch is deployed.",
             &ENVIRONMENT_VERIFIER_TEMPLATE,
+        ),
+        (
+            TEAM_AGENT_PRODUCT_OWNER_ID,
+            "Product Owner",
+            "Talks with people about what they ask for and writes its definition.",
+            &PRODUCT_OWNER_TEMPLATE,
         ),
     ]
     .into_iter()

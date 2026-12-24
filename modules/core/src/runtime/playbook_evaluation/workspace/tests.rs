@@ -15,7 +15,7 @@ use termloop_domain::{
 /// Hands out the Project folder's sibling directory instead of running Git.
 pub(crate) struct FakeWorkspaces {
     directory: PathBuf,
-    failure: Mutex<Option<EvaluationWorkspaceFailure>>,
+    pub(crate) failure: Mutex<Option<EvaluationWorkspaceFailure>>,
     released: Mutex<Vec<String>>,
 }
 

@@ -20,8 +20,8 @@ const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><svg.*?
 
 describe("the menu", () => {
   it("lists one Project's pages, or what there is for all, above the server's", () => {
-    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members", "Health"]);
-    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
+    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Requests", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Slack", "Members", "Health"]);
+    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Slack", "Members", "Health"]);
   });
 
   it.each<[string, string | null, string[] | null]>([
@@ -31,6 +31,8 @@ describe("the menu", () => {
     [`#/projects/${PROJECT}/changes/task-1`, PROJECT, ["true", "Changes"]],
     [`#/projects/${PROJECT}/workflow?change=task-1`, PROJECT, ["page", "Workflow"]],
     [`#/projects/${PROJECT}/developers`, PROJECT, ["page", "Developers"]],
+    [`#/projects/${PROJECT}/requests`, PROJECT, ["page", "Requests"]],
+    [`#/projects/${PROJECT}/requests/r1`, PROJECT, ["true", "Requests"]],
     [`#/projects/${PROJECT}/settings`, PROJECT, ["page", "Project settings"]],
     ["#/runs", null, ["page", "Runs"]],
     ["#/work", null, ["page", "Runs"]],
@@ -43,6 +45,7 @@ describe("the menu", () => {
     ["#/tools", null, ["true", "Agents"]],
     ["#/team/runtimes", null, ["true", "Agents"]],
     ["#/github", null, ["page", "GitHub"]],
+    ["#/slack", null, ["page", "Slack"]],
     ["#/team/members", null, ["page", "Members"]],
     ["#/add-project", null, null],
   ])("marks where %s belongs", (hash, projectId, row) => {

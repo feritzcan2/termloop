@@ -167,6 +167,10 @@ struct CurrentState {
     /// there is none, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     workflow_assistant_conversations: Vec<termloop_domain::WorkflowAssistantConversation>,
+    /// What people asked for in a thread. Omitted when there is none, so
+    /// state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    requests: Vec<termloop_domain::RequestRecord>,
     /// How Projects' changes really travel, as counted. Omitted when nobody
     /// asked, so state without any serializes exactly as before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -231,6 +235,10 @@ struct CurrentState {
         skip_serializing_if = "termloop_domain::OutsideToolSettings::is_unused"
     )]
     outside_tools: termloop_domain::OutsideToolSettings,
+    /// Which Slack channels ask for work in which Project. Omitted when there
+    /// is none, so earlier state serializes exactly as before.
+    #[serde(default, skip_serializing_if = "termloop_domain::SlackLinks::is_empty")]
+    slack_links: termloop_domain::SlackLinks,
     /// Migration-only input. Schema 51 never writes persistent Worker state.
     #[serde(default, skip_serializing)]
     worker_configurations: Vec<serde_json::Value>,
@@ -299,6 +307,7 @@ impl Default for CurrentState {
             playbook_action_runs: vec![],
             agent_work: vec![],
             workflow_assistant_conversations: vec![],
+            requests: vec![],
             project_change_histories: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
@@ -321,6 +330,7 @@ impl Default for CurrentState {
             playbook_pull_request_watches: vec![],
             team_agents: Default::default(),
             outside_tools: Default::default(),
+            slack_links: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],
             workflow_configurations: vec![],

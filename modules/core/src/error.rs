@@ -324,6 +324,10 @@ pub enum CoreError {
     /// let this server in; the refusal is fixed admin-facing copy.
     #[error("{0}")]
     GitHubTokenRefused(crate::github_app::GitHubTokenRefusal),
+    /// Slack was not connected, or a channel not linked; the refusal is fixed
+    /// admin-facing copy.
+    #[error("{0}")]
+    SlackRefused(crate::slack::SlackRefusal),
     /// A command did not run in the caller's container; the refusal is fixed
     /// copy the agent reads.
     #[error("{0}")]

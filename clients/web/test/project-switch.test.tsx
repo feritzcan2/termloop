@@ -97,7 +97,7 @@ describe("choosing another Project", () => {
     await choose("All projects");
     expect(window.location.hash).toBe("#/");
     expect(chosen()).toBe("All projects");
-    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
+    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Slack", "Members", "Health"]);
   });
 });
 
@@ -180,7 +180,7 @@ describe("few Projects", () => {
   it("has no Project's rows without one, and lets an admin add it", async () => {
     await open("", only(), "admin");
     expect(chosen()).toBe("All projects");
-    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health"]);
+    expect(rows()).toEqual(["Overview", "Runs", "Agents", "GitHub", "Slack", "Members", "Health"]);
     await click(button());
     expect(choices().map((link) => link.getAttribute("href"))).toEqual(["#/", "#/add-project"]);
   });
@@ -298,7 +298,7 @@ describe("the menu around it", () => {
     expect(host.querySelector(".top-bar .switch-button")).not.toBeNull();
     expect(host.querySelectorAll(".switch-button, .account-button, .menu-toggle")).toHaveLength(3);
     const below = () => [...host.querySelectorAll(".bottom-bar a")].map((link) => link.getAttribute("href"));
-    expect(below()).toEqual(["#/projects/proj-orders", "#/projects/proj-orders/workflow", "#/projects/proj-orders/developers", "#/runs?project=proj-orders"]);
+    expect(below()).toEqual(["#/projects/proj-orders", "#/projects/proj-orders/requests", "#/projects/proj-orders/workflow", "#/projects/proj-orders/developers", "#/runs?project=proj-orders"]);
     const drawer = host.querySelector<HTMLElement>(".menu")!;
     expect(drawer.hidden).toBe(true);
     await click(host.querySelector<HTMLElement>(".menu-toggle")!);
