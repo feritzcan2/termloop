@@ -20,6 +20,7 @@ pub enum McpToolRole {
     WorkflowAssistant,
     ProductOwner,
     OutsideAction,
+    ContainerAssistant,
 }
 
 impl McpToolRole {
@@ -36,6 +37,7 @@ impl McpToolRole {
             Self::WorkflowAssistant => "workflowAssistant",
             Self::ProductOwner => "productOwner",
             Self::OutsideAction => "outsideAction",
+            Self::ContainerAssistant => "containerAssistant",
         }
     }
 }

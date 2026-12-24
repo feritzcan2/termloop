@@ -19,7 +19,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 mod command_record;
+pub(crate) mod engine_places;
 pub(crate) mod fixer_lease;
+pub(crate) mod run_record;
 
 use serde_json::{Value, json};
 use termloop_domain::{
@@ -29,6 +31,7 @@ use termloop_domain::{
 
 use super::change_comparison;
 use super::commit_ci::{CommitCiSource, read_commit_ci};
+use super::environment_setup::files::SourceSize;
 use super::pull_request_facts::{PullRequestFactsSource, read_pull_request};
 use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
 use super::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX, RUN_PREPARATION_ALLOWANCE_MS};
@@ -42,6 +45,7 @@ use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
 use crate::{CoreError, CoreRuntime};
+use engine_places::EnginePlaces;
 
 /// Workspaces per Project, and so its concurrent unattended evaluators.
 pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 4;
@@ -224,6 +228,12 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
         Err(EvaluationWorkspaceFailure::RepositoryUnavailable)
     }
 
+    /// How much there is to build at a commit [`Self::read_branch`] read.
+    /// Blocking: Git, but not the network.
+    fn source_size(&self, _project_folder: &std::path::Path, _commit: &str) -> Option<SourceSize> {
+        None
+    }
+
     /// The run is over and its process gone. Called under the core lock, so
     /// it must not block. A plain directory has nothing to do here: its next
     /// lease resets it.
@@ -273,6 +283,10 @@ pub(super) struct Lease {
     pub(super) session_id: Option<String>,
     /// The run environment the step's agent needed when it was leased.
     run: Option<ProjectRunEnvironment>,
+    /// A setup, and no mere warm-up.
+    is_set_up: bool,
+    /// How a warm-up or setup ended, with the end of what failed.
+    ended_as: Option<(String, Option<String>)>,
     /// The cache volume the run reads or fills, which stays until then.
     pub(super) cache: Option<String>,
     /// Taken when the run ends; the lease then lasts until it is removed.
@@ -292,6 +306,7 @@ impl Lease {
         commit: EvaluationCommit,
         environment: ProjectRunEnvironment,
         cache: String,
+        is_set_up: bool,
     ) -> Self {
         Self {
             project_id,
@@ -300,6 +315,8 @@ impl Lease {
             prepared: None,
             session_id: None,
             run: Some(environment),
+            is_set_up,
+            ended_as: None,
             cache: Some(cache),
             container: None,
             ending: false,
@@ -330,6 +347,8 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,
     pub(super) set_up: Option<super::environment_setup::set_up::RunningSetup>,
+    pub(super) engine: EnginePlaces,
+    ended_runs: Vec<run_record::EndedContainerRun>,
 }
 
 /// Every place a Project's worktrees can have.
@@ -561,14 +580,19 @@ impl CoreRuntime {
                 })
             }
         };
-        let containers_full = run.is_some() && pool.containers_are_full();
-        let Some(slot) = pool
-            .free_slot(&capability.project_id)
-            .filter(|_| !containers_full)
-        else {
-            return self
-                .defer_playbook_evaluation(claim, NO_FREE_WORKSPACE)
-                .map(EvaluationWorkspaceStep::Answered);
+        let placed = match &run {
+            None => pool
+                .free_slot(&capability.project_id)
+                .ok_or(NO_FREE_WORKSPACE),
+            Some(_) => self.place_for_container(&capability.project_id),
+        };
+        let slot = match placed {
+            Ok(slot) => slot,
+            Err(reason) => {
+                return self
+                    .defer_playbook_evaluation(claim, reason)
+                    .map(EvaluationWorkspaceStep::Answered);
+            }
         };
         self.playbook_evaluation
             .waiting
@@ -606,6 +630,8 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: run.as_ref().map(|run| run.environment.clone()),
+                is_set_up: false,
+                ended_as: None,
                 cache: run
                     .as_ref()
                     .and_then(|run| run.cache.volume().map(str::to_owned)),
@@ -826,6 +852,9 @@ impl CoreRuntime {
             return;
         }
         let Some(lease) = pool.leases.remove(run_id) else {
+            if let Some(containers) = &pool.containers {
+                containers.take_measured(run_id);
+            }
             return;
         };
         if let Some(provider) = &pool.provider {
@@ -838,6 +867,9 @@ impl CoreRuntime {
             reason == NO_FREE_WORKSPACE && (project_id == lease.project_id || lease.run.is_some())
         });
         self.retry_waiting_fixers(|request| request.waits_for(NO_FREE_WORKSPACE));
+        if lease.run.is_some() {
+            self.note_ended_container_run(run_id, &lease);
+        }
     }
 
     /// Asks every waiting step whose reason and Project match again now.

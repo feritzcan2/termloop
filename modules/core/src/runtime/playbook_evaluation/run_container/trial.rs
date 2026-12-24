@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{
     ContainerRuntime, RUN_SETUP_OUTPUT_MAX_BYTES, RunContainer, RunContainerFailure,
-    RunContainerRequest,
+    RunContainerRequest, lock,
 };
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
@@ -82,6 +82,7 @@ impl RunContainer {
                     &probe.command,
                     PROBE_TIMEOUT,
                     RUN_SETUP_OUTPUT_MAX_BYTES / 2,
+                    false,
                 )
                 .map_err(gone)?;
             if code != Some(0) || !output.contains(&probe.says) {
@@ -105,10 +106,12 @@ impl RunContainer {
         let Some(build) = build else {
             return Ok(None);
         };
-        let timeout = self.command_timeout().min(self.time_left());
+        let timeout = self
+            .command_timeout()
+            .min(self.time_left(&lock(&self.state)));
         // Room for the line that says how much was left out.
         let (code, output, _) = self
-            .execute(build, timeout, RUN_SETUP_OUTPUT_MAX_BYTES - 1_024)
+            .execute(build, timeout, RUN_SETUP_OUTPUT_MAX_BYTES - 1_024, false)
             .map_err(gone)?;
         Ok(Some(Tried {
             command: build.to_owned(),

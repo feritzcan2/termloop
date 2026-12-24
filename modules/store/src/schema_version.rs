@@ -180,6 +180,13 @@ fn tool_is_new(tool: McpToolName) -> bool {
             | McpToolName::RequestReply
             | McpToolName::RequestDefine
             | McpToolName::OutsideActionReport
+            | McpToolName::ContainerHelpRead
+            | McpToolName::ContainerProjectsRead
+            | McpToolName::ContainerRunsRead
+            | McpToolName::ContainerRunRead
+            | McpToolName::ContainerTimelineRead
+            | McpToolName::ContainerWarningsRead
+            | McpToolName::ContainerHelpReply
     )
 }
 

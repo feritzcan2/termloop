@@ -194,6 +194,8 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 prepared: None,
                 session_id: None,
                 run: None,
+                is_set_up: false,
+                ended_as: None,
                 cache: None,
                 container: None,
                 ending: false,
@@ -205,6 +207,12 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
 }
 
 /// Runs of other Projects holding `count` containers.
+impl CoreRuntime {
+    pub(crate) fn free_all_workspaces(&mut self) {
+        self.playbook_evaluation.workspaces.leases.clear();
+    }
+}
+
 pub(crate) fn occupy_with_containers(
     runtime: &mut CoreRuntime,
     count: usize,
@@ -220,6 +228,8 @@ pub(crate) fn occupy_with_containers(
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
+                is_set_up: false,
+                ended_as: None,
                 cache: None,
                 container: None,
                 ending: false,

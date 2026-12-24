@@ -87,7 +87,7 @@ pub fn product_owner_headless(
     if agent_id != "claude" {
         return Err(InvocationError::UnsupportedAgent(agent_id.to_owned()));
     }
-    let continues = continues(&conversation);
+    let continues = workflow_assistant::resumes(&conversation);
     let messages = thread_lines(&context.messages)?;
     let checkout = checkout_line(&context.checkout, continues)?;
     let definition = serde_json::json!({ "openDefinition": context.definition_stands }).to_string();
@@ -163,16 +163,6 @@ pub fn product_owner_headless(
     resolved.add_binding("requestTemplateVersion", template.version.to_string());
     resolved.set_provenance_content(&delivered);
     Ok(resolved.into_payload())
-}
-
-fn continues(conversation: &AgentConversationLaunch<'_>) -> bool {
-    match conversation {
-        AgentConversationLaunch::WithAccount { conversation, .. } => continues(conversation),
-        AgentConversationLaunch::Resume { .. } => true,
-        AgentConversationLaunch::Fresh { .. }
-        | AgentConversationLaunch::Fork { .. }
-        | AgentConversationLaunch::Attach { .. } => false,
-    }
 }
 
 fn checkout_line(

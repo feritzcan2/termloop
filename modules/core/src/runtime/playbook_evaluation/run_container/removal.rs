@@ -25,6 +25,17 @@ pub(super) struct RunParts {
     configuration: Option<PathBuf>,
 }
 
+impl RunParts {
+    /// The containers that stay as long as the run, its own first.
+    pub(super) fn measured<'a>(&'a self, name: &str) -> impl Iterator<Item = String> + 'a {
+        let short_lived = prepare_name(name);
+        self.containers
+            .iter()
+            .filter(move |container| **container != short_lived)
+            .cloned()
+    }
+}
+
 impl ContainerRuntime {
     pub(super) fn parts_of(&self, name: &str, request: &RunContainerRequest) -> RunParts {
         let volumes = run_volumes(name, request);

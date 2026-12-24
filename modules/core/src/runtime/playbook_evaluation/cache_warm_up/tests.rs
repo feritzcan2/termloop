@@ -8,6 +8,7 @@ use crate::runtime::playbook_evaluation::run_commands::{
 };
 use crate::runtime::playbook_evaluation::run_container::ContainerProgram;
 use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
+use crate::runtime::playbook_evaluation::workspace::NO_FREE_WORKSPACE;
 use crate::runtime::playbook_evaluation::workspace::tests::{
     install_fake_for, occupy_with_containers,
 };

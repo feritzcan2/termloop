@@ -9,7 +9,7 @@ mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 mod product_owner;
 mod unattended_playbook_evaluator;
-mod workflow_assistant;
+pub(crate) mod workflow_assistant;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
 mod agent_library;
 mod workflow_creator;
@@ -287,6 +287,11 @@ pub enum AgentMcpRole {
     OutsideAction {
         run_id: String,
     },
+    /// Answers one message about the server's container engine. It can read
+    /// what the server knows of it and answer, and change nothing.
+    ContainerAssistant {
+        turn_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -326,6 +331,9 @@ impl AgentMcpRole {
             }
             Self::ProductOwner { .. } => termloop_invocation::AgentMcpProfile::ProductOwner,
             Self::OutsideAction { .. } => termloop_invocation::AgentMcpProfile::OutsideAction,
+            Self::ContainerAssistant { .. } => {
+                termloop_invocation::AgentMcpProfile::ContainerAssistant
+            }
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -343,7 +351,8 @@ impl AgentMcpRole {
             | Self::AgentWork { .. }
             | Self::WorkflowAssistant { .. }
             | Self::ProductOwner { .. }
-            | Self::OutsideAction { .. } => AgentResumeLane::Ordinary,
+            | Self::OutsideAction { .. }
+            | Self::ContainerAssistant { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -2081,7 +2090,10 @@ impl CoreRuntime {
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
             )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::WorkflowAssistant { .. }) {
+        } else if matches!(
+            &plan.mcp_role,
+            AgentMcpRole::WorkflowAssistant { .. } | AgentMcpRole::ContainerAssistant { .. }
+        ) {
             workflow_assistant::workflow_assistant_launch(
                 plan,
                 conversation,

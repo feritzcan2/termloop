@@ -77,6 +77,14 @@ pub fn built_in_job_instructions() -> BuiltInJobInstructions {
     }
 }
 
+/// Whether the launch goes on with an earlier conversation.
+pub(super) fn resumes(conversation: &AgentConversationLaunch<'_>) -> bool {
+    match conversation {
+        AgentConversationLaunch::WithAccount { conversation, .. } => resumes(conversation),
+        conversation => matches!(conversation, AgentConversationLaunch::Resume { .. }),
+    }
+}
+
 pub fn workflow_assistant_headless(
     agent_id: &str,
     cwd: &str,
@@ -85,13 +93,7 @@ pub fn workflow_assistant_headless(
     observation: Option<AgentObservationLaunch<'_>>,
     mcp: AgentMcpLaunch<'_>,
 ) -> Result<LaunchPayload, InvocationError> {
-    let resumes = match conversation {
-        AgentConversationLaunch::WithAccount { conversation, .. } => {
-            matches!(conversation, AgentConversationLaunch::Resume { .. })
-        }
-        conversation => matches!(conversation, AgentConversationLaunch::Resume { .. }),
-    };
-    let template = if resumes {
+    let template = if resumes(&conversation) {
         &WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE
     } else {
         &WORKFLOW_ASSISTANT_TEMPLATE

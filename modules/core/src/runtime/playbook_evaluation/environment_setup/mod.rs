@@ -11,14 +11,16 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    ProjectRunEnvironment, RUN_CPUS_MAX, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB, RunNetwork,
-    RunWorkspaceStorage,
+    EnvironmentTool, ProjectRunEnvironment, RUN_CPUS_MAX, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB,
+    RunNetwork, RunWorkspaceStorage,
 };
 
 use super::run_container::images::{EngineMachine, EnvironmentImage};
 use super::run_container::proxy::AllowListState;
 use super::run_container::{ContainerProgram, ContainerRuntime, ContainerRuntimeState};
 use super::workspace::EvaluationWorkspaceProvider;
+use crate::container_engine::computer_memory_mb;
+use crate::container_engine::sizing::{self, Need};
 use crate::project_run_environment::with_effective_settings;
 use crate::task_source::pull_request_verdicts::sha256_hex;
 use crate::{CoreError, CoreRuntime, required_string};
@@ -80,6 +82,8 @@ pub struct EnvironmentDetection {
     project_folder: PathBuf,
     branch: Option<String>,
     saved: Option<ProjectRunEnvironment>,
+    /// What runs of the Project need, once enough were measured.
+    measured: Option<Need>,
 }
 
 /// What the look found.
@@ -246,6 +250,19 @@ impl EnvironmentDetection {
                 .to_string()
                 .as_bytes(),
         );
+        // Advice, and no part of what is done.
+        let need = self.measured.clone().unwrap_or_else(|| {
+            let size = self
+                .provider
+                .as_ref()
+                .and_then(|provider| provider.source_size(&self.project_folder, &commit));
+            sizing::guess(
+                recipe.memory_mb.iter().copied().max().unwrap_or_default(),
+                recipe.tools.iter().filter_map(|tool| language(tool.name)),
+                size.as_ref(),
+            )
+        });
+        shown["sizing"] = json!(sizing::sizing(need, Some(machine), computer_memory_mb()));
         shown["hash"] = json!(hash);
         shown["commit"] = json!(commit);
         Ok(Proposal {
@@ -326,6 +343,19 @@ impl EnvironmentDetection {
     }
 }
 
+/// What a tool builds. `None` for one that only fetches or runs others.
+fn language(tool: EnvironmentTool) -> Option<&'static str> {
+    Some(match tool {
+        EnvironmentTool::Node => "Node.js",
+        EnvironmentTool::Rust => "Rust",
+        EnvironmentTool::Python => "Python",
+        EnvironmentTool::Go => "Go",
+        EnvironmentTool::Dotnet => ".NET",
+        EnvironmentTool::Java => "Java",
+        _ => return None,
+    })
+}
+
 fn recognise(files: &Files) -> Recipe {
     let mut recipe = Recipe::default();
     if files.incomplete {
@@ -367,6 +397,10 @@ impl CoreRuntime {
             containers: pool.containers.clone(),
             branch: self.tracked_branches(&project_id).into_iter().next(),
             saved: self.saved_run_environment(&project_id).cloned(),
+            measured: self
+                .engine_project(&project_id)
+                .filter(|project| project.measured.is_some())
+                .map(|project| project.need(false)),
             project_folder,
             project_id,
         })

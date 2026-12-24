@@ -104,11 +104,33 @@ impl CoreRuntime {
         std::mem::take(&mut self.playbook_evaluation.unattended_verdicts)
     }
 
+    /// Waiting for the engine's memory costs a run no time, so its check is
+    /// due that much later.
+    pub(crate) fn give_back_waited_time(&mut self) {
+        let evaluation = &mut self.playbook_evaluation;
+        let mut later = Vec::new();
+        for (id, evaluated) in &mut evaluation.evaluations {
+            let lease = evaluation.workspaces.leases.get(id);
+            let container = lease.and_then(|lease| lease.container.as_ref());
+            let Some(ends_at) = container.map(|container| container.ends_at_epoch_ms()) else {
+                continue;
+            };
+            if ends_at > evaluated.capability.deadline_epoch_ms {
+                evaluated.capability.deadline_epoch_ms = ends_at;
+                later.push(evaluated.capability.clone());
+            }
+        }
+        for capability in later {
+            self.set_check_deadline(&capability, capability.deadline_epoch_ms);
+        }
+    }
+
     /// Blocks the step of every unattended evaluation whose evaluator exited,
     /// showed no sign of work within its start bound, or reached its claim's
     /// deadline while the claim is still current. A claim already gone leaves
     /// the evaluation to the ordinary sweep.
     pub(super) fn block_stuck_unattended_evaluations(&mut self, now: u64) {
+        self.give_back_waited_time();
         let stuck = self
             .playbook_evaluation
             .evaluations

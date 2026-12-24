@@ -482,9 +482,14 @@ pub fn playbook_evaluator_headless(
     Ok(resolved.into_payload())
 }
 
+/// How long a command may wait for the engine's memory before it starts.
+pub const RUN_COMMAND_WAIT_SECONDS: u32 = 15 * 60;
+
 /// How long an agent waits for one answer of a tool that runs commands.
 pub(super) fn command_answer_seconds(command_timeout_seconds: u32) -> u32 {
-    command_timeout_seconds.saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
+    command_timeout_seconds
+        .saturating_add(RUN_COMMAND_WAIT_SECONDS)
+        .saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
 }
 
 /// The launch of an agent that runs once, read-only and unattended, and may

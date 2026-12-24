@@ -164,6 +164,15 @@ fn a_run_on_disk_is_built_in_order_and_removed_whole() {
     assert_eq!(
         *cli.calls.lock().unwrap(),
         [
+            vec![
+                "inspect",
+                "--type",
+                "container",
+                "--format",
+                "{{.State.OOMKilled}}",
+                "--",
+                &name
+            ],
             vec!["rm", "--force", "--volumes", "--", &name],
             vec![
                 "rm",

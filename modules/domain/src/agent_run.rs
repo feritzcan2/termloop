@@ -5,8 +5,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AgentWorkRecord, AgentWorkState, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PlaybookActionRun,
-    PlaybookEvaluationOutcome, PlaybookEvaluationRecord, PlaybookFixerOutcome,
+    AgentWorkRecord, AgentWorkState, ContainerHelpRecord, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
+    PlaybookActionRun, PlaybookEvaluationOutcome, PlaybookEvaluationRecord, PlaybookFixerOutcome,
     PlaybookFixerRunRecord, RequestTurnRecord,
 };
 
@@ -32,6 +32,8 @@ pub enum AgentRunKind {
     Work,
     /// It took one turn of a request.
     Request,
+    /// It answered a message about the container engine.
+    ContainerHelp,
 }
 
 /// A run in the record that keeps it.
@@ -42,6 +44,7 @@ pub enum AgentRun<'a> {
     Action(&'a PlaybookActionRun),
     Work(&'a AgentWorkRecord),
     Request(&'a RequestTurnRecord),
+    ContainerHelp(&'a ContainerHelpRecord),
 }
 
 impl<'a> AgentRun<'a> {
@@ -52,6 +55,7 @@ impl<'a> AgentRun<'a> {
             Self::Action(_) => AgentRunKind::Action,
             Self::Work(_) => AgentRunKind::Work,
             Self::Request(_) => AgentRunKind::Request,
+            Self::ContainerHelp(_) => AgentRunKind::ContainerHelp,
         }
     }
 
@@ -62,6 +66,7 @@ impl<'a> AgentRun<'a> {
             Self::Action(run) => &run.id,
             Self::Work(run) => &run.id,
             Self::Request(run) => &run.id,
+            Self::ContainerHelp(run) => &run.id,
         }
     }
 
@@ -72,6 +77,7 @@ impl<'a> AgentRun<'a> {
             Self::Action(run) => &run.project_id,
             Self::Work(run) => &run.project_id,
             Self::Request(run) => &run.project_id,
+            Self::ContainerHelp(run) => &run.project_id,
         }
     }
 
@@ -86,6 +92,7 @@ impl<'a> AgentRun<'a> {
                 .unwrap_or(run.created_at_epoch_ms),
             Self::Work(run) => run.created_at_epoch_ms,
             Self::Request(run) => run.asked_at_epoch_ms,
+            Self::ContainerHelp(run) => run.started_at_epoch_ms,
         }
     }
 
@@ -96,6 +103,7 @@ impl<'a> AgentRun<'a> {
             Self::Action(run) => run.state.is_over(),
             Self::Work(run) => run.state.is_over(),
             Self::Request(run) => run.end.is_some(),
+            Self::ContainerHelp(run) => run.state.is_over(),
         }
     }
 
@@ -104,7 +112,7 @@ impl<'a> AgentRun<'a> {
         match self {
             Self::Work(run) => run.state == AgentWorkState::Queued,
             Self::Request(run) => run.end.is_none() && run.started_at_epoch_ms.is_none(),
-            Self::Check(_) | Self::Fix(_) | Self::Action(_) => false,
+            Self::Check(_) | Self::Fix(_) | Self::Action(_) | Self::ContainerHelp(_) => false,
         }
     }
 
@@ -115,6 +123,7 @@ impl<'a> AgentRun<'a> {
             Self::Action(run) => run.is_valid(),
             Self::Work(run) => run.is_valid(),
             Self::Request(run) => run.is_valid(),
+            Self::ContainerHelp(run) => run.is_valid(),
         }
     }
 }
@@ -128,6 +137,7 @@ pub enum PastAgentRun {
     Action(PlaybookActionRun),
     Work(AgentWorkRecord),
     Request(RequestTurnRecord),
+    ContainerHelp(ContainerHelpRecord),
 }
 
 impl PastAgentRun {
@@ -138,6 +148,7 @@ impl PastAgentRun {
             Self::Action(run) => AgentRun::Action(run),
             Self::Work(run) => AgentRun::Work(run),
             Self::Request(run) => AgentRun::Request(run),
+            Self::ContainerHelp(run) => AgentRun::ContainerHelp(run),
         }
     }
 }

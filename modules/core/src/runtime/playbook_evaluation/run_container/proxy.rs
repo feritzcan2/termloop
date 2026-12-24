@@ -30,7 +30,7 @@ pub(super) const NO_PROXY: &str = "localhost,127.0.0.1,::1";
 /// address on the server, so a run cannot reach the server's own ports.
 const DOCKER_MAJOR_MIN: u32 = 28;
 const PROXY_PIDS_MAX: u32 = 64;
-const PROXY_MEMORY_MB: u32 = 256;
+pub(crate) const PROXY_MEMORY_MB: u32 = 256;
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READY_PAUSE: Duration = Duration::from_millis(200);
 /// The pauses before a proxy that did not start is tried again. Docker Desktop

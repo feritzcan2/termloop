@@ -33,6 +33,14 @@ fn waits(reason: &str) -> String {
             return "The build waits for other work of this Project to end. It starts by itself."
                 .into();
         }
+        "engineRestarting" => {
+            return "The build waits while the server's Docker restarts. It starts by itself."
+                .into();
+        }
+        "engineMemory" => {
+            return "The build waits until other builds leave enough memory. It starts by itself."
+                .into();
+        }
         "baseBranchNotTracked" => "the Project no longer follows the branch it should start from",
         "teamAgentMissing" => "the agent that should build it no longer exists",
         "teamAgentUnavailable" => "the agent that should build it cannot run on this server",

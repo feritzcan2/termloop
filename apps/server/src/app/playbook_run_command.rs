@@ -11,8 +11,8 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 use termloop_contract::current::{PlaybookRunCommandParams, ProjectionTopic};
 use termloop_core::{
-    AllowListState, CacheWarmUpEnd, ContainerProgram, ContainerRuntime, ContainerRuntimeState,
-    CoreError, RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
+    AllowListState, CacheWarmUpEnd, CacheWarmUpPlan, ContainerEngineWatch, ContainerProgram,
+    ContainerRuntime, ContainerRuntimeState, CoreError, RUN_COMMAND_MAX_BYTES, RunCommandRefusal,
 };
 
 use super::AppState;
@@ -28,7 +28,11 @@ const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const REMOVAL_RETRY: Duration = Duration::from_secs(30);
 
 /// This server's container engine, as its environment sets it.
-pub(super) fn container_runtime(state_directory: &std::path::Path) -> Arc<ContainerRuntime> {
+pub(super) fn container_runtime(
+    engine: &Arc<ContainerEngineWatch>,
+    state_directory: &std::path::Path,
+) -> Arc<ContainerRuntime> {
+    let engine = engine.clone();
     let program = match std::env::var(PROGRAM_SETTING) {
         Err(std::env::VarError::NotPresent) => ContainerProgram::default(),
         value => value
@@ -39,8 +43,10 @@ pub(super) fn container_runtime(state_directory: &std::path::Path) -> Arc<Contai
                 ContainerProgram::default()
             }),
     };
-    let runtime = ContainerRuntime::new(program, state_directory)
-        .with_warnings(|reason| tracing::warn!(reason, "the container engine failed"));
+    let runtime = ContainerRuntime::new(program, state_directory).with_warnings(move |reason| {
+        tracing::warn!(reason, "the container engine failed");
+        engine.keep_warning(reason, termloop_platform::current_epoch_ms());
+    });
     Arc::new(match std::env::var(PROXY_IMAGE_SETTING) {
         Err(std::env::VarError::NotPresent) => runtime,
         Ok(image) if termloop_core::valid_image_reference(&image) => {
@@ -136,6 +142,12 @@ pub(super) async fn warm_cache(params: Value, state: &AppState) -> Result<Value,
         Ok(plan) => plan,
         Err(reason) => return Ok(json!({ "started": false, "reason": reason })),
     };
+    run_warm_up(plan, state).await;
+    Ok(json!({ "started": true }))
+}
+
+/// Fills the cache in the background and records how that ended.
+pub(super) async fn run_warm_up(plan: CacheWarmUpPlan, state: &AppState) {
     let project_id = plan.project_id().to_owned();
     let run_id = plan.run_id().to_owned();
     invalidate(state, vec![ProjectionTopic::Project]).await;
@@ -164,7 +176,6 @@ pub(super) async fn warm_cache(params: Value, state: &AppState) -> Result<Value,
         remove_ended_containers(&state).await;
         state.tracker_runtime_wake.notify_one();
     });
-    Ok(json!({ "started": true }))
 }
 
 /// Removes the cache volumes nobody reads any more, in the background.
@@ -297,11 +308,7 @@ pub(super) async fn get_environment(
     };
     result["runtime"] = json!({
         "program": program.name(),
-        "state": match availability {
-            ContainerRuntimeState::Available => "available",
-            ContainerRuntimeState::ProgramMissing => "programMissing",
-            ContainerRuntimeState::EngineNotAnswering => "engineNotAnswering",
-        },
+        "state": availability.code(),
     });
     if !is_admin {
         super::environment_setup::without_output(&mut result);

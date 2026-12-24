@@ -3,6 +3,7 @@
 mod agent_fork_settings;
 pub mod companion_integrations;
 mod configuration_version;
+mod container_engine;
 mod context_bank;
 mod error;
 pub mod github_app;
@@ -50,6 +51,9 @@ pub use configuration_version::{
     ConfigurationApplicationCommit, ConfigurationApplicationEffects, ConfigurationApplicationPlan,
     JsonPatchOp, JsonPatchOperation, target_kind_wire,
 };
+pub use container_engine::for_agent::{CONTAINER_READ_TOOLS, ContainerFacts};
+pub use container_engine::resize::{BeforeStop, EngineResize, ResizeRange, ResizeRefusal};
+pub use container_engine::{ContainerEngineView, ContainerEngineWatch};
 pub use context_bank::{
     ContextBankCatalogPlan, ContextBankFilePlan, ContextBankSiblingConflictPlan,
 };
@@ -83,11 +87,13 @@ pub use runtime::playbook_evaluation::environment_setup::{
     DetectedEnvironment, EnvironmentDetection,
 };
 pub use runtime::playbook_evaluation::run_commands::{EndedRunContainer, RUN_CONTAINERS_MAX};
+pub use runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
 pub use runtime::playbook_evaluation::run_container::{
     ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
     RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
 };
+pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 pub use runtime::playbook_evaluation::workspace::{
     EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspace,
     EvaluationWorkspaceFailure, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
@@ -162,13 +168,15 @@ pub use termloop_domain::{
     RequestPerson, RequestPersonKind,
 };
 pub use termloop_domain::{AutoCompactionSettings, PlaybookEvaluatorSettings};
+pub use termloop_domain::{
+    CONTAINER_ASSISTANT_CONVERSATION_ID, PlaybookDecisionActor, PlaybookHandDecision,
+};
 pub use termloop_domain::{DAEMON_PRODUCT_VARIABLE, DaemonProduct};
 pub use termloop_domain::{ImproverSessionTarget, ImproverSessionTargetKind};
 /// Re-exported so the daemon composition root can map the keep-awake
 /// preference onto its generated contract shape without depending on `domain`.
 pub use termloop_domain::{KeepAwakeMode, KeepAwakePreference};
 pub use termloop_domain::{PlaybookCriterionCheck, PlaybookCriterionStatus};
-pub use termloop_domain::{PlaybookDecisionActor, PlaybookHandDecision};
 pub use termloop_domain::{PlaybookExitProblem, PlaybookExitProblemKind, PlaybookStepAnswer};
 pub use termloop_invocation::REPOSITORY_ACTION_TOOLS;
 pub use termloop_invocation::SettingsEntryKind;

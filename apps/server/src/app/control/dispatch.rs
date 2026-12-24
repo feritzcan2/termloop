@@ -1051,6 +1051,29 @@ async fn dispatch_inner(
                 }
             }
             "serverHealth.get" => super::super::server_health::get(request.params, state).await,
+            "containerEngine.capacity" | "containerEngine.get" => {
+                super::super::container_engine::read(&request.method, request.params, state).await
+            }
+            "containerEngine.resize" | "containerEngine.resizeCancel" => {
+                let actor = connection_actor(state, remote_device_id);
+                super::super::engine_resize::change(&request.method, request.params, actor, state)
+                    .await
+            }
+            "containerAssistant.get"
+            | "containerAssistant.send"
+            | "containerAssistant.cancel"
+            | "containerAssistant.apply"
+            | "containerAssistant.discard"
+            | "containerAssistant.clear" => {
+                let actor = connection_actor(state, remote_device_id);
+                super::super::container_engine::assistant(
+                    &request.method,
+                    request.params,
+                    actor,
+                    state,
+                )
+                .await
+            }
             "outsideTool.list" => super::super::outside_action::list(request.params, state).await,
             "skill.catalogGet" => get_skill_catalog(request.params, state).await,
             "skill.deploymentSet" => set_skill_deployment(request.params, state).await,

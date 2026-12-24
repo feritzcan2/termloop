@@ -24,6 +24,10 @@ pub(super) async fn change(
     actor: PlaybookDecisionActor,
     state: &AppState,
 ) -> Result<Value, CoreError> {
+    // The server's own conversation has methods of its own.
+    if params["projectId"] == termloop_core::CONTAINER_ASSISTANT_CONVERSATION_ID {
+        return Err(CoreError::NotFound);
+    }
     let now = termloop_platform::current_epoch_ms();
     let mut core = state.core.lock().await;
     let mut steward_change = None;
@@ -86,7 +90,7 @@ pub(super) async fn advance(state: &AppState) {
         (ended || changed, due, core.plan_due_change_counts())
     };
     if changed {
-        invalidate(state, vec![ProjectionTopic::Playbook]).await;
+        invalidate(state, answered_topics()).await;
     }
     for (turn_id, plan) in due {
         tokio::spawn(launch(state.clone(), turn_id, plan));
@@ -131,8 +135,10 @@ pub(super) async fn read(token: &str, state: &AppState) -> Result<Value, CoreErr
 }
 
 async fn launch(state: AppState, turn_id: String, plan: Box<AgentLaunchPlan>) {
-    let looking = state.clone();
-    tokio::spawn(async move { look_at_services(&looking).await });
+    if !plan.is_container_assistant() {
+        let looking = state.clone();
+        tokio::spawn(async move { look_at_services(&looking).await });
+    }
     if let Err(error) = super::agent_launch::execute_agent_launch(&state, *plan).await {
         tracing::warn!(%error, "the workflow assistant could not start");
         state
@@ -140,7 +146,7 @@ async fn launch(state: AppState, turn_id: String, plan: Box<AgentLaunchPlan>) {
             .lock()
             .await
             .fail_workflow_assistant_launch(&turn_id);
-        invalidate(&state, vec![ProjectionTopic::Playbook]).await;
+        invalidate(&state, answered_topics()).await;
     }
     state.tracker_runtime_wake.notify_one();
 }
@@ -157,9 +163,15 @@ pub(super) async fn reply(
         answer,
         termloop_platform::current_epoch_ms(),
     )?;
-    invalidate(state, vec![ProjectionTopic::Playbook]).await;
+    invalidate(state, answered_topics()).await;
     state.tracker_runtime_wake.notify_one();
     Ok(result)
+}
+
+/// Of an answer about a workflow, and of one about the container engine,
+/// which clients read with what they show of Projects.
+fn answered_topics() -> Vec<ProjectionTopic> {
+    vec![ProjectionTopic::Playbook, ProjectionTopic::Project]
 }
 
 async fn invalidate(state: &AppState, topics: Vec<ProjectionTopic>) {

@@ -22,7 +22,7 @@ use termloop_providers::{
     GitHubAppConnection, GitHubAppFailure, GitHubRepository, parse_github_remote,
 };
 
-use super::environment_setup::files;
+use super::environment_setup::files::{self, SourceSize};
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure as Failure,
     EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
@@ -150,6 +150,21 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
             base_commit: base.map(|base| base.as_hex().to_owned()),
             compared_base_commit: compared_base.map(|base| base.as_hex().to_owned()),
         })
+    }
+
+    fn source_size(&self, project_folder: &Path, commit: &str) -> Option<SourceSize> {
+        let runner = GitRunner::discover()
+            .and_then(|runner| runner.with_absolute_timeout(PREPARATION_DEADLINE))
+            .ok()?;
+        let repository = runner.inspect_repository(project_folder).ok()?;
+        let commit = ObjectId::from_hex(commit.as_bytes().to_vec()).ok()?;
+        let mut size = SourceSize::default();
+        runner
+            .visit_tree(&repository.resolved_path, &commit, |path, bytes| {
+                size.add(path, bytes);
+            })
+            .ok()?;
+        Some(size)
     }
 
     fn read_branch(

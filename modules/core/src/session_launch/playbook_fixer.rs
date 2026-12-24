@@ -98,6 +98,7 @@ impl AgentLaunchPlan {
                 AgentMcpRole::WorkflowAssistant { .. }
                     | AgentMcpRole::ProductOwner { .. }
                     | AgentMcpRole::OutsideAction { .. }
+                    | AgentMcpRole::ContainerAssistant { .. }
             )
             || self.runs_headless_playbook_evaluator()
     }
