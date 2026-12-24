@@ -32,6 +32,8 @@ describe("the shell", () => {
       [{ view: "teamRuntimes" }, "settings"],
       [{ view: "projectSettings", projectId: PROJECT }, "settings"],
       [{ view: "github" }, "settings"],
+      [{ view: "slack" }, "settings"],
+      [{ view: "requests", projectId: PROJECT }, "changes"],
     ];
     for (const [route, area] of places) {
       expect(areaOf(route)).toBe(area);

@@ -4963,6 +4963,12 @@
         "kind": {
           "$ref": "#/$defs/requestSourceKind"
         },
+        "channelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "The linked channel this request came from. Absent when the server does not know it."
+        },
         "channelName": {
           "type": "string",
           "minLength": 1,

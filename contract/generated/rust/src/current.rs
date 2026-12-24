@@ -267,7 +267,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:412ba7286d32512203f428eb678ccfcea7824c5be9ae79e81da7d8043af384e2";
+    "sha256:0badf0b1fc1d8130787db893bfd4630441b82b2dcaaf826f4011fe33ad7c0e28";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2622,6 +2622,8 @@ pub struct RequestPersonDto {
 #[serde(deny_unknown_fields)]
 pub struct RequestSourceDto {
     pub kind: RequestSourceKind,
+    #[serde(rename = "channelId", skip_serializing_if = "Option::is_none")]
+    pub channel_id: Option<String>,
     #[serde(rename = "channelName")]
     pub channel_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -19033,6 +19035,11 @@ fn validate_request_source_dto(value: &Value) -> bool {
         object
             .get("kind")
             .is_some_and(|field| validate_request_source_kind(field))
+            && object.get("channelId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 64)
+            })
             && object.get("channelName").is_some_and(|field| {
                 field
                     .as_str()
@@ -19043,9 +19050,9 @@ fn validate_request_source_dto(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 2048)
             })
-            && object
-                .keys()
-                .all(|key| ["kind", "channelName", "permalink"].contains(&key.as_str()))
+            && object.keys().all(|key| {
+                ["kind", "channelId", "channelName", "permalink"].contains(&key.as_str())
+            })
     })
 }
 

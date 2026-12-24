@@ -5,6 +5,9 @@ describe("routes", () => {
   it.each<Route>([
     { view: "overview" },
     { view: "github" },
+    { view: "slack" },
+    { view: "requests", projectId: "proj payments/ü" },
+    { view: "request", projectId: "p/1", requestId: "req ü/1?" },
     { view: "newWork" },
     { view: "runs", filter: {} },
     { view: "runs", filter: { agentId: "agent/ü&x", projectId: "p 1", taskId: "task=1?", result: "waiting" } },

@@ -20,7 +20,7 @@ export function areaOf(route: Route): Area {
       return "agents";
     case "runs": case "run": case "newWork":
       return "runs";
-    case "projectSettings": case "addProject": case "github": case "teamMembers": case "teamRuntimes":
+    case "projectSettings": case "addProject": case "github": case "slack": case "teamMembers": case "teamRuntimes":
       return "settings";
     default:
       return "changes";
@@ -188,11 +188,12 @@ function ChangesRows({ state, route, model }: RowsProps) {
     <h3 className="nav-section">Projects</h3>
     <ProjectRows state={state} model={model}>{(project) => <NavRow
       key={project.projectId} href={routeHref({ view: "board", projectId: project.projectId, attentionOnly: false })} glyph="project" label={project.name}
-      current={currentProject(route) === project.projectId && route.view !== "developers"} count={project.changeCount} countOf="open" needs={project.attentionCount}
+      current={currentProject(route) === project.projectId && route.view !== "developers" && route.view !== "requests" && route.view !== "request"} count={project.changeCount} countOf="open" needs={project.attentionCount}
     >
       {currentProject(route) === project.projectId ? <ul className="nav-list nav-sub">
         <NavRow href={routeHref({ view: "workflow", projectId: project.projectId })} label="Workflow" current={false} />
         <NavRow href={routeHref({ view: "developers", projectId: project.projectId })} label="Developers" current={route.view === "developers"} />
+        <NavRow href={routeHref({ view: "requests", projectId: project.projectId })} label="Requests" current={route.view === "requests" || route.view === "request"} />
       </ul> : null}
     </NavRow>}</ProjectRows>
   </>;
@@ -243,6 +244,7 @@ function SettingsRows({ state, route, model }: RowsProps) {
     <h3 className="nav-section">Server</h3>
     <ul className="nav-list">
       <NavRow href={routeHref({ view: "github" })} glyph="pullRequest" label="GitHub" current={route.view === "github"} />
+      <NavRow href={routeHref({ view: "slack" })} glyph="comment" label="Slack" current={route.view === "slack"} />
       <NavRow href={routeHref({ view: "teamMembers" })} glyph="person" label="Members" current={route.view === "teamMembers"} />
       <NavRow href={routeHref({ view: "teamRuntimes" })} glyph="runtime" label="Runtimes" current={route.view === "teamRuntimes"} />
     </ul>
